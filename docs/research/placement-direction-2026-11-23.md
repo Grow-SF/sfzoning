@@ -82,8 +82,10 @@ overrides, hard cut-offs) and `docs/research/alignment-2026-11-18/` (the measure
   the cause is not known. The remaining quarter agree on the right scale and turn.
 - With that rule switched off (a scratch test, not in this branch): **Section 2** (20180102094149543, mostly plain
   blocks) placed a typical 12 ft from today's, the warp ran in 20 s, and the warped scan lines up with the official
-  block lines about as well as today's placement. **Section 12** (20180102100525362, heavily hatched) had not
-  finished when this was written.
+  block lines about as well as today's placement. **Section 12** (20180102100525362, heavily hatched) placed a typical
+  13 ft from today's; its rough placement took 40 minutes (a large page at 2.7 ft/px with about 800 reads); the warp
+  ran in 24 s. In the crops looked at, the hatched blocks' edges land on the official lines about as well as today's
+  placement, so hatching did not break the warp there. Only two crops were looked at, and no score was run.
 - `sfzmaps place m0 1921` gave unusable settings (line spread 124 px against 1.2 on 2000; a negative correlation
   length), on plain sheets as well as hatched ones. The test used the 2000 map's settings instead.
 
@@ -96,7 +98,8 @@ overrides, hard cut-offs) and `docs/research/alignment-2026-11-18/` (the measure
 3. **The settings measurement fails on 1921.** It measures from today's placement of the series. Either one set of
    settings learned on 2000 serves every year, or it is measured another way.
 4. **Step 2 itself:** the street finder from #70 is "probably" the one finder (the owner); try it and show him.
-5. **Hatched sheets:** whether the warp's line fit mistakes hatching for block lines (Section 12's result).
+5. **Hatched sheets:** Section 12 looked right in two crops; look at the whole sheet and the other hatched sheets
+   before relying on it. The rough placement's 40 minutes on that sheet is too slow.
 6. **The site publishes the first warp.** The sheet warp's scans must become what is stitched and published.
 7. **The rough placement depends on label reads from the paid reader** (saved answers). A later map would need its
    own reader.
