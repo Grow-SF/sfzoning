@@ -24,6 +24,21 @@ One command for all of it comes later. No per-year paths, no hand overrides, no 
 can be learned. Results are shown as the **scan warped onto today's map with the official lines thin on top**, never
 as the map drawn onto the scan.
 
+## Not decided: corner matching (the owner, 2026-11-23)
+
+Issue #69 and the work on this branch read the owner's 11-19 words ("I don't understand why the warp process and the
+control point finding process are different. They are the same process.") as "no corner matching". He did not say
+that:
+
+> "I DID NOT SAY DON'T DO CORNER MATCHING, DID I? I SAID IT DOESN'T NEED TO BE A SEPARATE STEP. YOU HAVE INFERRED A
+> HARD REQUIREMENT WHERE NONE WAS STATED. I don't know if we need corner matching or not -- that should be informed
+> by a proper design, experimentation, and measurement."
+
+So: whether placement uses matched corners (as evidence inside one process, or not at all) is **open**, to be settled
+by design, experiment and measurement. The results below show one route that works without them on the sheets
+tried; they do not show that corners should not be used. `tests/test_place_constants.py` currently forbids `place/`
+from reading the corner tracer's outputs: that test encodes the inferred requirement, not a decision of the owner's.
+
 ## Where each step stands (from the code; see `pipeline-trace-2026-11-23.md`)
 
 1. **Frame removal: built, learned, run on every page** (`sfzmaps frame`, issue #71, on main). The old placement
