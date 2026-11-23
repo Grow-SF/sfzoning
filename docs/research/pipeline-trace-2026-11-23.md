@@ -32,6 +32,28 @@ cut-off used where a learned probability could be.
 8. **Not found:** how `<S>-paper.pmtiles` and `ref/blocks.pmtiles` reach the Blob store. No current script uploads
    them and neither is in `site/lib/published.json`.
 
+## Re-checked and added later the same day
+
+The owner asked whether this trace is correct. Re-read in the code by the session itself (not by a helper), and
+found to hold: the frozen stages (`build.py:25-26, 83, 114-123`); the order of the per-sheet stages
+(`runner.py:495, 506, 512, 555, 616`); the paper layer warped from `data/work/<S>/<sheet>/transform.json` and
+stitched from `data/work` rasters (`cli.py:308-324`, `stitch.py:52-68`), with the site loading
+`<S>/<S>-paper.pmtiles` (`site/lib/tiles.ts:26`); `data/warp` read only by `solver/*` and `place/`; the four solved
+series (`districts/solved.py:52`); reader A for 1921-1948 and B from 1960 (`districts/series.py:17-25`); the counts
+of reviews, seeds and override rows (counted from the files).
+
+Not re-checked: the publishing and release steps, most of the cut-off list, and everything marked [unchecked].
+
+Two things this trace did not say, found by the later audit of `place/` (`place-code-audit-2026-11-23.md`):
+
+- **"The lots of the series' year" are not that year's records.** A lot counts as existing in a year when no later
+  split or merge is recorded for it (`districts/lots.py:47-60, 94-96`), and the record of changes reaches back only
+  to the late 1980s (per `lots.py:10-11`). For 1921-1980 "the year's lots" are modern lots with no recorded history,
+  with modern block numbers.
+- **The old rough placement matches a printed block number to today's block of that number**
+  (`anchors.py:75-89`). 1921 prints an older numbering, so on 1921 most of those matches are wrong. Whether this is
+  why 1921 needed pinned and hand-fitted placements has not been tested.
+
 ## Steps: raw scan to placed sheet
 
 1. **Fetch.** `cli.fetch` (`cli.py:56`) mirrors the Drive folders into `data/raw/` (`drive.py:93`). No model.
