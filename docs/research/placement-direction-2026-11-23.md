@@ -29,9 +29,10 @@ as the map drawn onto the scan.
 1. **Frame removal: built, learned, run on every page** (`sfzmaps frame`, issue #71, on main). The old placement
    stages do not use it; `place/` reads its `erased.png`.
 2. **Street and block finding: the gap.** Today it is the corner tracer (`linework.py`, `refine.py`): picked
-   cut-offs, and it breaks on 1921's hatching. The learned street finder is draft PR #70. Open question put to the
-   owner, not yet answered: does #70's finder become the one finder for every sheet, with block numbers and street
-   names used only to say where in the city a sheet sits?
+   cut-offs, and it breaks on 1921's hatching. The learned street finder is draft PR #70. Asked whether #70's finder
+   becomes the one finder for every sheet, with block numbers and street names used only to say where in the city a
+   sheet sits, the owner answered: "probably." Treat it as the likely route, to be confirmed by trying it, not as
+   settled.
 3. **Warp: works, mostly learned** (`sfzmaps warp`, `sheetwarp/probabilistic.py`). Two things are missing: it needs a
    rough position to start from (today: corner-matched control points), and **the site publishes the cruder first
    warp, not this one.** Stitching exists (`stitch.py`) but reads the first warp; overlapping sheets are not fitted
@@ -94,7 +95,7 @@ overrides, hard cut-offs) and `docs/research/alignment-2026-11-18/` (the measure
    year's lots): not looked at yet.
 3. **The settings measurement fails on 1921.** It measures from today's placement of the series. Either one set of
    settings learned on 2000 serves every year, or it is measured another way.
-4. **Step 2 itself:** the owner's answer on the street finder (#70).
+4. **Step 2 itself:** the street finder from #70 is "probably" the one finder (the owner); try it and show him.
 5. **Hatched sheets:** whether the warp's line fit mistakes hatching for block lines (Section 12's result).
 6. **The site publishes the first warp.** The sheet warp's scans must become what is stitched and published.
 7. **The rough placement depends on label reads from the paid reader** (saved answers). A later map would need its
