@@ -1,8 +1,5 @@
-"""The rules every module of sfzmaps.place keeps (issue #69 plan, global constraints):
-
-* no hand-picked setting: each module-level constant names its source in a comment beside it or just above it;
-* a clean break from the old placement: no module reads the rough fit, refine, the seeds or reviews, or data/work's
-  transform, except the modules that measure against today's placement or report it."""
+"""The rule every module of sfzmaps.place keeps: no hand-picked setting. Each module-level constant names its
+source in a comment beside it or just above it."""
 import ast
 import io
 import re
@@ -13,8 +10,6 @@ import sfzmaps.place
 
 PLACE = Path(sfzmaps.place.__file__).parent
 TAGS = ("# measured: M0 ", "# fitted", "# engineering: ", "# measure-definition: ")
-REFERENCE_MODULES = {"measures.py", "m0.py", "report.py"}
-OLD_INPUTS = ("rough.json", "blocks_px", "refine.json", "refine_raw", "seeds", "reviews")
 CONSTANT = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 
@@ -57,15 +52,3 @@ def test_every_constant_names_its_source():
     assert any(m.name == "measures.py" for m in mods)
     bad = [b for m in mods for b in _untagged(m)]
     assert not bad, f"constants without a source tag {TAGS}: {bad}"
-
-
-def test_no_old_placement_inputs():
-    bad = []
-    for m in _modules():
-        if m.name in REFERENCE_MODULES:
-            continue
-        src = m.read_text()
-        bad += [f"{m.name}: {s}" for s in OLD_INPUTS if s in src]
-        if "transform.json" in src and "WORK_DIR" in src:
-            bad.append(f"{m.name}: data/work transform.json")
-    assert not bad, f"modules naming the old placement's inputs: {bad}"

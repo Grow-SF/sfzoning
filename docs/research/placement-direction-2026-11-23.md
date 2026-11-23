@@ -36,8 +36,8 @@ that:
 
 So: whether placement uses matched corners (as evidence inside one process, or not at all) is **open**, to be settled
 by design, experiment and measurement. The results below show one route that works without them on the sheets
-tried; they do not show that corners should not be used. `tests/test_place_constants.py` currently forbids `place/`
-from reading the corner tracer's outputs: that test encodes the inferred requirement, not a decision of the owner's.
+tried; they do not show that corners should not be used. The test that forbade `place/` from reading the corner
+tracer's outputs is removed (the owner, 2026-11-23).
 
 ## Where each step stands (from the code; see `pipeline-trace-2026-11-23.md`)
 
