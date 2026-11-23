@@ -93,8 +93,12 @@ overrides, hard cut-offs) and `docs/research/alignment-2026-11-18/` (the measure
 
 1. **The "over half the reads disagree" refusal** (`start.py: _disagree`) is a picked cut-off and wrongly refuses
    1921. Decide what replaces it.
-2. **Why three quarters of 1921's block numbers fall outside their block** (renumbered blocks, misreads, or the wrong
-   year's lots): not looked at yet.
+2. **1921's printed block numbers are not today's block numbers.** Looked at on Section 2 (the reads drawn on the
+   warped scan beside the official numbers): the reads are right, but the map uses an older numbering. Printed 340
+   sits in official block 0540, 341 in 0541, 350 in 0520, 400 in 0490; the offset changes from row to row. Of 207
+   block-number reads, 39 land in the block of that number, 123 in another block, 45 match no block. So on 1921 a
+   printed block number cannot be matched to today's block of the same number; street names can still be used. This
+   is why the refusal rule fires. Whether 1929-1948 use the old numbering too has not been looked at.
 3. **The settings measurement fails on 1921.** It measures from today's placement of the series. Either one set of
    settings learned on 2000 serves every year, or it is measured another way.
 4. **Step 2 itself:** the street finder from #70 is "probably" the one finder (the owner); try it and show him.
