@@ -252,3 +252,31 @@ def test_a_fit_still_runs_on_the_cpu_after_giving_back_memory(monkeypatch):
     monkeypatch.setenv("SFZMAPS_WARP_DEVICE", "cpu")
     inputs, targets, weights = _synthetic_sheet()
     assert np.isfinite(probabilistic_correction(inputs, targets, weights).grid).all()
+
+
+# sha256 of the returned grid's bytes on the synthetic sheet, recorded before zero control points were allowed
+# (2026-11-23, Apple silicon macOS, the locked torch): the change leaves a fit with control points bit for bit as it was
+GRID_SHA256_BEFORE_ZERO_CONTROL_POINTS = {
+    "cpu": "2e8980a5c9687795b9736d5a66bdbc038ec218745ffb32ec259aece2e72d0609",
+    "mps": "0fef42ebcd5d47d1d504486bfc7ab52c2daf53f2e446a31711a703504b1b7cec"}
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_probabilistic_zero_control_points(device, monkeypatch):
+    import hashlib
+    import platform
+    import sys
+
+    monkeypatch.setenv("SFZMAPS_WARP_DEVICE", device)
+    inputs, targets, weights = _synthetic_sheet()
+    with_control_points = probabilistic_correction(inputs, targets, weights)
+    if sys.platform == "darwin" and platform.machine() == "arm64":      # where the reference bytes were recorded
+        assert (hashlib.sha256(with_control_points.grid.tobytes()).hexdigest()
+                == GRID_SHA256_BEFORE_ZERO_CONTROL_POINTS[device])
+
+    inputs.gbase, inputs.gpx = np.zeros((0, 2), np.float32), np.zeros((0, 2), np.float32)
+    without = probabilistic_correction(inputs, targets, weights)
+    assert np.isfinite(without.grid).all()
+    col, row = np.round(inputs.P + without.u(inputs.P)).astype(int).T
+    assert (targets.maps[inputs.bin, row, col] <= 1).all()               # still a correction, on the print alone
+    assert probabilistic.observation_count(None, 1000, 0) == 1000

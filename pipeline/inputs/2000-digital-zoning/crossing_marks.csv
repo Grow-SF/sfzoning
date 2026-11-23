@@ -1,0 +1,61 @@
+sheet,crossing,street_a,street_b,marker,px,py,confidence
+2000-digital-zoning-p05,23195000,20TH AVE,TARAVAL ST,A,2901.0,3464.5,unsure: NC-2 lettering hides the south corners
+2000-digital-zoning-p05,23195000,20TH AVE,TARAVAL ST,B,2901.0,3465.0,good
+2000-digital-zoning-p05,23389000,32ND AVE,TARAVAL ST,A,1963.0,3479.0,good
+2000-digital-zoning-p05,23389000,32ND AVE,TARAVAL ST,B,1962.5,3479.5,good
+2000-digital-zoning-p05,23503000,47TH AVE,TARAVAL ST,A,790.0,3495.5,unsure: thick zoning lines merge with the west corners
+2000-digital-zoning-p05,23503000,47TH AVE,TARAVAL ST,B,790.5,3495.5,unsure: thick zoning lines in street
+2000-digital-zoning-p05,27375000,20TH AVE,IRVING ST,A,2881.0,1594.5,good
+2000-digital-zoning-p05,27375000,20TH AVE,IRVING ST,B,2881.5,1595.0,good
+2000-digital-zoning-p05,27382000,24TH AVE,NORIEGA ST,A,2576.5,2449.0,good
+2000-digital-zoning-p05,27382000,24TH AVE,NORIEGA ST,B,2576.0,2449.0,good
+2000-digital-zoning-p05,27693000,36TH AVE,ORTEGA ST,A,1638.0,2632.5,good
+2000-digital-zoning-p05,27693000,36TH AVE,ORTEGA ST,B,1637.5,2632.0,good
+2000-digital-zoning-p05,27727000,34TH AVE,IRVING ST,A,1784.5,1605.5,unsure: RH-2 lettering hides the south corners
+2000-digital-zoning-p05,27727000,34TH AVE,IRVING ST,B,1784.5,1606.0,good
+2000-digital-zoning-p05,27774000,42ND AVE,KIRKHAM ST,A,1166.0,1954.0,good
+2000-digital-zoning-p05,27774000,42ND AVE,KIRKHAM ST,B,1165.0,1953.0,unsure: thick lines in street
+2000-digital-zoning-p05,27927000,47TH AVE,NORIEGA ST,A,778.5,2470.5,good
+2000-digital-zoning-p05,27927000,47TH AVE,NORIEGA ST,B,778.5,2470.0,unsure: thick lines in street
+2000-digital-zoning-p05,27961000,IRVING ST,LA PLAYA,A,616.5,1617.0,unsure: west blocks are narrow strips and thick lines fill both streets
+2000-digital-zoning-p05,27961000,IRVING ST,LA PLAYA,B,623.0,1617.0,unsure: angled outlines and thick lines confusing
+2000-digital-zoning-p11,20370000,REY ST,SUNNYDALE AVE,A,2630.5,3699.5,unsure: slanted T junction with thick line along the south side
+2000-digital-zoning-p11,20370000,REY ST,SUNNYDALE AVE,B,2631.5,3700.5,unsure: skewed junction with thick line in street
+2000-digital-zoning-p11,20856000,COLBY ST,OLMSTEAD ST,A,2769.0,2821.0,unsure: OLMSTEAD lettering over the SE corner
+2000-digital-zoning-p11,20856000,COLBY ST,OLMSTEAD ST,B,2768.5,2822.0,good
+2000-digital-zoning-p11,20915000,BOWDOIN ST,SILLIMAN ST,A,2658.0,2013.5,good
+2000-digital-zoning-p11,20915000,BOWDOIN ST,SILLIMAN ST,B,2658.0,2013.5,good
+2000-digital-zoning-p11,21091000,FRANCONIA ST,MAYFLOWER ST,A,2941.0,832.0,unsure: thick lines fill the streets and hide the corners
+2000-digital-zoning-p11,21091000,FRANCONIA ST,MAYFLOWER ST,B,2937.0,834.0,unsure: dense ink; guessed near hint
+2000-digital-zoning-p11,21466000,BRUNSWICK ST,CONCORD ST,A,461.5,3706.0,good
+2000-digital-zoning-p11,21466000,BRUNSWICK ST,CONCORD ST,B,462.0,3706.0,good
+2000-digital-zoning-p11,21621000,EXCELSIOR AVE,MOSCOW ST,A,1604.5,2614.5,good
+2000-digital-zoning-p11,21621000,EXCELSIOR AVE,MOSCOW ST,B,1605.5,2615.0,good
+2000-digital-zoning-p11,21831000,MISSION ST,PARK ST,A,1768.0,1347.0,unsure: lettering hides the SW corner and the crossing is irregular
+2000-digital-zoning-p11,21831000,MISSION ST,PARK ST,B,1769.0,1343.0,unsure: chaotic dense ink; guessed near hint
+2000-digital-zoning-p11,21999000,BERKELEY WAY,ONIQUE LN,A,697.0,1122.0,unsure: curved Y junction with no clear corners
+2000-digital-zoning-p11,21999000,BERKELEY WAY,ONIQUE LN,B,701.0,1122.0,unsure: curved outlines
+2000-digital-zoning-p11,22110000,DELANO AVE,SANTA YNEZ AVE,A,505.5,2377.5,good
+2000-digital-zoning-p11,22110000,DELANO AVE,SANTA YNEZ AVE,B,505.0,2377.5,good
+2000-digital-zoning-p11,33346000,LINDA VISTA STPS,ROLPH ST,A,1352.0,3643.5,unsure: steps drawn as a thick line with no block corners
+2000-digital-zoning-p11,33346000,LINDA VISTA STPS,ROLPH ST,B,1351.0,3642.5,unsure: thick lines and lettering
+2000-digital-zoning-p13,22568000,ARBALLO DR,GARCES DR,A,2161.0,3142.5,unsure: rounded corners and the north-south street jogs
+2000-digital-zoning-p13,22568000,ARBALLO DR,GARCES DR,B,2160.5,3142.0,good
+2000-digital-zoning-p13,23020000,CARDENAS AVE,GONZALEZ DR,A,2725.0,2904.0,unsure: rounded corners on a skewed crossing
+2000-digital-zoning-p13,23020000,CARDENAS AVE,GONZALEZ DR,B,2729.5,2908.0,unsure: triangular blocks
+2000-digital-zoning-p13,23082000,20TH AVE,EUCALYPTUS DR,A,2709.5,1792.0,unsure: lettering covers the crossing (T junction)
+2000-digital-zoning-p13,23082000,20TH AVE,EUCALYPTUS DR,B,2709.0,1793.0,unsure: thick scribbles at corner
+2000-digital-zoning-p13,23128000,FOREST VIEW DR,OCEAN AVE,A,2153.5,1677.0,good
+2000-digital-zoning-p13,23128000,FOREST VIEW DR,OCEAN AVE,B,2153.0,1676.0,good
+2000-digital-zoning-p13,23168000,20TH AVE,VICENTE ST,A,2673.0,1049.5,good
+2000-digital-zoning-p13,23168000,20TH AVE,VICENTE ST,B,2672.0,1051.0,unsure: thick lines in street
+2000-digital-zoning-p13,23345000,31ST AVE,VICENTE ST,A,1820.5,1098.5,unsure: north-south street jogs at the crossing
+2000-digital-zoning-p13,23345000,31ST AVE,VICENTE ST,B,1818.5,1097.5,good
+2000-digital-zoning-p13,23427000,39TH AVE,WAWONA ST,A,1203.0,1303.5,good
+2000-digital-zoning-p13,23427000,39TH AVE,WAWONA ST,B,1201.5,1304.0,good
+2000-digital-zoning-p13,23500000,47TH AVE,VICENTE ST,A,575.0,1169.0,good
+2000-digital-zoning-p13,23500000,47TH AVE,VICENTE ST,B,574.0,1168.0,unsure: thick lines in street
+2000-digital-zoning-p13,28260000,CLEARFIELD DR,GELLERT DR,A,1633.5,1904.5,unsure: curved Y junction and the far side of Gellert is unclear
+2000-digital-zoning-p13,28260000,CLEARFIELD DR,GELLERT DR,B,1630.0,1907.0,unsure: curved streets and lettering; guessed
+2000-digital-zoning-p13,33510000,BROOKHAVEN LN,HUNTINGTON DR,A,1244.0,1741.0,unsure: lane drawn as a thick line and lettering over the corners
+2000-digital-zoning-p13,33510000,BROOKHAVEN LN,HUNTINGTON DR,B,1240.0,1741.5,unsure: lettering and thick lines

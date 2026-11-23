@@ -5,7 +5,8 @@ Every block-side point (placed by today's placement) is explained by the print w
                every such line's centre pixels (`block_line_weights`: each weighted by how likely it is a block line),
                weight 1 - eps
   not printed  missing from the print or hidden under heavy ink: uniform over every distance a point can have, weight eps
-The placement's control points are evidence too: a 2-D Gaussian around each one's matched page pixel.  The correction is
+The placement's control points are evidence too: a 2-D Gaussian around each one's matched page pixel (a placement
+with none, such as a start from the reads and the print alone, is fitted on the points alone).  The correction is
 a smooth displacement field (a grid every 50 px, bilinear) that makes all of it together most probable, with a prior
 keeping each grid point's correction near zero where no printed line is near, a prior on how much the field may
 stretch and shear (the spread of today's own placement), and a steep penalty where it would fold the scan over.  The
@@ -150,7 +151,7 @@ def block_line_weights(sheet: Sheet, targets: Targets) -> np.ndarray:
 
 def observation_count(wt: np.ndarray | None, n_points: int, n_control_points: int) -> float:
     """How many observations the fit counts: the points by their weights (each 1 where there are none) and each
-    control point as one.  Summed in float64 by numpy: a float32 sum by torch on the CPU splits the work by the
+    control point as one (there may be none).  Summed in float64 by numpy: a float32 sum by torch on the CPU splits the work by the
     threads it has, so its last bits depend on them."""
     return (float(np.sum(wt, dtype=np.float64)) if wt is not None else float(n_points)) + n_control_points
 
@@ -195,7 +196,8 @@ def _fit_probabilistic(inputs: ProbabilisticInputs, targets: Targets, weights: n
     SP = GRID_SPACING
     gh, gw = int(np.ceil((h - 1) / SP)) + 1, int(np.ceil((w - 1) / SP)) + 1
     field_at_points = PointField(Pp, (gh, gw), SP, device)
-    field_at_control_points = PointField(GB_, (gh, gw), SP, device)
+    # no control points (a placement that has none): their term, and their EM, are left out
+    field_at_control_points = PointField(GB_, (gh, gw), SP, device) if NG else None
     on_maps = MapSampler(PB, h, w, device)     # each point's value on the density map of its direction
 
     def jdet(G):
@@ -252,8 +254,11 @@ def _fit_probabilistic(inputs: ProbabilisticInputs, targets: Targets, weights: n
             sig = max(float(np.sqrt((q * r * r).sum() / max(2 * q.sum(), 1e-9))), SIGMA_FLOOR_PX)
         return eps, max(sig, 0.25)
 
-    geps, gsig = em2(np.linalg.norm(GB_ - GX_, axis=1), 0.05, 2.0)
-    log.info("control points %d: today eps %.3f, sigma %.2f px", NG, geps, gsig)
+    if NG:
+        geps, gsig = em2(np.linalg.norm(GB_ - GX_, axis=1), 0.05, 2.0)
+        log.info("control points %d: today eps %.3f, sigma %.2f px", NG, geps, gsig)
+    else:
+        log.info("no control points: the points alone")
     log.info("points %d; street width %.1f px; grid %d px; start (today): eps %.2f, sigma %.2f px; within 1/2/4 px "
              "%.1f%% %.1f%% %.1f%%", N, SW, SP, eps, sig, *(100 * a for a in share(Pp)))
     TAU_J = float(inputs.tau_j)         # how much today's placement stretches and shears across the sheet
@@ -265,9 +270,12 @@ def _fit_probabilistic(inputs: ProbabilisticInputs, targets: Targets, weights: n
     def loss(G, maps, s):
         v = on_maps.sample(maps, Pt + field_at_points.field(G))
         nll = -torch.log((1 - eps) * torch.clamp(v, min=0) + eps / DMAX)
-        rg = torch.sum((GBt + field_at_control_points.field(G) - GXt) ** 2, dim=1)
-        nllg = -torch.log((1 - geps) * torch.exp(-rg / (2 * gsig * gsig)) / (2 * np.pi * gsig * gsig) + geps / AREA)
-        data = (torch.sum(nll * WPT) + torch.sum(nllg)) / NOBS * 2 * s * s
+        if NG:
+            rg = torch.sum((GBt + field_at_control_points.field(G) - GXt) ** 2, dim=1)
+            nllg = -torch.log((1 - geps) * torch.exp(-rg / (2 * gsig * gsig)) / (2 * np.pi * gsig * gsig) + geps / AREA)
+            data = (torch.sum(nll * WPT) + torch.sum(nllg)) / NOBS * 2 * s * s
+        else:
+            data = torch.sum(nll * WPT) / NOBS * 2 * s * s
         prior = torch.sum(G ** 2) / (2 * TAU * TAU) / NOBS * 2 * s * s
         fold = torch.sum(torch.relu(-jdet(G)) ** 2) * 1e6
         ux_x = (G[0, 0, :, 1:] - G[0, 0, :, :-1]) / SP
@@ -302,13 +310,13 @@ def _fit_probabilistic(inputs: ProbabilisticInputs, targets: Targets, weights: n
             u = field_at_points.field(G).cpu().numpy()
             umax = float(torch.linalg.norm(G[0], dim=0).max())
             dmin = float(jdet(G).min())
-            ug = field_at_control_points.field(G).cpu().numpy()
+            ug = field_at_control_points.field(G).cpu().numpy() if NG else np.zeros((0, 2), np.float32)
         eps, sig = estimate(nearest_d((Pp + u)[BASE], BASE), eps, sig)
         a1, a2, a4 = share(Pp + u)
         log.info("  stage %d: s %.2f px; steps %d; within 1/2/4 px %.1f%% %.1f%% %.1f%%; eps %.2f, sigma %.2f px; "
                  "control points off p99 %.1f px; moved p50 %.1f p90 %.1f px, biggest correction %.1f px; smallest "
                  "cell determinant %.2f; %.0fs", stage, s, steps, 100 * a1, 100 * a2, 100 * a4, eps, sig,
-                 np.percentile(np.linalg.norm(GB_ + ug - GX_, axis=1), 99), np.median(np.linalg.norm(u, axis=1)),
+                 np.percentile(np.linalg.norm(GB_ + ug - GX_, axis=1), 99) if NG else float("nan"), np.median(np.linalg.norm(u, axis=1)),
                  np.percentile(np.linalg.norm(u, axis=1), 90), umax, dmin, time.time() - t0)
         stage += 1
         if last:

@@ -13,6 +13,10 @@ app = typer.Typer(no_args_is_help=True, help="Georeference historic SF zoning ma
 solver_app = typer.Typer(no_args_is_help=True,
                          help="The 2000 solver: make its inputs (each a `sfzmaps build` stage) and solve.")
 app.add_typer(solver_app, name="solver")
+place_app = typer.Typer(no_args_is_help=True,
+                        help="One placement process for every map (issue #69): place sheets and measure placements. "
+                             "Writes only data/place/.")
+app.add_typer(place_app, name="place")
 # Exit status of a command stopped by llm.FATAL (quota, spend cap, missing key): `sfzmaps build`
 # reports it as "needs a paid read". Not 2, which click uses for usage errors.
 PAID_READ_EXIT = 75
@@ -1028,6 +1032,313 @@ def doctor(
             raise typer.Exit(1)
     if bad:
         raise typer.Exit(1)
+
+
+@place_app.command("measure")
+def place_measure(
+    series: str = typer.Argument(..., help="The series, e.g. 2000-digital-zoning."),
+    sheets: list[str] = typer.Argument(None, help="Only these sheets (default: every sheet with today's placement "
+                                                  "and a frame cut, less the duplicate scans)."),
+    against: str = typer.Option("today", "--against", help="The placement measured: today (data/warp: after the "
+                                                           "warp) or before-warp (data/work: without the warp's "
+                                                           "correction)."),
+) -> None:
+    """Measure a placement of each sheet on its frame cut.  The score: block-boundary offsets in ft by cuts across
+    today's streets, with the share of block-number reads inside their own block; and the debugging aids (fit to
+    print, print to lines, M2 bending of straight print), each with a tile-bootstrap interval.  Into
+    data/place/baseline/<series>/<sheet>.json (before-warp: data/place/baseline-before-warp/), with the cuts' station
+    table beside it and the offsets picture in data/place/look/<series>/.  $0: no API calls."""
+    import logging
+
+    from sfzmaps.place import inputs, measures
+
+    if against not in measures.AGAINST:
+        raise typer.BadParameter(f"no placement {against!r}: one of {', '.join(measures.AGAINST)}",
+                                 param_hint="--against")
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    for s in sheets or []:
+        try:
+            inputs.require_sheet(series, s)
+        except ValueError as e:
+            raise typer.BadParameter(str(e), param_hint="SHEETS") from e
+    known = inputs.sheets(series)
+    if not known:
+        raise typer.BadParameter(f"no sheet of {series} has today's placement under {config.DATA_DIR / 'warp'} and a "
+                                 f"frame cut under {config.DATA_DIR / 'frame'}", param_hint="SERIES")
+    unknown = [s for s in sheets or [] if s not in known]
+    if unknown:
+        raise typer.BadParameter(f"no placement or frame cut of {', '.join(unknown)} in {series}", param_hint="SHEETS")
+    for s in sheets or known:
+        path, out = measures.write_baseline(series, s, against)
+        b, r = out["boundaries"], out["reads_in_blocks"]
+        off = b["offset_ft"]
+        typer.echo(f"{s} ({against}): block-boundary offsets median {off['median']} / p90 {off['p90']} / worst "
+                   f"{off['max']} ft over {b['states']['measured']} measured sides (measured share "
+                   f"{b['measured_share']} of the observed; {b['states']['not printed']} not printed, "
+                   f"{b['states']['not observed']} not observed); reads in their block {r['share']} of "
+                   f"{r['reads']} -> {path}")
+
+
+@place_app.command("compare")
+def place_compare(
+    series: str = typer.Argument(..., help="The series, e.g. 2000-digital-zoning."),
+    ref: str = typer.Option("today", "--ref", help="The reference placement (today or before-warp)."),
+    cand: str = typer.Option("before-warp", "--cand", help="The candidate placement (today or before-warp)."),
+) -> None:
+    """Compare two placements' block-boundary offsets per sheet (`measures.compare_cuts`, on the units measured
+    under the reference; a unit not measured under the candidate counts as beyond the worst), from the station
+    tables `sfzmaps place measure` wrote, into data/place/baseline-compare/<series>/<sheet>.json.  $0."""
+    import pandas as pd
+
+    from sfzmaps.place import inputs, measures
+
+    for k, v in (("--ref", ref), ("--cand", cand)):
+        if v not in measures.AGAINST:
+            raise typer.BadParameter(f"no placement {v!r}: one of {', '.join(measures.AGAINST)}", param_hint=k)
+    folder = config.DATA_DIR / "place" / "baseline-compare" / series
+    folder.mkdir(parents=True, exist_ok=True)
+    for s in inputs.sheets(series):
+        paths = [measures.stations_path(series, s, a) for a in (ref, cand)]
+        if not all(p.exists() for p in paths):
+            typer.echo(f"{s}: no station table for both placements: run `sfzmaps place measure {series} {s} "
+                       f"--against` {ref} and {cand}", err=True)
+            continue
+        out = measures.compare_cuts(*(measures.units(pd.read_parquet(p)) for p in paths), measures.TILE_FT)
+        out = {"series": series, "sheet": s, "ref": ref, "cand": cand, **out}
+        (folder / f"{s}.json").write_text(json.dumps(out, indent=1, allow_nan=False))
+        d = out["paired_diff_ft"]
+        typer.echo(f"{s}: {cand} against {ref}: median {out['median_ft']} ft (in dropouts: "
+                   f"{out['median_in_dropouts']}), dropouts {out['dropouts']} of {out['units']}, paired difference "
+                   f"{d['median']} ft {d['median_interval']}")
+
+
+@place_app.command("marks-check")
+def place_marks_check(
+    series: str = typer.Argument(..., help="The series, e.g. 2000-digital-zoning."),
+) -> None:
+    """The eye check of the score: per crossing marked by eye in inputs/<series>/crossing_marks.csv, the measure's
+    printed crossing (where the two streets' measured printed middles meet) against each mark, and marker against
+    marker (median and p90, px and ft), into data/place/marks/<series>/marks_check.json.  $0: no API calls."""
+    from sfzmaps.place import measures
+
+    out = measures.marks_check(series)
+    mv, mm = out["measure_vs_marks"], out["marker_vs_marker"]
+    good = out.get("good_only")
+    if good:
+        typer.echo(f"good-only ({good['crossings']} crossings): measure vs marks median "
+                   f"{good['measure_vs_marks']['median_px']} / p90 {good['measure_vs_marks']['p90_px']} px; "
+                   f"marker vs marker median {good['marker_vs_marker']['median_px']} / p90 "
+                   f"{good['marker_vs_marker']['p90_px']} px")
+    typer.echo(f"{out['crossings']} crossings marked, {out['measured']} measured; measure vs marks median "
+               f"{mv['median_px']} / p90 {mv['p90_px']} px ({mv['median_ft']} / {mv['p90_ft']} ft, n {mv['n']}); "
+               f"marker vs marker median {mm['median_px']} / p90 {mm['p90_px']} px ({mm['median_ft']} / "
+               f"{mm['p90_ft']} ft, n {mm['n']}) -> {measures.marks_dir(series) / 'marks_check.json'}")
+
+
+@place_app.command("start")
+def place_start(
+    series: str = typer.Argument(..., help="The series, e.g. 2000-digital-zoning."),
+    sheets: list[str] = typer.Argument(..., help="The sheets to start."),
+    workers: int = typer.Option(8, "--workers", help="Candidates searched side by side (one thread each)."),
+) -> None:
+    """The start of each sheet (issue #69, Task 3): its scale, rotation and shift on today's city from its raw reads
+    and printed lines alone (`place.start.find_starts`).  Into data/place/<series>/<sheet>/start.json: every start,
+    and for the best one its distance from today's placement (after the warp) at today's block faces, THE SCORE
+    under it (block-boundary offsets in ft, before any warp), that score against today's on today's measured units,
+    and the block reads inside their own block; with start.png (today's block faces through today's placement and
+    through the start).  $0: no API calls."""
+    import logging
+    import time
+
+    import numpy as np
+
+    from sfzmaps.place import inputs, look, measures, start
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    for s in sheets:
+        try:
+            inputs.require_sheet(series, s)
+        except ValueError as e:
+            raise typer.BadParameter(str(e), param_hint="SHEETS") from e
+
+    def plain(o):
+        if isinstance(o, np.ndarray):
+            return o.tolist()
+        if isinstance(o, np.generic):
+            return o.item()
+        raise TypeError(type(o))
+
+    for s in sheets:
+        t0 = time.time()
+        starts = start.find_starts(series, s, workers=workers)
+        seconds = round(time.time() - t0, 1)
+        out_dir = config.DATA_DIR / "place" / series / s
+        out_dir.mkdir(parents=True, exist_ok=True)
+        logging.getLogger(__name__).info("%s: starts found in %.1f s", s, seconds)   # timings to the log only
+        doc = {"series": series, "sheet": s,
+               "starts": [{"status": st.status,
+                           "similarity": st.similarity.as_dict() if st.similarity is not None else None,
+                           "log_post": st.log_post,
+                           "cov_log_scale_rotation_shift_xy": st.cov, "info": st.info} for st in starts]}
+        best = starts[0]
+        if best.status == "ok":
+            today = measures.today(series, s)
+            for st, d in zip(starts, doc["starts"]):
+                if st.status == "ok":
+                    d["distance_to_today_ft"] = measures.distance_ft(st.similarity, today, series, s)
+            cuts_today = measures.street_cuts(series, s, today)
+            cuts_start = measures.street_cuts(series, s, best.similarity)
+            doc["best"] = {
+                "distance_to_today_ft (today: data/warp, after the warp; at today's block faces on kept paper)":
+                    doc["starts"][0]["distance_to_today_ft"],
+                "score_of_start (THE SCORE: block-boundary offsets in ft under the start, no warp)":
+                    measures.summarise_cuts(cuts_start, measures.TILE_FT),
+                "score_of_today_for_reference (today after the warp)":
+                    measures.summarise_cuts(cuts_today, measures.TILE_FT),
+                "score_start_vs_today (compare_cuts: on today's measured units, a unit the start loses counts as "
+                "worst)": measures.compare_cuts(cuts_today, cuts_start, measures.TILE_FT),
+                "reads_in_blocks_of_start": measures.reads_in_blocks(series, s, best.similarity),
+                "reads_in_blocks_of_today_for_reference": measures.reads_in_blocks(series, s, today)}
+            look.overlay(series, s, {"today": today, "start": best.similarity}, out_dir / "start.png")
+        (out_dir / "start.json").write_text(json.dumps(doc, indent=1, default=plain))
+        if best.status != "ok":
+            typer.echo(f"{s}: {best.status} ({seconds} s) -> {out_dir / 'start.json'}")
+            continue
+        dist = doc["starts"][0]["distance_to_today_ft"]
+        sim = best.similarity
+        typer.echo(f"{s}: start {sim.scale_ft_per_px:.4f} ft/px, {np.degrees(sim.rotation_rad):.3f} deg; distance to "
+                   f"today median {dist['median']} / p90 {dist['p90']} / max {dist['max']} ft ({seconds} s) -> "
+                   f"{out_dir}")
+
+
+@place_app.command("fine")
+def place_fine(
+    series: str = typer.Argument(..., help="The series, e.g. 2000-digital-zoning."),
+    sheets: list[str] = typer.Argument(..., help="The sheets to fit (each needs its start: `sfzmaps place start`)."),
+    thin_half_width: float = typer.Option(None, "--thin-half-width",
+                                          help="Fix the thin-ink cut (the block lines' half width, px) instead of "
+                                               "measuring it; the fit goes to fine-thin<px>/ (an ablation)."),
+) -> None:
+    """Today's line fit from the start (issue #69, Task 4): the sheet warp's own probabilistic correction run from
+    the sheet's saved start (data/place/<series>/<sheet>/start.json), with no control points and nothing from the
+    old corner-matching pipeline, on the GPU when there is one (an exclusive turn).  Into
+    data/place/<series>/<sheet>/fine/ (correction.npz, placement.json).  $0: no API calls."""
+    import logging
+    import time
+
+    from sfzmaps.place import finefit, inputs
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    for s in sheets:
+        try:
+            inputs.require_sheet(series, s)
+        except ValueError as e:
+            raise typer.BadParameter(str(e), param_hint="SHEETS") from e
+    for s in sheets:
+        try:
+            start = finefit.load_start(series, s)
+        except (FileNotFoundError, ValueError) as e:
+            typer.echo(f"{s}: {e}", err=True)
+            continue
+        t0 = time.time()
+        finefit.fine_from_start(series, s, start, thin_half_width)
+        typer.echo(f"{s}: fine fit from the start in {time.time() - t0:.0f} s -> "
+                   f"{finefit.fine_dir(series, s, thin_half_width)}")
+
+
+@place_app.command("warped")
+def place_warped(
+    series: str = typer.Argument(..., help="The series, e.g. 2000-digital-zoning."),
+    sheets: list[str] = typer.Argument(..., help="The sheets to picture."),
+    placement: str = typer.Option("fine", "--placement",
+                                  help="Which placement warps the scan: fine (the start, then the warp's line fit: "
+                                       "`sfzmaps place fine`), start (`sfzmaps place start`), today (data/warp) or "
+                                       "before-warp (data/work)."),
+) -> None:
+    """The picture a placement is checked by: the sheet's scan WARPED onto today's map (north up), with today's
+    block lines drawn thin in red on top, untouched.  Into data/place/<series>/<sheet>/warped_<placement>.png and
+    ..._whole.jpg (reduced).  $0: no API calls."""
+    from sfzmaps.place import finefit, inputs, look, measures
+
+    names = ("fine", "start", "today", "before-warp")
+    if placement not in names:
+        raise typer.BadParameter(f"one of {', '.join(names)}", param_hint="--placement")
+    for s in sheets:
+        try:
+            inputs.require_sheet(series, s)
+        except ValueError as e:
+            raise typer.BadParameter(str(e), param_hint="SHEETS") from e
+    for s in sheets:
+        try:
+            if placement == "fine":
+                p = finefit.load_fine(series, s)
+            elif placement == "start":
+                p = finefit.load_start(series, s)
+            else:
+                p = measures.placement(series, s, placement)
+        except (FileNotFoundError, ValueError) as e:
+            typer.echo(f"{s}: {e}", err=True)
+            continue
+        full, whole = look.warped_scan(series, s, p, finefit.place_dir(series, s) / f"warped_{placement}.png")
+        typer.echo(f"{s}: {full} and {whole}")
+
+
+@place_app.command("report")
+def place_report(
+    series: str = typer.Argument(..., help="The series, e.g. 2000-digital-zoning."),
+    sheets: list[str] = typer.Argument(None, help="Only these sheets (default: every sheet with a start or a fine "
+                                                  "fit under data/place/<series>/)."),
+    workers: int = typer.Option(1, "--workers", help="Sheets scored side by side (one process each; set "
+                                                     "OMP_NUM_THREADS=1)."),
+) -> None:
+    """Every placement of each sheet scored the same way (issue #69, Task 4): today (after the warp), today before
+    the warp, the start and start + fine, each with its block-boundary offsets in ft, the same against today's on
+    today's measured block sides, the labels inside their own block, the distance from today's placement and the
+    bending of straight print.  Into data/place/<series>/report.md and report.json, with the overlay and offsets
+    pictures in data/place/<series>/report/.  $0: no API calls."""
+    import logging
+
+    from sfzmaps.place import finefit, inputs, report
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    for s in sheets or []:
+        try:
+            inputs.require_sheet(series, s)
+        except ValueError as e:
+            raise typer.BadParameter(str(e), param_hint="SHEETS") from e
+    known = inputs.sheets(series)
+    chosen = sheets or [s for s in known if (finefit.place_dir(series, s) / "start.json").exists()
+                        or (finefit.fine_dir(series, s) / "placement.json").exists()]
+    unknown = [s for s in chosen if s not in known]
+    if unknown:
+        raise typer.BadParameter(f"no placement or frame cut of {', '.join(unknown)} in {series}", param_hint="SHEETS")
+    if not chosen:
+        raise typer.BadParameter(f"no sheet of {series} has a start or a fine fit under "
+                                 f"{config.DATA_DIR / 'place' / series}", param_hint="SERIES")
+    path = report.report(series, chosen, workers=workers)
+    typer.echo(f"{len(chosen)} sheets -> {path}")
+
+
+@place_app.command("m0")
+def place_m0(
+    series: str = typer.Argument(..., help="The series, e.g. 2000-digital-zoning."),
+    workers: int = typer.Option(1, "--workers", help="Sheets measured side by side (one process each; set "
+                                                     "OMP_NUM_THREADS=1)."),
+) -> None:
+    """M0: the measurements the placement model draws on (ink noise and its correlation length, line width, today's
+    correction spectrum, read misses, unprinted shares, ...), each with its source, into data/place/m0/<series>.json
+    with report.md, tables and pictures in data/place/m0/<series>/.  $0: no API calls."""
+    import logging
+
+    from sfzmaps.place import inputs, m0
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if not inputs.sheets(series):
+        raise typer.BadParameter(f"no sheet of {series} has today's placement under {config.DATA_DIR / 'warp'} and a "
+                                 f"frame cut under {config.DATA_DIR / 'frame'}", param_hint="SERIES")
+    out = m0.m0(series, workers=workers)
+    typer.echo(f"line spread {out['line_spread_px']['value']} px, ink noise correlation length "
+               f"{out['ink_noise_corr_len_ft']['value']} ft -> {m0.m0_dir(series)}")
 
 
 @solver_app.command("fetch-table")
