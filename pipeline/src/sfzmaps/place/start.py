@@ -15,7 +15,7 @@ placement.
   2. each mode refined on every read by EM (`READ_SPREADS`): a block read lies inside its block softened by its
      spread, a street read near a centre line of its name (a 1-D distance, free along the street), each otherwise
      misread at its kind's share; every density is of the read's page px (M0's world densities times the page to
-     world Jacobian).  A mode whose optimum leaves most block reads misread is "cannot place: reads disagree".  A
+     world Jacobian).  A
      block read's likelihood is flat inside its block, so the reads' posterior is flat-topped and the curvature at
      its optimum is no measure of its spread: the mode's mean and 4x4 cov are the posterior's own, by adaptive
      Metropolis from the optimum (`_sample`; the curvature only starts the proposal);
@@ -30,8 +30,9 @@ placement.
      differences a fraction of the blur wide; eps fitted again there), and the curvature there gives the next cov;
      the step runs again while the best left the cloud the candidates were drawn as (then round the best, from that
      cloud's cov plus the move's outer product, so the next candidates span both) or the new cov's blur allows a
-     finer grid (then from the curvature; spec "Continuation without a stop rule").  A start that leaves most block reads
-     misread is "cannot place: reads disagree";
+     finer grid (then from the curvature; spec "Continuation without a stop rule").  The share of block reads
+     left misread is reported in each start's info and decides nothing: a map may print block numbers that are not
+     today's (1921 does), so most of a correctly placed sheet's block reads can fall outside "their" block;
   4. fewer than two matched block reads on kept paper cannot fix a similarity: one Start, "cannot place: ...".
 
 Reads only the frame cut's page, its kept paper, the raw reads and today's streets and lots (`inputs`); never an
@@ -859,14 +860,6 @@ def _cannot(why: str, info: dict) -> list[Start]:
                   status=f"cannot place: {why}", info=info)]
 
 
-def _disagree(R: _Reads, sim: Similarity) -> str | None:
-    """"cannot place: reads disagree ..." when most block reads are misread under `sim`, else None"""
-    share = _block_misread_share(R, sim)
-    if share > 0.5:
-        return f"cannot place: reads disagree ({share:.0%} of {len(R.blk_px)} block reads misread)"
-    return None
-
-
 def find_starts(series: str, sheet: str, workers: int = 1) -> list[Start]:
     """The sheet's starts, "ok" ones first, each group best first (see the module's doc); `workers` candidates are
     searched side by side (one thread each)."""
@@ -904,13 +897,6 @@ def find_starts(series: str, sheet: str, workers: int = 1) -> list[Start]:
                                                                      "block_misread_share":
                                                                          _block_misread_share(R, refined)}},
                      "passes": []}
-        why = _disagree(R, refined)
-        if why:
-            log.info("mode %d: votes %.4f ft/px %.2f deg -> %s", mi, np.exp(m["log_scale"]), np.degrees(m["rotation"]),
-                     why)
-            starts.append(Start(similarity=None, log_post=ll_reads, cov=np.full((4, 4), np.nan), status=why,
-                                info=info | {"mode": mode_info}))
-            continue
         post = _sample(lambda zz, par=par: reads_loglik(R, par.sim(zz)), z_map, cov_map,
                        (R.spread_b / par.s_ref) ** 2 * PROPOSAL_FLOOR, rng)
         z, cov_z = post["mean"], post["cov"]
@@ -947,13 +933,7 @@ def find_starts(series: str, sheet: str, workers: int = 1) -> list[Start]:
             mode_info["passes"].append(res["info"])
         best = res["best"]
         log.info("mode %d done (%.0f s)", mi, time.time() - t0)
-        why = _disagree(R, best["sim"])
-        mode_info["block_misread_share"] = _block_misread_share(R, best["sim"])
-        if why:
-            mode_info["rejected"] = best["sim"].as_dict()
-            starts.append(Start(similarity=None, log_post=float(best["log_post"]), cov=np.full((4, 4), np.nan),
-                                status=why, info=info | {"mode": mode_info}))
-            continue
+        mode_info["block_misread_share"] = _block_misread_share(R, best["sim"])       # reported, never a rule
         starts.append(Start(similarity=best["sim"], log_post=float(best["log_post"]),
                             cov=par.cov_out(best["sim"], res["cov_z"]), status="ok", info=info | {"mode": mode_info}))
     ok = sorted((s for s in starts if s.status == "ok"), key=lambda s: -s.log_post)

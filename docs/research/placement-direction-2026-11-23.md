@@ -77,10 +77,10 @@ overrides, hard cut-offs) and `docs/research/alignment-2026-11-18/` (the measure
 
 **1921, two sheets tried:**
 
-- Both were first **refused** by a rule in `start.py` (`_disagree`: refuse when over half the block-number reads fall
-  outside their own block). On 1921 about three quarters fall outside, on the plain sheet and the hatched one alike;
+- Both were first **refused** by a rule then in `start.py` (refuse when over half the block-number reads fall
+  outside their own block; since deleted). On 1921 about three quarters fall outside, on the plain sheet and the hatched one alike;
   the cause is not known. The remaining quarter agree on the right scale and turn.
-- With that rule switched off (a scratch test, not in this branch): **Section 2** (20180102094149543, mostly plain
+- With that rule switched off: **Section 2** (20180102094149543, mostly plain
   blocks) placed a typical 12 ft from today's, the warp ran in 20 s, and the warped scan lines up with the official
   block lines about as well as today's placement. **Section 12** (20180102100525362, heavily hatched) placed a typical
   13 ft from today's; its rough placement took 40 minutes (a large page at 2.7 ft/px with about 800 reads); the warp
@@ -91,8 +91,9 @@ overrides, hard cut-offs) and `docs/research/alignment-2026-11-18/` (the measure
 
 ## Open, in the order they block
 
-1. **The "over half the reads disagree" refusal** (`start.py: _disagree`) is a picked cut-off and wrongly refuses
-   1921. Decide what replaces it.
+1. **Done: the "over half the reads disagree" refusal is deleted** (the owner, 2026-11-23: "your refuse rule needs
+   to go. delete it."). The share of block reads left misread is still reported in each start's info; it decides
+   nothing.
 2. **1921's printed block numbers are not today's block numbers.** Looked at on Section 2 (the reads drawn on the
    warped scan beside the official numbers): the reads are right, but the map uses an older numbering. Printed 340
    sits in official block 0540, 341 in 0541, 350 in 0520, 400 in 0490; the offset changes from row to row. Of 207

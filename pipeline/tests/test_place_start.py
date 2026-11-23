@@ -236,23 +236,6 @@ def test_junk_modes_from_random_reads_are_not_ok(monkeypatch):
             assert _centre_px(s.similarity, truth, shape) < 2.0, s.similarity
 
 
-def test_reads_on_a_wrong_map_cannot_place(monkeypatch):
-    """block reads at the blocks' labels but each matched to another block (a shuffled map): cannot place"""
-    def shuffled(blocks, streets, truth):
-        rs = [r for r in _reads(blocks, streets, truth) if r.kind == "block_number"]
-        polys = [r.block_poly for r in rs]
-        order = np.random.default_rng(3).permutation(len(polys))
-        while np.any(order == np.arange(len(polys))):
-            order = np.roll(order, 1)
-        for r, k in zip(rs, order):
-            r.block_poly = polys[k]
-        return rs
-    _sheet(monkeypatch, reads=shuffled)
-    starts = start.find_starts("s", "sheet")
-    assert all(s.status.startswith("cannot place") for s in starts), [s.status for s in starts]
-    assert all(s.similarity is None and np.isnan(s.cov).all() for s in starts)
-
-
 def test_starts_are_deterministic(monkeypatch):
     _sheet(monkeypatch)
     a = [_start_tuple(s) for s in start.find_starts("s", "sheet")]
