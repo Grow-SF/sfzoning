@@ -50,8 +50,10 @@ only through these few numbers.
    one crossing land within a few feet; the next crossing is a block away). The look-across reaches at most 3 street
    widths (an engineering limit; past it there is no facing block, e.g. the page's edge).
 3. **Codes use every crossing.** No "distinctive" cut-off: rarest-first ordering puts the even grid last on its own.
-4. **A crossing matches another only with the same number of arms.** Flagged: a misread arm (a driveway read as a
-   street) loses that crossing.
+4. **Arms are matched softly** (changed by the red team): an arm either pairs with one on the other side or counts
+   as missed / extra at measured rates, so a crossing with an alley or ramp today's map has and the print leaves out
+   still matches. Crossings need 3+ arms; 2-arm bends are left out (noise on both maps). Retired segments lying on an
+   active street (268 of 798, bookkeeping) are dropped before retired crossings are made.
 5. **The ring fit uses each crossing's 6 nearest matched neighbours** (engineering: enough for a scale-turn-position
    fit with spares).
 6. **Real-change classification and the old pipeline's check are skipped** in the spike.

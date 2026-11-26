@@ -62,7 +62,9 @@ def test_no_facing_block_no_centre():  # a corner with nothing across within 3 s
   street width); its outward bisector; a ray to the first other outline within 3 street widths (shapely `STRtree`);
   the guess = the midpoint. Guesses joined when within a third of their look-across distance (connected groups); a
   crossing = the group's mean, its arms = its corners' side directions grouped within 3 direction spreads (the
-  measured spread from Task 3 once it exists; 2 deg until then, tagged).
+  measured spread from Task 3 once it exists; 2 deg until then, tagged). Only groups with 3+ arms are crossings
+  (red team: 2-arm bends on curving streets are mostly outline noise on the scan and segment breaks on today's
+  map, and the two do not correspond).
 - [ ] **Step 4: Run the tests; expected PASS.**
 - [ ] **Step 5: Commit** `spike: crossings from #76's block corners`.
 
@@ -72,13 +74,17 @@ def test_no_facing_block_no_centre():  # a corner with nothing across within 3 s
 file `data/place/corner-spike/reference.npz`; command `reference`.
 
 - [ ] **Step 1: Implement.** Group segment ends by node id (`f_node_cnn`, `t_node_cnn`); position = the mean of the
-  ends; each arm's direction from the segment's first 50 ft. A node is a crossing when it has 3+ arms, or 2 arms
-  bending more than 30 deg. Today's from active segments only; retired = every node with an inactive arm, with all
-  its arms.
+  ends; each arm's direction from the segment's first 50 ft. A node is a crossing when it has 3+ arms. Today's from
+  active segments only. Retired: first drop the inactive segments lying within 5 ft of an active street along 90%+
+  of their length (268 of 798: database bookkeeping, not removed streets); then every node with a remaining
+  inactive arm, with all its arms, kept only where its place or arms differ from today's crossing there.
 - [ ] **Step 2: Run** `uv run python .../spike.py reference`; print counts by status and by number of arms.
 - [ ] **Step 3: Pictures for the owner** (command `pictures --look`): (a) two scans with their crossings as big dots
   coloured by number of arms: 1921 downtown `094142210` (Market) and 1921 Section 12 `100525362` (hatched);
-  (b) the city with today's crossings in grey and retired segments and crossings in bright red.
+  (b) the city with today's crossings in grey and retired segments and crossings in bright red; (c) for those two
+  sheets, the share of today's crossings on the sheet that have a found crossing near them, by number of arms and
+  by kind of ground (grid, park edge, page edge), with the missed ones drawn red. Today's placement places today's
+  crossings on the page for this count only.
 - [ ] **Step 4: Commit** `spike: today's and retired street crossings`.
 - [ ] **Step 5: STOP.** Send the pictures (SendUserFile; caption: inputs, not results; what to look for: Market's
   5- and 6-way crossings, crossings missed on hatching, where retired streets are). Wait for his go.
@@ -86,12 +92,13 @@ file `data/place/corner-spike/reference.npz`; command `reference`.
 ### Task 3: Allowances, measured
 
 **Produces:** `spreads()` writing `data/place/corner-spike/spreads.json`: per training sheet and the larger of each:
-`sigma_crossing_ft`, `drift_ft_per_ft`, `sigma_arm_rad`, `extra`.
+`sigma_crossing_ft`, `drift_ft_per_ft`, `sigma_arm_rad`, `extra`, `arm_miss`, `arm_extra`.
 
 - [ ] **Step 1: Implement.** For p08 and Section 12 (#76 trial finder arm `transform.json`): scan crossings placed by
-  that TPS; matched = nearest today crossing with the same number of arms within 3.03 x its Rayleigh spread
-  (measuring only); `sigma_crossing_ft` from their distances; drift from local fits (as the corner version's
-  `drift_fit`, on crossings); arm spread from the matched arms; `extra` = share unmatched.
+  that TPS; matched = nearest today crossing within 3.03 x its Rayleigh spread (measuring only); `sigma_crossing_ft`
+  from their distances; drift from local fits (as the corner version's `drift_fit`, on crossings); arms paired one
+  to one by direction: `sigma_arm_rad` from the pairs, `arm_miss` = share of today's arms with no scan arm (an
+  alley or ramp the print leaves out), `arm_extra` = the reverse; `extra` = share of scan crossings unmatched.
 - [ ] **Step 2: Run** `spreads`; print both sheets' figures.
 - [ ] **Step 3: Commit** `spike: allowances on crossings`.
 
@@ -111,17 +118,26 @@ def test_grow_follows_shifted_patch():  # one quadrant of the crop shifted 40 ft
     # quadrant's crossings to the right reference crossing
 def test_grow_retired_and_neither():  # the print shows a retired street's arm: labelled "retired" at that crossing;
     # a crossing in no reference: "neither"
+def test_grow_one_wrong_match_does_not_spread():  # one seed crossing deliberately matched one block off: after
+    # grow() and the final pass, its neighbours are right and it is relabelled
+def test_arm_missing_still_matches():  # today's crossing has an alley arm the print lacks: still matched
 ```
 
 - [ ] **Step 2: Run them; expected FAIL.**
-- [ ] **Step 3: Implement `locate`** as the corner version's candidate loop and check, on crossings: the code filter
-  compares the 4 crossings' arm counts and arm directions in the AB frame; the check's allowance is
-  `sqrt(sigma^2 + (drift r)^2)`, r = distance from the code; first candidate past 10^9 accepted.
+- [ ] **Step 3: Implement `locate`** as the corner version's candidate loop and check, on crossings. Arms are
+  matched softly everywhere (code filter, check, grow): each arm pairs with one on the other side within the arm
+  spread or counts as missed / extra at the measured `arm_miss` / `arm_extra`; no equal-count rule. The check's
+  allowance is `sqrt(sigma^2 + (drift r)^2)`, r = distance from the code; the first candidate past 10^9 is accepted.
+  Then, for the report only, the next 100 candidates (engineering) are checked too and the best one that is a
+  different placement (page centre more than one street width away) is recorded with its odds (red team: the check
+  treats crossings as independent, which overstates the odds on an even grid; this shows how close a rival came).
 - [ ] **Step 4: Implement `grow`**: matched set = the code's crossings and those the check matched within 1,000 ft
   of the code (engineering: near enough that the drift is a few ft); then repeatedly the unmatched crossing nearest the
-  matched set: predicted by a scale-turn-position fit to its 6 nearest matched ones, allowance `sqrt(sigma^2 + (drift
-  r)^2)` with r its mean distance to them; candidates = reference crossings within 4 allowances with the same arm
-  count; chance of each = Gaussian x arm agreement, against `extra` x uniform for "neither"; the largest chance wins.
+  matched set: predicted by a scale-turn-position fit to its 6 nearest matched ones, leaving out any of them that
+  misfits that fit by more than 3 allowances; allowance `sqrt(sigma^2 + (drift r)^2)` with r its mean distance to
+  them; candidates = reference crossings within 4 allowances; chance of each = Gaussian x arm agreement, against
+  `extra` x uniform for "neither"; the largest chance wins. Then one final pass: a TPS through all matches, every
+  crossing labelled again under it; the count of labels that changed is recorded.
 - [ ] **Step 5: Run the tests; expected PASS. Commit** `spike: locate the sheet, then every crossing`.
 
 ### Task 5: The 8 sheets
@@ -137,6 +153,8 @@ def test_grow_retired_and_neither():  # the print shows a retired street's arm: 
   the warped scan: today green, retired blue, neither red).
 - [ ] **Step 4: Look** at every picture (whole sheet, then the worst and busiest places).
 - [ ] **Step 5: Write** `docs/research/crossing-placement-spike-2026-11-25.md`: one table (sheet, training/held out,
-  placed, time, crossings today / retired / neither, ft median / p90 / sides, before and after the warp) and what the
-  pictures show. Commit with the spike.
+  placed, time, odds and the best rival's odds, crossings today / retired / neither, labels changed by the final
+  pass, ft median / p90 / sides, before and after the warp), the share of crossings matched by distance from the code
+  (rings of 2,000 ft: a wrong placement shows a falling share, which the feet score cannot see because it only
+  measures sides within one street width), and what the pictures show. Commit with the spike.
 - [ ] **Step 6: Send the owner** the table and the pictures (each captioned as a result, with what to look at).
