@@ -47,7 +47,13 @@ paper's bending: the spike measures the quantity each step uses. Replaces the pa
   crossings (A, B the widest pair with |AB| in the band; C, D drawn at random among the real crossings inside AB's
   circle), the similarity fitted to the 4, and every other real crossing's landing error |pred - W| (ft) by its
   distance r from the code's centre; per (band, r bin): count, median, 90th and 99th percentiles, each with a
-  bootstrap 95% interval.
+  bootstrap 95% interval, and a two-group fit of the errors in the cell (drawn well / badly, two Rayleighs and their
+  share, as `fit_distances3` without the background), which is the smoothed density Task 3 uses (red team: raw
+  cells at large r are sparse; a kernel would add a picked bandwidth).
+- Codes are made with the locate step's own rule (C, D among the crossings nearest AB's middle, every candidate up to
+  8), not at random (red team: the spread depends on the code's shape, so measure the codes that will be used).
+- "Real" crossings include the badly drawn ones (`fit_distances3`'s real chance > 1/2), so the tails are measured,
+  not cut.
 
 - [ ] **Step 1: Failing test** `test_allowance_table_recovers_known_spread`: a synthetic sheet (400 crossings, a
   similarity plus per-crossing errors drawn at sd 5 ft, no bending): every (band, r bin) with >= 200 samples has a
@@ -79,12 +85,19 @@ smallest k whose median lies inside the best k's interval).
   crossings, nearest the code first, the landing-error density taken from the Task 1 table (per band and r bin;
   a 2-D density from the measured |error| distribution), against the extra share times a uniform background.
 - Produces `wrong_placements(sid) -> list`: (a) the right placement shifted one and two blocks along each of the
-  sheet's two street directions (block = the median map-crossing spacing along that direction); (b) look-alike codes:
-  for codes of real crossings, map quads elsewhere in the city whose code lies within the measured code tolerance
-  (from Task 1's 4-point spread), placed from those.
+  sheet's two street directions (block = the median map-crossing spacing along that direction); (b) turned 90, 180
+  and 270 degrees about the sheet's centre and scaled x2 and x1/2 (red team: a grid lines up with itself under these
+  too); (c) look-alike codes: for codes of real crossings, map quads elsewhere in the city whose code lies within the
+  measured code tolerance (from Task 1's 4-point spread), placed from those (the kind that fooled spike B).
+- Two scores per placement, compared: crossings only, and crossings plus streets (each scan street between two
+  matched crossings lands on a map street between their partners; spike B's term). The literature matches
+  junctions and the arcs between them together (Lei & Lei 2024; Zhang et al. 2012); measure whether streets separate
+  right from wrong better, on the same placements.
 - Produces `calibration.json`: per sheet, the score distributions of right placements (codes of real crossings) and
-  wrong ones (by kind), the share of wrong ones at or above 10^9, and the calibrated odds as a function of score
-  (right density / wrong density, both measured).
+  wrong ones (by kind); the measured chance that a wrong placement reaches a score (the empirical null); the
+  expected number of false acceptances at a score when N candidates are tried, N x that chance (the a-contrario
+  "number of false alarms", Moisan & Stival 2004), with N the candidate counts spike B logged; the share of wrong
+  ones at or above 10^9; and the calibrated odds (right density / wrong density, both measured).
 
 - [ ] **Step 1: Failing test** `test_one_block_shift_scores_below_right`: synthetic grid with one diagonal street and
   per-crossing errors at sd 5 ft: the right placement's score exceeds every one-block shift's.
@@ -92,5 +105,12 @@ smallest k whose median lies inside the best k's interval).
 - [ ] **Step 5:** run on both sheets (side by side, logged).
 - [ ] **Step 6:** picture: the two score distributions (right vs each wrong kind), the 10^9 line marked.
 - [ ] **Step 7:** commit `spike: how often a wrong placement scores well`.
-- [ ] **Step 8: STOP.** Send the owner the three pictures and a short table: allowance by distance, neighbour count,
+
+### Task 4: Held-out check of the calibration
+
+- [ ] **Step 1:** on 1921 downtown (`094142210`) and Section 2 (`094149543`), the two sheets spike B placed wrongly,
+  score right placements and the same wrong kinds (today's placement says which crossing is which, for labels only),
+  with Tasks 1-3's numbers unchanged. Report whether the calibrated rule (number of false alarms under 1) accepts any
+  wrong placement there, and how many right ones it accepts. Commit `spike: calibration checked on held-out sheets`.
+- [ ] **Step 2: STOP.** Send the owner the three pictures and a short table: allowance by distance, neighbour count,
   wrong placements at or above 10^9 and the calibrated odds. Wait for his go before locating any sheet.
