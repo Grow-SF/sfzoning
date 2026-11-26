@@ -1,5 +1,8 @@
 # Crossing Placement Spike Plan
 
+> **Superseded** by `2026-11-26-street-crossing-placement-spike.md` (Tasks 1-2 done; crossings now come from #76's
+> street marking).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 > Steps use checkbox (`- [ ]`) syntax for tracking.
 

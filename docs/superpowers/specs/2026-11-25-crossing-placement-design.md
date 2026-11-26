@@ -16,11 +16,13 @@ and the spike root `pipeline/data/find/trial/corner-spike/finder/`.
 
 ## The method (my design; the calls are listed below)
 
-1. **Crossings on the scan.** From every corner of #76's block outlines (not only its "good" corners, which drop the
-   off-square ones), each corner looks across its crossing along its outward bisector to the facing outline; the
-   midpoint is its guess at the crossing's centre. Guesses that land together are one crossing, however many blocks
-   meet there (two at a bend, three at a T, four, five or six along Market). The crossing's arms are its corners'
-   side directions, grouped.
+1. **Crossings on the scan (changed 2026-11-26, owner: "you have results from #76 that SHOW WHERE STREETS ARE"; "Try
+   A"; "good enough to push forward on").** Read straight off #76's street marking (`streetgraph.py`): the area #76
+   calls more likely street than not, small holes (lettering) filled at a split measured per sheet from hole sizes,
+   thinned to centre lines; a crossing is where 3+ centre lines meet, its arms the lines leaving it; bumps and
+   nearby meeting points are judged by the street's own width there. Measured on 1921: 70% of today's crossings
+   found on Section 12 (4-way 89%), 64% downtown (4-way 85%); one known flaw (several crossings merged into one
+   8-armed crossing at one downtown spot) left as is. The block-corner way (`crossings.py`) is dropped.
 2. **Crossings on the map.** Today's: street centre-line nodes (DataSF streets, active), with the direction of each
    street leaving the node. Retired: the same from the 798 street segments marked not active (no dates; how far
    back they reach is not known). Each crossing is labelled today or retired.
@@ -42,7 +44,12 @@ Figures: a crossing's own precision (ft), drift with distance (ft per ft), arm d
 extra crossings. Measured against the trial's placements (made by today's corner matching): today's placement enters
 only through these few numbers.
 
-## Design calls, in plain terms
+## Numbers (owner 2026-11-26: "measure and not guess")
+
+Every number is measured from the data, set by the owner, or flagged as an engineering limit (a bound on work that
+should not change answers) and listed in the report. No placeholders.
+
+## Design calls, in plain terms (calls 1-2 are void since the change to step 1)
 
 1. **Crossing centres from kerb corners** by looking across along the bisector. Simpler option: link corners within
    about 1.5 street widths; it fails where streets differ in width (Market against its side streets).
