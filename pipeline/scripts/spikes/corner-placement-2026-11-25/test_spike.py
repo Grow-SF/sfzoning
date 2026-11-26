@@ -70,6 +70,16 @@ def test_market_five_way():
     assert (np.hypot(*c["xy"].T) < 3 * W).sum() == 1   # one crossing, not several
 
 
+def test_joined_outline_is_its_own_facing_block():
+    # #76 joins blocks where its read breaks a street: A and B, across a street, are one U-shaped outline
+    A, B = box(0, 0, 300, 300), box(0, W + 300, 300, W + 600)
+    U = unary_union([A, B, box(0, 300, 40, 300 + W)])
+    C_, D = box(300 + W, 0, 600 + W, 300), box(300 + W, W + 300, 600 + W, W + 600)
+    c = crossings.scan_crossings(blocks_file([U, C_, D]))
+    k = near(c, (300 + W / 2, 300 + W / 2), 1.0)
+    assert k is not None and len(c["arms"][k]) == 4
+
+
 def test_no_facing_block_no_centre():
     c = crossings.scan_crossings(blocks_file([box(0, 0, 300, 300)]))
     assert len(c["xy"]) == 0

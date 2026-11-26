@@ -50,15 +50,17 @@ def _width_across(poly: Polygon, at: np.ndarray, d: np.ndarray, along: float, ot
         n = -n
     ray = LineString([tuple(p + n * 0.01), tuple(p + n * reach)])
     best = None
+    # the corner's own outline counts too: #76 joins blocks where its read breaks a street, so the block across a
+    # street can be the same outline (only the touch at the start is not a facing block)
     for j in others.query(ray):
-        if j == own:
-            continue
         hit = ray.intersection(geoms[j].boundary)
         if hit.is_empty:
             continue
         pts = [hit] if hit.geom_type == "Point" else [g for g in getattr(hit, "geoms", []) if g.geom_type == "Point"]
         for q in pts:
             dist = math.dist((q.x, q.y), tuple(p))
+            if dist <= 1.0:
+                continue
             best = dist if best is None or dist < best else best
     return (best, n) if best is not None else (None, None)
 
@@ -81,7 +83,8 @@ def _group_arms(dirs: np.ndarray, tol: float) -> np.ndarray:
     return np.array([math.atan2(np.sin(g).mean(), np.cos(g).mean()) for g in out])
 
 
-def crossings_from_polys(polys: list[Polygon], street_px: float, arm_spread: float = ARM_SPREAD_RAD) -> dict:
+def crossings_from_polys(polys: list[Polygon], street_px: float, arm_spread: float = ARM_SPREAD_RAD,
+                         debug: list | None = None) -> dict:
     geoms = [p for p in polys if isinstance(p, Polygon) and not p.is_empty]
     tree = STRtree(geoms)
     reach = REACH_STREETS * street_px
@@ -92,6 +95,8 @@ def crossings_from_polys(polys: list[Polygon], street_px: float, arm_spread: flo
         for b, d1, l1, d2, l2 in _ring_corners(ring, min_edge):
             w1, n1 = _width_across(poly, b, d1, min(l1 / 2, street_px), tree, geoms, k, reach)
             w2, n2 = _width_across(poly, b, d2, min(l2 / 2, street_px), tree, geoms, k, reach)
+            if debug is not None:
+                debug.append({"corner": b.copy(), "w1": w1, "w2": w2, "d1": d1, "d2": d2})
             if w1 is None or w2 is None:
                 continue
             A = np.array([n1, n2])
@@ -126,7 +131,7 @@ def crossings_from_polys(polys: list[Polygon], street_px: float, arm_spread: flo
     return {"xy": np.array(xy).reshape(-1, 2), "arms": arms, "n_corners": np.array(nc, int), "street_px": street_px}
 
 
-def scan_crossings(blocks_file: dict, arm_spread: float = ARM_SPREAD_RAD) -> dict:
+def scan_crossings(blocks_file: dict, arm_spread: float = ARM_SPREAD_RAD, debug: list | None = None) -> dict:
     """The crossings of a blocks file's outlines (page px), in page px with y UP (y flipped)."""
     from shapely.affinity import scale
 
@@ -134,7 +139,7 @@ def scan_crossings(blocks_file: dict, arm_spread: float = ARM_SPREAD_RAD) -> dic
     polys = [shape(f["geometry"]) for f in blocks_file["features"]]
     street_px, _ = linework.estimate_street_px(polys)
     polys = [scale(p, 1, -1, origin=(0, 0)) for p in polys]
-    return crossings_from_polys(polys, street_px, arm_spread)
+    return crossings_from_polys(polys, street_px, arm_spread, debug)
 
 
 # ---------------------------------------------------------------- today's and retired crossings (DataSF streets)

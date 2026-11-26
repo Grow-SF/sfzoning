@@ -50,7 +50,9 @@ def look(sids):
     from sfzmaps.transform import SheetTransform
     with open(OUT / "reference.pkl", "rb") as f:
         ref = pickle.load(f)
-    today = ref["xy"][ref["status"] == "today"]
+    tmask = ref["status"] == "today"
+    today = ref["xy"][tmask]
+    today_arms = np.array([len(a) for a, k in zip(ref["arms"], tmask) if k])
     for sid in sids:
         series, sheet = sid.split("/")
         folder = ROOT / "work" / series / sheet
@@ -69,8 +71,9 @@ def look(sids):
         t = SheetTransform.from_json(json.loads((wdir / "transform.json").read_text()), wdir)
         tp = t.to_pixel(today)
         inside = (tp[:, 0] >= 0) & (tp[:, 1] >= 0) & (tp[:, 0] < page.shape[1]) & (tp[:, 1] < page.shape[0])
-        tp_in = tp[inside]
-        tp_in = tp_in[keep[tp_in[:, 1].astype(int), tp_in[:, 0].astype(int)]]
+        tp_in, arms_in = tp[inside], today_arms[inside]
+        kk = keep[tp_in[:, 1].astype(int), tp_in[:, 0].astype(int)]
+        tp_in, arms_in = tp_in[kk], arms_in[kk]
         # printed ground only: within one street width of a block #76 outlined (blank paper prints no crossings)
         from shapely import STRtree
         from shapely.geometry import Point, shape
@@ -79,7 +82,7 @@ def look(sids):
         printed = np.array([len(st.query(Point(*p).buffer(c["street_px"]), predicate="intersects")) > 0
                             for p in tp_in], bool)
         n_blank = int((~printed).sum())
-        tp_in = tp_in[printed]
+        tp_in, arms_in = tp_in[printed], arms_in[printed]
         ft_per_px = float(np.median(np.hypot(*(t.to_world(pix[:1] + [[1, 0]]) - t.to_world(pix[:1])).T))) \
             if len(pix) else 1.0
         d = np.full(len(tp_in), np.inf)
@@ -90,6 +93,9 @@ def look(sids):
         for p in tp_in[~found]:
             cv2.drawMarker(img, (int(p[0] * f), int(p[1] * f)), (0, 0, 255), cv2.MARKER_TILTED_CROSS, 2 * r, 4)
         n_arms = collections.Counter(len(a) for a in c["arms"])
+        by = {n: f"{int(found[arms_in == n].sum())}/{int((arms_in == n).sum())}" for n in (3, 4, 5, 6)}
+        print(f"  found by today's arm count (found/total): {by}; 7+: "
+              f"{int(found[arms_in >= 7].sum())}/{int((arms_in >= 7).sum())}")
         out = OUT / "look" / f"{series}__{sheet}__crossings.png"
         out.parent.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(out), img)
