@@ -135,3 +135,73 @@ def scan_crossings(blocks_file: dict, arm_spread: float = ARM_SPREAD_RAD) -> dic
     street_px, _ = linework.estimate_street_px(polys)
     polys = [scale(p, 1, -1, origin=(0, 0)) for p in polys]
     return crossings_from_polys(polys, street_px, arm_spread)
+
+
+# ---------------------------------------------------------------- today's and retired crossings (DataSF streets)
+
+ARM_LEN_FT = 50.0            # an arm's direction is taken over the segment's first 50 ft
+DUP_FT = 5.0                 # an inactive segment within 5 ft of an active street ...
+DUP_SHARE = 0.9              # ... along 90%+ of its length is bookkeeping, not a removed street
+
+
+def _arm_dir(line: LineString, at_start: bool) -> float:
+    L = line.length
+    if L == 0:
+        return float("nan")
+    p0 = line.interpolate(0.0 if at_start else L)
+    p1 = line.interpolate(min(ARM_LEN_FT, L) if at_start else max(L - ARM_LEN_FT, 0.0))
+    return math.atan2(p1.y - p0.y, p1.x - p0.x)
+
+
+def _nodes(lines: list[LineString], kind: np.ndarray):
+    """Segment ends clustered within datasf.NODE_CLUSTER_FT: node xy, and per node its (direction, active) arms."""
+    from sfzmaps.sources import datasf
+    ends, arms = [], []
+    for i, ln in enumerate(lines):
+        c = ln.coords
+        ends += [c[0][:2], c[-1][:2]]
+        arms += [(_arm_dir(ln, True), kind[i]), (_arm_dir(ln, False), kind[i])]
+    ends = np.asarray(ends, float)
+    parent = list(range(len(ends)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for i, j in cKDTree(ends).query_pairs(datasf.NODE_CLUSTER_FT):
+        parent[root(i)] = root(j)
+    groups: dict[int, list[int]] = {}
+    for i in range(len(ends)):
+        groups.setdefault(root(i), []).append(i)
+    return [(ends[idx].mean(0), [arms[i] for i in idx]) for idx in groups.values()]
+
+
+def reference_crossings(streets, arm_spread: float = ARM_SPREAD_RAD) -> dict:
+    """Today's crossings (active segments, 3+ arms) and retired ones (a node with an inactive arm, all its arms,
+    3+ arms, kept where its arms differ from today's crossing there).  Inactive segments lying on an active street
+    are dropped first."""
+    from shapely.ops import unary_union
+    act = (streets["active"].astype(str).str.lower() == "true").to_numpy()
+    lines = [g if g.geom_type == "LineString" else max(g.geoms, key=lambda x: x.length) for g in streets.geometry]
+    active_union = unary_union([ln for ln, a in zip(lines, act) if a]).buffer(DUP_FT)
+    keep = [bool(a) or (ln.difference(active_union).length / max(ln.length, 1e-9) >= 1 - DUP_SHARE)
+            for ln, a in zip(lines, act)]
+    dropped = int(sum(1 for a, k in zip(act, keep) if not a and not k))
+    kind = np.array([bool(a) for a, k in zip(act, keep) if k])
+    lines = [ln for ln, k in zip(lines, keep) if k]
+    tol = ARM_GROUP_SPREADS * arm_spread
+    xy, arms, status = [], [], []
+    for p, a in _nodes(lines, kind):
+        dirs = np.array([d for d, _ in a if np.isfinite(d)])
+        live = np.array([d for d, k in a if k and np.isfinite(d)])
+        t_arms = _group_arms(live, tol) if len(live) else np.zeros(0)
+        if len(t_arms) >= MIN_ARMS:
+            xy.append(p), arms.append(t_arms), status.append("today")
+        if any(not k for _, k in a) and len(dirs):
+            all_arms = _group_arms(dirs, tol)
+            if len(all_arms) >= MIN_ARMS and len(all_arms) != len(t_arms):
+                xy.append(p), arms.append(all_arms), status.append("retired")
+    return {"xy": np.array(xy).reshape(-1, 2), "arms": arms, "status": np.array(status),
+            "inactive_dropped": dropped, "inactive_kept": int((~kind).sum()),
+            "retired_lines": [ln for ln, k in zip(lines, kind) if not k]}
