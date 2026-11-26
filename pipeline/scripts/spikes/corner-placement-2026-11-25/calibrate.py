@@ -163,7 +163,10 @@ def street_directions(sc: dict, placement) -> list:
 
 # ---------------------------------------------------------------- the run
 
-def run(sid: str, truth: str = "trial"):
+N_MARGIN = 60              # engineering: candidates per kind whose margin against their rivals is measured
+
+
+def run(sid: str, truth: str = "trial", margins: bool = False):
     import geopandas as gpd
     from shapely import STRtree
 
@@ -240,8 +243,10 @@ def run(sid: str, truth: str = "trial"):
 
     scan_idx = rm["idx"]                                   # P = scan[scan_idx]
     out = {"right": [], "shift": [], "turn_scale": [], "lookalike": []}
+    keep = {k: [] for k in out}                            # (placement, band, code centre, excluded) of each
     for bi, q, pl in placements_right:
         out["right"].append(both(pl, bi, W[q].mean(0), scan_idx[q]))
+        keep["right"].append((pl, bi, W[q].mean(0), scan_idx[q]))
     log(sid, "right scored", np.percentile([x[0] for x in out["right"]], [5, 50]).round(1))
     # (a) shifts, (b) turns and scales, from N_SHIFT_BASES right placements
     centre_px = page_box.mean(0)
@@ -252,11 +257,13 @@ def run(sid: str, truth: str = "trial"):
             for k in (-2, -1, 1, 2):
                 dv = k * L * np.array([math.cos(a), math.sin(a)])
                 out["shift"].append(both((s, th, t + dv), bi, cc + dv, ()))
+                keep["shift"].append(((s, th, t + dv), bi, cc + dv, ()))
         c_map = geom.apply(*pl, centre_px[None])[0]
         for turn, scale in ((math.pi / 2, 1), (math.pi, 1), (3 * math.pi / 2, 1), (0, 2), (0, 0.5)):
             s2, th2 = s * scale, th + turn
             t2 = c_map - geom.apply(s2, th2, np.zeros(2), centre_px[None])[0]
             out["turn_scale"].append(both((s2, th2, t2), bi, c_map, ()))
+            keep["turn_scale"].append(((s2, th2, t2), bi, c_map, ()))
     log(sid, "shifts, turns and scales scored")
     # (c) look-alike codes: map quads elsewhere whose code matches a right code within the code tolerance
     # the smallest code sizes with right codes on the sheet: where look-alikes are most common, and a city-wide
@@ -287,6 +294,7 @@ def run(sid: str, truth: str = "trial"):
                 if math.dist(c_right, c_wrong) <= linework.STREET_FT:
                     continue
                 out["lookalike"].append(both(pl2, bi, map_xy[mq_h].mean(0), scan_idx[q]))
+                keep["lookalike"].append((pl2, bi, map_xy[mq_h].mean(0), scan_idx[q]))
                 if len(out["lookalike"]) >= N_LOOKALIKE:
                     break
             if len(out["lookalike"]) >= N_LOOKALIKE:
@@ -317,6 +325,38 @@ def run(sid: str, truth: str = "trial"):
         }
         log(sid, name, {k: v for k, v in res[name].items() if k != "scores"})
     (OUT / f"calibration__{series}__{sheet}.json").write_text(json.dumps(res, indent=1, default=float))
+    if margins:
+        # head to head: each candidate's score minus the best of its rivals (its own one- and two-block shifts along
+        # the sheet's two street directions, three turns and two scales), both scores
+        def rivals(pl, bi, cc):
+            s, th, t = pl
+            outr = []
+            for a, L in street_directions(sc, pl):
+                for k in (-2, -1, 1, 2):
+                    dv = k * L * np.array([math.cos(a), math.sin(a)])
+                    outr.append(((s, th, t + dv), cc + dv))
+            c_map = geom.apply(*pl, centre_px[None])[0]
+            for turn, scale in ((math.pi / 2, 1), (math.pi, 1), (3 * math.pi / 2, 1), (0, 2), (0, 0.5)):
+                s2, th2 = s * scale, th + turn
+                outr.append(((s2, th2, c_map - geom.apply(s2, th2, np.zeros(2), centre_px[None])[0]), c_map))
+            return [both(p2, bi, c2, ()) for p2, c2 in outr]
+        mres = {}
+        for kind in ("right", "shift", "turn_scale", "lookalike"):
+            items = keep[kind]
+            if kind == "shift":                                # the one-block shifts: the closest rivals
+                items = [x for i, x in enumerate(items) if i % 4 in (1, 2)]
+            pick = rng.permutation(len(items))[:N_MARGIN]
+            m0, m1 = [], []
+            for i in pick:
+                pl, bi, cc, ex = items[i]
+                own = both(pl, bi, cc, ex)
+                rv = rivals(pl, bi, cc)
+                m0.append(own[0] - max(r[0] for r in rv))
+                m1.append(own[1] - max(r[1] for r in rv))
+            mres[kind] = {"points": m0, "points+streets": m1}
+            log(sid, f"margins {kind}: points min/median {np.min(m0):.1f}/{np.median(m0):.1f}, "
+                     f"points+streets min/median {np.min(m1):.1f}/{np.median(m1):.1f}, n {len(m0)}")
+        (OUT / f"margins__{series}__{sheet}.json").write_text(json.dumps(mres, indent=1, default=float))
     log(sid, "done")
 
 
@@ -363,3 +403,5 @@ def real_matches_today(sid: str) -> dict:
 if __name__ == "__main__":
     if sys.argv[1] == "run":
         run(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "trial")
+    elif sys.argv[1] == "margins":
+        run(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "trial", margins=True)
