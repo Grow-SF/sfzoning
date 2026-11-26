@@ -1,5 +1,7 @@
 # Corner-Signal Placement Implementation Plan
 
+> **Superseded** by `2026-11-25-crossing-placement-spike.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Place a sheet all at once from the finder's corners: match the scan's corner patterns to today's map,

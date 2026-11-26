@@ -1,5 +1,8 @@
 # Corner-signal placement: design (2026-11-25)
 
+> **Superseded** by `2026-11-25-crossing-placement-design.md` (the owner, 2026-11-25: match every street crossing to
+> today's or a retired street; the precision must follow the paper's bending).
+
 Branch `placement-one-process`. The owner's design, from the conversation of 2026-11-25; my wording, his decisions.
 
 ## What the owner asked for
