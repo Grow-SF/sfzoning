@@ -55,11 +55,11 @@ Results go into the spike root as `transform.json` / `refine.json` / `warped.tif
 | Distance today's arms are read at | Task 1: where the scan reads its arms, in ft, median |
 | Retired segment lying on an active street | Task 1: split of their distances to active streets (Otsu) |
 | Code sizes (bands of AB length) | from 2x today's median crossing spacing in sqrt(2) steps; top band: engineering (index memory, 20 M codes per band) |
-| C, D = 4 crossings nearest AB's middle | engineering (index size) |
+| C, D from the m crossings nearest AB's middle | Task 2: theory (a code survives only if all 4 crossings are found: q^4, Lang et al. 2010) checked by Monte Carlo on today's map; the smallest m whose success rate is within the best m's 95% interval |
 | Scan AB lengths | 2x the scan's median crossing spacing to half the page diagonal (from the scan) |
 | Accept at odds 10^9 to 1; drop at 10^-9 | owner ("stop with the first candidate with overwhelming odds"); drop mirrors it |
 | Rivals checked after acceptance | engineering, report only: 100 |
-| Ring fit from 6 nearest matched | engineering (a scale-turn-position fit with spares) |
+| Ring fit from the k nearest matched | Task 1: theory (noise falls as 1/k, bending grows with the k-th neighbour's distance; k* minimises their sum with the measured precision, drift and crossing density) checked by leave-one-out prediction on the training sheets |
 | Search reach 4 allowances | engineering (beyond it a Gaussian's weight is under 0.04%) |
 | Counting radius in reports | 32 ft, counting only, as before |
 
@@ -104,7 +104,15 @@ def test_pair_arms_one_to_one():  # a = [0, 90, 180] deg, b = [92, 1] deg: pairs
   sheets is used. `retired_split_ft`: each inactive segment's median distance to the nearest active street (points
   every 10 ft), Otsu on log(distance + 1 ft).
 - [ ] **Step 4: Run tests; expected PASS.** Then run `measure` and `reference`; print every figure per sheet.
-- [ ] **Step 5: Commit** `spike: allowances measured on two sheets; reference crossings rebuilt with them`.
+- [ ] **Step 5: The ring fit's neighbour count k.** Theory: predicting a crossing from a scale-turn-position fit to
+  its k nearest matched neighbours has squared error E(k) = sigma^2 (1 + 4/k) + (drift x r_k)^2, where the noise
+  term is the fit's 4 parameters spread over k points and r_k = sqrt(k / (pi rho)) is the k-th neighbour's typical
+  distance at crossing density rho. With the measured sigma, drift and rho, k* = argmin E(k). Check: on each
+  training sheet's matched pairs (responsibility > 1/2), leave each crossing out, predict it from its k nearest
+  others for k = 2..20, and plot the measured median error beside E(k). Use the measured minimum; report whether
+  theory and measurement agree (if they differ by more than the measured curve's 95% interval at k*, say so and
+  stop for the owner). Write `ring_k` (and both curves) into `allowances.json`; picture of the two curves.
+- [ ] **Step 6: Commit** `spike: allowances measured on two sheets; reference crossings rebuilt with them`.
 
 ### Task 2: Locate the sheet, then every crossing
 
@@ -140,11 +148,21 @@ def test_arm_missing_still_matches():  # today's crossing has an alley arm the p
   other crossings, nearest the code first, allowance `sqrt(sigma^2 + (drift r)^2)`; accept at 10^9, drop at 10^-9;
   then 100 more candidates checked for the rival (report only).
 - [ ] **Step 4: Implement `grow`.** Seed: `matched`. Repeatedly the unmatched crossing nearest the matched set,
-  predicted by a similarity fitted to its 6 nearest matched crossings, each weighted by its own match chance;
+  predicted by a similarity fitted to its `ring_k` (Task 1) nearest matched crossings, each weighted by its own match chance;
   candidates within 4 allowances; chance of each = Gaussian x arm term, against `extra` x uniform for "neither";
   the largest wins. Final pass: TPS (`config.TPS_SMOOTHING`) through all matches, every crossing labelled again;
   count the changes.
-- [ ] **Step 5: Run tests; expected PASS. Commit** `spike: locate the sheet all at once, then every crossing`.
+- [ ] **Step 5: Run tests; expected PASS.**
+- [ ] **Step 6: The code's m (C, D drawn from the m crossings nearest AB's middle).** Theory: a code is found only
+  if all 4 of its crossings are found on the scan (chance q^4, q = the measured share of crossings found) and C, D
+  are still among the scan's m nearest to AB's middle when some crossings are missed or extra; a larger m keeps
+  more codes through misses but grows the index as m(m-1). Check by Monte Carlo on today's map: 200 crops of
+  today's crossings the size of the training sheets, each turned into a "scan" with crossings dropped, added and
+  moved at the measured rates; for m = 2..8 the share located correctly (page centre within one street width)
+  with its 95% interval, the index size and the time. Use the smallest m whose share lies within the best m's
+  interval (cheapest among equals); write `code_m` with the curves into `allowances.json`; picture of the curve
+  beside the q^4 prediction.
+- [ ] **Step 7: Commit** `spike: locate the sheet all at once, then every crossing; code size measured`.
 
 ### Task 3: The 8 sheets, placed and scored
 
