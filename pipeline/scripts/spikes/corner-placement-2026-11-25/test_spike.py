@@ -29,6 +29,20 @@ def test_fit_distances_recovers_drawn_spread():
     assert resp.shape == (n,)
 
 
+def test_fit_distances_with_badly_drawn_crossings():
+    rng = np.random.default_rng(4)
+    n, rho = 6000, 6e-6
+    kind = rng.choice(3, n, p=[0.55, 0.15, 0.30])            # well drawn, badly drawn, nothing there
+    ray = lambda s, k: s * np.sqrt(-2 * np.log(rng.random(k)))
+    d = np.where(kind == 0, ray(4.0, n), np.where(kind == 1, ray(18.0, n),
+                                                    np.sqrt(-np.log(rng.random(n)) / (math.pi * rho))))
+    fit = allowances.fit_distances3(d, np.full(n, rho))
+    assert abs(fit["core"] - 4.0) / 4.0 < 0.1
+    assert abs(fit["broad"] - 18.0) / 18.0 < 0.15
+    assert abs(fit["extra"] - 0.30) < 0.03
+    assert abs(fit["broad_share_of_real"] - 0.15 / 0.70) < 0.04
+
+
 def test_fit_variogram_recovers_drawn_bending():
     r = np.linspace(300, 10000, 20)
     sigma, tau, L = 6.0, 9.0, 1800.0
@@ -38,6 +52,26 @@ def test_fit_variogram_recovers_drawn_bending():
     assert abs(fit["sigma_ft"] - sigma) / sigma < 0.05
     assert abs(fit["tau_ft"] - tau) / tau < 0.05
     assert abs(fit["corr_len_ft"] - L) / L < 0.05
+
+
+def test_fit_field_recovers_two_group_noise_and_bending():
+    # 400 crossings on a 2-D patch; bending: a Matern-3/2 field (tau 10 ft, L 2,000 ft); each crossing drawn well
+    # (sd 4 ft) or badly (sd 18 ft, 15% of them): the pair fit recovers all five
+    rng = np.random.default_rng(3)
+    n = 400
+    X = rng.random((n, 2)) * 8000
+    D = np.hypot(*(X[:, None] - X[None]).transpose(2, 0, 1))
+    C = 100.0 * allowances.FAMILIES["matern32"](D, 2000.0) + 1e-6 * np.eye(n)
+    Lc = np.linalg.cholesky(C)
+    field = np.stack([Lc @ rng.normal(size=n), Lc @ rng.normal(size=n)], 1)
+    bad = rng.random(n) < 0.15
+    noise = rng.normal(size=(n, 2)) * np.where(bad, 18.0, 4.0)[:, None]
+    fit = allowances.fit_field(X, X + field + noise, family="matern32")
+    assert abs(fit["core_ft"] - 4.0) / 4.0 < 0.2
+    assert abs(fit["broad_ft"] - 18.0) / 18.0 < 0.2
+    assert abs(fit["broad_share"] - 0.15) < 0.05
+    assert abs(fit["tau_ft"] - 10.0) / 10.0 < 0.25
+    assert abs(fit["corr_len_ft"] - 2000.0) / 2000.0 < 0.35
 
 
 def test_fit_arms_recovers_spread_and_misses():
