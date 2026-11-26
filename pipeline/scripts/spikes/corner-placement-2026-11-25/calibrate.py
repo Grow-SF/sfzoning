@@ -259,7 +259,9 @@ def run(sid: str, truth: str = "trial"):
             out["turn_scale"].append(both((s2, th2, t2), bi, c_map, ()))
     log(sid, "shifts, turns and scales scored")
     # (c) look-alike codes: map quads elsewhere whose code matches a right code within the code tolerance
-    mid = sorted(range(len(bands)), key=lambda b: -len(codes_by_band[b]))[:LOOK_BANDS]
+    # the smallest code sizes with right codes on the sheet: where look-alikes are most common, and a city-wide
+    # index stays small (the largest sizes run to hundreds of millions of codes)
+    mid = [b for b in range(len(bands)) if any(b2 == b for b2, _, _ in placements_right)][:LOOK_BANDS]
     n_hits_total, n_queries = 0, 0
     for bi in mid:
         lo, hi = bands[bi]
