@@ -29,6 +29,59 @@ def test_fit_distances_recovers_drawn_spread():
     assert resp.shape == (n,)
 
 
+def _synthetic_sheet(n=400, sd=5.0, seed=5):
+    rng = np.random.default_rng(seed)
+    W = rng.random((n, 2)) * 8000 + [6e6, 2.1e6]
+    s, th, t = 1 / 4.0, math.radians(2.0), np.array([300.0, -900.0])       # map ft -> scan px (y up)
+    P = geom.apply(s, th, t, W + rng.normal(0, sd, (n, 2)))
+    return P, W
+
+
+def test_allowance_table_recovers_known_spread():
+    import direct
+    bands = [(800.0, 1131.0), (1600.0, 2263.0)]
+    tab = lambda sd: direct.allowance_table(*_synthetic_sheet(sd=sd), bands_ft=bands, r_bins=6, codes_per_band=300,
+                                            rng=np.random.default_rng(0), adaptive=False)
+    t0, t5, t10 = tab(0.0), tab(5.0), tab(10.0)
+    noise_median = 5.0 * math.sqrt(2 * math.log(2))           # one crossing's own error, no code-fit error
+    for b0, b5, b10 in zip(t0["bands"], t5["bands"], t10["bands"]):
+        cells = [c for c in b5["cells"] if c["n"] >= 200]
+        assert cells
+        assert all(c["median"] < 1e-6 for c in b0["cells"] if "median" in c)       # perfect data: no error
+        assert all(c["median"] >= noise_median - (c["median_hi"] - c["median_lo"]) for c in cells)
+        assert cells[-1]["median"] > cells[0]["median"]       # the code's fit error grows with distance
+        for c5, c10 in zip(b5["cells"], b10["cells"]):        # errors scale with the drawing error
+            if "median" in c5:
+                assert abs(c10["median"] / c5["median"] - 2) < 0.05
+
+
+def test_one_block_shift_scores_below_right():
+    import calibrate
+    rng = np.random.default_rng(6)
+    blk = 400.0
+    g = np.array([(i * blk, j * blk) for i in range(15) for j in range(15)], float)
+    diag = np.array([(k * 283.0, k * 283.0 + 150.0) for k in range(20)])           # a diagonal street's crossings
+    city = np.vstack([g, diag]) + [6e6, 2.1e6]
+    sheet = city[(city[:, 0] < 6e6 + 4000) & (city[:, 1] < 2.1e6 + 4000)]
+    truth = (1 / 4.0, math.radians(1.5), np.array([100.0, 50.0]))                   # map -> scan
+    scan = geom.apply(*truth, sheet + rng.normal(0, 5.0, sheet.shape))
+    s, th, t = geom.similarity(scan, sheet)                                         # scan -> map, the right one
+    cells = lambda r: (5.0, 20.0, 0.1)
+    page = np.array([[scan[:, 0].min(), scan[:, 1].min()], [scan[:, 0].max(), scan[:, 1].max()]])
+    right = calibrate.check_score(scan, (s, th, t), sheet.mean(0), cells, city, 0.3, page)
+    for dx, dy in ((blk, 0), (-blk, 0), (0, blk), (0, -blk)):
+        wrong = calibrate.check_score(scan, (s, th, t + [dx, dy]), sheet.mean(0) + [dx, dy], cells, city, 0.3, page)
+        assert right > wrong
+
+
+def test_pick_k_smallest_equivalent():
+    import direct
+    curve = {2: {"median": 9, "lo": 8, "hi": 10}, 3: {"median": 7, "lo": 6.5, "hi": 7.5},
+             4: {"median": 6.1, "lo": 5.6, "hi": 6.6}, 5: {"median": 6.0, "lo": 5.5, "hi": 6.5},
+             6: {"median": 6.05, "lo": 5.6, "hi": 6.5}}
+    assert direct.pick_k(curve) == 4
+
+
 def test_fit_distances_with_badly_drawn_crossings():
     rng = np.random.default_rng(4)
     n, rho = 6000, 6e-6

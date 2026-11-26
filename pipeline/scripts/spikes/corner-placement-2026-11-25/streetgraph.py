@@ -113,6 +113,7 @@ def street_crossings(series: str, sheet: str) -> dict:
     for n in junction:
         groups.setdefault(root(n), []).append(n)
     xy, arms, widths, reaches = [], [], [], []
+    crossing_of: dict[int, int] = {}
     src, dst = df.node_id_src.to_numpy().astype(int), df.node_id_dst.to_numpy().astype(int)
     for members in groups.values():
         ms = set(members)
@@ -131,11 +132,20 @@ def street_crossings(series: str, sheet: str) -> dict:
             v = path[k] - c
             dirs.append(math.atan2(-v[0], v[1]))             # (row, col) -> angle with y up
         if len(dirs) >= MIN_ARMS:
+            for mm in members:
+                crossing_of[mm] = len(xy)
             xy.append((c[1], -c[0])), arms.append(np.array(dirs)), widths.append(w), reaches.append(reach)
+    # streets between two crossings: centre-line pieces whose two ends lie in different crossings (page px, x, y down)
+    edges = []
+    for i in range(len(df)):
+        a, b = crossing_of.get(int(src[i])), crossing_of.get(int(dst[i]))
+        if a is not None and b is not None and a != b:
+            pc = g.path_coordinates(i)
+            edges.append((a, b, np.c_[pc[:, 1], pc[:, 0]].astype(np.float32)))
     info.update(pruned=pruned, prune_rounds=rounds, junction_points=len(junction), crossings=len(xy),
-                seconds=round(time.monotonic() - t0, 1))
+                streets=len(edges), seconds=round(time.monotonic() - t0, 1))
     return {"xy": np.array(xy).reshape(-1, 2), "arms": arms, "width_px": np.array(widths),
-            "reach_px": np.array(reaches), "info": info,
+            "reach_px": np.array(reaches), "edges": edges, "info": info,
             "skeleton": sk, "street": street}
 
 
