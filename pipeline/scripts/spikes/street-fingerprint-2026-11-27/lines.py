@@ -2,11 +2,12 @@
 line, a reservation's straight borders).  Owner: "let's try A".
 
 1. Today's long straight lines: the year's lots merged by block (the red lines of the pictures), each outline
-   simplified, every straight run of L_MIN_FT or more.
+   simplified, every straight run of a least length (PLAN: the longest first).
 2. Each is carried onto the scan by the street placement.  Around where it should be, the scan's ink is summed
    along lines parallel to it (and turned a little): a printed straight line shows as one offset where most of the
    run has ink under it (its cover), standing out of the other offsets (the background: hatching, lettering).
-3. The runs are split into "a printed line is there" and "not" by Otsu on that contrast (measured on the sheet).
+3. The runs are split into "a printed line is there" and "not" by Otsu on that contrast (measured on the sheet);
+   a printed line claimed by several of today's runs goes to the one found nearest to where it was expected.
 4. Refit: points along each found scan line are added to the crossings' control points; a point's target is where
    the current placement puts it, moved straight across onto today's line (so it may slide along the line; two
    lines in different directions pin a corner).  Repeated until it settles.
@@ -32,8 +33,9 @@ from sfzmaps import config, runner  # noqa: E402
 from sfzmaps.place import inputs, look, measures  # noqa: E402
 from sfzmaps.transform import GCP, SheetTransform  # noqa: E402
 
-L_MIN_FT = 300.0           # engineering, for this first measurement: the shortest straight run tried
-REACH_FT = 400.0           # engineering, for this first measurement: how far across the run the scan is searched
+# engineering, for this measurement: (shortest straight run tried, how far across it the scan is searched), in
+# order: the longest lines first with a wide search, then shorter ones with a tighter search from the improved fit
+PLAN = ((1000.0, 400.0), (500.0, 200.0), (300.0, 100.0))
 TURNS_DEG = (-1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5)   # engineering: small turns of the run tried
 SIMPLIFY_FT = 2.0          # engineering: an outline's wiggle below this is one straight run
 STEP_PX = 50               # engineering: spacing of the points taken along a found line
@@ -95,6 +97,73 @@ def otsu(x: np.ndarray) -> float:
     return float(threshold_otsu(np.asarray(x, float)))
 
 
+def search(T, shape, ink, runs, reach_ft: float) -> list:
+    """Every run's best printed line under placement T, the split by contrast, and one of today's runs per printed
+    line (the one found nearest to where it was expected)."""
+    p = measures.Today(T, shape)
+    ft = float(p.ft_per_px(shape))
+    found = []
+    for A, B in runs:
+        ab = np.asarray(p.to_page(np.array([A, B])), float)
+        if not np.isfinite(ab).all():
+            continue
+        r = find_line(ink, ab[0], ab[1], reach_ft / ft)
+        if r is None:
+            continue
+        a, b = ab
+        L = float(np.hypot(*(b - a)))
+        ang = math.atan2(b[1] - a[1], b[0] - a[0]) + r[3]
+        u = np.array([math.cos(ang), math.sin(ang)])
+        mid = (a + b) / 2 + r[2] * np.array([-u[1], u[0]])
+        found.append({"A": A.tolist(), "B": B.tolist(), "cover": r[0], "background": r[1], "offset_ft": r[2] * ft,
+                      "turn_deg": math.degrees(r[3]), "length_ft": float(np.hypot(*(B - A))),
+                      "contrast": r[0] - r[1], "mid": mid.tolist(), "u": u.tolist(), "len_px": L,
+                      "scan_line": [(mid - L / 2 * u).tolist(), (mid + L / 2 * u).tolist()]})
+    split = otsu(np.array([f["contrast"] for f in found])) if len(found) > 2 else 1.0
+    printed = []
+    for f in sorted((f for f in found if f["contrast"] > split), key=lambda f: abs(f["offset_ft"])):
+        m, u = np.array(f["mid"]), np.array(f["u"])
+        same = False
+        for g in printed:                                             # the same printed line already claimed?
+            m2, u2 = np.array(g["mid"]), np.array(g["u"])
+            along = abs(float((m - m2) @ u2))
+            across = abs(float((m - m2) @ np.array([-u2[1], u2[0]])))
+            if abs(float(u @ u2)) > math.cos(math.radians(2.0)) and across <= 3.0 \
+                    and along <= (f["len_px"] + g["len_px"]) / 2:
+                same = True
+                break
+        if not same:
+            printed.append(f)
+    return found, printed, split
+
+
+def refit(T, base_gcps, printed):
+    """A TPS through the street control points and points along the printed lines, each line point's target moved
+    straight across onto today's line (it may slide along it); repeated ROUNDS times."""
+    if not printed:
+        return T, None
+    Q, LN = [], []
+    for f in printed:
+        a, b = np.array(f["scan_line"])
+        n = max(2, int(round(np.hypot(*(b - a)) / STEP_PX)) + 1)
+        q = a[None] + np.linspace(0, 1, n)[:, None] * (b - a)[None]
+        Q.append(q)
+        LN.append(np.repeat(np.array([f["A"] + f["B"]]), len(q), axis=0))
+    Q, LN = np.vstack(Q), np.vstack(LN)
+    A, B = LN[:, :2], LN[:, 2:]
+    U = (B - A) / np.hypot(*(B - A).T)[:, None]
+    prev, moved = None, None
+    for _ in range(ROUNDS):
+        W = T.to_world(Q)
+        target = A + ((W - A) * U).sum(1)[:, None] * U
+        g = list(base_gcps) + [GCP(float(x), float(y), float(wx), float(wy), "auto")
+                               for (x, y), (wx, wy) in zip(Q, target)]
+        T = SheetTransform(g, config.TPS_SMOOTHING)
+        moved = None if prev is None else float(np.hypot(*(target - prev).T).max())
+        prev = target
+    return T, moved
+
+
 def main(series: str, sheet: str, picture: bool):
     sid = f"{series}/{sheet}"
     src = sheetdata.OUT / "placed" / sid
@@ -104,62 +173,22 @@ def main(series: str, sheet: str, picture: bool):
     page = inputs.erased_page(series, sheet)
     shape = page.shape[:2]
     p0 = measures.Today(T0, shape)
-    ft = float(p0.ft_per_px(shape))
     ink = cv2.dilate((page < 128).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
     t0 = time.perf_counter()
-    runs = straight_runs(look._faces_world(series, shape, {"p": p0}), L_MIN_FT)
-    t1 = time.perf_counter()
-    found = []
-    for A, B in runs:
-        ab = np.asarray(p0.to_page(np.array([A, B])), float)
-        if not np.isfinite(ab).all():
-            continue
-        r = find_line(ink, ab[0], ab[1], REACH_FT / ft)
-        if r is not None:
-            found.append({"A": A.tolist(), "B": B.tolist(), "a": ab[0].tolist(), "b": ab[1].tolist(),
-                          "cover": r[0], "background": r[1], "offset_px": r[2], "turn_rad": r[3],
-                          "length_ft": float(np.hypot(*(B - A)))})
-    t2 = time.perf_counter()
-    contrast = np.array([f["cover"] - f["background"] for f in found])
-    split = otsu(contrast) if len(found) > 2 else 1.0
-    for f, c in zip(found, contrast):
-        f["contrast"], f["printed"] = float(c), bool(c > split)
-    printed = [f for f in found if f["printed"]]
-    print(f"{sid}: {len(runs)} straight runs of {L_MIN_FT:.0f} ft or more on today's map near the page "
-          f"({t1 - t0:.1f} s), {len(found)} on the page; contrast split {split:.2f} (Otsu): {len(printed)} have a "
-          f"printed line within {REACH_FT:.0f} ft; search {t2 - t1:.1f} s", flush=True)
-    # the points along each found scan line
-    pts, lines = [], []
-    for f in printed:
-        a, b = np.array(f["a"]), np.array(f["b"])
-        L = float(np.hypot(*(b - a)))
-        base = math.atan2(b[1] - a[1], b[0] - a[0]) + f["turn_rad"]
-        u = np.array([math.cos(base), math.sin(base)])
-        n = np.array([-u[1], u[0]])
-        mid = (a + b) / 2 + f["offset_px"] * n
-        tt = np.arange(-L / 2, L / 2 + 1e-9, STEP_PX)
-        q = mid[None] + tt[:, None] * u[None]
-        f["scan_line"] = [(mid - L / 2 * u).tolist(), (mid + L / 2 * u).tolist()]
-        pts.append(q)
-        lines.append(np.repeat(np.array([f["A"] + f["B"]]), len(q), axis=0))
+    faces = look._faces_world(series, shape, {"p": p0})
     base_gcps = list(T0.gcps)
-    T = T0
-    moved = None
-    if pts:
-        Q, LN = np.vstack(pts), np.vstack(lines)
-        A, B = LN[:, :2], LN[:, 2:]
-        U = (B - A) / np.hypot(*(B - A).T)[:, None]
-        prev = None
-        for _ in range(ROUNDS):
-            W = T.to_world(Q)
-            target = A + ((W - A) * U).sum(1)[:, None] * U           # straight across onto today's line
-            g = base_gcps + [GCP(float(x), float(y), float(wx), float(wy), "auto")
-                             for (x, y), (wx, wy) in zip(Q, target)]
-            T = SheetTransform(g, config.TPS_SMOOTHING)
-            moved = None if prev is None else float(np.hypot(*(target - prev).T).max())
-            prev = target
+    T, moved, printed, found, split = T0, None, [], [], None
+    t1 = time.perf_counter()
+    for l_min, reach in PLAN:                                         # longest lines first, then a tighter search
+        runs = straight_runs(faces, l_min)
+        found, printed, split = search(T, shape, ink, runs, reach)
+        T, moved = refit(T, base_gcps, printed)
+        print(f"   runs of {l_min:.0f} ft or more, search {reach:.0f} ft either side: {len(runs)} runs, "
+              f"{len(found)} on the page, {len(printed)} printed lines (contrast split {split:.2f})", flush=True)
+    t2 = time.perf_counter()
+    print(f"{sid}: today's lines {t1 - t0:.1f} s, the three passes {t2 - t1:.1f} s", flush=True)
     (out / "transform.json").write_text(json.dumps(runner._transform_json(T, "auto")))
-    (out / "lines.json").write_text(json.dumps({"found": found, "split": split, "last_round_moved_ft": moved}))
+    (out / "lines.json").write_text(json.dumps({"printed": printed, "split": split, "last_round_moved_ft": moved}))
     # check only: the old warp's hand points in the south
     wd = sheetdata.PIPE / "data" / "warp" / sid
     old = [x for x in json.loads((wd / "transform.json").read_text())["gcps"] if x["py"] > SOUTH_PY]
@@ -170,9 +199,9 @@ def main(series: str, sheet: str, picture: bool):
           f"(median {np.median(e0):.0f}); with the lines {e1.min():.0f}-{e1.max():.0f} ft off (median "
           f"{np.median(e1):.0f}); last refit moved the line targets by at most "
           f"{'-' if moved is None else f'{moved:.1f}'} ft")
-    for f in sorted(printed, key=lambda f: -f["length_ft"]):
+    for f in sorted(printed, key=lambda f: -f["length_ft"])[:25]:
         print(f"   printed: {f['length_ft']:6.0f} ft run, cover {f['cover']:.2f} (background {f['background']:.2f}), "
-              f"found {f['offset_px'] * ft:+5.0f} ft across, turned {math.degrees(f['turn_rad']):+.1f} deg")
+              f"found {f['offset_ft']:+5.0f} ft across, turned {f['turn_deg']:+.1f} deg")
     if picture:
         p = measures.Today(T, shape)
         full, _ = look.warped_scan(series, sheet, p, out / "warped.png")
