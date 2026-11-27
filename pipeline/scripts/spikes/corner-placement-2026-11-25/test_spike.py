@@ -255,3 +255,24 @@ def test_fit_arms_recovers_spread_and_misses():
     assert abs(s - sig) / sig < 0.15
     assert abs(m - n_dropped / n_today) < 0.03           # the shares actually drawn
     assert abs(x - n_added / n_scan) < 0.03
+
+
+def test_trimmed_icp_comes_back_from_a_rough_start():
+    # a sheet's crossings (5 ft drawing error) plus 30% that are no crossing; the start is 100 ft off and 1% too
+    # large (both inside what came back on all 8 real sheets): the page centre returns to within a street width
+    import seeded
+    from scipy.spatial import cKDTree
+    rng = np.random.default_rng(9)
+    city = _synthetic_city()
+    lo = city.min(0)
+    sheet = city[(city[:, 0] < lo[0] + 6000) & (city[:, 1] < lo[1] + 5000)]
+    truth = (1 / 4.7, math.radians(2.0), np.array([-1.3e6, -4.0e5]))
+    extras = rng.random((int(0.3 / 0.7 * len(sheet)), 2)) * [6000, 5000] + lo
+    scan = geom.apply(*truth, np.vstack([sheet + rng.normal(0, 5.0, sheet.shape), extras]))
+    s, th, t = geom.similarity(scan[:len(sheet)], sheet)
+    centre = scan.mean(0)[None]
+    home = geom.apply(s, th, t, centre)[0]
+    start = (s * 1.01, th, home + [70.0, 70.0] - geom.apply(s * 1.01, th, np.zeros(2), centre)[0])
+    pl, idx, jdx, rounds = seeded.tricp(scan, start, city, cKDTree(city), keep_share=0.7)
+    assert rounds < seeded.MAX_ITER
+    assert math.dist(geom.apply(*pl, centre)[0], home) < 64.0
