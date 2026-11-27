@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import shapely
+import shapely.affinity
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -14,6 +15,9 @@ import agree  # noqa: E402
 import eigen  # noqa: E402
 import fingerprint as fp  # noqa: E402
 import geom  # noqa: E402
+import seams  # noqa: E402
+from sfzmaps import config  # noqa: E402
+from sfzmaps.transform import GCP, SheetTransform  # noqa: E402
 from test_spike import _synthetic_city  # noqa: E402
 
 
@@ -114,3 +118,81 @@ def test_sheet_wholly_on_other_ground_keeps_its_pick():
     s = _series([_cand(165.5, (0, 0, 9850, 13000), 9816.0), _cand(105.6, (6700, 0, 16550, 13000), 9783.0)])
     pick, passes, _ = agree.pick_sheets(s)
     assert pick["C"] == 0 and passes is not None
+
+
+def _cvec(r):
+    """The allowance table's first cell (measured): core 10.2 ft, broad 30.6 ft."""
+    n = len(np.atleast_1d(r))
+    return np.full(n, 10.2), np.full(n, 30.6), np.full(n, 0.2)
+
+
+def test_shared_crossings_pair_the_same_printed_crossing():
+    rng = np.random.default_rng(21)
+    city = _synthetic_city()
+    lo = city.min(0)
+    strip = city[(city[:, 0] > lo[0] + 2000) & (city[:, 0] < lo[0] + 3200)]
+    ia = np.flatnonzero(rng.random(len(strip)) > 0.35)            # the finder misses 35% (as in _sheet)
+    ib = np.flatnonzero(rng.random(len(strip)) > 0.35)
+    Wa = strip[ia] + rng.normal(0, 10.2, (len(ia), 2))             # core of a well drawn crossing
+    Wb = strip[ib] + [30.0, 0.0] + rng.normal(0, 10.2, (len(ib), 2))   # 1921 "neither" ties: 30 ft apart (median)
+    overlap = shapely.box(lo[0] + 1900, lo[1] - 100, lo[0] + 3300, city[:, 1].max() + 100)
+    pairs = seams.shared_crossings(Wa, Wb, overlap, _cvec)
+    common = len(np.intersect1d(ia, ib))
+    right = sum(ia[i] == ib[j] for i, j in pairs)
+    assert right >= 0.9 * common
+    assert len(pairs) - right <= 0.1 * common
+
+
+def _seam_pair():
+    """Two sheets at 5 ft per px over a 400 ft grid. a is pinned by today's crossings west of x = 1,600 ft, b east
+    of 2,400; both draw the strip between, where today's map has nothing, and b draws it 30 ft east (the measured
+    median gap of such crossings on 1921)."""
+    O = np.array([6.0e6, 2.1e6])
+    grid = np.array([(x, y) for x in np.arange(0, 4001, 400.0) for y in np.arange(0, 4001, 400.0)]) + O
+    out = {}
+    for name, x0, sel, pinned in (("a", 0.0, lambda x: x <= 2400, lambda x: x < 1600),
+                                  ("b", 1600.0, lambda x: x >= 1600, lambda x: x > 2400)):
+        idx = np.flatnonzero(sel(grid[:, 0] - O[0]))
+        x = grid[idx, 0] - O[0]
+        pin = pinned(x)
+        east = np.where(~pin, 30.0, 0.0) if name == "b" else np.zeros(len(idx))
+        page = np.c_[(x - x0 + east) / 5.0, (O[1] + 4000 - grid[idx, 1]) / 5.0]
+        T = SheetTransform([GCP(*page[k], *grid[idx[k]], "auto") for k in np.flatnonzero(pin)],
+                           config.TPS_SMOOTHING)
+        foot = shapely.box(O[0] + x0 - 200, O[1] - 200, O[0] + x0 + 2600, O[1] + 4200)
+        out[name] = seams.Sheet(page=page, T=T, foot=foot,
+                                today={int(k): int(idx[k]) for k in np.flatnonzero(pin)}, ft_per_px=5.0)
+    return out, grid
+
+
+def test_ties_close_the_seam_and_leave_pinned_crossings():
+    sheets, grid = _seam_pair()
+    ties = seams.ties(sheets, grid, _cvec)
+    assert len(ties) == 33 and all(t.kind == "neither" for t in ties)
+    before = seams.apart({k: s.T for k, s in sheets.items()}, sheets, ties)
+    T2 = seams.with_ties(sheets, ties)
+    after = seams.apart(T2, sheets, ties)
+    assert np.median(after) < 0.2 * np.median(before)               # plan-scratch m7: 30.0 -> 2.5 ft
+    for k, s in sheets.items():
+        pins = np.array([[g.px, g.py] for g in s.T.gcps])
+        moved = np.hypot(*(T2[k].to_world(pins) - s.T.to_world(pins)).T)
+        assert np.median(moved) < 1.0                                # m7: 0.35 ft
+
+
+def test_a_crossing_tied_to_two_sheets_gets_one_control_point():
+    sheets, _ = _seam_pair()
+    a = sheets["a"]
+    assert 50 not in a.today                                         # a strip crossing (x = 1,600 ft)
+    t1 = seams.Tie("a", 50, "b", 0, "neither", np.array([6.0e6 + 2000.0, 2.1e6 + 2000.0]))
+    t2 = seams.Tie("a", 50, "c", 0, "neither", np.array([6.0e6 + 2010.0, 2.1e6 + 2004.0]))
+    T2 = seams.with_ties({"a": a}, [t1, t2])
+    new = T2["a"].gcps[len(a.T.gcps):]
+    assert len(new) == 1
+    assert (new[0].wx, new[0].wy) == pytest.approx((6.0e6 + 2005.0, 2.1e6 + 2002.0))
+    assert (new[0].px, new[0].py) == pytest.approx(tuple(a.page[50]))
+
+
+def test_no_ties_between_sheets_that_do_not_overlap():
+    sheets, grid = _seam_pair()
+    sheets["b"].foot = shapely.affinity.translate(sheets["b"].foot, 50000.0, 0.0)
+    assert seams.ties(sheets, grid, _cvec) == []
