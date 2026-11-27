@@ -43,6 +43,14 @@ def windows(whole: np.ndarray, n: int):
             yield np.array([c - size / 2, c + size / 2])
 
 
+def ways_up(th: float) -> list:
+    """The spectrum gives the turn up to a half turn.  Owner (2026-11-27): no sheet is scanned upside down.  So a
+    turn nearer upright than sideways is taken upright-side only; a turn nearer sideways (more than 45 degrees from
+    upright) could be either sideways, and both are kept."""
+    a = (th + math.pi / 2) % math.pi - math.pi / 2                    # the turn in (-90, 90] degrees
+    return [a] if abs(a) <= math.pi / 4 else [a, a + math.pi]
+
+
 def proposals(LPs, rs0, maps, rm0):
     """Each window's best (turn, ft per px); near-equal ones merged: [(turn, scale, windows that proposed it)]."""
     Fs2 = spectrum.scan_fft(LPs)
@@ -99,8 +107,7 @@ def main(argv):
         t.append(time.perf_counter())                                 # step 1 over the windows
         spikes = []
         for th, s, n_win in props:
-            for flip in (0, 1):
-                th2 = th + flip * math.pi
+            for flip, th2 in enumerate(ways_up(th)):
                 peaks, info = fp.vote(fp.turned(scan, s, th2), district, tol, budget=opt["--budget"])
                 # votes are not comparable between proposals (a wrong scale changes how many pairs there are):
                 # every proposal keeps its own top spike
