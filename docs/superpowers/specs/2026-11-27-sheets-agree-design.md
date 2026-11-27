@@ -224,4 +224,103 @@ The existing `placed/` and `placed_lines/` files are not touched. Lake Merced's 
 
 ## Results
 
-(Filled in by the plan's last task.)
+Run on 1921, the 14 non-duplicate map sheets, cost $0. Source: `data/place/street-fingerprint/agree/1921_agree.json`
+and its printout `agree/run_write.txt`. Today's placement is used here only as a check, never as an input.
+The pick settled in 2 passes, and the series share pi is 0.29.
+
+### The 14 sheets
+
+"Next best" is the second-highest value and how far that candidate's centre is from today's placement. "Centre"
+is the distance of the page centre from today's placement, after Part 1 then after Part 2 (check only). "Control
+points" is the median distance of the sheet's own control points from their targets, before then after Part 2.
+
+| Sheet (1921/...) | Picks (step 3 pick) | Value | Next best | Centre, Part 1 -> Part 2 | Tie points | Control points median, before -> after |
+|---|---|---|---|---|---|---|
+| 094142210 | 1 (1) | 152.3 | 124.7, cand. 3, 353 ft | 14 -> 14 ft | 11 | 8.65 -> 8.88 ft |
+| 094149543 | 1 (1) | 429.0 | 386.4, cand. 2, 331 ft | 3 -> 3 ft | 1 | 5.54 -> 5.53 ft |
+| 094156908 | 1 (1) | 198.1 | 139.9, cand. 2, 657 ft | 6 -> 6 ft | 4 | 5.62 -> 5.53 ft |
+| 094204401 | 1 (1) | 75.2 | 2.4, cand. 2, 9,931 ft | 10 -> 9 ft | 38 | 4.17 -> 4.28 ft |
+| 094212101 | 1 (1) | 228.4 | 0.5, cand. 7, 12,055 ft | 4 -> 4 ft | 44 | 3.64 -> 3.61 ft |
+| 094219795 | 1 (1) | 196.4 | 107.8, cand. 2, 380 ft | 33 -> 33 ft | 35 | 12.20 -> 12.38 ft |
+| 094254223 | 1 (1) | 230.6 | 119.3, cand. 2, 303 ft | 6 -> 6 ft | 31 | 8.53 -> 8.51 ft |
+| 094308402 | 1 (1) | 150.0 | 62.6, cand. 3, 644 ft | 1 -> 1 ft | 10 | 8.18 -> 8.50 ft |
+| 094317284 | 1 (1) | 134.4 | 75.2, cand. 2, 287 ft | 7 -> 7 ft | 88 | 9.87 -> 9.54 ft |
+| 094325427 (Bayview) | 4 (1) | 70.1 | 53.2, cand. 3, 3,460 ft | 40 -> 41 ft | 62 | 11.47 -> 11.05 ft |
+| 094333266 | 1 (1) | 193.3 | 80.1, cand. 2, 273 ft | 11 -> 11 ft | 79 | 10.79 -> 10.49 ft |
+| 094348509 | 1 (1) | 183.5 | 65.9, cand. 2, 604 ft | 13 -> 14 ft | 52 | 11.81 -> 11.85 ft |
+| 094355582 (Lake Merced) | 1 (1), lines reused | 21.5 | 6.1, cand. 8, 11,283 ft | 69 -> 68 ft | 8 | 11.61 -> 11.41 ft |
+| 100525362 (Section 12) | 1 (1) | 266.3 | 74.2, cand. 4, 238 ft | 2 -> 2 ft | 41 | 10.18 -> 10.13 ft |
+
+- Bayview: step 3 had it at candidate 1, 3,962 ft from today's placement (its `placed/` result). The pick takes candidate 4,
+  whose centre is 40 ft from today's placement.
+- Lake Merced: picks candidate 1 and reuses its straight-line placement (`placed_lines`); centre 69 ft from today's
+  placement after Part 1, 68 ft after Part 2. Its plain `placed/` result is 232 ft from today's placement, the
+  `placed_lines` fit is the one that is 69.
+
+### Seams: how far apart two sheets put the same printed crossing
+
+Counts are over all 24 sheet pairs; 1,246 shared crossings in all.
+
+| Kind | Count | Before: median / p90 / max | After: median / p90 / max |
+|---|---|---|---|
+| same today | 921 | 10.5 / 32.0 / 117.5 ft | 9.7 / 27.2 / 117.4 ft |
+| different today | 36 | 22.9 / 62.5 / 106.4 ft | 21.0 / 54.9 / 106.7 ft |
+| one today | 58 | 48.9 / 94.2 / 111.8 ft | 27.6 / 68.8 / 103.4 ft |
+| neither | 231 | 30.0 / 64.5 / 114.8 ft | 14.3 / 40.7 / 100.9 ft |
+
+The Glen Park / Sunnyside pair (1921/20180102094348509 with 1921/20180102100525362, the Section 12 sheet): 119
+shared crossings, 19 of them "neither", median apart 9.4 ft before and 8.8 ft after, over all 119.
+
+The pair with the most "neither" ties is 1921/20180102094317284 with Bayview (094325427): 103 shared crossings, 39
+"neither", median apart 35.5 ft before and 16.0 ft after.
+
+### Pictures (all under `pipeline/data/place/street-fingerprint/`)
+
+- Part 1 + Part 2: `stitched/1921_stitched_lines.jpg` and `stitched/1921_stitched_lines_small.jpg`
+- Part 1 only: `stitched/1921_stitched_lines_tiled.jpg`, `stitched/1921_stitched_lines_small_tiled.jpg`
+- Step 3 only, Bayview in its wrong place: `stitched/1921_stitched_lines_step3.jpg`,
+  `stitched/1921_stitched_lines_small_step3.jpg`
+- Seams: `agree/1921_seam_20180102094348509_20180102100525362.jpg`,
+  `agree/1921_seam_20180102094317284_20180102094325427.jpg`
+
+Every sheet's coarse warp grid is within 0.078 page px of the exact warp in all three stitches (the largest is
+Section 12 at 0.078 in the Part 1 and step 3 pictures, and 0.070 after Part 2).
+
+### What was seen (by eye)
+
+Looked at `stitched/1921_stitched_lines_small.jpg` and `..._small_step3.jpg` (about 1,800 px wide) and the two seam
+pictures (about 2,000 px wide).
+
+- Step 3 only: in the south-east, the Bayview sheet is out of place. Its dark blocks lie over the Potrero area and
+  run beyond the bay edge, and the Hunters Point corner is covered by only a thin strip of the printed blocks.
+- After Part 2: Bayview fills the south-east corner, the Hunters Point blocks reach the bay edge, and the Potrero
+  area is no longer doubled. The Sunset and Richmond blocks line up with today's block lines (red). I saw no new
+  seam, no stray line and no bent street. The grey-looking patches around Twin Peaks and the south-centre are where
+  sheets overlap with hatched ink; they are in the step 3 picture too.
+- Seam picture, Glen Park / Sunnyside: the crossings of the two sheets (orange and blue dots) already lie almost on
+  top of each other. In the "after" half the streets look the same as before, with no street bent where tie points
+  were added. At this size the orange offsets are only a few pixels and I cannot see the magenta joins, so the
+  change is shown by the numbers above and not by this picture.
+- Seam picture, 094317284 / Bayview: in the "before" half many yellow-ringed crossings (not on today's map) have
+  an orange dot offset from the blue one; in the "after" half the orange dots are mostly hidden under the blue ones,
+  and the dots follow the printed streets. No bent street seen at this size.
+
+### Control points and the Part 1 centres
+
+Control-point median distance from the target grew for five sheets: 094142210 (8.65 -> 8.88 ft), 094204401
+(4.17 -> 4.28), 094219795 (12.20 -> 12.38), 094308402 (8.18 -> 8.50) and 094348509 (11.81 -> 11.85). All growths are
+under 0.35 ft. The other nine fell or were level. Largest control-point distance grew on 094204401, 094219795,
+094308402, 094317284, 094325427, 094333266, 094348509 and 100525362 (by 0.1-13.5 ft); the largest rise is 094348509,
+148.8 -> 162.3 ft. This is a finding for the owner (open question 4), not a stop.
+
+### Checks
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Every sheet picks candidate 1, except Bayview, candidate 4 | passed |
+| 2 | Bayview centre 40 ft from today's, not 3,958 | passed (40 ft; 41 ft after Part 2) |
+| 3 | Lake Merced candidate 1, lines reused, centre 68.7 ft | passed (69 ft in the printout) |
+| 4 | The other 12: centre equals `placed/.../result.json` `centre_vs_today_ft` rounded | passed (14, 3, 6, 10, 4, 33, 6, 1, 7, 11, 13, 2 on both sides) |
+| 5 | Median apart after is lower than before for "neither" and "one today" | passed (30.0 -> 14.3 and 48.9 -> 27.6 ft) |
+| 6 | Control-point medians before and after | finding: five sheets grew by under 0.35 ft (see above) |
+| 7 | By eye: no new seam, stray line or bent street | passed (see "What was seen") |
