@@ -45,3 +45,10 @@ def test_eigenvector_keeps_real_matches_and_drops_false_crossings():
     right = sum(i < len(real) and math.dist(city[a], real[i]) < 1e-6 for i, a in res["pairs"])
     assert right >= 0.9 * len(real)
     assert len(res["pairs"]) - right <= 0.1 * len(real)
+
+
+def test_fast_surface_equals_slow():
+    import spectrum
+    rng = np.random.default_rng(13)
+    LPs, LPm = rng.random((90, 72)), rng.random((40, 72))
+    assert np.allclose(spectrum.surface(LPs, LPm), spectrum.surface_slow(LPs, LPm))

@@ -76,8 +76,8 @@ def grids(d: int):
     return theta, rho_m
 
 
-def surface(LPs: np.ndarray, LPm: np.ndarray) -> np.ndarray:
-    """The correlation of the two log-polar spectra at every (shift of LPm along LPs's log frequency, turn)."""
+def surface_slow(LPs: np.ndarray, LPm: np.ndarray) -> np.ndarray:
+    """`surface`, one shift at a time (kept for the test that the fast one equals it)."""
     n_s, n_m, n_t = len(LPs), len(LPm), LPs.shape[1]
     Fs, Fm = np.fft.rfft(LPs, axis=1), np.fft.rfft(LPm, axis=1)
     e_s = np.concatenate([[0.0], np.cumsum((LPs ** 2).sum(1))])
@@ -89,15 +89,34 @@ def surface(LPs: np.ndarray, LPm: np.ndarray) -> np.ndarray:
     return C
 
 
+def surface(LPs: np.ndarray, LPm: np.ndarray, Fs2=None) -> np.ndarray:
+    """The correlation of the two log-polar spectra at every (shift of LPm along LPs's log frequency, turn): the
+    sum of products over the overlap, over the two parts' sizes.  One 2-D FFT.  `Fs2`: scan_fft(LPs), to reuse."""
+    n_s, n_m, n_t = len(LPs), len(LPm), LPs.shape[1]
+    Fs2 = scan_fft(LPs) if Fs2 is None else Fs2
+    A = np.zeros((n_s, n_t // 2 + 1), complex)
+    A[:n_m] = np.fft.rfft(LPm, axis=1)
+    G = np.fft.ifft(np.conj(np.fft.fft(np.conj(A), axis=0)) * Fs2, axis=0)[:n_s - n_m + 1]
+    C = np.fft.irfft(G, n_t, axis=1)
+    e_s = np.concatenate([[0.0], np.cumsum((LPs ** 2).sum(1))])
+    e_m = float((LPm ** 2).sum())
+    k = np.arange(n_s - n_m + 1)
+    return C / np.sqrt(np.maximum(e_m * (e_s[k + n_m] - e_s[k]), 1e-30))[:, None]
+
+
+def scan_fft(LPs: np.ndarray) -> np.ndarray:
+    return np.fft.fft(np.conj(np.fft.rfft(LPs, axis=1)), axis=0)
+
+
 def ft_per_px(k, rho_s0: float, rho_m0: float):
     """rho_s = rho_m + log(ft per px): cycles per px = cycles per ft x ft per px."""
     return np.exp(rho_s0 + np.asarray(k) * D_RHO - rho_m0)
 
 
-def turn_scale(LPs: np.ndarray, rho_s0: float, LPm: np.ndarray, rho_m0: float, n_top: int = 10):
+def turn_scale(LPs: np.ndarray, rho_s0: float, LPm: np.ndarray, rho_m0: float, n_top: int = 10, Fs2=None):
     """Candidates [(score, turn in radians mod pi, ft per px)], best first.  LPs is longer along rho than LPm; for
     each shift of LPm along LPs the two are correlated over every turn (FFT along the angle)."""
-    C = surface(LPs, LPm)
+    C = surface(LPs, LPm, Fs2)
     # local maxima: the best in a neighbourhood of 3 degrees x 3% (the angle wraps)
     wt, wr = int(round(3 / D_THETA)), int(round(0.03 / D_RHO))
     pad = np.concatenate([C[:, -wt:], C, C[:, :wt]], 1)
