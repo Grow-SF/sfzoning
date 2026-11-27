@@ -29,10 +29,13 @@ D_RHO = 0.005              # engineering: log-frequency step (0.5%)
 SPACING_FT = (60.0, 1500.0)  # engineering: the block spacings compared (shortest alley block to longest block)
 
 
-def power(img: np.ndarray):
-    """The power spectrum of a picture (rows = y up), centre in the middle; and the picture's side N in px."""
+def power(img: np.ndarray, window: bool = True):
+    """The power spectrum of a picture (rows = y up), centre in the middle; and the picture's side N in px.
+    `window`: fade the picture to nothing towards its edges (a Hann window) before the transform."""
     h, w = img.shape
-    a = (img - img.mean()) * np.hanning(h)[:, None] * np.hanning(w)[None]
+    a = img - img.mean()
+    if window:
+        a = a * np.hanning(h)[:, None] * np.hanning(w)[None]
     n = 1 << int(math.ceil(math.log2(max(h, w))))
     return np.abs(np.fft.fftshift(np.fft.fft2(a, s=(n, n)))) ** 2, n
 
@@ -73,29 +76,36 @@ def grids(d: int):
     return theta, rho_m
 
 
-def turn_scale(LPs: np.ndarray, rho_s0: float, LPm: np.ndarray, rho_m0: float, n_top: int = 10):
-    """Candidates [(score, turn in radians mod pi, ft per px)], best first.  LPs is longer along rho than LPm; for
-    each shift of LPm along LPs the two are correlated over every turn (FFT along the angle)."""
+def surface(LPs: np.ndarray, LPm: np.ndarray) -> np.ndarray:
+    """The correlation of the two log-polar spectra at every (shift of LPm along LPs's log frequency, turn)."""
     n_s, n_m, n_t = len(LPs), len(LPm), LPs.shape[1]
     Fs, Fm = np.fft.rfft(LPs, axis=1), np.fft.rfft(LPm, axis=1)
     e_s = np.concatenate([[0.0], np.cumsum((LPs ** 2).sum(1))])
     e_m = float((LPm ** 2).sum())
-    shifts = np.arange(0, n_s - n_m + 1)
-    C = np.empty((len(shifts), n_t))
-    for k in shifts:
+    C = np.empty((n_s - n_m + 1, n_t))
+    for k in range(len(C)):
         c = np.fft.irfft((Fm * np.conj(Fs[k:k + n_m])).sum(0), n_t)
         C[k] = c / math.sqrt(max(e_m * (e_s[k + n_m] - e_s[k]), 1e-30))
+    return C
+
+
+def ft_per_px(k, rho_s0: float, rho_m0: float):
+    """rho_s = rho_m + log(ft per px): cycles per px = cycles per ft x ft per px."""
+    return np.exp(rho_s0 + np.asarray(k) * D_RHO - rho_m0)
+
+
+def turn_scale(LPs: np.ndarray, rho_s0: float, LPm: np.ndarray, rho_m0: float, n_top: int = 10):
+    """Candidates [(score, turn in radians mod pi, ft per px)], best first.  LPs is longer along rho than LPm; for
+    each shift of LPm along LPs the two are correlated over every turn (FFT along the angle)."""
+    C = surface(LPs, LPm)
     # local maxima: the best in a neighbourhood of 3 degrees x 3% (the angle wraps)
     wt, wr = int(round(3 / D_THETA)), int(round(0.03 / D_RHO))
     pad = np.concatenate([C[:, -wt:], C, C[:, :wt]], 1)
     mx = ndimage.maximum_filter(pad, size=(2 * wr + 1, 2 * wt + 1), mode="nearest")[:, wt:-wt]
     ks, ts = np.nonzero((C == mx) & (C > 0))
     order = np.argsort(-C[ks, ts])[:n_top]
-    out = []
-    for k, t in zip(ks[order], ts[order]):
-        # rho_s = rho_m + log(ft per px): cycles per px = cycles per ft x ft per px
-        out.append((float(C[k, t]), float(np.radians(t * D_THETA)), float(math.exp(rho_s0 + k * D_RHO - rho_m0))))
-    return out
+    return [(float(C[k, t]), float(np.radians(t * D_THETA)), float(ft_per_px(k, rho_s0, rho_m0)))
+            for k, t in zip(ks[order], ts[order])]
 
 
 def scan_log_polar(skel: np.ndarray):
@@ -107,8 +117,8 @@ def scan_log_polar(skel: np.ndarray):
     return log_polar(P, n, d, rho_s, theta), float(rho_s[0])
 
 
-def map_log_polar(lines, box):
-    P, n = power(map_picture(lines, box))
+def map_log_polar(lines, box, window: bool = True):
+    P, n = power(map_picture(lines, box), window)
     theta, rho_m = grids(1)
     return log_polar(P, n, MAP_FT, rho_m, theta), float(rho_m[0])
 
