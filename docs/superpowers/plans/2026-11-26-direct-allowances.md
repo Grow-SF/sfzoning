@@ -114,3 +114,22 @@ smallest k whose median lies inside the best k's interval).
   wrong placement there, and how many right ones it accepts. Commit `spike: calibration checked on held-out sheets`.
 - [ ] **Step 2: STOP.** Send the owner the three pictures and a short table: allowance by distance, neighbour count,
   wrong placements at or above 10^9 and the calibrated odds. Wait for his go before locating any sheet.
+
+---
+
+## Next (owner, 2026-11-26: "Yes I agree")
+
+Measured outcome of Tasks 3-4: against chance, wrong placements reach 10^9 on an even grid; head to head (each
+placement against its own one- and two-block shifts, three turns and two scales) a threshold set at the largest wrong
+margin on the training sheets (e^88.5, crossings + streets) accepted no wrong placement on the held-out sheets (0 of
+180 each) and 80-87% of right ones. So:
+
+- **Locate** (`locate.py`): scan codes (A, B with |AB| from 2 to 6 of the scan's median crossing spacing, C, D among
+  the 8 nearest AB's middle) against today's codes in the bands of the same relative size; scan codes tried fewest
+  look-alikes first; each candidate's chance score must reach the training right placements' lowest 5th percentile
+  (measured) before its rivals are scored; accepted when it beats its own rivals and the best different candidate
+  so far by more than the threshold. Engineering limit: 30 minutes of candidates per sheet (logged; "not placed" if
+  reached).
+- **Grow**: matches seeded from the accepted placement, then outward from the 7 nearest matched crossings (Task 2),
+  each matched when more likely real than extra; a final pass through a TPS of all matches, labels counted.
+- **Place the 8 sheets** in the spike root, warp, score in feet, pictures: as the street-crossing plan's Task 3.
