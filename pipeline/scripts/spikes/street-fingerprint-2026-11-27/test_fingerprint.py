@@ -1,6 +1,7 @@
 """Tests for the fingerprint spike's own steps on a made-up city (the earlier spike's generator)."""
 import math
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -112,6 +113,40 @@ def test_no_scale_evidence_without_two_other_sheets_and_no_ground_without_area()
     assert agree.new_share(shapely.Polygon(), [s["A"][0].foot]) == 0.0
     pick, _, _ = agree.pick_sheets(s)
     assert pick["B"] == 1                                          # candidate 0 lies wholly on A's ground
+
+
+def _rotated_sheets(rng, n):
+    """n sheet-sized areas, each turned a few degrees and moved, so their union has slanted edges."""
+    return [shapely.affinity.translate(shapely.affinity.rotate(shapely.box(0, 0, 9850, 13000), rng.uniform(-5, 5), origin=(0, 0)),
+                               rng.uniform(0, 9000), rng.uniform(0, 13000)) for _ in range(n)]
+
+
+def test_new_share_is_a_share_and_a_footprint_on_others_ground_never_wins():
+    rng = np.random.default_rng(1)
+    for _ in range(300):
+        a, b, c = _rotated_sheets(rng, 3)
+        assert 0.0 <= agree.new_share(a, [a, b, c]) <= 1.0     # a is among the others: wholly covered
+    # three rotated, overlapping neighbours; C's step 3 pick lies wholly on them, its other candidate on its own ground
+    for _ in range(100):
+        a, b, c = _rotated_sheets(rng, 3)
+        s = {"A": [agree.Cand(246.0, a, math.log(9866.0))], "B": [agree.Cand(566.0, b, math.log(9877.0))],
+             "C": [agree.Cand(165.5, shapely.union_all([a, b]), math.log(9816.0)),
+                   agree.Cand(105.6, shapely.affinity.translate(c, 90000, 0), math.log(9783.0))]}
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")                      # a NaN from a negative share would warn in log
+            pick, _, info = agree.pick_sheets(s)
+        assert not any(np.isnan(v) for vs in info["log_values"].values() for v in vs)
+        assert all(0.0 <= x <= 1.0 for xs in info["shares"].values() for x in xs)
+        assert pick["C"] == 1
+
+
+def test_short_side_of_a_pixel_outline_is_right_and_quiet():
+    mask = np.zeros((50, 80), bool)
+    mask[10:40, 5:75] = True                                      # 70 wide, 30 high: axis-aligned edges
+    mask[10:20, 5:15] = False                                     # a notch; the rectangle around it is the same
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert agree.short_side_px(agree.kept_outline(mask)) == pytest.approx(30.0)
 
 
 def test_sheet_wholly_on_other_ground_keeps_its_pick():

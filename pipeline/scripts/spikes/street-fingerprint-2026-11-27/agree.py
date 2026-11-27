@@ -47,7 +47,11 @@ def kept_outline(mask: np.ndarray) -> shapely.Geometry:
 
 
 def short_side_px(kept: shapely.Geometry) -> float:
-    xy = np.asarray(shapely.minimum_rotated_rectangle(kept).exterior.coords)
+    # GEOS divides by a zero run when an edge is axis-aligned (every pixel outline has them), which numpy reports as a
+    # RuntimeWarning; the rectangle it returns is right, so only that report is silenced
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rect = shapely.minimum_rotated_rectangle(kept)
+    xy = np.asarray(rect.exterior.coords)
     sides = np.hypot(*np.diff(xy, axis=0).T)[:2]
     return float(sides.min())
 
@@ -61,8 +65,10 @@ def footprint(kept: shapely.Geometry, pl: tuple) -> shapely.Geometry:
 def new_share(foot: shapely.Geometry, others: list) -> float:
     if foot.area == 0:
         return 0.0
-    covered = foot.intersection(shapely.union_all(others)).area if others else 0.0
-    return 1.0 - covered / foot.area
+    # the part left after taking the others away, so the share is an area over an area: never negative, which
+    # "1 - covered / area" was when floating point made the covered part a hair larger than the footprint
+    left = foot.difference(shapely.union_all(others)).area if others else foot.area
+    return min(1.0, left / foot.area)
 
 
 def _log_scale_fit(cands: dict, pick: dict) -> tuple:
