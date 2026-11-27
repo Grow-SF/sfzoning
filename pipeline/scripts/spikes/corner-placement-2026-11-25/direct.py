@@ -81,9 +81,11 @@ def fit_two_rayleigh(d: np.ndarray, iters: int = 2000) -> dict:
     return {"core": s1, "broad": s2, "broad_share": b}
 
 
-def band_codes(W: np.ndarray, lo: float, hi: float) -> np.ndarray:
+def band_codes(W: np.ndarray, lo: float, hi: float, m: int | None = None) -> np.ndarray:
     """Every code (A, B, C, D) of the locate step's rule in one band: A, B with lo <= |AB| < hi, C, D two of the up to
-    CODE_M crossings nearest AB's middle inside AB's circle.  Unordered (the similarity fit does not care)."""
+    m (default CODE_M) crossings nearest AB's middle inside AB's circle.  Unordered (the similarity fit does not
+    care)."""
+    m = CODE_M if m is None else m
     tree = cKDTree(W)
     out = []
     for a, nb in enumerate(tree.query_ball_point(W, hi)):
@@ -91,8 +93,8 @@ def band_codes(W: np.ndarray, lo: float, hi: float) -> np.ndarray:
             if b <= a or math.dist(W[a], W[b]) < lo:
                 continue
             mid, rad = (W[a] + W[b]) / 2, math.dist(W[a], W[b]) / 2
-            dist, ids = tree.query(mid, k=min(CODE_M + 2, len(W)))
-            cd = [int(i) for i, dd in zip(ids, dist) if dd < rad and i not in (a, b)][:CODE_M]
+            dist, ids = tree.query(mid, k=min(m + 2, len(W)))
+            cd = [int(i) for i, dd in zip(ids, dist) if dd < rad and i not in (a, b)][:m]
             for x in range(len(cd)):
                 for y in range(x + 1, len(cd)):
                     out.append((a, b, cd[x], cd[y]))

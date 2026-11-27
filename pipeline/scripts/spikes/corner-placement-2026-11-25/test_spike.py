@@ -136,6 +136,52 @@ def test_grow_follows_shifted_patch_and_says_neither():
     assert lab[-1] == "neither"
 
 
+def test_fast_score_equals_slow_score():
+    import calibrate
+    import vote
+    rng = np.random.default_rng(10)
+    city = _synthetic_city()
+    lo = city.min(0)
+    sheet = city[(city[:, 0] < lo[0] + 6000) & (city[:, 1] < lo[1] + 5000)]
+    truth = (1 / 4.7, math.radians(2.0), np.array([-1.3e6, -4.0e5]))
+    scan = geom.apply(*truth, sheet + rng.normal(0, 5.0, sheet.shape))
+    pl = geom.similarity(scan, sheet)
+    page_box = np.array([scan.min(0) - 50, scan.max(0) + 50])
+    cells = lambda r: (6.0 + 0.001 * r, 25.0, 0.15)
+    cc = sheet.mean(0)
+    for shift in (np.zeros(2), np.array([400.0, 0.0])):
+        p2 = (pl[0], pl[1], pl[2] + shift)
+        slow = calibrate.check_score(scan, p2, cc, cells, city, 0.3, page_box, exclude=(0, 1))
+        fast = vote.score_points(scan, p2, cc, vote.cells_vec(cells), city, cKDTree_of(city), 0.3, page_box,
+                                 exclude=(0, 1))
+        assert abs(fast - slow) < 1e-6 * max(1.0, abs(slow))
+
+
+def cKDTree_of(xy):
+    from scipy.spatial import cKDTree
+    return cKDTree(xy)
+
+
+def test_vote_locates_turned_scaled_crop():
+    import vote
+    rng = np.random.default_rng(8)
+    city = _synthetic_city()
+    lo = city.min(0)
+    sheet = city[(city[:, 0] < lo[0] + 6000) & (city[:, 1] < lo[1] + 5000)]
+    truth = (1 / 4.7, math.radians(2.0), np.array([-1.3e6, -4.0e5]))
+    scan = geom.apply(*truth, sheet + rng.normal(0, 5.0, sheet.shape))
+    scan = np.vstack([scan, geom.apply(*truth, sheet[:25] + [131.0, 77.0])])
+    import locate
+    cells = lambda bi: (lambda r: (6.0, 25.0, 0.15))
+    idx = locate.build_index(city, locate.bands_for_map(city), cells)
+    page_box = np.array([scan.min(0) - 50, scan.max(0) + 50])
+    res = vote.locate(scan, None, page_box, city, idx, cells, extra=0.3, tau=20.0)
+    assert res is not None and res["result"] == "placed"
+    inv = geom.similarity(scan[:len(sheet)], sheet)
+    centre = page_box.mean(0)[None]
+    assert math.dist(geom.apply(*res["placement"], centre)[0], geom.apply(*inv, centre)[0]) < 60.0
+
+
 def test_pick_k_smallest_equivalent():
     import direct
     curve = {2: {"median": 9, "lo": 8, "hi": 10}, 3: {"median": 7, "lo": 6.5, "hi": 7.5},

@@ -61,7 +61,7 @@ def cmd_index():
     log("bands", [(round(a), round(b)) for a, b in bands])
     idx = locate.build_index(ref0["xy"], bands, cells)
     with open(OUT / "locate_index.pkl", "wb") as f:
-        pickle.dump([{k: v for k, v in b.items() if k != "tree"} for b in idx], f)
+        pickle.dump(idx, f, protocol=pickle.HIGHEST_PROTOCOL)              # trees too: built once, loaded per sheet
     log("index", [len(b["mq4"]) for b in idx])
 
 
@@ -85,8 +85,9 @@ def cmd_place(sid: str):
     with open(OUT / "locate_index.pkl", "rb") as f:
         idx = pickle.load(f)
     for b in idx:
-        b["tree"] = cKDTree(calibrate._codes(map_xy, b["mq4"]))
-    log(sid, "crossings")
+        if "tree" not in b:
+            b["tree"] = cKDTree(calibrate._codes(map_xy, b["mq4"]))
+    log(sid, f"index loaded ({time.monotonic() - t0:.1f} s); crossings")
     sc = streetgraph.street_crossings(series, sheet)
     scan = sc["xy"]
     folder = ROOT / "work" / series / sheet
@@ -97,12 +98,18 @@ def cmd_place(sid: str):
     stree = STRtree(lines)
     st = {"paths": calibrate.scan_streets(sc), "tree": stree, "bg": calibrate.background_density(stree, map_xy, rng),
           "extra": nums["street_extra"]}
-    log(sid, f"{len(scan)} crossings, {len(st['paths'])} streets; gate {nums['gate']:.1f}, threshold {nums['tau']:.1f}")
-    res = locate.locate(scan, st, page_box, map_xy, idx, cells, nums["extra"], nums["gate"], nums["tau"],
-                        TIME_CAP_S, log=lambda *a: log(sid, *a))
-    rec = {"sheet": sid, "crossings": int(len(scan)), "streets": len(st["paths"]),
-           "gate": nums["gate"], "tau": nums["tau"]}
-    if res is None:
+    log(sid, f"{len(scan)} crossings, {len(st['paths'])} streets ({time.monotonic() - t0:.1f} s); "
+             f"threshold {nums['tau']:.1f}")
+    import vote
+    st_v = {"E": vote.street_arrays(st["paths"]), "tree": stree, "bgv": vote.bg_vec(stree, map_xy, rng),
+            "extra": nums["street_extra"]}
+    res = vote.locate(scan, st_v, page_box, map_xy, idx, cells, nums["extra"], nums["tau"], table=nums["table"],
+                      log=lambda *a: log(sid, *a))
+    rec = {"sheet": sid, "crossings": int(len(scan)), "streets": len(st["paths"]), "tau": nums["tau"]}
+    if res is not None:
+        log(sid, f"located: {res['result']} in {res['seconds']} s (votes {res['seconds_vote']} s); margin over own "
+                 f"rivals {res['margin_own']:.1f}, over runner-up {res['margin_runner']}")
+    if res is None or res["result"] != "placed":
         rec.update(result="not placed", seconds=round(time.monotonic() - t0, 1))
         _write(series, sheet, rec)
         return
