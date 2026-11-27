@@ -27,6 +27,7 @@ import sheetdata  # noqa: E402
 import fingerprint as fp  # noqa: E402
 import run_series  # noqa: E402
 import spectrum  # noqa: E402
+import stitch  # noqa: E402
 import place_sheet  # noqa: E402
 import vote as oldvote  # noqa: E402
 from sfzmaps import config  # noqa: E402
@@ -34,7 +35,7 @@ from sfzmaps.transform import GCP, SheetTransform  # noqa: E402
 
 
 def placed_transform(sid: str):
-    for kind in ("placed_lines", "placed"):
+    for kind in stitch.KINDS:
         f = sheetdata.OUT / kind / sid / "transform.json"
         if f.exists():
             return SheetTransform.from_json(json.loads(f.read_text()))

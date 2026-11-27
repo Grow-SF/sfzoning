@@ -1,14 +1,17 @@
 """SPIKE (2026-11-27): every placed sheet of a series warped onto one north-up picture of today's map.
 
 Each sheet's page (after the frame cut) is warped by its fingerprint placement
-(data/place/street-fingerprint/placed_lines/<series>/<sheet>/transform.json when the straight-line step was run on
-it, else .../placed/...).  Where sheets overlap the darker px wins (ink over paper).  Two pictures: the scans alone,
+(data/place/street-fingerprint/<kind>/<series>/<sheet>/transform.json, the first of KINDS that has one: placed_agree
+(sheets agreed at their shared crossings), else placed_lines, else placed).  Where sheets overlap the darker px wins (ink over paper).  Two pictures: the scans alone,
 and the same with today's block lines (the year's lots merged by block) drawn thin in red on top.
 
 The warp is worked out on a coarse grid (every GRID px of the picture) and filled in between; the error of that
 against the exact warp is measured on every sheet and printed.
 
-usage: stitch.py SERIES [FT_PER_PX] [FOLDERS]   (FOLDERS: e.g. repick, or placed_lines,placed)
+The pictures are stitched/<series>_stitched{tag}.jpg, _stitched_lines{tag}.jpg, _stitched_lines_small{tag}.jpg, and
+the sidecar <series>_stitched{tag}.json (x0, y1, ft, W, H and which folder each sheet came from).
+
+usage: stitch.py SERIES [FT_PER_PX] [--kinds a,b,c] [--tag NAME]   (tag NAME gives "_NAME" in the file names)
 """
 import json
 import sys
@@ -29,7 +32,10 @@ GRID = 16                  # engineering: the warp is exact every GRID px (its e
 MARGIN_FT = 500.0          # engineering: blank border around the sheets
 
 
-def main(series: str, ft: float, kinds=("placed_lines", "placed"), tag: str = ""):
+KINDS = ("placed_agree", "placed_lines", "placed")   # result folders, first with a transform.json wins
+
+
+def main(series: str, ft: float, kinds: tuple = KINDS, tag: str = "") -> None:
     todo, skipped = run_series.sheets_of(series)
     placed = []
     for sid in todo:
@@ -78,7 +84,7 @@ def main(series: str, ft: float, kinds=("placed_lines", "placed"), tag: str = ""
               f"{err.max():.3f} page px of {len(err)} sampled", flush=True)
     out = sheetdata.OUT / "stitched"
     out.mkdir(parents=True, exist_ok=True)
-    plain = out / f"{series}{tag}_stitched.jpg"
+    plain = out / f"{series}_stitched{tag}.jpg"
     cv2.imwrite(str(plain), canvas, [cv2.IMWRITE_JPEG_QUALITY, 88])
     t0 = time.perf_counter()
     img = cv2.cvtColor(canvas, cv2.COLOR_GRAY2BGR)
@@ -90,19 +96,27 @@ def main(series: str, ft: float, kinds=("placed_lines", "placed"), tag: str = ""
             xy = shapely.get_coordinates(ring)
             px = np.c_[(xy[:, 0] - x0) / ft, (y1 - xy[:, 1]) / ft]
             cv2.polylines(img, [np.round(px * 16).astype(np.int32)], False, (0, 0, 230), 1, cv2.LINE_AA, 4)
-    lined = out / f"{series}{tag}_stitched_lines.jpg"
+    lined = out / f"{series}_stitched_lines{tag}.jpg"
     cv2.imwrite(str(lined), img, [cv2.IMWRITE_JPEG_QUALITY, 88])
-    small = out / f"{series}{tag}_stitched_lines_small.jpg"
+    small = out / f"{series}_stitched_lines_small{tag}.jpg"
     k = 1800 / max(img.shape[:2])
     cv2.imwrite(str(small), cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA),
                 [cv2.IMWRITE_JPEG_QUALITY, 88])
+    (out / f"{series}_stitched{tag}.json").write_text(json.dumps(
+        {"x0": float(x0), "y1": float(y1), "ft": ft, "W": W, "H": H, "kinds": {s: kd for s, kd, *_ in placed}}))
     print(f"today's block lines drawn in {time.perf_counter() - t0:.1f} s; {W} x {H} px at {ft} ft per px\n{plain}\n"
           f"{lined}\n{small}")
 
 
 if __name__ == "__main__":
-    # optional third argument: the result folders to take each sheet from, first found wins (default
-    # placed_lines,placed); the pictures' names then carry it
-    kinds = tuple(sys.argv[3].split(",")) if len(sys.argv) > 3 else ("placed_lines", "placed")
-    main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 6.0, kinds,
-         "_" + "_".join(kinds) if len(sys.argv) > 3 else "")
+    args, opts, k = [], {}, 1
+    while k < len(sys.argv):
+        if sys.argv[k] in ("--kinds", "--tag"):
+            opts[sys.argv[k]] = sys.argv[k + 1]
+            k += 2
+        else:
+            args.append(sys.argv[k])
+            k += 1
+    main(args[0], float(args[1]) if len(args) > 1 else 6.0,
+         tuple(opts["--kinds"].split(",")) if "--kinds" in opts else KINDS,
+         "_" + opts["--tag"] if opts.get("--tag") else "")
