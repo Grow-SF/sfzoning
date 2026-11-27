@@ -8,7 +8,7 @@ and the same with today's block lines (the year's lots merged by block) drawn th
 The warp is worked out on a coarse grid (every GRID px of the picture) and filled in between; the error of that
 against the exact warp is measured on every sheet and printed.
 
-usage: stitch.py SERIES [FT_PER_PX]
+usage: stitch.py SERIES [FT_PER_PX] [FOLDERS]   (FOLDERS: e.g. repick, or placed_lines,placed)
 """
 import json
 import sys
@@ -29,11 +29,11 @@ GRID = 16                  # engineering: the warp is exact every GRID px (its e
 MARGIN_FT = 500.0          # engineering: blank border around the sheets
 
 
-def main(series: str, ft: float):
+def main(series: str, ft: float, kinds=("placed_lines", "placed"), tag: str = ""):
     todo, skipped = run_series.sheets_of(series)
     placed = []
     for sid in todo:
-        for kind in ("placed_lines", "placed"):
+        for kind in kinds:
             f = sheetdata.OUT / kind / sid / "transform.json"
             if f.exists():
                 page = inputs.erased_page(*sid.split("/"))
@@ -78,7 +78,7 @@ def main(series: str, ft: float):
               f"{err.max():.3f} page px of {len(err)} sampled", flush=True)
     out = sheetdata.OUT / "stitched"
     out.mkdir(parents=True, exist_ok=True)
-    plain = out / f"{series}_stitched.jpg"
+    plain = out / f"{series}{tag}_stitched.jpg"
     cv2.imwrite(str(plain), canvas, [cv2.IMWRITE_JPEG_QUALITY, 88])
     t0 = time.perf_counter()
     img = cv2.cvtColor(canvas, cv2.COLOR_GRAY2BGR)
@@ -90,9 +90,9 @@ def main(series: str, ft: float):
             xy = shapely.get_coordinates(ring)
             px = np.c_[(xy[:, 0] - x0) / ft, (y1 - xy[:, 1]) / ft]
             cv2.polylines(img, [np.round(px * 16).astype(np.int32)], False, (0, 0, 230), 1, cv2.LINE_AA, 4)
-    lined = out / f"{series}_stitched_lines.jpg"
+    lined = out / f"{series}{tag}_stitched_lines.jpg"
     cv2.imwrite(str(lined), img, [cv2.IMWRITE_JPEG_QUALITY, 88])
-    small = out / f"{series}_stitched_lines_small.jpg"
+    small = out / f"{series}{tag}_stitched_lines_small.jpg"
     k = 1800 / max(img.shape[:2])
     cv2.imwrite(str(small), cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA),
                 [cv2.IMWRITE_JPEG_QUALITY, 88])
@@ -101,4 +101,8 @@ def main(series: str, ft: float):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 6.0)
+    # optional third argument: the result folders to take each sheet from, first found wins (default
+    # placed_lines,placed); the pictures' names then carry it
+    kinds = tuple(sys.argv[3].split(",")) if len(sys.argv) > 3 else ("placed_lines", "placed")
+    main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 6.0, kinds,
+         "_" + "_".join(kinds) if len(sys.argv) > 3 else "")

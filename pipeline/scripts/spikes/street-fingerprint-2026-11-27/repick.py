@@ -13,7 +13,7 @@ Start from step 3's picks; in turn, each sheet takes its candidate with the best
 current picks; repeat until no sheet changes (PASSES at most, reported).  Check only: each pick's page centre against
 today's placement.
 
-usage: repick.py SERIES [--write]   (--write: the picks' transform.json into data/place/street-fingerprint/placed/)
+usage: repick.py SERIES [--write]   (--write: the picks' transform.json into data/place/street-fingerprint/repick/)
 """
 import json
 import math
@@ -99,7 +99,7 @@ def main(series: str, write: bool):
               f"whole score {rows[pick[sid]][2]:.0f}); next best candidate's {second[0] if second else '-'}; centre "
               f"{off:.0f} ft from today's", flush=True)
         if write:
-            folder = sheetdata.OUT / "placed" / sid
+            folder = sheetdata.OUT / "repick" / sid               # its own folder: the placements in use stay
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "transform.json").write_text(json.dumps(runner._transform_json(T, "auto")))
 
