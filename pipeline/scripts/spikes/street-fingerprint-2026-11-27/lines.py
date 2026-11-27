@@ -97,7 +97,25 @@ def otsu(x: np.ndarray) -> float:
     return float(threshold_otsu(np.asarray(x, float)))
 
 
-def search(T, shape, ink, runs, reach_ft: float) -> list:
+def off_street(runs: np.ndarray) -> np.ndarray:
+    """Owner (2026-11-27): "it shouldn't match near a blockline or street".  Keeps the runs of today's map that are
+    NOT a block's face on a street: a run is dropped when more than half of it lies within one street width
+    (linework.STREET_FT) of a street centre line of today's map, retired streets included."""
+    import geopandas as gpd
+
+    from sfzmaps import linework
+    streets = gpd.read_parquet(sheetdata.PIPE / "data" / "ref" / "streets.parquet")
+    tree = shapely.STRtree(streets.geometry.values)
+    keep = np.zeros(len(runs), bool)
+    for i, (A, B) in enumerate(runs):
+        n = max(2, int(np.hypot(*(B - A)) / 20.0) + 1)
+        P = shapely.points(A[None] + np.linspace(0, 1, n)[:, None] * (B - A)[None])
+        _, d = tree.query_nearest(P, return_distance=True, all_matches=False)
+        keep[i] = np.mean(d <= linework.STREET_FT) <= 0.5
+    return runs[keep]
+
+
+def search(T, shape, ink, runs, reach_ft: float, street_dist=None) -> list:
     """Every run's best printed line under placement T, the split by contrast, and one of today's runs per printed
     line (the one found nearest to where it was expected)."""
     p = measures.Today(T, shape)
@@ -115,6 +133,15 @@ def search(T, shape, ink, runs, reach_ft: float) -> list:
         ang = math.atan2(b[1] - a[1], b[0] - a[0]) + r[3]
         u = np.array([math.cos(ang), math.sin(ang)])
         mid = (a + b) / 2 + r[2] * np.array([-u[1], u[0]])
+        if street_dist is not None:
+            # nor a printed line that runs along what the finder calls street: more than half of it within one
+            # street width of the street area
+            from sfzmaps import linework
+            n = max(2, int(L / 4) + 1)
+            q = np.round((mid - L / 2 * u)[None] + np.linspace(0, 1, n)[:, None] * (L * u)[None]).astype(int)
+            ok = (q[:, 0] >= 0) & (q[:, 0] < shape[1]) & (q[:, 1] >= 0) & (q[:, 1] < shape[0])
+            if ok.any() and np.mean(street_dist[q[ok, 1], q[ok, 0]] <= linework.STREET_FT / ft) > 0.5:
+                continue
         found.append({"A": A.tolist(), "B": B.tolist(), "cover": r[0], "background": r[1], "offset_ft": r[2] * ft,
                       "turn_deg": math.degrees(r[3]), "length_ft": float(np.hypot(*(B - A))),
                       "contrast": r[0] - r[1], "mid": mid.tolist(), "u": u.tolist(), "len_px": L,
@@ -176,12 +203,19 @@ def main(series: str, sheet: str, picture: bool):
     ink = cv2.dilate((page < 128).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
     t0 = time.perf_counter()
     faces = look._faces_world(series, shape, {"p": p0})
+    import streetgraph
+    mask, _ = streetgraph.street_mask(series, sheet)
+    street_dist = cv2.distanceTransform((~mask).astype(np.uint8), cv2.DIST_L2, 5)   # px to the finder's street area
     base_gcps = list(T0.gcps)
     T, moved, printed, found, split = T0, None, [], [], None
     t1 = time.perf_counter()
     for l_min, reach in PLAN:                                         # longest lines first, then a tighter search
-        runs = straight_runs(faces, l_min)
-        found, printed, split = search(T, shape, ink, runs, reach)
+        every = straight_runs(faces, l_min)
+        runs = off_street(every)
+        found, printed, split = search(T, shape, ink, runs, reach, street_dist)
+        print(f"   ({len(every) - len(runs)} of {len(every)} runs dropped as a block's face on a street; "
+              f"{len(runs) - len(found)} more dropped: off the page, or the printed line found runs along detected "
+              f"street)", flush=True)
         T, moved = refit(T, base_gcps, printed)
         print(f"   runs of {l_min:.0f} ft or more, search {reach:.0f} ft either side: {len(runs)} runs, "
               f"{len(found)} on the page, {len(printed)} printed lines (contrast split {split:.2f})", flush=True)
