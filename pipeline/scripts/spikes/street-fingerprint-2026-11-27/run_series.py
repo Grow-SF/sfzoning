@@ -128,6 +128,7 @@ def place(sid: str, city: dict, city_tree, nums: dict, cvec, tol: float, zone: f
                    grid9_vs_today_ft_max=float(d.max()))
     rec["_T"] = T
     rec["_shape"] = (sc["h"], sc["w"])
+    rec["_spikes"] = spikes                                           # every fitted candidate, best score first
     return rec
 
 
@@ -157,6 +158,7 @@ def main(series: str, pictures: bool, only=()):
         folder = sheetdata.OUT / "placed" / sid
         folder.mkdir(parents=True, exist_ok=True)
         T, shape = rec.pop("_T", None), rec.pop("_shape", None)
+        rec.pop("_spikes", None)
         (folder / "result.json").write_text(json.dumps(rec, indent=1, default=float))
         out[sid] = rec
         if T is None:
