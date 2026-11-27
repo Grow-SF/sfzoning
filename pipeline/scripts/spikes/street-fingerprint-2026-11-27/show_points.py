@@ -56,6 +56,12 @@ def main(series: str, sheet: str, streets: bool = False):
         for path in sc["paths"]:                                      # the centre lines between crossings
             q = to_px(T.to_world(np.asarray(path, float) * [1, -1]))
             cv2.polylines(img, [np.round(q).astype(np.int32)], False, CENTRE, 2, cv2.LINE_AA)
+    if streets:
+        # today's block lines again, on top of the green and thicker (owner 2026-11-27: "print the red lines on top
+        # so I can see them")
+        from sfzmaps.place import look
+        for ring in look._faces_world(series, shape, {"p": p}):
+            cv2.polylines(img, [np.round(to_px(ring) * 16).astype(np.int32)], False, (0, 0, 255), 2, cv2.LINE_AA, 4)
     g = np.array([[q.px, q.py, q.wx, q.wy] for q in T.gcps])
     matched = {(round(a, 3), round(b, 3)) for a, b in g[:, :2]}
     free = np.array([q for q in page if (round(q[0], 3), round(q[1], 3)) not in matched]).reshape(-1, 2)
