@@ -11,7 +11,7 @@ warped.png / warped_whole.jpg (the scan warped onto today's map, today's block l
 sfzmaps.place.look.warped_scan, as `sfzmaps place warped` draws it).  Where today's placement exists, the page
 centre's distance from it is recorded (check only).
 
-usage: run_series.py SERIES [--no-pictures]
+usage: run_series.py SERIES [--no-pictures] [sheet ...]   (FP_CANDIDATES=3: carry three step 1 candidates on)
 """
 import csv
 import json
@@ -37,7 +37,8 @@ import vote as oldvote  # noqa: E402
 
 SIDE = 2048                # engineering: same placements as 4096 on the 8 sheets (place_fp.py)
 BUDGET = 200_000           # engineering: same placements as no budget on the 8 sheets; 50,000 lost one
-SPIKES = 4                 # engineering: spikes fitted and matched
+SPIKES = 4                 # engineering: spikes fitted and matched, per step 1 candidate
+CANDIDATES = int(__import__("os").environ.get("FP_CANDIDATES", 1))   # step 1 candidates carried on (testing 1 against 3)
 UPSIDE_DOWN = False        # owner 2026-11-27: no sheet is scanned upside down
 
 
@@ -75,14 +76,18 @@ def place(sid: str, city: dict, city_tree, nums: dict, cvec, tol: float, zone: f
     LPd, rm0 = spectrum.map_log_polar(city["lines"], dbox)
     t.append(time.perf_counter())                                     # the district's side
     LPs, rs0 = spectrum.scan_log_polar(sc["skeleton"])
-    c1, th, s = spectrum.turn_scale(LPs, rs0, LPd, rm0, n_top=1)[0]
+    cands = spectrum.turn_scale(LPs, rs0, LPd, rm0, n_top=CANDIDATES)
+    c1, th, s = cands[0]
     t.append(time.perf_counter())                                     # step 1
     spikes = []
-    for th2 in ([th, th + math.pi] if UPSIDE_DOWN else __import__("place_city").ways_up(th)):
-        peaks, info = fp.vote(fp.turned(scan, s, th2), district, tol, budget=BUDGET)
-        spikes += [{"votes": v, "pl": (s, th2, shift)} for v, shift in peaks]
-    spikes.sort(key=lambda r: -r["votes"])
-    spikes = spikes[:SPIKES]
+    for rank, (c, th_c, s_c) in enumerate(cands):
+        # votes are not comparable between scales: every candidate keeps its own top spikes
+        own = []
+        for th2 in ([th_c, th_c + math.pi] if UPSIDE_DOWN else __import__("place_city").ways_up(th_c)):
+            peaks, info = fp.vote(fp.turned(scan, s_c, th2), district, tol, budget=BUDGET)
+            own += [{"votes": v, "pl": (s_c, th2, shift), "candidate": rank + 1} for v, shift in peaks]
+        own.sort(key=lambda r: -r["votes"])
+        spikes += own[:SPIKES]
     t.append(time.perf_counter())                                     # step 2
     rec = {"sheet": sid, "crossings": int(len(scan)), "district": districts.annotations()[sid],
            "district_crossings": int(len(district.xy)), "step1_score": c1, "ft_per_px": s,
@@ -111,7 +116,7 @@ def place(sid: str, city: dict, city_tree, nums: dict, cvec, tol: float, zone: f
     ms = dict(zip(("district", "step1", "step2", "fit_and_step3", "tps"),
                   [round(1000 * (b - a)) for a, b in zip(t, t[1:])]))
     rec.update(result="placed", ms=ms, ms_placing=sum(v for k, v in ms.items() if k != "district"),
-               votes=win["votes"], score=win["score"], rival_score=rival, matched=len(win["pairs"]),
+               votes=win["votes"], candidate=win["candidate"], score=win["score"], rival_score=rival, matched=len(win["pairs"]),
                today=int((st == "today").sum()), retired=int((st != "today").sum()),
                placed_ft_per_px=win["pl"][0], placed_turn_deg=math.degrees(win["pl"][1]) % 360)
     wd = sheetdata.PIPE / "data" / "warp" / sid
@@ -126,7 +131,7 @@ def place(sid: str, city: dict, city_tree, nums: dict, cvec, tol: float, zone: f
     return rec
 
 
-def main(series: str, pictures: bool):
+def main(series: str, pictures: bool, only=()):
     from sfzmaps import runner
     from sfzmaps.place import look, measures
     spectrum.MAX_SIDE = SIDE
@@ -138,6 +143,8 @@ def main(series: str, pictures: bool):
     tol = 3 * math.sqrt(2) * core
     zone = fp.zone_ft(city["xy"])
     todo, skipped = sheets_of(series)
+    if only:
+        todo, skipped = [t for t in todo if t.split("/")[1] in only], []
     for sid, why in skipped:
         print(f"{sid}: skipped ({why})", flush=True)
     out = {}
@@ -168,8 +175,9 @@ def main(series: str, pictures: bool):
               f"{rec['placed_turn_deg']:.1f} deg | matched {rec['matched']} of {rec['crossings']} | score "
               f"{rec['score']:.0f} vs rival {'none' if rec['rival_score'] is None else round(rec['rival_score'])} | "
               f"{chk}{pic}", flush=True)
-    (sheetdata.OUT / f"series__{series}.json").write_text(json.dumps(out, indent=1, default=float))
+    if not only:
+        (sheetdata.OUT / f"series__{series}.json").write_text(json.dumps(out, indent=1, default=float))
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], "--no-pictures" not in sys.argv)
+    main(sys.argv[1], "--no-pictures" not in sys.argv, [a for a in sys.argv[2:] if not a.startswith("--")])
