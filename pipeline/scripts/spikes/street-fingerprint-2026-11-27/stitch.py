@@ -1,0 +1,104 @@
+"""SPIKE (2026-11-27): every placed sheet of a series warped onto one north-up picture of today's map.
+
+Each sheet's page (after the frame cut) is warped by its fingerprint placement
+(data/place/street-fingerprint/placed_lines/<series>/<sheet>/transform.json when the straight-line step was run on
+it, else .../placed/...).  Where sheets overlap the darker px wins (ink over paper).  Two pictures: the scans alone,
+and the same with today's block lines (the year's lots merged by block) drawn thin in red on top.
+
+The warp is worked out on a coarse grid (every GRID px of the picture) and filled in between; the error of that
+against the exact warp is measured on every sheet and printed.
+
+usage: stitch.py SERIES [FT_PER_PX]
+"""
+import json
+import sys
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+import shapely
+
+sys.path.insert(0, str(Path(__file__).parent))
+import sheetdata  # noqa: E402
+import run_series  # noqa: E402
+from sfzmaps.place import inputs, measures  # noqa: E402
+from sfzmaps.transform import SheetTransform  # noqa: E402
+
+GRID = 16                  # engineering: the warp is exact every GRID px (its error against the exact warp is printed)
+MARGIN_FT = 500.0          # engineering: blank border around the sheets
+
+
+def main(series: str, ft: float):
+    todo, skipped = run_series.sheets_of(series)
+    placed = []
+    for sid in todo:
+        for kind in ("placed_lines", "placed"):
+            f = sheetdata.OUT / kind / sid / "transform.json"
+            if f.exists():
+                page = inputs.erased_page(*sid.split("/"))
+                T = SheetTransform.from_json(json.loads(f.read_text()))
+                p = measures.Today(T, page.shape[:2])
+                h, w = page.shape[:2]
+                c = np.asarray(p.to_world(np.array([[0, 0], [w, 0], [w, h], [0, h]], float)))
+                placed.append((sid, kind, page, p, c))
+                break
+        else:
+            print(f"{sid}: no placement, left out")
+    corners = np.vstack([c for *_, c in placed])
+    x0, y1 = corners[:, 0].min() - MARGIN_FT, corners[:, 1].max() + MARGIN_FT
+    W = int((corners[:, 0].max() + MARGIN_FT - x0) / ft)
+    H = int((y1 - (corners[:, 1].min() - MARGIN_FT)) / ft)
+    canvas = np.full((H, W), 255, np.uint8)
+    rng = np.random.default_rng(0)
+    for sid, kind, page, p, c in placed:
+        t0 = time.perf_counter()
+        c0 = max(0, int((c[:, 0].min() - x0) / ft))
+        c1 = min(W, int((c[:, 0].max() - x0) / ft) + 2)
+        r0 = max(0, int((y1 - c[:, 1].max()) / ft))
+        r1 = min(H, int((y1 - c[:, 1].min()) / ft) + 2)
+        gx = np.arange(c0, c1 + GRID, GRID)
+        gy = np.arange(r0, r1 + GRID, GRID)
+        GX, GY = np.meshgrid(gx, gy)
+        q = np.asarray(p.to_page(np.c_[x0 + GX.ravel() * ft, y1 - GY.ravel() * ft]), np.float32)
+        q = q.reshape(len(gy), len(gx), 2)
+        # every output px's place between the grid's nodes
+        X, Y = np.meshgrid((np.arange(c0, c1) - c0) / GRID, (np.arange(r0, r1) - r0) / GRID)
+        mx = cv2.remap(q[..., 0], X.astype(np.float32), Y.astype(np.float32), cv2.INTER_LINEAR)
+        my = cv2.remap(q[..., 1], X.astype(np.float32), Y.astype(np.float32), cv2.INTER_LINEAR)
+        # the coarse grid's error against the exact warp, at 2,000 random px of this sheet's box
+        ix, iy = rng.integers(0, c1 - c0, 2000), rng.integers(0, r1 - r0, 2000)
+        exact = np.asarray(p.to_page(np.c_[x0 + (ix + c0) * ft, y1 - (iy + r0) * ft]), float)
+        ok = np.isfinite(exact).all(1) & np.isfinite(mx[iy, ix])
+        err = np.hypot(mx[iy, ix][ok] - exact[ok, 0], my[iy, ix][ok] - exact[ok, 1])
+        warped = cv2.remap(page, mx, my, cv2.INTER_AREA if ft > 6 else cv2.INTER_LINEAR,
+                           borderMode=cv2.BORDER_CONSTANT, borderValue=255)
+        canvas[r0:r1, c0:c1] = np.minimum(canvas[r0:r1, c0:c1], warped)
+        print(f"{sid:28s} ({kind}) warped in {time.perf_counter() - t0:.1f} s; coarse grid against exact: worst "
+              f"{err.max():.3f} page px of {len(err)} sampled", flush=True)
+    out = sheetdata.OUT / "stitched"
+    out.mkdir(parents=True, exist_ok=True)
+    plain = out / f"{series}_stitched.jpg"
+    cv2.imwrite(str(plain), canvas, [cv2.IMWRITE_JPEG_QUALITY, 88])
+    t0 = time.perf_counter()
+    img = cv2.cvtColor(canvas, cv2.COLOR_GRAY2BGR)
+    lots = inputs._year_lots(series)
+    area = shapely.box(x0, y1 - H * ft, x0 + W * ft, y1)
+    near = lots[lots.intersects(area)]
+    for g in near.dissolve(by="block_num").geometry:
+        for ring in shapely.get_parts(shapely.boundary(g)):
+            xy = shapely.get_coordinates(ring)
+            px = np.c_[(xy[:, 0] - x0) / ft, (y1 - xy[:, 1]) / ft]
+            cv2.polylines(img, [np.round(px * 16).astype(np.int32)], False, (0, 0, 230), 1, cv2.LINE_AA, 4)
+    lined = out / f"{series}_stitched_lines.jpg"
+    cv2.imwrite(str(lined), img, [cv2.IMWRITE_JPEG_QUALITY, 88])
+    small = out / f"{series}_stitched_lines_small.jpg"
+    k = 1800 / max(img.shape[:2])
+    cv2.imwrite(str(small), cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA),
+                [cv2.IMWRITE_JPEG_QUALITY, 88])
+    print(f"today's block lines drawn in {time.perf_counter() - t0:.1f} s; {W} x {H} px at {ft} ft per px\n{plain}\n"
+          f"{lined}\n{small}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 6.0)
