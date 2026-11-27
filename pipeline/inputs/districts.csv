@@ -1,0 +1,38 @@
+district,west,south,east,north,covers
+north_beach,-122.4170,37.7960,-122.4000,37.8100,"North Beach, Telegraph Hill, Fisherman's Wharf, the north waterfront"
+russian_hill,-122.4250,37.7950,-122.4100,37.8080,Russian Hill
+chinatown,-122.4110,37.7900,-122.4040,37.7980,Chinatown
+financial_district,-122.4060,37.7870,-122.3910,37.7990,"Financial District, the Embarcadero north of Market"
+nob_hill,-122.4220,37.7870,-122.4050,37.7960,Nob Hill
+tenderloin,-122.4200,37.7790,-122.4060,37.7880,"Tenderloin, Union Square"
+civic_center,-122.4250,37.7740,-122.4130,37.7830,Civic Center
+soma,-122.4180,37.7680,-122.3870,37.7920,"South of Market, South Beach, Rincon Hill"
+marina,-122.4480,37.7970,-122.4240,37.8090,"Marina, Cow Hollow, Fort Mason"
+pacific_heights,-122.4480,37.7850,-122.4220,37.7980,Pacific Heights
+western_addition,-122.4470,37.7720,-122.4210,37.7870,"Western Addition, Fillmore, Japantown, Alamo Square, Hayes Valley"
+presidio,-122.4860,37.7870,-122.4460,37.8120,The Presidio
+presidio_heights,-122.4600,37.7800,-122.4460,37.7910,"Presidio Heights, Laurel Heights, Lone Mountain"
+haight,-122.4540,37.7640,-122.4290,37.7750,"Haight-Ashbury, Lower Haight, Buena Vista, Cole Valley"
+inner_richmond,-122.4730,37.7720,-122.4580,37.7890,Inner Richmond
+outer_richmond,-122.5150,37.7710,-122.4730,37.7890,"Outer Richmond, Sea Cliff, Lands End"
+golden_gate_park,-122.5120,37.7640,-122.4530,37.7745,Golden Gate Park
+inner_sunset,-122.4780,37.7480,-122.4530,37.7660,Inner Sunset
+outer_sunset,-122.5110,37.7350,-122.4760,37.7660,"Outer Sunset, Parkside"
+twin_peaks,-122.4640,37.7400,-122.4400,37.7650,"Twin Peaks, Forest Hill, Clarendon Heights, Midtown Terrace"
+castro,-122.4460,37.7540,-122.4270,37.7700,"Castro, Eureka Valley, Duboce Triangle, Corona Heights"
+noe_valley,-122.4450,37.7410,-122.4230,37.7560,Noe Valley
+mission,-122.4270,37.7460,-122.4040,37.7720,The Mission
+bernal_heights,-122.4270,37.7310,-122.4030,37.7490,"Bernal Heights, Holly Park"
+potrero_hill,-122.4080,37.7500,-122.3930,37.7700,Potrero Hill
+mission_bay,-122.4030,37.7640,-122.3830,37.7790,"Mission Bay, Showplace Square"
+dogpatch,-122.3960,37.7480,-122.3790,37.7660,"Dogpatch, the Central Waterfront, Islais Creek"
+bayview,-122.4050,37.7180,-122.3750,37.7500,Bayview
+hunters_point,-122.3850,37.7150,-122.3550,37.7400,Hunters Point
+visitacion_valley,-122.4200,37.7080,-122.3880,37.7250,"Visitacion Valley, Little Hollywood, Candlestick"
+portola,-122.4200,37.7180,-122.3980,37.7350,"Portola, Silver Terrace, the north of McLaren Park"
+excelsior,-122.4450,37.7080,-122.4150,37.7320,"Excelsior, Outer Mission, Crocker-Amazon, Mission Terrace"
+glen_park,-122.4480,37.7280,-122.4250,37.7440,"Glen Park, Diamond Heights, Glen Canyon"
+sunnyside,-122.4620,37.7250,-122.4370,37.7360,"Sunnyside, Westwood Park, Balboa Park, City College"
+west_portal,-122.4760,37.7280,-122.4550,37.7460,"West Portal, St. Francis Wood, Mount Davidson, Miraloma Park"
+ingleside,-122.4760,37.7080,-122.4420,37.7300,"Ingleside, Ingleside Terraces, Oceanview, Merced Heights"
+lake_merced,-122.5110,37.7080,-122.4720,37.7360,"Lake Merced, Parkmerced, Stonestown, Lakeshore"
