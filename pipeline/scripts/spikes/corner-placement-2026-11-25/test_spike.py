@@ -74,6 +74,68 @@ def test_one_block_shift_scores_below_right():
         assert right > wrong
 
 
+def _synthetic_city(seed=7):
+    """A 22 x 22 grid of 400 ft blocks, a diagonal street and a crooked district: crossings (ft)."""
+    rng = np.random.default_rng(seed)
+    g = [(i * 400.0, j * 400.0) for i in range(22) for j in range(22)]
+    diag = [(k * 283.0 + 40, k * 283.0 + 190) for k in range(28)]
+    crooked = [(5200 + 260 * i + 40 * j, 300 + 310 * j - 30 * i) for i in range(8) for j in range(8)]
+    xy = np.array(g + diag + crooked) + [6e6, 2.1e6]
+    return xy + rng.normal(0, 0.5, xy.shape)
+
+
+def test_locate_turned_scaled_crop():
+    import locate
+    rng = np.random.default_rng(8)
+    city = _synthetic_city()
+    lo = city.min(0)
+    sheet = city[(city[:, 0] < lo[0] + 6000) & (city[:, 1] < lo[1] + 5000)]
+    truth = (1 / 4.7, math.radians(2.0), np.array([-1.3e6, -4.0e5]))             # map -> scan
+    scan = geom.apply(*truth, sheet + rng.normal(0, 5.0, sheet.shape))
+    scan = np.vstack([scan, geom.apply(*truth, sheet[:25] + [131.0, 77.0])])     # extras
+    cells = lambda bi: (lambda r: (6.0, 25.0, 0.15))
+    idx = locate.build_index(city, locate.bands_for_map(city), cells)
+    page_box = np.array([scan.min(0) - 50, scan.max(0) + 50])
+    res = locate.locate(scan, None, page_box, city, idx, cells, extra=0.3, gate=0.0, tau=20.0, time_cap_s=300)
+    assert res is not None
+    inv = geom.similarity(scan[:len(sheet)], sheet)                               # scan -> map, the truth
+    centre = page_box.mean(0)[None]
+    assert math.dist(geom.apply(*res["placement"], centre)[0], geom.apply(*inv, centre)[0]) < 30.0
+
+
+def test_locate_too_few_crossings_is_none():
+    import locate
+    city = _synthetic_city()
+    cells = lambda bi: (lambda r: (6.0, 25.0, 0.15))
+    idx = locate.build_index(city, locate.bands_for_map(city), cells)
+    scan = np.array([[0.0, 0.0], [100.0, 0.0], [0.0, 100.0]])
+    assert locate.locate(scan, None, np.array([[-10, -10], [110, 110]]), city, idx, cells, extra=0.3,
+                         gate=0.0, tau=20.0, time_cap_s=30) is None
+
+
+def test_grow_follows_shifted_patch_and_says_neither():
+    import locate
+    rng = np.random.default_rng(9)
+    city = _synthetic_city()
+    lo = city.min(0)
+    sheet = city[(city[:, 0] < lo[0] + 6000) & (city[:, 1] < lo[1] + 5000)]
+    moved = sheet.copy()
+    quad = (sheet[:, 0] > lo[0] + 3000) & (sheet[:, 1] > lo[1] + 2500)
+    moved[quad] += [40.0, 0.0]                                                    # a patch of paper bent its own way
+    truth = (1 / 4.7, math.radians(2.0), np.array([-1.3e6, -4.0e5]))
+    scan = geom.apply(*truth, moved + rng.normal(0, 5.0, moved.shape))
+    lonely = geom.apply(*truth, np.array([[lo[0] + 1250.0, lo[1] + 1230.0]]))      # a crossing in no map
+    scan = np.vstack([scan, lonely])
+    inv = geom.similarity(scan[:len(sheet)][~quad], sheet[~quad])
+    status = np.array(["today"] * len(city))
+    out = locate.grow(scan, inv, city, status, lambda r: (6.0, 25.0, 0.15), extra=0.3, k=7)
+    lab = out["labels"]
+    right = [out["partner"][i] is not None and np.allclose(city[out["partner"][i]], sheet[i])
+             for i in np.flatnonzero(quad)]
+    assert np.mean(right) >= 0.9
+    assert lab[-1] == "neither"
+
+
 def test_pick_k_smallest_equivalent():
     import direct
     curve = {2: {"median": 9, "lo": 8, "hi": 10}, 3: {"median": 7, "lo": 6.5, "hi": 7.5},
