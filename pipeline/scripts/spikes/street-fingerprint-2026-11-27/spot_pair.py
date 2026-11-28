@@ -13,8 +13,9 @@ the picture's size and every mark's size (plan_picture, _sizes: display constant
 INSET_VIEW px square in a whole view (VIEW_PX on the longer side), centred on the line window's middle and the arrow.
 Its enlargement (inset_zoom) is the smallest whole number that draws one scan px of the coarser sheet (the larger
 own_ft_per_px of the two sheets under both placements) at least SCAN_PX_VIEW px wide in a whole view, and the ground
-it shows is the inset's px size over that enlargement.  None of this reads the scans, so the magnified ground is
-known, and refused when it does not lie wholly inside the box (ground_problem), before anything is warped.  The
+it shows is the inset's px size over that enlargement.  None of this reads the scans, so before anything is warped
+the run refuses a magnified ground that does not lie wholly inside the box (ground_problem) and a magnifier with no
+room in the panel for a copy anywhere in the line window (magnifier_room).  The
 magnifier's ground is then warped at ft / enlargement per px, each px taking its scan px as scanned (nearest), so the
 scan's own px show as blocks where they lie.
 
@@ -22,8 +23,10 @@ The number on each plate is read from that magnifier's own warp, the ground draw
 over the line window's columns and all the magnifier's rows as one band (magnifier_reading: the column with the most
 ink summed down the band, no threshold), so the number describes what is shown.  A copy's position is known no
 better than its sheet's own scan px, so one rule (line_change) reads both readings against one scan px of the
-coarser sheet: a gap under it is one line ("agree to within N ft", N that px rounded up), and AFTER is unchanged when
-the signed offsets agree within it, or the copies are now on the other side.  The plates (plate_lines), the second
+coarser sheet: a gap within it, as stated (stated_bound: rounded up to a tenth of a foot), is one line ("agree to
+within N ft"), a two-copy gap always prints above that bound (gap_ft_text), and AFTER is unchanged when the signed
+offsets agree within one scan px, or the copies are now on the other side.  A missing reading says whether the sheet
+has no ink at the arrow or the arrow is outside its map area (reading_problem).  The plates (plate_lines), the second
 title line (note_text) and the verdict printed and recorded all come from that rule (wording).  The second title
 line also says where the change is: the median distance, before and after, between the crossings both sheets drew
 in the box (the seam record's ties of this pair with their target in the box, every kind).
@@ -117,15 +120,35 @@ def same_within_scan_px(d_before: float, d_after: float, scan_px_ft: float) -> b
     return abs(d_after - d_before) <= scan_px_ft
 
 
+def stated_bound(scan_px_ft: float) -> float:
+    """The one-line bound as the plates state it: one scan px of the coarser sheet rounded up to a tenth of a foot
+    (display: the plates' precision), so it is never under a gap it covers."""
+    # engineering: rounding to 9 places first keeps float noise (5.3 * 10 = 52.999...) from adding a tenth
+    return math.ceil(round(scan_px_ft * 10, 9)) / 10
+
+
+def gap_ft_text(gap: float, scan_px_ft: float) -> str:
+    """A two-copy gap (ft, either sign) as printed: to the foot when that is above the stated one-line bound
+    (stated_bound), else to a tenth rounded up, which is then above it too; so a printed gap never contradicts the
+    other plate's "agree to within N ft".  ValueError for a gap within the bound: that is one line, not a gap."""
+    bound, g = stated_bound(scan_px_ft), abs(gap)
+    if g <= bound:
+        raise ValueError(f"{g} ft is within the stated one-line bound of {bound} ft")
+    foot = f"{g:.0f}"
+    return foot if float(foot) > bound else f"{math.ceil(round(g * 10, 9)) / 10:.1f}"
+
+
 def line_change(d_before: float | None, d_after: float | None, scan_px_ft: float) -> str:
-    """What the arrowed line did, from the magnifiers' offsets (b minus a, ft): a gap under one scan px of the coarser
-    sheet (scan_px_ft) cannot be told from none, so the copies are one line there.  "one line" (before and after),
-    "closed" (apart, then one line), "opened" (one line, then apart), "unchanged" (apart, the same within a scan px:
-    same_within_scan_px), "swapped" (apart on the other side) or "changed" (apart on the same side, by more than a scan
-    px).  ValueError when a sheet has no ink in the magnified ground (no reading)."""
+    """What the arrowed line did, from the magnifiers' offsets (b minus a, ft): a gap within one scan px of the
+    coarser sheet cannot be told from none, so the copies are one line there, up to the bound as the plates state it
+    (stated_bound: that px rounded up to a tenth of a foot), so what is said and what is decided cannot differ.  "one
+    line" (before and after), "closed" (apart, then one line), "opened" (one line, then apart), "unchanged" (apart, the
+    same within a scan px: same_within_scan_px), "swapped" (apart on the other side) or "changed" (apart on the same
+    side, by more than a scan px).  ValueError when a reading is missing (reading_problem says which sheet and why)."""
     if d_before is None or d_after is None:
-        raise ValueError("no gap to show: a sheet has no ink in the magnified ground")
-    one_b, one_a = abs(d_before) < scan_px_ft, abs(d_after) < scan_px_ft
+        raise ValueError("no gap to show: no reading of a sheet in the magnified ground")
+    bound = stated_bound(scan_px_ft)
+    one_b, one_a = abs(d_before) <= bound, abs(d_after) <= bound
     if one_b or one_a:
         return {(True, True): "one line", (False, True): "closed", (True, False): "opened"}[(one_b, one_a)]
     if same_within_scan_px(d_before, d_after, scan_px_ft):
@@ -135,15 +158,20 @@ def line_change(d_before: float | None, d_after: float | None, scan_px_ft: float
 
 def plate_lines(d_before: float | None, d_after: float | None, scan_px_ft: float) -> dict:
     """The two plates' lines, by kind, from the magnifiers' offsets (b minus a, ft), as line_change decides: "about N
-    ft apart" (N to the foot) for two copies, "the two copies agree to within N ft" (N the scan px rounded up, so never
-    under the gap it covers) for one line; AFTER says "unchanged" or "now on the other side" where the line is."""
+    ft apart" (gap_ft_text) for two copies, "the two copies agree to within N ft" (stated_bound) for one line; AFTER
+    says "unchanged" or "now on the other side" where the line is."""
     change = line_change(d_before, d_after, scan_px_ft)
-    one = ["one line:", f"the two copies agree to within {math.ceil(scan_px_ft)} ft"]
-    two = lambda d: ["two copies of this line,", f"about {abs(d):.0f} ft apart"]
+    one = ["one line:", f"the two copies agree to within {stated_bound(scan_px_ft)} ft"]
+    two = lambda d: ["two copies of this line,", f"about {gap_ft_text(d, scan_px_ft)} ft apart"]
     before = one if change in ("one line", "opened") else two(d_before)
-    after = {"one line": one, "closed": one, "opened": two(d_after), "changed": two(d_after),
-             "unchanged": ["still two copies,", f"about {abs(d_after):.0f} ft apart: unchanged"],
-             "swapped": ["still two copies,", f"about {abs(d_after):.0f} ft apart, now on the other side"]}[change]
+    if change in ("one line", "closed"):
+        after = one
+    elif change in ("opened", "changed"):
+        after = two(d_after)
+    else:
+        a = gap_ft_text(d_after, scan_px_ft)
+        after = ["still two copies,", f"about {a} ft apart: unchanged" if change == "unchanged"
+                 else f"about {a} ft apart, now on the other side"]
     return {"placed_tiled": before, "placed_agree": after}
 
 
@@ -151,13 +179,15 @@ def note_text(ties: dict, d_before: float, d_after: float, scan_px_ft: float) ->
     """The second title line: how to read the colours, where the change is (the crossings both sheets drew, median
     before and after) and what the arrowed line did (line_change)."""
     change = line_change(d_before, d_after, scan_px_ft)
-    b, a, px = abs(d_before), abs(d_after), math.ceil(scan_px_ft)        # the bound rounded up, as on the plates
+    px = stated_bound(scan_px_ft)                                         # as on the plates
+    gap = lambda d: None if abs(d) <= px else gap_ft_text(d, scan_px_ft)
+    b, a = gap(d_before), gap(d_after)
     line = {"one line": f"the arrowed line was one line before and after (to within {px} ft)",
             "closed": f"the arrowed line closed (to within {px} ft)",
-            "opened": f"the arrowed line came apart, now about {a:.0f} ft",
+            "opened": f"the arrowed line came apart, now about {a} ft",
             "unchanged": "the arrowed line did not close",
-            "swapped": f"the arrowed line's copies swapped sides, now about {a:.0f} ft apart",
-            "changed": f"the arrowed line went from about {b:.0f} to {a:.0f} ft apart"}[change]
+            "swapped": f"the arrowed line's copies swapped sides, now about {a} ft apart",
+            "changed": f"the arrowed line went from about {b} to {a} ft apart"}[change]
     return (f"Where the sheets agree the ink is dark. Blue and green side by side = they disagree. Across the grid, "
             f"crossings both sheets drew went from {ties['before']:.0f} to {ties['after']:.0f} ft apart (median of "
             f"{ties['n']}); {line}.")
@@ -229,6 +259,34 @@ def magnifier_reading(dark_a: np.ndarray, dark_b: np.ndarray, x0: float, y1: flo
     y, rows, xa, sa, xb, sb, d = line_offsets(dark_a[:, c0:c1], dark_b[:, c0:c1], x0 + c0 * f, y1, f, n)[0]
     return {"y": y, "band_rows": rows, "x_a": xa, "ink_share_a": sa, "x_b": xb, "ink_share_b": sb, "b_minus_a": d,
             "px_ft": f, "x_range": [x0 + c0 * f, x0 + c1 * f], "y_range": [y1 - n * f, y1]}
+
+
+def reading_problem(reading: dict, kept: tuple, names: tuple) -> str | None:
+    """Why a magnifier reading (magnifier_reading) lacks a sheet's line, per sheet: kept (bool a, bool b) says whether
+    any of the line window's px in the magnifier lie inside that sheet's map area (its frame cut's kept area).  None
+    when both sheets were read."""
+    out = []
+    for x, k, name in ((reading["x_a"], kept[0], names[0]), (reading["x_b"], kept[1], names[1])):
+        if x is None:
+            out.append(f"sheet {name} has no ink at the arrow" if k
+                       else f"the arrow is outside sheet {name}'s map area")
+    return "; ".join(out) or None
+
+
+def magnifier_room(panel_w: int, panel_h: int, side: int, window_px: tuple, spot_y: int, tip: int, arrow_len: int,
+                   keep_out: list) -> str | None:
+    """Whether the magnifier can sit beside the arrow before the copies are read: the copies lie somewhere in the line
+    window's columns window_px (c0, c1, panel px), the arrow's tip tip px beside the nearer one, so there is room when
+    inset_place fits for a copy at some column of the window; None then, else what does not fit."""
+    c0, c1 = window_px
+    for c in range(c0, c1 + 1):
+        try:
+            inset_place(panel_w, panel_h, side, (c - tip, spot_y), (c + tip, spot_y), arrow_len, keep_out)
+            return None
+        except ValueError:
+            continue
+    return (f"no room for the magnifier ({side} px square, {arrow_len} px from the arrow's tip) beside columns "
+            f"{c0}-{c1} at row {spot_y}, in a panel {panel_w} x {panel_h} px clear of {keep_out}")
 
 
 def pair_ties(ties: list, a: str, b: str, box: tuple) -> dict:
@@ -387,6 +445,18 @@ def main(series: str, box: tuple, name: str, sheets: tuple, line_window: tuple, 
     problem = ground_problem(box, (xm, arrow_y), side * ft / zoom)
     if problem:
         refuse(problem)
+    c0, c1 = window_columns(x0, ft, W, line_window)
+    spot_y = int((y1 - arrow_y) / ft * kp)
+    keep = [(c0 * kp, 0, c1 * kp, H * kp)] + [
+        (int((a - x0) / ft * kp), int((y1 - t) / ft * kp), int((c - x0) / ft * kp), int((y1 - b) / ft * kp))
+        for a, b, c, t in keep_clear]
+    xa, xb = line_window
+    window_px = (int((xa - x0) / ft * kp), int((xb - x0) / ft * kp))
+    no_room = (f"no room for the magnifier ({side} px square, {sz['arrow']} px from the arrow's tip) beside the line "
+               f"window x {_num(xa)}-{_num(xb)} at y {_num(arrow_y)}, in a panel {W * kp} x {H * kp} px clear of the "
+               f"line window and the --keep-clear ground")
+    if magnifier_room(W * kp, H * kp, side, window_px, spot_y, sz["tip"], sz["arrow"], keep):
+        refuse(no_room)
 
     got, ft_box, warps = spot_look.covering(list(sids), box)
     if len(got) < 2:
@@ -411,8 +481,6 @@ def main(series: str, box: tuple, name: str, sheets: tuple, line_window: tuple, 
     print(f"{series} at {name}: box x {x0:.0f}-{x1:.0f}, y {y0:.0f}-{y1:.0f} ft, {ft:.3f} ft per px ({W} x {H} px); "
           f"own scan px: " + ", ".join(f"{s} {own[s]['placed_tiled']:.3f} / {own[s]['placed_agree']:.3f} ft"
                                        for s in sids))
-
-    c0, c1 = window_columns(x0, ft, W, line_window)
 
     # the crossings both sheets drew in this box
     rec = json.loads((sheetdata.OUT / "agree" / f"{series}_agree.json").read_text())
@@ -444,11 +512,14 @@ def main(series: str, box: tuple, name: str, sheets: tuple, line_window: tuple, 
                   f"{r['y_range'][1]:.1f} ft at {f:.4f} ft per px: a x {r['x_a']:.1f} (ink {r['ink_share_a']:.2f}), "
                   f"b x {r['x_b']:.1f} (ink {r['ink_share_b']:.2f}), b - a {r['b_minus_a']:+.1f} ft; own scan px "
                   + ", ".join(f"{s} {own[s][kind]:.3f} ft" for s in sids))
+    for kind, label in KINDS:
+        m0, m1 = window_columns(gx0, f, side, line_window)
+        kept = tuple(bool(mw[(s, kind)][1][:, m0:m1].any()) for s in sids)
+        problem = reading_problem(reads[kind], kept, sids)
+        if problem:
+            raise SystemExit(f"{label}: {problem}: no gap to show")
     d = {k: reads[k]["b_minus_a"] for k, _ in KINDS}
-    try:
-        said = wording(ties, d["placed_tiled"], d["placed_agree"], scan_px_ft)
-    except ValueError as e:
-        raise SystemExit(f"at the arrow: {e}")
+    said = wording(ties, d["placed_tiled"], d["placed_agree"], scan_px_ft)
     numbers, note = said["plates"], said["note"]
     print(f"coarser sheet's scan px {scan_px_ft:.3f} ft: the arrowed line {said['line_change']}; plates: {numbers}")
 
@@ -457,14 +528,13 @@ def main(series: str, box: tuple, name: str, sheets: tuple, line_window: tuple, 
              f"{sheet_names[1]} in green, before and after they were made to agree")
     labels = {"placed_tiled": "BEFORE the sheets were made to agree", "placed_agree": "AFTER"}
     pic = sheetdata.OUT / "agree" / f"{series}_pair_{name}.jpg"
-    spot_y = int((y1 - arrow_y) / ft * kp)
-    keep = [(c0 * kp, 0, c1 * kp, H * kp)] + [
-        (int((a - x0) / ft * kp), int((y1 - t) / ft * kp), int((c - x0) / ft * kp), int((y1 - b) / ft * kp))
-        for a, b, c, t in keep_clear]
     xs = [x for k, _ in KINDS for x in (reads[k]["x_a"], reads[k]["x_b"])]
     tip_w = (int((min(xs) - x0) / ft * kp) - sz["tip"], spot_y)
     tip_e = (int((max(xs) - x0) / ft * kp) + sz["tip"], spot_y)
-    at = inset_place(W * kp, H * kp, side, tip_w, tip_e, sz["arrow"], keep)
+    try:
+        at = inset_place(W * kp, H * kp, side, tip_w, tip_e, sz["arrow"], keep)
+    except ValueError:                  # room was found for a copy somewhere in the window, not where the copies are
+        raise SystemExit(no_room + f", with the copies read at x {min(xs):.0f}-{max(xs):.0f}")
     tip = tip_w if at[2] == "west" else tip_e
     tail_x = at[0] + side + sz["outline"] if at[2] == "west" else at[0] - sz["outline"]
     inside = TAIL_IN * sz["shaft"]
