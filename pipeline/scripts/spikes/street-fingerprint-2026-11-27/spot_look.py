@@ -5,7 +5,10 @@ apart) shows as two lines with no word on which sheet drew which.  This draws on
 from every sheet whose kept area reaches it, at the finest of those sheets' own ft per px, under placed_tiled (Part 1,
 before) and placed_agree (with tie points, after): left the darker-wins composite with today's block lines, right
 each sheet's ink in its own colour, its kept-area edge dashed, and every shared crossing of the record in the box as
-the two sheets place it.  It also measures, with --line-window, how far apart two sheets draw one north-south printed line.
+the two sheets place it.  It also measures, with --line-window, how far apart two sheets draw one north-south printed
+line, and then adds a bottom row: that window alone, enlarged, the two sheets' ink only, BEFORE beside AFTER, with each
+band's numbers beside it.  BEFORE's caption says it is the same as step 3 only when every covering sheet's placed/
+and placed_tiled/ transforms are the same bytes; otherwise it names the sheets that differ.
 
 Numbers printed and written to agree/<series>_spot_<name>.json, picture agree/<series>_spot_<name>.jpg:
   the box and ft; each sheet's share of the box under placed_agree; the record's ties whose target lies in the box,
@@ -43,22 +46,55 @@ BORDER_STEP_PX = 64   # engineering: the page border is sampled this often to fi
 COLOURS = [((255, 90, 0), "blue"), ((0, 140, 255), "orange"), ((0, 160, 0), "green"), ((200, 0, 200), "magenta"),
            ((160, 160, 0), "teal"), ((30, 80, 140), "brown")]   # BGR, given to the sheets in name order
 RED = (0, 0, 230)
-KINDS = (("placed_tiled", "BEFORE (Part 1; for these sheets the same as step 3)"),
-         ("placed_agree", "AFTER (with tie points)"))
+KINDS = (("placed_tiled", "BEFORE"), ("placed_agree", "AFTER (with tie points)"))   # BEFORE's label: before_label
+WINDOW_ZOOM = 4   # display only: the line window row enlarges each px to 4 x 4, so strokes 1 px apart are 4 px apart
+BANDS_PER_PIECE = 5   # display only: the window row is cut into pieces of this many bands, set side by side
+LABEL_W = 190     # display only: the width of a band's numbers beside the enlarged window
 DOT_R = 10        # display only: a tie's dot radius (px), inside a 2 px black edge and a 3 px white halo (as the
                   # different-today pictures draw their marks)
 DASH_ON, DASH_OFF = 14, 10   # display only: a kept-area edge's dashes and gaps (px along the edge)
 GAP = 40          # display only: white px between panels
-TITLE = "RESULT: {series} sheets at {name}, each warped onto today's map"
-KEY = ("left: as the stitched picture draws it, darker ink wins, today's block lines red 3 px; right: each sheet's "
-       "ink in its colour (dark where two sheets' ink coincides), kept-area edge 3 px, dots = one shared crossing as "
-       "each sheet places it, joined in black.  Printed ink is solid; dashed = the edge of that sheet's map area, not "
-       "printed.  Drawn widths: block lines red 3 px; kept-area edge dashed 3 px (14 px on, 10 px off) in the sheet's "
-       "colour on a 1 px white casing each side; dots radius 10 px in the sheet's colour with a 2 px black edge and a "
+TITLE = "RESULT: {name} ({series}), before and after the sheets were made to agree; sheets shown: {sheets}"
+KEY = ("Top two rows, the whole box: left as the stitched picture draws it, darker ink wins, today's block lines red "
+       "3 px; right each sheet's ink in its colour (dark where two sheets' ink coincides), kept-area edge 3 px, dots = "
+       "one shared crossing as each sheet places it, joined in black.  Printed ink is solid and drawn over the dashes "
+       "and their casings; dashed = the edge of that sheet's map area, not printed.  Drawn widths: block lines red "
+       "3 px; kept-area edge dashed 3 px (14 px on, 10 px off) in the sheet's colour on a 1 px white casing each "
+       "side; dots radius 10 px in the sheet's colour with a 2 px black edge and a "
        "3 px white halo, joined by a black 3 px line on a white 7 px casing; light grey = outside every sheet's map "
        "area (off its page or cut away with its frame), on both sides; the black bracket (3 px) above each map marks "
-       "the line window measured in the json.  Box x {x0:.0f}-{x1:.0f}, y {y0:.0f}-{y1:.0f} ft (EPSG:2227), north "
-       "up, {ft:.2f} ft per px (the finest covering sheet's own scale).")
+       "the line window, drawn enlarged in the bottom row.  Box x {x0:.0f}-{x1:.0f}, y {y0:.0f}-{y1:.0f} ft "
+       "(EPSG:2227), north up, {ft:.2f} ft per px (the finest covering sheet's own scale).")
+WINDOW_RESULT = ("RESULT, measured: {ca} = {a}, {cb} = {b}.  Scan crossings inside the line window "
+                 "(x {xa:.0f}-{xb:.0f} ft, all rows of the box) under placed_agree: {ca} {na}, {cb} {nb}.  Each "
+                 "band's numbers are printed beside it.")
+WINDOW_KEY = ("Bottom row: the line window only, enlarged {k}x nearest-neighbour (each px of {ft:.2f} ft drawn as "
+              "{k} x {k} px), BEFORE beside AFTER, north at the top of each piece and the pieces in order left to "
+              "right; only the two sheets' printed ink, {ca} and {cb}, dark where they coincide; no map-area edges "
+              "and no other "
+              "sheet; light grey = outside both sheets' map areas.  Black 3 px ticks mark the {band:.0f} ft bands of "
+              "the line report; beside each band: the y of its middle, {cb} minus {ca} in ft (each line's x read to "
+              "1 px = {ft:.2f} ft), and each sheet's line: in how many of the band's rows it is inked.")
+
+
+def before_label(out: Path, sheets: list) -> str:
+    """BEFORE's label: "for these sheets the same as step 3" only when every sheet's placed/ and placed_tiled/
+    transform.json under out are the same bytes; otherwise it names the sheets where they differ (or one is missing)."""
+    differ = []
+    for sid in sheets:
+        p, t = (out / kind / sid / "transform.json" for kind in ("placed", "placed_tiled"))
+        if not (p.exists() and t.exists() and p.read_bytes() == t.read_bytes()):
+            differ.append(sid)
+    if not differ:
+        return "BEFORE (Part 1; for these sheets the same as step 3)"
+    return f"BEFORE (Part 1; differs from step 3: {', '.join(differ)})"
+
+
+def band_text(o: tuple, name_a: str, name_b: str) -> list[str]:
+    """The lines printed beside a band of the line report o (as line_offsets gives it): the y of its middle, b minus a
+    in ft, and each sheet's inked rows of the band's rows, as measured."""
+    y, n, _, ra, _, rb, d = o
+    return [f"y {y:.0f}", "no offset" if d is None else f"{d:+.1f} ft", f"{name_a} {ra}/{n}", f"{name_b} {rb}/{n}"]
 
 
 def line_offsets(ink_a: np.ndarray, ink_b: np.ndarray, x0: float, y1: float, ft: float, band_px: int) -> list:
@@ -150,18 +186,73 @@ def _grey_panel(greys: list, kepts: list, lines: list) -> np.ndarray:
     return img
 
 
-def _colour_panel(greys: list, kepts: list, colours: list, ties: list) -> np.ndarray:
-    """ties: [(px a, px b, colour a, colour b)]."""
+def _ink_layer(greys: list, kepts: list, colours: list) -> tuple[np.ndarray, np.ndarray]:
+    """White multiplied, sheet by sheet, by its colour where grey < INK and kept; light grey outside every kept area.
+    Returns the picture (uint8) and where any sheet's ink is."""
     H, W = greys[0].shape
     canvas = np.full((H, W, 3), 255.0)
     canvas[~np.logical_or.reduce(kepts)] = OUTSIDE
+    inked = np.zeros((H, W), bool)
     for grey, kept, col in zip(greys, kepts, colours):
-        canvas[(grey < INK) & kept] *= np.array(col) / 255.0
-    img = np.round(canvas).astype(np.uint8)
+        ink = (grey < INK) & kept
+        canvas[ink] *= np.array(col) / 255.0
+        inked |= ink
+    return np.round(canvas).astype(np.uint8), inked
+
+
+def _window_row(strips: dict, offs: dict, names: tuple, cols: tuple, ft: float, band_px: int) -> np.ndarray:
+    """The line window enlarged WINDOW_ZOOM times, BEFORE beside AFTER, cut into pieces of BANDS_PER_PIECE bands set
+    side by side; each band ticked at its edges, with band_text beside it (BEFORE's on the left, AFTER's on the
+    right).  strips: {kind: (H, w, 3) uint8}; offs: {kind: line_offsets}; names, cols: the two sheets' colour names
+    and BGR colours."""
+    z = WINDOW_ZOOM
+    kb, ka = (k for k, _ in KINDS)
+    H = strips[kb].shape[0]
+    big = {k: cv2.resize(s, None, fx=z, fy=z, interpolation=cv2.INTER_NEAREST) for k, s in strips.items()}
+    sw = big[kb].shape[1]
+    step = BANDS_PER_PIECE * band_px
+    pieces = []
+    for r0 in range(0, H, step):
+        r1 = min(H, r0 + step)
+        head = 70                                       # display only: room for the piece's two headings
+        h = (r1 - r0) * z + head
+        x = np.cumsum([0, LABEL_W, 12, sw, 10, sw, 12, LABEL_W])
+        img = np.full((h, int(x[-1]), 3), 255, np.uint8)
+        top = f"top: y {offs[kb][r0 // band_px][0] + band_px * ft / 2:.0f} ft"
+        cv2.putText(img, top, (int(x[0]) + 4, 26), FONT, 0.7, BLACK, 2, cv2.LINE_AA)
+        for kind, xs, word in ((kb, x[2], "BEFORE"), (ka, x[4], "AFTER")):
+            cv2.putText(img, word, (int(xs) + 4, 60), FONT, 0.8, BLACK, 2, cv2.LINE_AA)
+            img[head:, int(xs):int(xs) + sw] = big[kind][r0 * z:r1 * z]
+            cv2.rectangle(img, (int(xs) - 2, head - 2), (int(xs) + sw + 1, h - 1), DARK, 2)
+        for b in range(r0 // band_px, (r1 + band_px - 1) // band_px):
+            yb = head + (b * band_px - r0) * z
+            for xl, xr in ((x[0], x[2] - 2), (x[5] + 2, x[7])):   # ticks in the margins, never across the print
+                cv2.line(img, (int(xl), yb), (int(xr), yb), BLACK, 3)
+            for kind, xt in ((kb, x[0] + 4), (ka, x[5] + 10)):
+                lines = band_text(offs[kind][b], *names)
+                for m, (t, c) in enumerate(zip(lines, [BLACK, BLACK, *cols])):
+                    cv2.putText(img, t, (int(xt), yb + 34 + 32 * m), FONT, 0.7, c, 2, cv2.LINE_AA)
+        yb = head + (r1 - r0) * z - 2
+        for xl, xr in ((x[0], x[2] - 2), (x[5] + 2, x[7])):
+            cv2.line(img, (int(xl), yb), (int(xr), yb), BLACK, 3)
+        pieces.append(img)
+    hmax = max(p.shape[0] for p in pieces)
+    out = []
+    for p in pieces:
+        out += [np.pad(p, ((0, hmax - p.shape[0]), (0, 0), (0, 0)), constant_values=255),
+                np.full((hmax, GAP, 3), 255, np.uint8)]
+    return np.hstack(out[:-1])
+
+
+def _colour_panel(greys: list, kepts: list, colours: list, ties: list) -> np.ndarray:
+    """ties: [(px a, px b, colour a, colour b)]."""
+    img, inked = _ink_layer(greys, kepts, colours)
     dashes = [_edge_dashes(k) for k in kepts]
+    paper = img.copy()
     for w, cols in ((5, [WHITE] * len(colours)), (3, colours)):   # every dash on a 1 px white casing each side
         for ds, col in zip(dashes, cols):
-            cv2.polylines(img, [np.round(d).astype(np.int32) for d in ds], False, col, w, cv2.LINE_AA)
+            cv2.polylines(paper, [np.round(d).astype(np.int32) for d in ds], False, col, w, cv2.LINE_AA)
+    img = np.where(inked[..., None], img, paper)        # printed ink over the dashes and their casings
     for w, c in ((7, WHITE), (3, BLACK)):
         for pa, pb, _, _ in ties:
             cv2.line(img, _pt(pa), _pt(pb), c, w, cv2.LINE_AA)
@@ -235,28 +326,11 @@ def main(series: str, box: tuple, name: str, line_window: tuple | None, line_she
             marks[(sid, kind)] = warpbox.placement(sid, kind).to_world(sheetdata.scan(sid)["xy"] * [1, -1])
         return marks[(sid, kind)][n]
 
-    bracket = None
-    if line_window is not None:
-        bracket = tuple(int(round((v - x0) / ft)) for v in line_window)
-    rows = []
-    for kind, label in KINDS:
-        greys = [warps[(s, kind)][0] for s in sheets]
-        kepts = [warps[(s, kind)][1] for s in sheets]
-        tp = [(to_px([mark(t["a"], kind, t["i"])])[0], to_px([mark(t["b"], kind, t["j"])])[0], colours[t["a"]],
-               colours[t["b"]]) for t in ties]
-        left = _cell(_grey_panel(greys, kepts, lines), f"{label}: all {len(sheets)} sheets, darker ink wins", bracket)
-        right = _cell(_colour_panel(greys, kepts, [colours[s] for s in sheets], tp),
-                      f"{label}: each sheet's ink in its own colour", bracket)
-        rows.append(np.hstack([left, np.full((left.shape[0], GAP, 3), 255, np.uint8), right]))
-    body = np.vstack([rows[0], np.full((GAP, rows[0].shape[1], 3), 255, np.uint8), rows[1]])
-    key = KEY.format(x0=x0, x1=x1, y0=y0, y1=y1, ft=ft)
-    img = np.vstack([_key_band(TITLE.format(series=series, name=name), key, sheets, colours, cname, body.shape[1]),
-                     np.full((GAP, body.shape[1], 3), 255, np.uint8), body])
-    img = np.pad(img, ((0, GAP), (GAP, GAP), (0, 0)), constant_values=255)
-    assert max(img.shape[:2]) < MAX_SIDE, f"picture {img.shape[1]} x {img.shape[0]} px is over {MAX_SIDE} px a side"
+    labels = dict(KINDS)
+    labels["placed_tiled"] = before_label(sheetdata.OUT, sheets)
 
     # the numbers
-    out = {"box": list(box), "ft": ft, "W": W, "H": H,
+    out = {"box": list(box), "ft": ft, "W": W, "H": H, "before_label": labels["placed_tiled"],
            "sheets": {s: {"colour": cname[s], "share_agree": float(warps[(s, "placed_agree")][1].mean())}
                       for s in sheets},
            "ties": {}}
@@ -281,14 +355,19 @@ def main(series: str, box: tuple, name: str, line_window: tuple | None, line_she
         la, lb = (f"{series}/{s}" for s in line_sheets)
         if la not in sheets or lb not in sheets:
             raise SystemExit(f"--line-sheets {la}, {lb}: both must reach the box (those that do: {', '.join(sheets)})")
-        out["line_window"] = {"x": [xa, xb], "sheets": [la, lb], "offsets": {}, "crossings_in_window": {}}
+        band_px = int(round(BAND_FT / ft))
+        out["line_window"] = {"x": [xa, xb], "sheets": [la, lb], "x_read_to_ft": ft, "offsets": {},
+                              "crossings_in_window": {}}
         na, nb = la.split("/")[1], lb.split("/")[1]
         print(f"line window x {xa:.0f}-{xb:.0f}, by band of {BAND_FT:.0f} ft: each sheet's line = the window's column "
-              f"inked in the most rows of the band (x ft, and in how many of the band's rows), and {nb} minus {na}")
+              f"inked in the most rows of the band (x ft, and in how many of the band's rows), and {nb} minus {na}; "
+              f"x read to 1 px = {ft:.2f} ft")
         fields = ("y", "band_rows", "x_a", "rows_a", "x_b", "rows_b", "b_minus_a")
-        for kind, label in KINDS:
+        offsets = {}
+        for kind, _ in KINDS:
+            label = labels[kind]
             ink = [(warps[(s, kind)][0][:, c0:c1] < INK) & warps[(s, kind)][1][:, c0:c1] for s in (la, lb)]
-            offs = line_offsets(ink[0], ink[1], x0 + c0 * ft, y1, ft, int(round(BAND_FT / ft)))
+            offs = offsets[kind] = line_offsets(ink[0], ink[1], x0 + c0 * ft, y1, ft, band_px)
             out["line_window"]["offsets"][kind] = [dict(zip(fields, o)) for o in offs]
             print(f"  {label}\n  {'y':>9s} {na + ' x':>22s} {'rows':>7s} {nb + ' x':>22s} {'rows':>7s} {'b - a':>7s}")
             for y, n, xa_, ra, xb_, rb, d in offs:
@@ -300,6 +379,49 @@ def main(series: str, box: tuple, name: str, line_window: tuple | None, line_she
             n = int(((w[:, 0] >= xa) & (w[:, 0] <= xb) & (w[:, 1] >= y0) & (w[:, 1] <= y1)).sum())
             out["line_window"]["crossings_in_window"][s] = n
             print(f"  {s}: {n} scan crossings inside the window under placed_agree")
+
+    # the picture
+    bracket = None
+    if line_window is not None:
+        bracket = tuple(int(round((v - x0) / ft)) for v in line_window)
+    rows = []
+    for kind, _ in KINDS:
+        label = labels[kind]
+        greys = [warps[(s, kind)][0] for s in sheets]
+        kepts = [warps[(s, kind)][1] for s in sheets]
+        tp = [(to_px([mark(t["a"], kind, t["i"])])[0], to_px([mark(t["b"], kind, t["j"])])[0], colours[t["a"]],
+               colours[t["b"]]) for t in ties]
+        left = _cell(_grey_panel(greys, kepts, lines), f"{label}: all {len(sheets)} sheets, darker ink wins", bracket)
+        right = _cell(_colour_panel(greys, kepts, [colours[s] for s in sheets], tp),
+                      f"{label}: each sheet's ink in its own colour", bracket)
+        rows.append(np.hstack([left, np.full((left.shape[0], GAP, 3), 255, np.uint8), right]))
+    parts = [rows[0], rows[1]]
+    if line_window is not None:
+        strips = {kind: _ink_layer([warps[(s, kind)][0][:, c0:c1] for s in (la, lb)],
+                                   [warps[(s, kind)][1][:, c0:c1] for s in (la, lb)],
+                                   [colours[la], colours[lb]])[0] for kind, _ in KINDS}
+        names = (cname[la], cname[lb])
+        win = _window_row(strips, offsets, names, (colours[la], colours[lb]), ft, band_px)
+        crossings = out["line_window"]["crossings_in_window"]
+        width = max(win.shape[1], rows[0].shape[1])
+        head = _band([(WINDOW_RESULT.format(ca=names[0], a=la, cb=names[1], b=lb, xa=xa, xb=xb, na=crossings[la],
+                                            nb=crossings[lb]), 0.9),
+                      (WINDOW_KEY.format(k=WINDOW_ZOOM, ft=ft, ca=names[0], cb=names[1], band=BAND_FT), 0.8)], width)
+        parts += [head, win]
+    width = max(p.shape[1] for p in parts)
+    body = []
+    for p in parts:
+        body += [np.pad(p, ((0, 0), (0, width - p.shape[1]), (0, 0)), constant_values=255),
+                 np.full((GAP, width, 3), 255, np.uint8)]
+    body = np.vstack(body[:-1])
+    key = KEY.format(x0=x0, x1=x1, y0=y0, y1=y1, ft=ft)
+    title = TITLE.format(name=name.replace("_", " "), series=series,
+                         sheets=", ".join(f"{s} ({cname[s]})" for s in sheets))
+    img = np.vstack([_key_band(title, key, sheets, colours, cname, width), np.full((GAP, width, 3), 255, np.uint8),
+                     body])
+    img = np.pad(img, ((0, GAP), (GAP, GAP), (0, 0)), constant_values=255)
+    assert max(img.shape[:2]) < MAX_SIDE, f"picture {img.shape[1]} x {img.shape[0]} px is over {MAX_SIDE} px a side"
+
     d = sheetdata.OUT / "agree"
     pic = d / f"{series}_spot_{name}.jpg"
     cv2.imwrite(str(pic), img, [cv2.IMWRITE_JPEG_QUALITY, 90])

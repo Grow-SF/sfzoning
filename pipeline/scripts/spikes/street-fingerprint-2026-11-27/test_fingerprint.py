@@ -760,3 +760,31 @@ def test_line_offsets_read_each_sheets_line_band_by_band():
     assert spot_look.line_offsets(a, b, 1000.0, 5000.0, 2.0, 250)[1] == (4250.0, 250, 1021.0, 250, 1013.0, 5, -8.0)
     a[250:, :] = False
     assert spot_look.line_offsets(a, b, 1000.0, 5000.0, 2.0, 250)[1] == (4250.0, 250, None, 0, 1013.0, 5, None)
+
+
+def test_before_caption_says_same_as_step_3_only_when_every_sheet_is(tmp_path):
+    import spot_look
+
+    def put(kind, sid, text):
+        f = tmp_path / kind / sid / "transform.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+
+    for kind in ("placed", "placed_tiled"):
+        put(kind, "1921/A", '{"t": 1}')
+        put(kind, "1921/B", '{"t": 2}')
+    same = "BEFORE (Part 1; for these sheets the same as step 3)"
+    assert spot_look.before_label(tmp_path, ["1921/A", "1921/B"]) == same
+    put("placed_tiled", "1921/B", '{"t": 2.0}')       # same numbers, other bytes: not the same file
+    assert spot_look.before_label(tmp_path, ["1921/A", "1921/B"]) == "BEFORE (Part 1; differs from step 3: 1921/B)"
+    (tmp_path / "placed" / "1921/A" / "transform.json").unlink()
+    assert spot_look.before_label(tmp_path, ["1921/A", "1921/B"]) == \
+        "BEFORE (Part 1; differs from step 3: 1921/A, 1921/B)"
+
+
+def test_band_text_reports_each_band_as_measured():
+    import spot_look
+    assert spot_look.band_text((2097870.0, 92, 6000025.0, 92, 6000036.0, 92, 10.9), "blue", "green") == \
+        ["y 2097870", "+10.9 ft", "blue 92/92", "green 92/92"]
+    assert spot_look.band_text((2100375.0, 92, 5999949.0, 12, None, 0, None), "blue", "green") == \
+        ["y 2100375", "no offset", "blue 12/92", "green 0/92"]
