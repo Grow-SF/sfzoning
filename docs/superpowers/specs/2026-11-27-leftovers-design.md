@@ -304,7 +304,8 @@ B; Part C below is from that rerun.
   - "How the line is read" says "up to 3 px", and "11 of the 12" with what the 12th was.
   - `rerun_check` names the new sidecar keys it found and accepted:
     `test_the_pictures_line_names_the_new_sidecar_keys_found`.
-  - The line-picture caption says the 8.2 ft bars touch.
+  - The line-picture caption says how much white each offset leaves between the bars: a 1 px hairline at
+    8.2 ft, which the number beside the band carries when the picture is viewed whole.
   - Exactly tied columns are read at the centre of their run:
     `test_equally_dark_columns_are_read_at_the_centre_of_their_run`. The Glen Park spot was rerun: its json and
     spot picture are byte-identical (`cmp`). The line picture differs only in its key, which now adds "half a px
@@ -439,8 +440,9 @@ westmost. With the grey level chosen it moved by up to 3 px; some readings did n
 The final review removed that cut-off. Of the 36 readings in the nine bands that hold the line, 12 moved 1 px east
 under the new reading, and none moved further.
 - **11 of the 12** were such ties: the new column is the darkest of the tied ones.
-- **The 12th** (before, blue, y 2,096,367, where blue's line begins) was not a tie. The new column has more summed
-  darkness (50 against 46), though one fewer row darker than 128 (51 against 52). The comparison is in
+- **The 12th** (before, blue, y 2,096,367, where blue's line ends; south of it blue has no ink) was not a tie. The
+  new column has more summed darkness (50 against 46), though one fewer row darker than 128 (51 against 52). The
+  comparison is in
 `D/plan-scratch/f1_ink_share_compare.txt` and `f1b_ties.txt` (not committed).
 
 Offset = green (094348509) minus blue (094219795), in ft. Before is Part 1 (for these four sheets the same as step 3);
@@ -528,15 +530,20 @@ Pictures:
   pieces of 10 bands, with every band's numbers beside it.
   - Look at the two middle strips of each piece ("BEFORE lines", "AFTER lines"). They hold one bar per sheet at
     the measured column, and each bar sits on its sheet's line in the print strip beside it.
-  - In the right-hand piece, before, the bars start as one dark bar (y 2,097,870) and move apart down the strip.
-    After, the bars stand apart, with white between them, in every band from y 2,097,619 south (13.6 to 16.3 ft).
-    In the band just above (8.2 ft) the two bars touch with no white visible; the number beside the band carries
-    the difference.
+  - How much white shows between two bars: each bar is 17 px wide, and each px of offset is 6 px apart at this
+    enlargement. So 2 px of offset (5.4 ft) makes the bars overlap by 5 px, and 3 px (8.2 ft) leaves 1 px of white.
+    That 1 px is a hairline at full size and is gone when the picture is shrunk to fit a screen; there the number
+    beside the band carries the difference. 4 px (10.9 ft) or more leaves 7 px of white or more.
+  - In the right-hand piece, before, the bars start as one dark bar (y 2,097,870, 0 ft). They are a hairline apart
+    at 2,097,619 (8.2 ft), and further apart south of that.
+  - After, at 2,097,870 (8.2 ft) the bars are a hairline apart. From 2,097,619 to 2,096,367 (13.6 to 16.3 ft) they
+    stand apart with 13 to 19 px of white between them.
+  - South of 2,096,367 blue has no ink, so only green's bar is drawn, before and after.
   - In the left-hand piece, blue's bars jump about from band to band north of y 2,098,371: those are the hatching
     readings named above.
-  - In its last two bands (y 2,098,371 and 2,098,120), before, green's bar is west of blue's: apart with a little
-    white at 10.9 ft, touching at 8.2 ft. After, green's bar is east of blue's and overlaps it (5.4 ft, less than a
-    bar's width).
+  - In its last two bands (y 2,098,371 and 2,098,120), before, green's bar is west of blue's: 7 px of white at
+    10.9 ft, and a hairline at 8.2 ft. After, green's bar is east of blue's and overlaps it by 5 px in both bands
+    (5.4 ft).
   - The print strips draw each px blended from white toward its sheet's colour by how dark the scan is. So the ink
     has soft, pale edges, not the hard edges of the earlier threshold picture.
 - `agree/1921_seam_20180102094219795_20180102094348509.jpg` (3140 x 711 px; 114 shared crossings, 28 not on
@@ -571,8 +578,9 @@ Pictures:
   - In 11 of the 12, the old reading leaned west through how ties between equally inked columns were broken.
   - The 12th was not a tie: the new column has more summed darkness, though one fewer row darker than 128.
   - With the grey level chosen, the old reading moved by up to 3 px ("How the line is read").
-  - Exact ties in summed darkness are now read at the centre of the tied columns, so the west lean cannot come
-    back on a saturated or 1-bit scan.
+  - Exact ties in summed darkness are now read at the centre of the run of adjacent tied columns, so a saturated
+    or 1-bit line two or three columns wide is read at its middle, not its west edge. An equal sum in a column
+    apart from that run is not joined to it: the westmost run is read.
   As a result the gap left after the seam step reads 13.6 to 16.3 ft, where the old reading gave 16.3 ft.
 - **Part B's panels stay as drawn** (final review). Each sheet is sampled bilinearly at the finer sheet's own ft
   per px, then enlarged to 600 px nearest-neighbour by a factor that is not a whole number, so a panel is slightly
