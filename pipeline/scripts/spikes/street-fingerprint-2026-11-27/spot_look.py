@@ -82,8 +82,9 @@ WINDOW_KEY = ("The line window only, enlarged {k}x nearest-neighbour (each px of
               "printed ink, {ca} and {cb}, dark where they coincide; no map-area edges and no other sheet; light grey "
               "= outside both sheets' map areas.  'lines' = a white strip of the same width and scale beside it: a "
               "bar marks the column the measurement picked in that band; the count beside it says how many of the "
-              "band's rows are inked there.  Bars: {ca} {wa} px wide, {cb} {wb} px wide on top of it (so both show "
-              "where they coincide), each in a {e} px black edge; no bar where a sheet has no ink in the band.  "
+              "band's rows are inked there.  Equal bars, one per sheet, each {wb} px wide, centred on its sheet's "
+              "measured column, with no edge; dark where the two coincide; white between them where the lines are "
+              "apart; no bar where a sheet has no ink in the band.  "
               "Black {t} px ticks mark the {band:.0f} ft bands of the line report; beside each band: the y of its "
               "middle, {cb} minus {ca} in ft (each line's x read to 1 px = {ft:.2f} ft), and each sheet's line: in "
               "how many of the band's rows it is inked.")
@@ -220,13 +221,12 @@ def bar_px(x: float | None, x0: float, ft: float, zoom: int) -> int | None:
 
 def mark_sizes(long_px: int) -> dict:
     """Display only: the line picture's mark sizes (px) for a picture whose longer side is long_px, so that shrunk to
-    VIEW_PX on that side the narrower bar is still 4 px wide, the wider bar shows 2 px of rim either side of it
-    (outside its black edge), ticks stay 3 px and text keeps a cap height of about 12 px."""
+    VIEW_PX on that side both sheets' bars (one width, the narrowest that does it) are still 4 px wide, ticks stay
+    3 px and text keeps a cap height of about 12 px.  The bars have no edge, so nothing narrows the white between
+    two lines that are apart."""
     k = long_px / VIEW_PX
-    edge = math.ceil(k)
-    narrow = math.ceil(4 * k)
-    return {"bar_narrow": narrow, "bar_wide": narrow + 2 * (edge + math.ceil(2 * k)), "edge": edge,
-            "tick": math.ceil(3 * k), "border": math.ceil(2 * k), "font": 12 * k / 22, "thick": math.ceil(1.5 * k)}
+    return {"bar": math.ceil(4 * k), "tick": math.ceil(3 * k), "border": math.ceil(2 * k), "font": 12 * k / 22,
+            "thick": math.ceil(1.5 * k)}
 
 
 def piece_grid(n: int, pw: int, ph: int, gap: int) -> int:
@@ -241,23 +241,22 @@ def piece_grid(n: int, pw: int, ph: int, gap: int) -> int:
 def _bars(offs: list, r0: int, r1: int, band_px: int, x0: float, ft: float, z: int, cols: tuple, sz: dict,
           h: int, w: int) -> np.ndarray:
     """A white strip w x h px (the enlarged window's width and its rows r0..r1): for each band of the line report one
-    bar per sheet, running the band's height at the column the measurement picked (bar_px); a's bar sz["bar_wide"]
-    px wide, b's sz["bar_narrow"] px on top of it, so both show where they coincide; each in a sz["edge"] px black
-    edge; no bar where a sheet has no ink in the band."""
-    img = np.full((h, w, 3), 255, np.uint8)
-    e = sz["edge"]
+    bar per sheet, running the band's height, sz["bar"] px wide (the same for both sheets) and centred on the column
+    the measurement picked (bar_px), with no edge; white multiplied by each sheet's colour, as the print strips draw
+    ink, so the two bars are dark where they coincide and have white between them where the lines are apart; no bar
+    where a sheet has no ink in the band."""
+    img = np.full((h, w, 3), 255.0)
+    bw = sz["bar"]
     for b in range(r0 // band_px, -(-r1 // band_px)):
         ya = (b * band_px - r0) * z
-        yb = (min((b + 1) * band_px, r1) - r0) * z - 1
+        yb = (min((b + 1) * band_px, r1) - r0) * z
         _, _, xa, _, xb, _, _ = offs[b]
-        for x, col, bw in ((xa, cols[0], sz["bar_wide"]), (xb, cols[1], sz["bar_narrow"])):
+        for x, col in ((xa, cols[0]), (xb, cols[1])):
             c = bar_px(x, x0, ft, z)
             if c is None:
                 continue
-            left, right = c - bw // 2, c + bw - bw // 2 - 1
-            cv2.rectangle(img, (left - e, ya), (right + e, yb), BLACK, -1)
-            cv2.rectangle(img, (left, ya + e), (right, yb - e), col, -1)
-    return img
+            img[ya:yb, max(0, c - bw // 2):max(0, c + bw - bw // 2)] *= np.array(col) / 255.0
+    return np.round(img).astype(np.uint8)
 
 
 def _piece(big: dict, offs: dict, r0: int, r1: int, band_px: int, x0: float, ft: float, z: int, names: tuple,
@@ -552,16 +551,16 @@ def main(series: str, box: tuple, name: str, line_window: tuple | None, line_she
             return [(line_title, 1.4 * f),
                     (WINDOW_RESULT.format(line=line_name, ca=names[0], a=la, cb=names[1], b=lb, xa=xa, xb=xb,
                                           na=crossings[la], nb=crossings[lb]), 1.2 * f),
-                    (WINDOW_KEY.format(k=z, ft=ft, ca=names[0], cb=names[1], band=BAND_FT, wa=sz["bar_wide"],
-                                       wb=sz["bar_narrow"], e=sz["edge"], t=sz["tick"]), 1.1 * f)]
+                    (WINDOW_KEY.format(k=z, ft=ft, ca=names[0], cb=names[1], band=BAND_FT, wb=sz["bar"],
+                                       t=sz["tick"]), 1.1 * f)]
 
         limg, z, n_piece, sz = _line_picture(strips, offsets, names, (colours[la], colours[lb]), x0 + c0 * ft, ft,
                                              band_px, head)
         assert max(limg.shape[:2]) < MAX_SIDE
         cv2.imwrite(str(line_pic), limg, [cv2.IMWRITE_JPEG_QUALITY, 90])
         print(f"{line_pic} ({limg.shape[1]} x {limg.shape[0]} px, enlarged {z}x, {n_piece} bands a piece; bars "
-              f"{sz['bar_wide']} and {sz['bar_narrow']} px, the narrower "
-              f"{sz['bar_narrow'] * VIEW_PX / max(limg.shape[:2]):.1f} px when viewed whole at {VIEW_PX} px)")
+              f"{sz['bar']} px each, {sz['bar'] * VIEW_PX / max(limg.shape[:2]):.1f} px when viewed whole at "
+              f"{VIEW_PX} px)")
     (d / f"{series}_spot_{name}.json").write_text(json.dumps(out, indent=1))
     print(d / f"{series}_spot_{name}.json")
     return pic, line_pic

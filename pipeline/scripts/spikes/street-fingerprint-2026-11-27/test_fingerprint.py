@@ -792,13 +792,14 @@ def test_a_bar_sits_on_the_centre_of_the_column_the_measurement_picked():
 
 def test_marks_stay_at_least_4_px_wide_when_the_line_picture_is_shrunk_to_1800_px():
     import spot_look
-    assert spot_look.mark_sizes(1800)["bar_narrow"] == 4
-    for long_px in (1800, 2500, 3999, 4000, 6000, 7999):
+    assert spot_look.mark_sizes(1800)["bar"] == 4
+    assert spot_look.mark_sizes(5956)["bar"] == 14               # the Glen Park line picture's size
+    for long_px in (1800, 2500, 3999, 4000, 5956, 6000, 7999):
         s = spot_look.mark_sizes(long_px)
         shrink = 1800 / long_px
-        assert s["bar_narrow"] * shrink >= 4                     # the narrower (top) bar is still a bar
-        assert s["bar_wide"] > s["bar_narrow"] + 2 * s["edge"]   # the wider bar shows on both sides of it
+        assert s["bar"] * shrink >= 4 > (s["bar"] - 1) * shrink  # both sheets' bars: the narrowest still 4 px wide
         assert s["tick"] * shrink >= 3 - 1e-9                    # ticks stay 3 px
+        assert not {"bar_wide", "bar_narrow", "edge"} & set(s)   # one width for both sheets, no edge to close a gap
 
 
 def test_pieces_are_gridded_to_the_smallest_longer_side():
