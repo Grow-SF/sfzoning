@@ -691,3 +691,23 @@ def test_two_crossings_of_today_are_told_apart_by_their_street_names():
     assert rel(f({"DEL VALE AVE", "ENCLINE CT"}), f({"MARIETTA DR", "REPOSA WAY"})) == "no street shared"
     with pytest.raises(ValueError, match="no street name"):
         rel(f(), f({"MISSION ST"}))
+
+
+def test_overview_dots_and_labels_never_hide_one_another():
+    import diff_today
+    # a pile like the overview's worst: two coincident dots, two almost on them, one a dot apart, one alone
+    true = np.array([[300.0, 300.0], [300.0, 300.0], [303.0, 301.0], [298.0, 305.0], [318.0, 300.0], [700.0, 500.0]])
+    need, r = 24.0, 12.0
+    shown = diff_today.spread_dots(true, need)
+    d = np.hypot(*(shown[:, None] - shown[None]).transpose(2, 0, 1))
+    assert d[~np.eye(len(true), dtype=bool)].min() >= need - 1e-6
+    assert np.hypot(*(shown[5] - true[5])) == 0            # a dot with room is not moved
+    sizes = [(40, 30), (60, 30), (40, 30), (40, 30), (40, 30), (40, 30)]
+    boxes = diff_today.place_labels(shown, sizes, r, 1000, 800)
+    for k, b in enumerate(boxes):
+        assert b[2] - b[0] == sizes[k][0] and b[3] - b[1] == sizes[k][1]
+        assert 0 <= b[0] and 0 <= b[1] and b[2] <= 1000 and b[3] <= 800
+        for x, y in shown:                                    # no label over any dot
+            assert b[2] <= x - r or x + r <= b[0] or b[3] <= y - r or y + r <= b[1]
+        for c in boxes[k + 1:]:                               # no label over another
+            assert b[2] <= c[0] or c[2] <= b[0] or b[3] <= c[1] or c[3] <= b[1]
