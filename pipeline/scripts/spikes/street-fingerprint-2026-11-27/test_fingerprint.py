@@ -1166,6 +1166,22 @@ def test_a_two_copy_gap_always_prints_above_the_stated_one_line_bound():
         assert float(gap(g)) > spot_pair.stated_bound(5.215)
 
 
+def test_the_verdict_and_the_printed_gap_judge_the_bound_in_the_same_rounded_tenths():
+    import spot_pair
+    # a hair above 5.3 in float is 5.3 in the printed tenths: one line, never "two copies, about 5.3 ft apart"
+    for hair in (5.300000000000001, 5.30000000004):
+        assert spot_pair.within_bound(hair, 5.215)
+        assert spot_pair.line_change(15.1, hair, 5.215) == "closed"
+        assert spot_pair.plate_lines(2.0, hair, 5.215)["placed_agree"] == \
+            ["one line:", "the two copies agree to within 5.3 ft"]
+        with pytest.raises(ValueError, match="within the stated one-line bound"):
+            spot_pair.gap_ft_text(hair, 5.215)
+    assert not spot_pair.within_bound(5.31, 5.215)
+    assert spot_pair.line_change(15.1, 5.31, 5.215) == "changed"
+    assert spot_pair.plate_lines(2.0, 5.31, 5.215)["placed_agree"] == ["two copies of this line,", "about 5.4 ft apart"]
+    assert spot_pair.within_bound(5.215, 5.215) and spot_pair.within_bound(-5.3, 5.215)
+
+
 def test_a_missing_reading_says_whether_the_sheet_has_no_ink_or_no_map_there():
     import spot_pair
     r = {"x_a": 6000007.3, "x_b": None}

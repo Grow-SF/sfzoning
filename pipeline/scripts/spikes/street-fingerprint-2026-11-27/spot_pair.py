@@ -120,22 +120,35 @@ def same_within_scan_px(d_before: float, d_after: float, scan_px_ft: float) -> b
     return abs(d_after - d_before) <= scan_px_ft
 
 
+def _tenths_up(ft: float) -> int:
+    """A length (ft, either sign) in tenths of a foot, rounded up (display: the plates' precision)."""
+    # engineering: rounding to 9 places first keeps float noise (5.3 * 10 = 52.999..., or 53.00000000000001) from
+    # moving a length that is a whole number of tenths into the next tenth
+    return math.ceil(round(abs(ft) * 10, 9))
+
+
 def stated_bound(scan_px_ft: float) -> float:
-    """The one-line bound as the plates state it: one scan px of the coarser sheet rounded up to a tenth of a foot
-    (display: the plates' precision), so it is never under a gap it covers."""
-    # engineering: rounding to 9 places first keeps float noise (5.3 * 10 = 52.999...) from adding a tenth
-    return math.ceil(round(scan_px_ft * 10, 9)) / 10
+    """The one-line bound as the plates state it: one scan px of the coarser sheet rounded up to a tenth of a foot,
+    so it is never under a gap it covers."""
+    return _tenths_up(scan_px_ft) / 10
+
+
+def within_bound(gap: float, scan_px_ft: float) -> bool:
+    """Whether a gap (ft, either sign) is one line: within the stated bound, both judged in the same rounded-up tenths
+    the plates print, so the verdict (line_change) and the printed gap (gap_ft_text) can never disagree."""
+    return _tenths_up(gap) <= _tenths_up(scan_px_ft)
 
 
 def gap_ft_text(gap: float, scan_px_ft: float) -> str:
     """A two-copy gap (ft, either sign) as printed: to the foot when that is above the stated one-line bound
-    (stated_bound), else to a tenth rounded up, which is then above it too; so a printed gap never contradicts the
-    other plate's "agree to within N ft".  ValueError for a gap within the bound: that is one line, not a gap."""
+    (stated_bound), else to a tenth rounded up, which is then above it too (within_bound is false); so a printed gap
+    never contradicts the other plate's "agree to within N ft".  ValueError for a gap within the bound: that is one
+    line, not a gap."""
     bound, g = stated_bound(scan_px_ft), abs(gap)
-    if g <= bound:
+    if within_bound(g, scan_px_ft):
         raise ValueError(f"{g} ft is within the stated one-line bound of {bound} ft")
     foot = f"{g:.0f}"
-    return foot if float(foot) > bound else f"{math.ceil(round(g * 10, 9)) / 10:.1f}"
+    return foot if float(foot) > bound else f"{_tenths_up(g) / 10:.1f}"
 
 
 def line_change(d_before: float | None, d_after: float | None, scan_px_ft: float) -> str:
@@ -147,8 +160,7 @@ def line_change(d_before: float | None, d_after: float | None, scan_px_ft: float
     side, by more than a scan px).  ValueError when a reading is missing (reading_problem says which sheet and why)."""
     if d_before is None or d_after is None:
         raise ValueError("no gap to show: no reading of a sheet in the magnified ground")
-    bound = stated_bound(scan_px_ft)
-    one_b, one_a = abs(d_before) <= bound, abs(d_after) <= bound
+    one_b, one_a = within_bound(d_before, scan_px_ft), within_bound(d_after, scan_px_ft)
     if one_b or one_a:
         return {(True, True): "one line", (False, True): "closed", (True, False): "opened"}[(one_b, one_a)]
     if same_within_scan_px(d_before, d_after, scan_px_ft):
@@ -180,7 +192,7 @@ def note_text(ties: dict, d_before: float, d_after: float, scan_px_ft: float) ->
     before and after) and what the arrowed line did (line_change)."""
     change = line_change(d_before, d_after, scan_px_ft)
     px = stated_bound(scan_px_ft)                                         # as on the plates
-    gap = lambda d: None if abs(d) <= px else gap_ft_text(d, scan_px_ft)
+    gap = lambda d: None if within_bound(d, scan_px_ft) else gap_ft_text(d, scan_px_ft)
     b, a = gap(d_before), gap(d_after)
     line = {"one line": f"the arrowed line was one line before and after (to within {px} ft)",
             "closed": f"the arrowed line closed (to within {px} ft)",
