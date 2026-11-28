@@ -7,8 +7,11 @@ Part 2 (seams.py): crossings that two overlapping sheets both drew become tie po
 them.  Written (unless --no-write) under data/place/street-fingerprint/: placed_tiled/ (Part 1), placed_agree/
 (Parts 1 and 2) and agree/<series>_agree.json, the record the checks and pictures read; each tie in the record names
 the crossing of today's that step 3 matched on each side (today_a, today_b), or null.  A run is written whole beside
-the old one and then swapped in, so a reader sees one run or the other, never a mix, and a sheet that dropped out of
-this run keeps no old placement.  Today's placement is used for checks only.
+the old one and then swapped in by renames, so an interruption while writing leaves the old run whole and a sheet
+that dropped out of this run keeps no old placement.  The one window left is the swap itself: for the instant of its
+few renames a reader can find the new placed_tiled/ beside the old placed_agree/ and record, or one folder absent
+between its two renames.  The old run is kept beside until the swap is done, and a run that finds a swap cut short
+puts the old run back first.  Today's placement is used for checks only.
 
 usage: agree_series.py SERIES [--no-write]
 """
@@ -39,6 +42,7 @@ from sfzmaps.transform import GCP, SheetTransform  # noqa: E402
 
 CANDIDATES = 3   # existing need: Lake Merced is right only with 3 step 1 candidates
 run_series.CANDIDATES = CANDIDATES
+FOLDERS = ("placed_tiled", "placed_agree")   # this script's own result folders, the only ones write_series touches
 
 
 def candidates_of(sid: str, rec: dict) -> tuple[list, list]:
@@ -109,42 +113,66 @@ def _fmt(v):
 
 
 def write_series(series: str, transforms: dict, record: dict, out=None) -> list:
-    """Write one run of the series whole: transforms = {folder name: {sid: transform json}} and the record.  Every
-    file is written beside the old set first (<name>/.<series>.new, agree/<series>_agree.json.tmp); only then is each
-    old folder swapped out for its new one and the record moved into place, so a failure while writing leaves the
-    old set whole and a sheet that dropped out of this run keeps no old placement.  Only this script's own folders
-    for the series are touched.  Returns the live folders."""
+    """Write one run of the series whole: transforms = {folder name: {sid: transform json}} and the record.
+
+    Every name, series and sheet is checked before anything is touched: only this script's own FOLDERS, a series name
+    that cannot be one of the hidden working names, and sheets of that series.  Then each folder is written beside
+    the old set (<name>/.<series>.new) and the record beside its file (agree/<series>_agree.json.tmp).  Only then are
+    the folders swapped by renames (live to .<series>.old, .new to live) and the record moved into place last; the
+    .old folders are removed after that, so until the record is in place the old set is still whole on disk.  A
+    failure while writing leaves the old set live; the window left is the instant of the swap's renames, when a
+    reader can see one folder swapped and not the other.  A run that finds a swap cut short (the record's .tmp still
+    there beside an .old folder, or an .old folder with no live one) puts every .old folder back first.  Returns
+    the live folders."""
     out = Path(out) if out is not None else sheetdata.OUT
-    if not series or "/" in series or series in (".", ".."):
+    if not series or "/" in series or series.startswith("."):
         raise ValueError(f"not a series name: {series!r}")
     for name, by_sid in transforms.items():
-        new, old = out / name / f".{series}.new", out / name / f".{series}.old"
-        for leftover in (new, old):            # this script's own, from an interrupted earlier run
-            if leftover.is_dir():
-                shutil.rmtree(leftover)
-        new.mkdir(parents=True)
-        for sid, tj in by_sid.items():
+        if name not in FOLDERS:
+            raise ValueError(f"not a folder this script writes: {name!r} (only {', '.join(FOLDERS)})")
+        for sid in by_sid:
             parts = sid.split("/")
             if len(parts) != 2 or parts[0] != series or parts[1] in ("", ".", ".."):
                 raise ValueError(f"not a sheet of series {series!r}: {sid!r}")
-            folder = new / parts[1]
+    rec_dir = out / "agree"
+    rec, tmp = rec_dir / f"{series}_agree.json", rec_dir / f"{series}_agree.json.tmp"
+
+    def paths(name):
+        return out / name / series, out / name / f".{series}.new", out / name / f".{series}.old"
+
+    cut_short = tmp.exists()
+    for name in FOLDERS:                       # this script's own leftovers, from an interrupted earlier run
+        folder, new, old = paths(name)
+        if old.is_dir():
+            if cut_short or not folder.exists():
+                if folder.exists():
+                    shutil.rmtree(folder)
+                old.rename(folder)
+            else:                              # a finished swap whose .old was not removed yet
+                shutil.rmtree(old)
+        if new.is_dir():
+            shutil.rmtree(new)
+    tmp.unlink(missing_ok=True)
+    for name, by_sid in transforms.items():
+        new = paths(name)[1]
+        new.mkdir(parents=True)
+        for sid, tj in by_sid.items():
+            folder = new / sid.split("/")[1]
             folder.mkdir()
             (folder / "transform.json").write_text(json.dumps(tj))
-    rec_dir = out / "agree"
     rec_dir.mkdir(parents=True, exist_ok=True)
-    tmp = rec_dir / f"{series}_agree.json.tmp"
     tmp.write_text(json.dumps(record, indent=1, default=float))
-    live = []
     for name in transforms:
-        folder, new, old = out / name / series, out / name / f".{series}.new", out / name / f".{series}.old"
+        folder, new, old = paths(name)
         if folder.exists():
             folder.rename(old)
         new.rename(folder)
+    os.replace(tmp, rec)
+    for name in transforms:
+        old = paths(name)[2]
         if old.exists():
             shutil.rmtree(old)
-        live.append(folder)
-    os.replace(tmp, rec_dir / f"{series}_agree.json")
-    return live
+    return [paths(name)[0] for name in transforms]
 
 
 def moved_note(k: int, tab: list) -> str:

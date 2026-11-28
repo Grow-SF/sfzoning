@@ -6,8 +6,9 @@ holding the same layout: every placed_tiled/ and placed_agree/ transform byte fo
 a transform that differs, the largest move of any of its old control points under the new placement (world ft); the
 record agree/<series>_agree.json value for value, where each tie may carry only the named added fields beyond its old
 ones; and with --pictures every stitched picture and seam picture of the snapshot byte for byte, and each stitched
-picture's sidecar on the snapshot's own keys (a sidecar may gain keys).  Prints one line per check, or every
-difference, and exits 1 when there is any.
+picture's sidecar on the snapshot's own keys (a sidecar may gain keys).  A check that would compare nothing (no
+sheets, pictures or sidecars in the snapshot) and a missing record count as differences, so a wrong snapshot path
+cannot pass.  Prints one line per check, or every difference, and exits 1 when there is any.
 
 usage: rerun_check.py SERIES SNAPSHOT [--pictures]
 """
@@ -26,26 +27,31 @@ FOLDERS = ("placed_tiled", "placed_agree")
 ADDED_TIE_FIELDS = {"today_a", "today_b"}
 
 
-def _largest_move(old: dict, new: dict) -> float:
-    """World ft: the largest distance between where the old and the new placement put the old control points."""
-    To, Tn = SheetTransform.from_json(old), SheetTransform.from_json(new)
-    px = np.array([[g["px"], g["py"]] for g in old["gcps"]])
+def _largest_move(old: Path, new: Path) -> float:
+    """World ft: the largest distance between where the old and the new placement (the transform.json in each
+    folder) put the old control points."""
+    d = json.loads((old / "transform.json").read_text())
+    To = SheetTransform.from_json(d, old)
+    Tn = SheetTransform.from_json(json.loads((new / "transform.json").read_text()), new)
+    px = np.array([[g["px"], g["py"]] for g in d["gcps"]])
     return float(np.hypot(*(Tn.to_world(px) - To.to_world(px)).T).max())
 
 
 def _same_folder(series: str, snap: Path, name: str) -> tuple[int, list[str]]:
-    """(sheets in the snapshot's folder, differences) for one result folder."""
+    """(sheets in the snapshot's folder, differences) for one result folder; a snapshot with no sheets there is a
+    difference, since nothing would have been compared."""
     old_dir, new_dir = Path(snap) / name / series, sheetdata.OUT / name / series
     if not old_dir.is_dir():
         return 0, [f"{name}: the snapshot has no {old_dir}"]
     old = {p.parent.name for p in old_dir.glob("*/transform.json")}
+    if not old:
+        return 0, [f"{name}: the snapshot's {old_dir} holds no transforms"]
     new = {p.parent.name for p in new_dir.glob("*/transform.json")}
     diffs = [f"{name}: {series}/{s} only in the snapshot" for s in sorted(old - new)]
     diffs += [f"{name}: {series}/{s} only in the rerun" for s in sorted(new - old)]
     for s in sorted(old & new):
-        a, b = (old_dir / s / "transform.json").read_bytes(), (new_dir / s / "transform.json").read_bytes()
-        if a != b:
-            move = _largest_move(json.loads(a), json.loads(b))
+        if (old_dir / s / "transform.json").read_bytes() != (new_dir / s / "transform.json").read_bytes():
+            move = _largest_move(old_dir / s, new_dir / s)
             diffs.append(f"{name}: {series}/{s} differs, largest control point move {move:.3f} ft")
     return len(old), diffs
 
@@ -80,18 +86,31 @@ def same_record(old: dict, new: dict, added: set[str]) -> list[str]:
     return diffs
 
 
+def record_check(series: str, snap: Path) -> list[str]:
+    """same_record on the snapshot's and the live agree/<series>_agree.json, with the tie fields this plan adds; a
+    missing record file is a difference that names it."""
+    rec = Path("agree") / f"{series}_agree.json"
+    old, new = Path(snap) / rec, sheetdata.OUT / rec
+    for f in (old, new):
+        if not f.is_file():
+            return [f"record: no {f}"]
+    return same_record(json.loads(old.read_text()), json.loads(new.read_text()), ADDED_TIE_FIELDS)
+
+
 def _pictures(series: str, snap: Path) -> tuple[int, int, list[str]]:
-    """(pictures compared, sidecars compared, differences)."""
+    """(pictures compared, sidecars compared, differences); a snapshot with no pictures or no sidecars for the
+    series is a difference, since nothing would have been compared."""
     snap = Path(snap)
     pics = sorted(snap.glob(f"stitched/{series}_stitched*.jpg")) + sorted(snap.glob(f"agree/{series}_seam_*.jpg"))
-    diffs = []
+    cars = sorted(snap.glob(f"stitched/{series}_stitched*.json"))
+    diffs = [f"pictures: the snapshot {snap} holds no {series} {what}"
+             for what, got in (("pictures", pics), ("sidecars", cars)) if not got]
     for p in pics:
         live = sheetdata.OUT / p.relative_to(snap)
         if not live.exists():
             diffs.append(f"pictures: {live.relative_to(sheetdata.OUT)} missing")
         elif live.read_bytes() != p.read_bytes():
             diffs.append(f"pictures: {live.relative_to(sheetdata.OUT)} differs")
-    cars = sorted(snap.glob(f"stitched/{series}_stitched*.json"))
     for p in cars:
         live = sheetdata.OUT / p.relative_to(snap)
         if not live.exists():
@@ -121,9 +140,7 @@ if __name__ == "__main__":
         n, diffs = _same_folder(args.series, args.snapshot, name)
         print("\n".join(diffs) if diffs else f"{name}: {n} sheets byte-identical", flush=True)
         bad |= bool(diffs)
-    rec = f"agree/{args.series}_agree.json"
-    diffs = same_record(json.loads((args.snapshot / rec).read_text()), json.loads((sheetdata.OUT / rec).read_text()),
-                        ADDED_TIE_FIELDS)
+    diffs = record_check(args.series, args.snapshot)
     print("\n".join(diffs) if diffs else
           f"record: identical apart from the added tie fields {', '.join(sorted(ADDED_TIE_FIELDS))}", flush=True)
     bad |= bool(diffs)

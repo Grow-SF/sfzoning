@@ -1,6 +1,7 @@
 """Tests for the fingerprint spike's own steps on a made-up city (the earlier spike's generator)."""
 import json
 import math
+import shutil
 import sys
 import warnings
 from pathlib import Path
@@ -309,6 +310,7 @@ def test_writing_a_series_swaps_in_the_whole_new_set(tmp_path):
     import agree_series
     _old_set(tmp_path)
     (tmp_path / "placed_agree" / ".1921.new" / "junk").mkdir(parents=True)      # an interrupted earlier run's leftover
+    (tmp_path / "placed_tiled" / ".1921.old" / "junk").mkdir(parents=True)      # a finished run's, left before removal
     new = {name: {"1921/kept": _tj(1), "1921/added": _tj(2)} for name in ("placed_tiled", "placed_agree")}
     agree_series.write_series("1921", new, {"ties": []}, tmp_path)
     for name in ("placed_tiled", "placed_agree"):
@@ -334,6 +336,117 @@ def test_an_interrupted_write_leaves_the_old_set_whole(tmp_path):
         assert sorted(p.name for p in (tmp_path / name / "1921").iterdir()) == ["dropped", "kept"]
         assert (tmp_path / name / "1921" / "kept" / "transform.json").read_text() == "old"
     assert (tmp_path / "agree" / "1921_agree.json").read_text() == "old record"
+
+
+def _tree(root):
+    return {str(p.relative_to(root)): (p.read_text() if p.is_file() else None) for p in root.rglob("*")}
+
+
+def test_writing_refuses_other_folders_dotted_series_and_foreign_sheets_before_touching_anything(tmp_path):
+    import agree_series
+    _old_set(tmp_path)
+    before = _tree(tmp_path)
+    ok = {"1921/kept": _tj(1)}
+    for folders in ({"placed_lines": ok}, {"": ok}, {"..": ok}, {"placed_tiled": ok, ".": ok}):
+        with pytest.raises(ValueError, match="not a folder this script writes"):
+            agree_series.write_series("1921", folders, {}, tmp_path)
+    for series in (".1921.new", ".1921.old", ".hidden"):
+        with pytest.raises(ValueError, match="not a series name"):
+            agree_series.write_series(series, {"placed_tiled": {f"{series}/kept": _tj(1)}}, {}, tmp_path)
+    for sid in ("1948/other", "1921/", "1921/..", "1921/a/b"):
+        with pytest.raises(ValueError, match="not a sheet of series"):
+            agree_series.write_series("1921", {"placed_tiled": ok, "placed_agree": {sid: _tj(1)}}, {}, tmp_path)
+    assert _tree(tmp_path) == before                                    # nothing created, removed or changed
+
+
+def test_a_failure_during_the_swap_keeps_the_old_set_and_the_next_run_puts_it_back(tmp_path, monkeypatch):
+    import agree_series
+    _old_set(tmp_path)
+    real = Path.rename
+
+    def fails_on_placed_agree(self, target):
+        if self.name == ".1921.new" and self.parent.name == "placed_agree":
+            raise OSError("disk gone")
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "rename", fails_on_placed_agree)
+    new = {name: {"1921/kept": _tj(1), "1921/added": _tj(2)} for name in ("placed_tiled", "placed_agree")}
+    with pytest.raises(OSError, match="disk gone"):
+        agree_series.write_series("1921", new, {"ties": []}, tmp_path)
+    monkeypatch.undo()
+    assert not (tmp_path / "placed_agree" / "1921").exists()          # the failure struck between the two renames
+    for name in ("placed_tiled", "placed_agree"):                      # the old set is still whole, beside
+        assert (tmp_path / name / ".1921.old" / "kept" / "transform.json").read_text() == "old"
+    assert (tmp_path / "agree" / "1921_agree.json").read_text() == "old record"
+    bad = {"placed_tiled": {"1921/kept": _tj(1), "1921/broken": {"gcps": object()}}, "placed_agree": {}}
+    with pytest.raises(TypeError):                                      # a second failure, while writing
+        agree_series.write_series("1921", bad, {"ties": []}, tmp_path)
+    for name in ("placed_tiled", "placed_agree"):                      # the old set is back in place, whole
+        assert sorted(p.name for p in (tmp_path / name / "1921").iterdir()) == ["dropped", "kept"]
+        assert (tmp_path / name / "1921" / "kept" / "transform.json").read_text() == "old"
+        assert not (tmp_path / name / ".1921.old").exists()
+    assert (tmp_path / "agree" / "1921_agree.json").read_text() == "old record"
+
+
+def _affine_tj(dx=0.0):
+    return {"smoothing": 0.1, "gcps": [{"px": px, "py": py, "wx": 6.5 * px + dx, "wy": 6.5 * py, "source": "auto",
+                                        "enabled": True} for px, py in ((0.0, 0.0), (100.0, 0.0), (0.0, 100.0),
+                                                                        (100.0, 100.0))]}
+
+
+def _snap_and_live(tmp_path, monkeypatch):
+    snap, live = tmp_path / "snap", tmp_path / "live"
+    for root in (snap, live):
+        for name in ("placed_tiled", "placed_agree"):
+            f = root / name / "1921" / "s1" / "transform.json"
+            f.parent.mkdir(parents=True)
+            f.write_text(json.dumps(_affine_tj()))
+    monkeypatch.setattr(sheetdata, "OUT", live)
+    return snap, live
+
+
+def test_rerun_check_passes_identical_transforms_and_reports_a_moved_one(tmp_path, monkeypatch):
+    import rerun_check
+    snap, live = _snap_and_live(tmp_path, monkeypatch)
+    assert rerun_check.same_transforms("1921", snap) == []
+    (live / "placed_agree" / "1921" / "s1" / "transform.json").write_text(json.dumps(_affine_tj(dx=10.0)))
+    (live / "placed_tiled" / "1921" / "s2").mkdir()
+    (live / "placed_tiled" / "1921" / "s2" / "transform.json").write_text(json.dumps(_affine_tj()))
+    assert rerun_check.same_transforms("1921", snap) == [
+        "placed_tiled: 1921/s2 only in the rerun",
+        "placed_agree: 1921/s1 differs, largest control point move 10.000 ft"]
+
+
+def test_rerun_check_reports_a_snapshot_with_nothing_to_compare(tmp_path, monkeypatch):
+    import rerun_check
+    snap, live = _snap_and_live(tmp_path, monkeypatch)
+    shutil.rmtree(snap / "placed_tiled")
+    (snap / "placed_agree" / "1921" / "s1" / "transform.json").unlink()
+    (live / "placed_agree" / "1921" / "s1" / "transform.json").unlink()
+    assert rerun_check.same_transforms("1921", snap) == [
+        f"placed_tiled: the snapshot has no {snap / 'placed_tiled' / '1921'}",
+        f"placed_agree: the snapshot's {snap / 'placed_agree' / '1921'} holds no transforms"]
+    assert rerun_check.same_pictures("1921", snap) == [f"pictures: the snapshot {snap} holds no 1921 pictures",
+                                                       f"pictures: the snapshot {snap} holds no 1921 sidecars"]
+    assert rerun_check.record_check("1921", snap) == [f"record: no {snap / 'agree' / '1921_agree.json'}"]
+    (snap / "agree").mkdir()
+    (snap / "agree" / "1921_agree.json").write_text("{}")
+    assert rerun_check.record_check("1921", snap) == [f"record: no {live / 'agree' / '1921_agree.json'}"]
+
+
+def test_same_record_accepts_only_the_added_tie_fields():
+    import rerun_check
+    old = {"passes": 2, "sheets": {"s": {"pick": 0}}, "ties": [{"a": "s", "i": 1}]}
+    added = {"today_a", "today_b"}
+    assert rerun_check.same_record(old, {**old, "ties": [{"a": "s", "i": 1, "today_a": 4, "today_b": None}]},
+                                   added) == []
+    assert rerun_check.same_record(old, {**old, "ties": [{"a": "s", "i": 1, "w": 1.0}]}, added) == [
+        "record: tie 0 has the unexpected field w"]
+    assert rerun_check.same_record(old, {**old, "ties": [{"a": "s", "i": 2}]}, added) == ["record: tie 0 i 1 -> 2"]
+    assert rerun_check.same_record(old, {**old, "ties": [{"a": "s"}]}, added) == ["record: tie 0 i missing"]
+    assert rerun_check.same_record(old, {**old, "ties": []}, added) == ["record: 1 ties before, 0 now"]
+    assert rerun_check.same_record(old, {"sheets": {"s": {"pick": 1}}, "ties": old["ties"]}, added) == [
+        "record: passes missing", "record: sheets/s differs"]
 
 
 def test_a_newer_lower_precedence_transform_is_reported_stale(tmp_path):
