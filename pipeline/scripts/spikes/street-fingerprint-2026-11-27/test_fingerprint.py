@@ -672,6 +672,22 @@ def test_a_sidecar_may_gain_only_the_grid_error(tmp_path, monkeypatch):
     assert rerun_check.same_pictures("1921", snap) == []
 
 
+def test_a_new_stale_record_passes_only_when_empty_and_is_named():
+    import rerun_check
+    old = {"x0": 0.0}
+    # an older stitch.py wrote no stale record; today's writes {} when nothing is stale: equal, and said so
+    assert rerun_check.same_sidecar(old, {**old, "stale": {}}, "s.json") == (
+        [], ["pictures: s.json stale: {} where the snapshot has no such key (nothing stale)"])
+    # a stale record that names a sheet means a picture drawn from an out-of-date placement: a difference
+    stale = {"1921/A": [["placed_agree", "a", "placed_lines", "b"]]}
+    assert rerun_check.same_sidecar(old, {**old, "stale": stale}, "s.json") == (
+        [f"pictures: s.json stale is new: {json.dumps(stale)}"], [])
+    # a stale record in both is compared as any old key
+    assert rerun_check.same_sidecar({**old, "stale": {}}, {**old, "stale": {}}, "s.json") == ([], [])
+    assert rerun_check.same_sidecar({**old, "stale": {}}, {**old, "stale": stale}, "s.json") == (
+        ["pictures: s.json stale differs"], [])
+
+
 def test_a_newer_lower_precedence_transform_is_reported_stale(tmp_path):
     import os
     import stitch

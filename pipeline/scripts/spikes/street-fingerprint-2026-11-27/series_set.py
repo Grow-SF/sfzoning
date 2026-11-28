@@ -35,7 +35,11 @@ def interrupted_write(series: str, out: Path) -> list[Path]:
 
 def whole_set(series: str, out: Path) -> None:
     """Refuse (SystemExit with a plain message) while interrupted_write finds a cut-short swap of the series under
-    out; return None when what is on disk is one whole recorded set."""
+    out; return None when what is on disk is one whole recorded set.  Refused: an .old or .none while the record's
+    .tmp is there (a swap or a putting back cut short), and an .old with no live folder (a folder missing).  Passed,
+    because the live folders and the record are then one whole recorded set: a lone .tmp with only .new folders
+    beside (no folder swapped yet: the old set), and .old or .none left after the record moved into place (the new
+    set; only their removal is left).  A reader refused there would be stopped for nothing."""
     found = interrupted_write(series, out)
     if found:
         raise SystemExit(f"an interrupted write of {series} was found: run agree_series.py {series} again "
