@@ -52,21 +52,25 @@ PER_PAGE = 9               # display only: ties per page (3 x 3), so a page view
 GAP = 40                   # display only: white px between ties
 PANEL_GAP = 24             # display only: white px between a tie's two panels
 DOT_R = 9                  # display only: overview dot radius (px); with its 2 px edge it reaches DOT_R + 2
+MARK_R = 10                # display only: a panel's own-crossing dot radius (px), inside a 2 px black edge and a
+                           # 3 px white halo
+OUTSIDE = 205              # display only: grey that paper outside the sheet's map area is tinted to (ink stays)
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 TITLE = "RESULT: shared crossings that two sheets matched to different crossings of today's map ({})"
 KEY = ("orange = sheet A (left panel, labelled A), blue = sheet B (right panel, labelled B); ring radius 16 px, 4 px "
-       "wide = the crossing of today's map that sheet matched; filled dot radius 7 px with a 2 px black edge = the "
-       "sheet's own printed crossing; bright cyan 3 px = centre lines of the streets that meet at either matched "
-       "crossing; pale grey-cyan 2 px = today's other street centre lines; each panel (dark 3 px border) is a 600 ft "
-       "square of today's map, north up, drawn at 600 x 600 px (1 ft per px), the scan's own px enlarged without "
-       "smoothing")
+       "wide = the crossing of today's map that sheet matched; filled dot radius 10 px in the sheet's colour, with a "
+       "2 px black edge and a 3 px white halo = the sheet's own printed crossing; bright cyan 3 px = centre lines of "
+       "the streets that meet at either matched crossing; pale grey-cyan 2 px = today's other street centre lines; "
+       "grey = outside this sheet's map area (off its page, or cut away with its frame); each panel (dark 3 px "
+       "border) is a 600 ft square of today's map, north up, drawn at 600 x 600 px (1 ft per px), the scan's own px "
+       "enlarged without smoothing")
 OVERVIEW_KEY = ("dot radius 9 px with a 2 px black edge, coloured by the street names at today's two crossings: "
                 "green = same streets, magenta = shares a street, red = no street shared; each number (white box) is "
-                "the tie's row in {series}_different_today.json, joined to its dot by a black 3 px leader where it "
-                "had to move off the dot; ties on the same printed crossing share one dot and one label (\"11 / 16\"), "
-                "split into their colours when those differ; a dot pushed aside so that no dot hides another is "
-                "joined to its true place by a black 3 px line; thin red lines = today's block lines (the stitched "
-                "picture)")
+                "the tie's row in {series}_different_today.json, joined to its dot by a black 3 px leader on a white "
+                "7 px casing where it had to move off the dot; ties on the same printed crossing share one dot and "
+                "one label (\"11 / 16\"), split into their colours when those differ; a dot pushed aside so that no "
+                "dot hides another is joined to its true place by the same cased line; thin red lines = today's "
+                "block lines (the stitched picture)")
 
 
 def _rows_at(streets, tree, xy, retired: bool) -> np.ndarray:
@@ -91,6 +95,38 @@ def street_relation(a: frozenset, b: frozenset) -> str:
     if a == b:
         return "same streets"
     return "shares a street" if a & b else "no street shared"
+
+
+def tie_relation(t: dict, a: frozenset, b: frozenset) -> str:
+    """street_relation for the tie t (a record tie: sheets a, b, their crossings i, j, today_a, today_b); a refusal
+    names the tie."""
+    try:
+        return street_relation(a, b)
+    except ValueError as e:
+        raise ValueError(f"tie {t['a']} crossing {t['i']} / {t['b']} crossing {t['j']} (today's crossings "
+                         f"{t['today_a']} / {t['today_b']}): {e}") from None
+
+
+def same_crossing_groups(rows: list) -> list[list]:
+    """The rows grouped by printed crossing: two ties sharing either sheet's crossing (sheet, index) are one group,
+    and so on through any chain of them.  Groups in order of their first row, rows in their own order."""
+    parent = {}
+
+    def root(q):
+        while parent[q] != q:
+            parent[q] = parent[parent[q]]
+            q = parent[q]
+        return q
+
+    for row in rows:
+        ka, kb = (row["a"], row["i"]), (row["b"], row["j"])
+        for q in (ka, kb):
+            parent.setdefault(q, q)
+        parent[root(kb)] = root(ka)
+    groups = {}
+    for row in rows:
+        groups.setdefault(root((row["a"], row["i"])), []).append(row)
+    return list(groups.values())
 
 
 def spread_dots(p: np.ndarray, need: float) -> np.ndarray:
@@ -120,21 +156,30 @@ def _overlap(r, s, margin: float = 2.0) -> bool:
 def place_labels(dots: np.ndarray, sizes: list, r: float, width: int, height: int) -> list:
     """Display only: a box (x0, y0, x1, y1) px for each dot's label of sizes[k] = (w, h), beside its dot and as close
     as it fits: tried at growing distances in 8 directions, the most crowded dots first, never over another label,
-    any dot (radius r) or the picture's edge.  Raises when a label finds no room."""
+    any dot (radius r) or the picture's edge, and never nearer another dot than its own (by the box's nearest point
+    and by its centre), so the eye pairs each label with its dot.  Raises when a label finds no room."""
     dots = np.asarray(dots, float).reshape(-1, 2)
     obst = [(x - r, y - r, x + r, y + r) for x, y in dots]
     crowd = [int((np.hypot(*(dots - d).T) < 120).sum()) for d in dots]   # display only: neighbours within 120 px
-    dirs = [(1, 0), (1, -1), (1, 1), (0, -1), (0, 1), (-1, 0), (-1, -1), (-1, 1)]
+    # display only: 16 directions, east first, then alternately either side of it
+    angles = [0.0] + [s * a for a in np.arange(22.5, 180.0, 22.5) for s in (-1, 1)] + [180.0]
+    dirs = [(math.cos(math.radians(a)), math.sin(math.radians(a))) for a in angles]
     placed = [None] * len(dots)
     for k in sorted(range(len(dots)), key=lambda m: (-crowd[m], m)):
         (x, y), (w, h) = dots[k], sizes[k]
-        for dist in range(4, 400, 18):                                    # display only: leader lengths tried
+        for dist in range(4, 400, 6):                                     # display only: leader lengths tried
             for dx, dy in dirs:
-                cx, cy = x + dx * (r + dist + w / 2), y + dy * (r + dist + h / 2)
+                reach = r + dist + abs(dx) * w / 2 + abs(dy) * h / 2      # the box's near side clear of the dot
+                cx, cy = x + dx * reach, y + dy * reach
                 box = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
                 if box[0] < 0 or box[1] < 0 or box[2] > width or box[3] > height:
                     continue
                 if any(_overlap(box, o) for o in obst) or any(_overlap(box, p) for p in placed if p is not None):
+                    continue
+                edge = np.hypot(*(dots - np.clip(dots, box[:2], box[2:])).T)
+                centre = np.hypot(*(dots - [cx, cy]).T)
+                others = np.arange(len(dots)) != k
+                if others.any() and (edge[others].min() <= edge[k] or centre[others].min() <= centre[k]):
                     continue
                 placed[k] = box
                 break
@@ -185,9 +230,13 @@ def _pt(p) -> tuple:
     return tuple(int(v) for v in np.round(p))
 
 
-def _dot(img, p, r: int, colours) -> None:
-    """A filled dot of radius r with a 2 px black edge; with several colours, split into equal sectors."""
+def _dot(img, p, r: int, colours, halo: bool = False) -> None:
+    """A filled dot of radius r with a 2 px black edge (and with halo, a 3 px white ring outside that); with several
+    colours, split into equal sectors."""
     colours = list(colours) if isinstance(colours, list) else [colours]
+    if halo:
+        cv2.circle(img, _pt(p), r + 5, WHITE, -1, cv2.LINE_AA)
+        cv2.circle(img, _pt(p), r + 2, BLACK, -1, cv2.LINE_AA)
     for k, c in enumerate(colours):
         a0, a1 = 360 * k / len(colours) - 90, 360 * (k + 1) / len(colours) - 90
         cv2.ellipse(img, _pt(p), (r, r), 0, a0, a1, c, -1, cv2.LINE_AA)
@@ -202,8 +251,9 @@ def _panel(sid: str, row: dict, ft: float, streets, tree, bold: set, mark, colou
     n = int(round(BOX_FT / ft))
     side = n * ft
     x0, y1 = (ca + cb)[0] / 2 - side / 2, (ca + cb)[1] / 2 + side / 2
-    grey, _ = warpbox.warp_box(sid, "placed_agree", warpbox.world_grid(x0, y1, ft, n, n), n, n)
-    img = cv2.cvtColor(cv2.resize(grey, (PANEL_PX, PANEL_PX), interpolation=cv2.INTER_NEAREST), cv2.COLOR_GRAY2BGR)
+    grey, kept = warpbox.warp_box(sid, "placed_agree", warpbox.world_grid(x0, y1, ft, n, n), n, n)
+    grey[~kept] = np.minimum(grey[~kept], OUTSIDE)
+    img =cv2.cvtColor(cv2.resize(grey, (PANEL_PX, PANEL_PX), interpolation=cv2.INTER_NEAREST), cv2.COLOR_GRAY2BGR)
     px = lambda w: (np.asarray(w, float).reshape(-1, 2) - [x0, y1]) * [1, -1] / side * PANEL_PX
     active = (streets["active"].astype(str).str.lower() == "true").to_numpy()
     inside = tree.query(shapely.box(x0, y1 - side, x0 + side, y1))
@@ -215,7 +265,7 @@ def _panel(sid: str, row: dict, ft: float, streets, tree, bold: set, mark, colou
             cv2.polylines(img, [np.round(px(xy) * 16).astype(np.int32)], False, c, w, cv2.LINE_AA, 4)
     for w, c in ((ca, ORANGE), (cb, BLUE)):
         cv2.circle(img, _pt(px(w)[0]), 16, c, 4, cv2.LINE_AA)
-    _dot(img, px(mark)[0], 7, colour)
+    _dot(img, px(mark)[0], MARK_R, colour, halo=True)
     cv2.rectangle(img, (1, 1), (PANEL_PX - 2, PANEL_PX - 2), DARK, 3)
     (tw, th), _ = cv2.getTextSize(letter, FONT, 1.4, 4)
     cv2.rectangle(img, (3, 3), (3 + tw + 16, 3 + th + 18), WHITE, -1)
@@ -224,23 +274,30 @@ def _panel(sid: str, row: dict, ft: float, streets, tree, bold: set, mark, colou
     return img
 
 
-def _tie_cell(row: dict, streets, tree, bold: set) -> np.ndarray:
-    ft = min(row["ft_per_px_a"], row["ft_per_px_b"])
+def _tie_cell(row: dict, streets, tree, bold: set) -> tuple[np.ndarray, np.ndarray]:
+    """The tie's caption band and its two panels side by side."""
+    ft =min(row["ft_per_px_a"], row["ft_per_px_b"])
     pa = _panel(row["a"], row, ft, streets, tree, bold, row["mark_a"], ORANGE, "A")
     pb = _panel(row["b"], row, ft, streets, tree, bold, row["mark_b"], BLUE, "B")
     panels = np.hstack([pa, np.full((pa.shape[0], PANEL_GAP, 3), 255, np.uint8), pb])
     cap = [(f"#{row['n']}  A {row['a'].split('/')[1]} / B {row['b'].split('/')[1]}", 0.8),
            (f"today's crossings {row['gap_ft']:.1f} ft apart: {_names(row['names_a'])} | {_names(row['names_b'])}; "
             f"the sheets' marks {row['after_ft']:.1f} ft apart", 0.7)]
-    return np.vstack([_band(cap, panels.shape[1]), panels])
+    return _band(cap, panels.shape[1]), panels
 
 
-def _grid(cells: list) -> np.ndarray:
-    """The cells PER_ROW to a row, GAP px apart, on white."""
-    rows = [cells[k:k + PER_ROW] for k in range(0, len(cells), PER_ROW)]
-    cw = max(c.shape[1] for c in cells)
-    hs = [max(c.shape[0] for c in r) for r in rows]
-    img = np.full((sum(hs) + GAP * (len(rows) + 1), min(len(cells), PER_ROW) * (cw + GAP) + GAP, 3), 255, np.uint8)
+def _grid(ties: list) -> np.ndarray:
+    """The ties' (caption band, panels) PER_ROW to a row, GAP px apart, on white; each caption band padded to the
+    tallest in its row, so the panels of a row start on one line."""
+    rows = [ties[k:k + PER_ROW] for k in range(0, len(ties), PER_ROW)]
+    cells = []
+    for r in rows:
+        hb = max(b.shape[0] for b, _ in r)
+        cells.append([np.vstack([b, np.full((hb - b.shape[0], b.shape[1], 3), 255, np.uint8), p]) for b, p in r])
+    cw = max(c.shape[1] for row in cells for c in row)
+    hs = [max(c.shape[0] for c in r) for r in cells]
+    rows = cells
+    img = np.full((sum(hs) + GAP * (len(rows) + 1), min(len(ties), PER_ROW) * (cw + GAP) + GAP, 3), 255, np.uint8)
     y = GAP
     for r, h in zip(rows, hs):
         for k, c in enumerate(r):
@@ -257,18 +314,7 @@ def _overview(series: str, rows: list) -> np.ndarray:
     if img is None:
         raise SystemExit(f"no {st / f'{series}_stitched_lines_small.jpg'}: run stitch.py {series} first")
     k = img.shape[1] / side["W"]
-    # ties on the same printed crossing (either sheet's crossing in common) share one dot
-    owner = {}
-    groups = []
-    for row in rows:
-        keys = [(row["a"], row["i"]), (row["b"], row["j"])]
-        g = next((owner[q] for q in keys if q in owner), None)
-        if g is None:
-            g = len(groups)
-            groups.append([])
-        groups[g].append(row)
-        for q in keys:
-            owner[q] = g
+    groups = same_crossing_groups(rows)          # ties on one printed crossing share one dot
     true = []
     for g in groups:
         mid = np.mean([(np.array(r["ca"]) + np.array(r["cb"])) / 2 for r in g], axis=0)
@@ -278,12 +324,16 @@ def _overview(series: str, rows: list) -> np.ndarray:
     labels = [" / ".join(str(r["n"]) for r in g) for g in groups]
     sizes = [tuple(np.add(cv2.getTextSize(t, FONT, 0.7, 2)[0], (10, 14))) for t in labels]
     boxes = place_labels(shown, sizes, DOT_R + 3, img.shape[1], img.shape[0])
+    leaders = []
     for t, s, box in zip(true, shown, boxes):
         if np.hypot(*(s - t)) > 1:
-            cv2.line(img, _pt(t), _pt(s), BLACK, 3, cv2.LINE_AA)
+            leaders.append((t, s))
         near = np.clip(s, box[:2], box[2:])
         if np.hypot(*(near - s)) > DOT_R + 8:
-            cv2.line(img, _pt(s), _pt(near), BLACK, 3, cv2.LINE_AA)
+            leaders.append((s, near))
+    for w, c in ((7, WHITE), (3, BLACK)):        # each leader black 3 px on a white 7 px casing
+        for p, q in leaders:
+            cv2.line(img, _pt(p), _pt(q), c, w, cv2.LINE_AA)
     for g, s in zip(groups, shown):
         cols = list(dict.fromkeys(COLOUR[r["relation"]] for r in g))
         _dot(img, s, DOT_R, cols if len(cols) > 1 else cols[0])
@@ -331,7 +381,7 @@ def main(series: str) -> list[Path]:
         _, nn = near2.query(ca, k=2)
         rows.append({"n": len(rows) + 1, "a": t["a"], "i": t["i"], "b": t["b"], "j": t["j"],
                      "today_a": t["today_a"], "today_b": t["today_b"], "ca": ca.tolist(), "cb": cb.tolist(),
-                     "names_a": sorted(na), "names_b": sorted(nb), "relation": street_relation(na, nb),
+                     "names_a": sorted(na), "names_b": sorted(nb), "relation": tie_relation(t, na, nb),
                      "gap_ft": float(np.hypot(*(ca - cb))), "before_ft": t["before_ft"], "after_ft": t["after_ft"],
                      "mark_a": ma.tolist(), "mark_b": mb.tolist(),
                      "a_to_own_ft": float(np.hypot(*(ma - ca))), "a_to_other_ft": float(np.hypot(*(ma - cb))),

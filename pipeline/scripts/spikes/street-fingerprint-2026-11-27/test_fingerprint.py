@@ -705,9 +705,40 @@ def test_overview_dots_and_labels_never_hide_one_another():
     sizes = [(40, 30), (60, 30), (40, 30), (40, 30), (40, 30), (40, 30)]
     boxes = diff_today.place_labels(shown, sizes, r, 1000, 800)
     for k, b in enumerate(boxes):
-        assert b[2] - b[0] == sizes[k][0] and b[3] - b[1] == sizes[k][1]
+        assert (b[2] - b[0], b[3] - b[1]) == pytest.approx(sizes[k])
         assert 0 <= b[0] and 0 <= b[1] and b[2] <= 1000 and b[3] <= 800
         for x, y in shown:                                    # no label over any dot
             assert b[2] <= x - r or x + r <= b[0] or b[3] <= y - r or y + r <= b[1]
         for c in boxes[k + 1:]:                               # no label over another
             assert b[2] <= c[0] or c[2] <= b[0] or b[3] <= c[1] or c[3] <= b[1]
+
+
+def test_an_overview_label_is_never_nearer_another_dot_than_its_own():
+    import diff_today
+    # dot 1 sits just clear of where dot 0's label would first go (east of it), nearer that spot than dot 0 is
+    dots, r = np.array([[100.0, 100.0], [171.0, 110.0]]), 12.0
+    boxes = diff_today.place_labels(dots, [(40, 30), (40, 30)], r, 1000, 800)
+    for k, b in enumerate(boxes):
+        near = np.clip(dots, [b[0], b[1]], [b[2], b[3]])      # each dot's nearest point of the box
+        edge = np.hypot(*(dots - near).T)
+        centre = np.hypot(*(dots - [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]).T)
+        assert edge[k] < edge[1 - k] and centre[k] < centre[1 - k]
+
+
+def test_ties_on_one_printed_crossing_share_one_group_in_any_order():
+    import diff_today
+    tie = lambda n, a, b: {"n": n, "a": f"1921/{a}", "i": 0, "b": f"1921/{b}", "j": 0}
+    # A-B and C-D start two groups; B-C then joins them: one printed crossing, one group
+    rows = [tie(1, "A", "B"), tie(2, "C", "D"), tie(3, "B", "C"), tie(4, "E", "F")]
+    groups = diff_today.same_crossing_groups(rows)
+    assert sorted(sorted(r["n"] for r in g) for g in groups) == [[1, 2, 3], [4]]
+
+
+def test_a_tie_without_a_street_name_is_refused_by_name():
+    import diff_today
+    t = {"a": "1921/20180102094142210", "i": 427, "b": "1921/20180102094149543", "j": 595,
+         "today_a": 2087, "today_b": 2089}
+    with pytest.raises(ValueError, match=r"1921/20180102094142210 crossing 427 / 1921/20180102094149543 crossing 595"
+                                         r" \(today's crossings 2087 / 2089\): no street name"):
+        diff_today.tie_relation(t, frozenset(), frozenset({"MISSION ST"}))
+    assert diff_today.tie_relation(t, frozenset({"MISSION ST"}), frozenset({"MISSION ST"})) == "same streets"
