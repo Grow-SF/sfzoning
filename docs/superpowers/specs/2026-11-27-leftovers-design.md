@@ -267,7 +267,7 @@ B; Part C below is from that rerun.
   `test_same_record_accepts_only_the_added_tie_fields`, `test_a_sidecar_may_gain_only_the_grid_error`,
   `test_a_new_stale_record_passes_only_when_empty_and_is_named`.
 - F4. `spot_look.py` refuses bad arguments before it warps anything, and says what was given and what is needed:
-  `test_spot_refuses_bad_arguments_before_any_warping` (9 cases),
+  `test_spot_refuses_bad_arguments_before_any_warping` (10 cases),
   `test_spot_refuses_a_line_sheet_that_cannot_reach_the_box_before_any_warping`.
 - F5. A sheet with no placement is left out with a message and listed in the json (`left_out`):
   `test_a_sheet_without_a_placement_is_left_out_by_name`.
@@ -282,8 +282,10 @@ B; Part C below is from that rerun.
   marked as planning-time readings, the typo is fixed, the "35 of 36" is counted from the json, and the Outputs list
   is complete.
 - F9. The sheets-agree spec points to Part C beside its two "Glen Park / Sunnyside pair" passages.
-- D1. Every reader of the placements or the record refuses a set cut short mid-write ("an interrupted write of 1921
-  was found: run agree_series.py 1921 again"). The step 3 stitch reads none of that set and is not refused:
+- D1. Every script that reads the placements or the record refuses a set cut short mid-write ("an interrupted
+  write of 1921 was found: run agree_series.py 1921 again"). These are `stitch.py`, `seam_look.py`,
+  `diff_today.py`, `spot_look.py`, `rerun_check.py` and `tiling.py`; `warpbox.py` reads only for those scripts. A
+  stitch whose kinds hold neither folder (the step 3 stitch) reads none of that set and is not refused:
   `test_readers_refuse_a_swap_cut_short` (4 states),
   `test_readers_refuse_a_first_write_cut_short_and_a_putting_back_cut_short`,
   `test_readers_accept_a_whole_set_with_or_without_leftovers_of_a_finished_or_unstarted_swap`,
@@ -294,6 +296,19 @@ B; Part C below is from that rerun.
 - D4. The `BORDER_STEP_PX` comment now says it finds candidates only. This was checked by reading; no test.
 - D5. The sheets-agree spec's prose lines over 120 characters are re-wrapped and no word changed (`git diff
   --word-diff`). Its four table rows over 120 characters stay, because a table row cannot be wrapped.
+- Re-review of the fixes (all done):
+  - `tiling.py` reads `placed_agree` and now refuses a cut-short set too. It was added to
+    `test_every_reader_of_the_set_refuses_one_cut_short`, and a grep of S/ for every read of the set lists no
+    other reader.
+  - F4's case count was corrected to 10.
+  - "How the line is read" says "up to 3 px", and "11 of the 12" with what the 12th was.
+  - `rerun_check` names the new sidecar keys it found and accepted:
+    `test_the_pictures_line_names_the_new_sidecar_keys_found`.
+  - The line-picture caption says the 8.2 ft bars touch.
+  - Exactly tied columns are read at the centre of their run:
+    `test_equally_dark_columns_are_read_at_the_centre_of_their_run`. The Glen Park spot was rerun: its json and
+    spot picture are byte-identical (`cmp`). The line picture differs only in its key, which now adds "half a px
+    where equally dark columns tie"; its size and layout are unchanged.
 - Tidy-ups in `diff_today.py`: two spacing typos are fixed, and a name that was bound a second time for no reason is
   dropped. Its json is byte-identical.
 
@@ -313,16 +328,17 @@ B; Part C below is from that rerun.
 - Seams (Step 4): the two earlier seam pictures and the new Glen Park pair were redrawn.
 - Pictures (Step 5): `PY S/rerun_check.py 1921 D/leftovers-check/before --pictures` printed the three lines above
   and `pictures: 11 byte-identical, 3 sidecars identical on their old keys` (9 stitched pictures, 2 seam pictures).
-- **After the final review's fixes** (commits 767200f and the rulings after them), the tests gave `74 passed`, and
-  the same command printed (exit 0):
+- **After the final review's fixes, its rulings and its re-review**, the tests gave `76 passed`, and the same
+  command printed (exit 0):
   ```
   placed_tiled: 14 sheets byte-identical
   placed_agree: 14 sheets byte-identical
   record: identical apart from the added tie fields today_a, today_b
-  pictures: 11 byte-identical, 3 sidecars identical on their old keys (new keys: only grid_error_px)
+  pictures: 11 byte-identical, 3 sidecars identical on their old keys; new keys found and accepted: grid_error_px, stale
   pictures: stitched/1921_stitched_step3.json stale: {} where the snapshot has no such key (nothing stale)
   ```
-  The last line is the one sidecar key the snapshot lacks. `stale` is the sidecar's record of placements that are
+  `grid_error_px` is the field this batch adds to each sidecar. The last line is about `stale`, the one sidecar key
+  the snapshot lacks. `stale` is the sidecar's record of placements that are
   out of date. `stitch.py` has written it since commit 25f4d76, which is older than this branch, but the snapshot's
   step 3 sidecar came from an older run. Today's value is empty: nothing stale. The check accepts a new `stale` only
   when it is empty, and says so in this line. A `stale` that names a sheet is reported as a difference
@@ -411,16 +427,20 @@ it is 0 outside the sheet's map area. No grey level is used as a cut-off.
 The "ink share" beside each column is that sum divided by the band's rows. 1.00 means solid black all the way down;
 0 means blank. A sheet with no darkness at all in a band has no reading ("-").
 
-Each line's x is read to 1 px (2.72 ft). The printed line is 2 to 3 px wide (5 to 8 ft) at this scale. So an offset
-between the two sheets is good to about one px each way, and a difference of 2.7 ft between two bands is within
-that.
+Each line's x is read to 1 px (2.72 ft). Where adjacent columns are exactly equally dark, x is their centre, so it
+can fall on a half px; no Glen Park reading has such a tie. The printed line is 2 to 3 px wide (5 to 8 ft) at this
+scale. So an offset between the two sheets is good to about one px each way, and a difference of 2.7 ft between two
+bands is within that.
 
 The plan first read the line as the column with the most rows darker than grey 128. That reading leaned west. Where
 the line is 2 or 3 columns wide, those columns were all darker than 128 in every row, and the tie went to the
-westmost. It also moved by 1 to 3 px with the grey level chosen.
+westmost. With the grey level chosen it moved by up to 3 px; some readings did not move at all.
 
 The final review removed that cut-off. Of the 36 readings in the nine bands that hold the line, 12 moved 1 px east
-under the new reading, and none moved further. The comparison is in
+under the new reading, and none moved further.
+- **11 of the 12** were such ties: the new column is the darkest of the tied ones.
+- **The 12th** (before, blue, y 2,096,367, where blue's line begins) was not a tie. The new column has more summed
+  darkness (50 against 46), though one fewer row darker than 128 (51 against 52). The comparison is in
 `D/plan-scratch/f1_ink_share_compare.txt` and `f1b_ties.txt` (not committed).
 
 Offset = green (094348509) minus blue (094219795), in ft. Before is Part 1 (for these four sheets the same as step 3);
@@ -509,11 +529,14 @@ Pictures:
   - Look at the two middle strips of each piece ("BEFORE lines", "AFTER lines"). They hold one bar per sheet at
     the measured column, and each bar sits on its sheet's line in the print strip beside it.
   - In the right-hand piece, before, the bars start as one dark bar (y 2,097,870) and move apart down the strip.
-    After, they stand apart by a white gap of 13.6 to 16.3 ft in every band from y 2,097,619 south, and a narrower
-    one (8.2 ft) just above.
+    After, the bars stand apart, with white between them, in every band from y 2,097,619 south (13.6 to 16.3 ft).
+    In the band just above (8.2 ft) the two bars touch with no white visible; the number beside the band carries
+    the difference.
   - In the left-hand piece, blue's bars jump about from band to band north of y 2,098,371: those are the hatching
-    readings named above. In its last two bands (y 2,098,371 and 2,098,120), green's bar stands west of blue's
-    before and east of it after.
+    readings named above.
+  - In its last two bands (y 2,098,371 and 2,098,120), before, green's bar is west of blue's: apart with a little
+    white at 10.9 ft, touching at 8.2 ft. After, green's bar is east of blue's and overlaps it (5.4 ft, less than a
+    bar's width).
   - The print strips draw each px blended from white toward its sheet's colour by how dark the scan is. So the ink
     has soft, pale edges, not the hard edges of the earlier threshold picture.
 - `agree/1921_seam_20180102094219795_20180102094348509.jpg` (3140 x 711 px; 114 shared crossings, 28 not on
@@ -544,8 +567,12 @@ Pictures:
 - **The 128 grey-level cut-off the plan set for Part C was removed in the final review.** The line is now the column
   with the most summed darkness, and its ink share is reported beside it. The pictures draw ink by blending white
   toward each sheet's colour by darkness. Neither uses any cut-off. This moved 12 of the 36 line readings in the
-  nine line bands by 1 px (2.72 ft) east, and none further. The old reading leaned west through how ties between
-  equally inked columns were broken, and it moved 1 to 3 px with the grey level chosen ("How the line is read").
+  nine line bands by 1 px (2.72 ft) east, and none further.
+  - In 11 of the 12, the old reading leaned west through how ties between equally inked columns were broken.
+  - The 12th was not a tie: the new column has more summed darkness, though one fewer row darker than 128.
+  - With the grey level chosen, the old reading moved by up to 3 px ("How the line is read").
+  - Exact ties in summed darkness are now read at the centre of the tied columns, so the west lean cannot come
+    back on a saturated or 1-bit scan.
   As a result the gap left after the seam step reads 13.6 to 16.3 ft, where the old reading gave 16.3 ft.
 - **Part B's panels stay as drawn** (final review). Each sheet is sampled bilinearly at the finer sheet's own ft
   per px, then enlarged to 600 px nearest-neighbour by a factor that is not a whole number, so a panel is slightly
