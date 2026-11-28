@@ -1108,13 +1108,8 @@ def _pair_args(**kw):
     ({"sheets": "A,A"}, r"--sheets: needs two different sheet names, comma separated \(given 'A,A'\)"),
     ({"window": ["1600", "1500"]}, r"--line-window: XB must be east of XA \(given XA 1600, XB 1500\)"),
     ({"window": ["900", "1600"]}, r"--line-window: must lie inside the box's x 1000-3000 \(given 900-1600\)"),
-    # the magnifier shows the 250 ft of ground the gap is read over, centred on the arrow: it must fit in the box
-    ({"window": ["1020", "1100"]}, r"--line-window: its middle x 1060 must be at least 125 ft inside the box's x "
-                                   r"1000-3000, for the magnified ground"),
-    ({"arrow": "4100"}, r"--arrow-y: must be at least 125 ft inside the box's y 2000-4000, for the magnified ground "
-                        r"\(given 4100\)"),
-    ({"arrow": "2100"}, r"--arrow-y: must be at least 125 ft inside the box's y 2000-4000, for the magnified ground "
-                        r"\(given 2100\)"),
+    ({"arrow": "4100"}, r"--arrow-y: must lie inside the box's y 2000-4000 \(given 4100\)"),
+    ({"arrow": "2000"}, r"--arrow-y: must lie inside the box's y 2000-4000 \(given 2000\)"),
     ({"clear": ["2000", "3000", "1500", "3500"]}, r"--keep-clear: X1 must be east of X0 \(given X0 2000, X1 1500\)"),
 ])
 def test_pair_picture_refuses_bad_arguments_before_any_warping(monkeypatch, capsys, kw, says):
@@ -1127,14 +1122,66 @@ def test_pair_picture_refuses_bad_arguments_before_any_warping(monkeypatch, caps
     assert re.search(says, capsys.readouterr().err)
 
 
-def test_pair_picture_number_is_the_bands_gap_in_whole_feet():
+def test_same_within_one_scan_px_of_the_coarser_sheet():
     import spot_pair
-    reading = lambda d: (2096617.0, 92, 6000000.0, 0.98, None if d is None else 6000000.0 + d, 0.81, d)
-    assert spot_pair.gap_text(reading(19.1), 2.72) == "two copies of this line, 19 ft apart"
-    assert spot_pair.gap_text(reading(-13.6), 2.72) == "two copies of this line, 14 ft apart"   # either order
-    assert spot_pair.gap_text(reading(0.0), 2.72) == "one line here: the two copies coincide (read to 2.7 ft)"
-    with pytest.raises(ValueError, match="no gap to show: a sheet has no ink in the band at y 2096617"):
-        spot_pair.gap_text(reading(None), 2.72)
+    assert spot_pair.same_within_scan_px(16.1, 16.5, 5.21)          # the Glen Park magnifiers: unchanged
+    assert spot_pair.same_within_scan_px(-16.1, 21.3, 5.21)         # either sign; within one px: the same
+    assert not spot_pair.same_within_scan_px(16.1, 21.4, 5.21)      # a little over one px: not
+    assert not spot_pair.same_within_scan_px(19.0, 13.7, 5.21)      # more than one px apart
+    assert not spot_pair.same_within_scan_px(16.1, 16.5, 0.3)       # a finer scan tells them apart
+
+
+def test_pair_plates_say_about_how_far_apart_and_unchanged_within_a_scan_px():
+    import spot_pair
+    p = spot_pair.plate_lines(16.1, 16.6, 5.21)
+    assert p == {"placed_tiled": ["two copies of this line,", "about 16 ft apart"],
+                 "placed_agree": ["still two copies,", "about 17 ft apart: unchanged"]}
+    p = spot_pair.plate_lines(-19.4, 9.6, 5.21)                     # closer by more than a scan px; either order
+    assert p == {"placed_tiled": ["two copies of this line,", "about 19 ft apart"],
+                 "placed_agree": ["two copies of this line,", "about 10 ft apart"]}
+    p = spot_pair.plate_lines(19.4, 0.0, 5.21)                      # AFTER coincides: drawn, not refused
+    assert p["placed_agree"] == ["one line here:", "the two copies coincide"]
+    p = spot_pair.plate_lines(0.0, 2.0, 5.21)                       # BEFORE was one line: AFTER is not "unchanged"
+    assert p == {"placed_tiled": ["one line here:", "the two copies coincide"],
+                 "placed_agree": ["two copies of this line,", "about 2 ft apart"]}
+    with pytest.raises(ValueError, match="no gap to show: a sheet has no ink in the magnified ground"):
+        spot_pair.plate_lines(16.1, None, 5.21)
+
+
+def test_pair_note_says_where_the_change_is():
+    import spot_pair
+    ties = {"n": 51, "before": 35.9, "after": 15.6}
+    head = ("Where the sheets agree the ink is dark. Blue and green side by side = they disagree. Across the grid, "
+            "crossings both sheets drew went from 36 to 16 ft apart (median of 51); ")
+    assert spot_pair.note_text(ties, 16.1, 16.5, 5.21) == head + "the arrowed line did not close."
+    assert spot_pair.note_text(ties, 19.4, -9.6, 5.21) == head + "the arrowed line went from about 19 to 10 ft apart."
+    assert spot_pair.note_text(ties, 19.4, 0.0, 5.21) == head + "the arrowed line now coincides."
+
+
+def test_the_magnifier_is_sized_for_the_gap_that_is_not_zero():
+    import spot_pair
+    assert spot_pair.sizing_gap([18.8, 14.1]) == 14.1
+    assert spot_pair.sizing_gap([-18.8, 0.0]) == 18.8               # AFTER coincides: size for BEFORE's gap
+    assert spot_pair.sizing_gap([0.0, None, 9.4]) == 9.4
+    for diffs in ([0.0, 0.0], [None, 0.0], [None, None]):
+        with pytest.raises(ValueError, match="no gap to magnify"):
+            spot_pair.sizing_gap(diffs)
+
+
+def test_the_plates_number_is_read_from_the_magnifiers_own_ground():
+    import spot_pair
+    # a magnifier 40 px square at 0.5 ft per px from x 100, y 1000; the line window x 105-115 holds columns 10-29
+    a, b = np.zeros((40, 40)), np.zeros((40, 40))
+    a[:, 14] = 1.0                                   # a's line at column 14 (x 107.25), b's at 21 and 22 (tie)
+    b[:, 21:23] = 1.0
+    b[:, 35] = 1.0                                   # outside the window: never read
+    r = spot_pair.magnifier_reading(a, b, 100.0, 1000.0, 0.5, (105.0, 115.0))
+    assert (r["x_a"], r["x_b"]) == (107.25, 111.0)
+    assert r["b_minus_a"] == 3.75 and r["ink_share_a"] == 1.0
+    assert r["px_ft"] == 0.5 and r["band_rows"] == 40          # every row of the magnifier, one band
+    assert r["x_range"] == [105.0, 115.0] and r["y_range"] == [980.0, 1000.0]
+    r = spot_pair.magnifier_reading(a, b, 100.0, 1000.0, 0.5, (95.0, 108.0))   # clipped to the magnifier's ground
+    assert r["x_range"] == [100.0, 108.0] and r["x_b"] is None and r["b_minus_a"] is None
 
 
 def test_magnifier_enlarges_the_smaller_gap_to_16_px_in_a_whole_view():
