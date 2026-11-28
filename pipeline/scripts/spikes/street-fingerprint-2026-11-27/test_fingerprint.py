@@ -782,6 +782,14 @@ def test_before_caption_says_same_as_step_3_only_when_every_sheet_is(tmp_path):
         "BEFORE (Part 1; differs from step 3: 1921/A, 1921/B)"
 
 
+def test_a_bar_sits_on_the_centre_of_the_column_the_measurement_picked():
+    import spot_look
+    # window from x 1000 ft at 2 ft per px, enlarged 4x: column c (centre x 1000 + (c + 0.5) * 2) spans px 4c..4c+3
+    assert spot_look.bar_px(1021.0, 1000.0, 2.0, 4) == 42          # column 10: px 40-43, centre 42
+    assert spot_look.bar_px(1001.0, 1000.0, 2.0, 4) == 2           # column 0
+    assert spot_look.bar_px(None, 1000.0, 2.0, 4) is None          # no ink in the band: no bar
+
+
 def test_band_text_reports_each_band_as_measured():
     import spot_look
     assert spot_look.band_text((2097870.0, 92, 6000025.0, 92, 6000036.0, 92, 10.9), "blue", "green") == \
