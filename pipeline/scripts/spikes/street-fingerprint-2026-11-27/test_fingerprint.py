@@ -742,3 +742,21 @@ def test_a_tie_without_a_street_name_is_refused_by_name():
                                          r" \(today's crossings 2087 / 2089\): no street name"):
         diff_today.tie_relation(t, frozenset(), frozenset({"MISSION ST"}))
     assert diff_today.tie_relation(t, frozenset({"MISSION ST"}), frozenset({"MISSION ST"})) == "same streets"
+
+
+def test_line_offsets_read_each_sheets_line_band_by_band():
+    import spot_look
+    a, b = np.zeros((500, 60), bool), np.zeros((500, 60), bool)
+    a[:, 10] = True                                   # a's line: column 10 all the way down
+    b[:250, 22] = True                                # b's: column 22 in the north band, 25 in the south band
+    b[250:, 25] = True
+    r = np.arange(500)
+    b[r, (r * 7) % 60] = True                         # hatching: a diagonal inks each column in few rows
+    got = spot_look.line_offsets(a, b, x0=1000.0, y1=5000.0, ft=2.0, band_px=250)
+    assert got == [(4750.0, 250, 1021.0, 250, 1045.0, 250, 24.0), (4250.0, 250, 1021.0, 250, 1051.0, 250, 30.0)]
+    # b's south band holds only the hatching: its best column (6, inked in 5 of 250 rows) is reported as it is
+    b[250:, 25] = False
+    b[r, (r * 7) % 60] = True
+    assert spot_look.line_offsets(a, b, 1000.0, 5000.0, 2.0, 250)[1] == (4250.0, 250, 1021.0, 250, 1013.0, 5, -8.0)
+    a[250:, :] = False
+    assert spot_look.line_offsets(a, b, 1000.0, 5000.0, 2.0, 250)[1] == (4250.0, 250, None, 0, 1013.0, 5, None)
