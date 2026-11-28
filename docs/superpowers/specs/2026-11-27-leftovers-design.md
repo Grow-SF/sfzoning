@@ -262,8 +262,10 @@ B; Part C below is from that rerun.
   `grep` finds no "rows inked" wording and no `INK` left in `spot_look.py`.
 - F2. The BEFORE caption compares `placed_tiled` with step 3's own file, `placed_lines` first, then `placed`:
   `test_before_caption_says_same_as_step_3_only_when_every_sheet_is`.
-- F3. `rerun_check` reports a key that is new in the record, and a sidecar key other than `grid_error_px`:
-  `test_same_record_accepts_only_the_added_tie_fields`, `test_a_sidecar_may_gain_only_the_grid_error`.
+- F3. `rerun_check` reports a key that is new in the record, and a sidecar key other than `grid_error_px`. One
+  exception: a new, empty `stale` record is accepted and named in the printout:
+  `test_same_record_accepts_only_the_added_tie_fields`, `test_a_sidecar_may_gain_only_the_grid_error`,
+  `test_a_new_stale_record_passes_only_when_empty_and_is_named`.
 - F4. `spot_look.py` refuses bad arguments before it warps anything, and says what was given and what is needed:
   `test_spot_refuses_bad_arguments_before_any_warping` (9 cases),
   `test_spot_refuses_a_line_sheet_that_cannot_reach_the_box_before_any_warping`.
@@ -311,23 +313,22 @@ B; Part C below is from that rerun.
 - Seams (Step 4): the two earlier seam pictures and the new Glen Park pair were redrawn.
 - Pictures (Step 5): `PY S/rerun_check.py 1921 D/leftovers-check/before --pictures` printed the three lines above
   and `pictures: 11 byte-identical, 3 sidecars identical on their old keys` (9 stitched pictures, 2 seam pictures).
-- **After the final review's fixes** (commit 767200f), the tests gave `73 passed`, and the same command printed:
+- **After the final review's fixes** (commits 767200f and the rulings after them), the tests gave `74 passed`, and
+  the same command printed (exit 0):
   ```
   placed_tiled: 14 sheets byte-identical
   placed_agree: 14 sheets byte-identical
   record: identical apart from the added tie fields today_a, today_b
-  pictures: stitched/1921_stitched_step3.json stale is new
+  pictures: 11 byte-identical, 3 sidecars identical on their old keys (new keys: only grid_error_px)
+  pictures: stitched/1921_stitched_step3.json stale: {} where the snapshot has no such key (nothing stale)
   ```
-  - **The last line is not a moved picture.** It comes from the check made stricter in that review (F3), which now
-    reports a sidecar key that the snapshot does not have.
-  - **The key and its value.** `stale` is the sidecar's list of stale placements. `stitch.py` has written it since
-    commit 25f4d76, which is older than this branch. The snapshot's step 3 sidecar was made by an older stitch run,
-    so it does not have the key. The live value is `{}`: no placement is stale.
-  - **The rest is unchanged.** No other difference was printed: all 11 pictures are byte-identical, and every
-    sidecar key the snapshot has holds its old value.
-  - **Not loosened.** I left the check as it is rather than loosen it to pass.
-  - **Part B and C.** `diff_today.py 1921` was rerun after its key text changed; its json is byte-identical to
-    before (`cmp`). The Glen Park spot was rerun with the new line reading (Part C).
+  The last line is the one sidecar key the snapshot lacks. `stale` is the sidecar's record of placements that are
+  out of date. `stitch.py` has written it since commit 25f4d76, which is older than this branch, but the snapshot's
+  step 3 sidecar came from an older run. Today's value is empty: nothing stale. The check accepts a new `stale` only
+  when it is empty, and says so in this line. A `stale` that names a sheet is reported as a difference
+  (`test_a_new_stale_record_passes_only_when_empty_and_is_named`). `diff_today.py 1921` was rerun after its key
+  text changed, and its json is byte-identical to before (`cmp`). The Glen Park spot was rerun with the new line
+  reading (Part C).
 
 ### Part B: the 36 "different today" crossings
 
@@ -549,6 +550,13 @@ Pictures:
 - **Part B's panels stay as drawn** (final review). Each sheet is sampled bilinearly at the finer sheet's own ft
   per px, then enlarged to 600 px nearest-neighbour by a factor that is not a whole number, so a panel is slightly
   soft. This is display only; the key now says how the panel is sampled.
+
+### Found, not changed here
+
+- The straight-line step (`lines.py`, used for Lake Merced) decides what is ink with a grey level of 128. That is
+  the same kind of hand-picked cut-off the final review removed from the Glen Park line reading. It was left alone
+  because changing it could move a placement. It needs your word and its own measured replacement.
+- `diag_candidates_lines.py` (a diagnostic script for that step) uses the same grey level of 128.
 
 ### Questions for the owner (kept from above)
 
