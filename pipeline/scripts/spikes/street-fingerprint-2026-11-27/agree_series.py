@@ -118,12 +118,14 @@ def write_series(series: str, transforms: dict, record: dict, out=None) -> list:
     Every name, series and sheet is checked before anything is touched: only this script's own FOLDERS, a series name
     that cannot be one of the hidden working names, and sheets of that series.  Then each folder is written beside
     the old set (<name>/.<series>.new) and the record beside its file (agree/<series>_agree.json.tmp).  Only then are
-    the folders swapped by renames (live to .<series>.old, .new to live) and the record moved into place last; the
-    .old folders are removed after that, so until the record is in place the old set is still whole on disk.  A
-    failure while writing leaves the old set live; the window left is the instant of the swap's renames, when a
-    reader can see one folder swapped and not the other.  A run that finds a swap cut short (the record's .tmp still
-    there beside an .old folder, or an .old folder with no live one) puts every .old folder back first.  Returns
-    the live folders."""
+    the folders swapped by renames (live to .<series>.old, .new to live) and the record moved into place last.  A
+    folder with no live copy yet gets an empty marker file .<series>.none instead of an .old, before its rename, so
+    a later run knows that live folder had nothing before it.  The .old folders and markers are removed after the
+    record is in place, so until then the old set is still whole on disk.  A failure while writing leaves the old set
+    live; the window left is the instant of the swap's renames, when a reader can see one folder swapped and not the
+    other.  A run that finds a swap cut short (the record's .tmp still there, or an .old folder with no live one)
+    first puts every .old folder back and removes every live folder marked .none, which no record ever named, so
+    the old set is whole again.  Returns the live folders."""
     out = Path(out) if out is not None else sheetdata.OUT
     if not series or "/" in series or series.startswith("."):
         raise ValueError(f"not a series name: {series!r}")
@@ -140,6 +142,9 @@ def write_series(series: str, transforms: dict, record: dict, out=None) -> list:
     def paths(name):
         return out / name / series, out / name / f".{series}.new", out / name / f".{series}.old"
 
+    def none_marker(name):
+        return out / name / f".{series}.none"
+
     cut_short = tmp.exists()
     for name in FOLDERS:                       # this script's own leftovers, from an interrupted earlier run
         folder, new, old = paths(name)
@@ -150,6 +155,10 @@ def write_series(series: str, transforms: dict, record: dict, out=None) -> list:
                 old.rename(folder)
             else:                              # a finished swap whose .old was not removed yet
                 shutil.rmtree(old)
+        if none_marker(name).exists():
+            if cut_short and folder.exists():  # swapped in with nothing before it, and never recorded
+                shutil.rmtree(folder)
+            none_marker(name).unlink()
         if new.is_dir():
             shutil.rmtree(new)
     tmp.unlink(missing_ok=True)
@@ -166,12 +175,15 @@ def write_series(series: str, transforms: dict, record: dict, out=None) -> list:
         folder, new, old = paths(name)
         if folder.exists():
             folder.rename(old)
+        else:
+            none_marker(name).touch()
         new.rename(folder)
     os.replace(tmp, rec)
     for name in transforms:
         old = paths(name)[2]
         if old.exists():
             shutil.rmtree(old)
+        none_marker(name).unlink(missing_ok=True)
     return [paths(name)[0] for name in transforms]
 
 

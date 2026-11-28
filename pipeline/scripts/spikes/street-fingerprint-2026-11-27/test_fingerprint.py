@@ -388,6 +388,86 @@ def test_a_failure_during_the_swap_keeps_the_old_set_and_the_next_run_puts_it_ba
     assert (tmp_path / "agree" / "1921_agree.json").read_text() == "old record"
 
 
+_NEW = {name: {"1921/kept": _tj(1), "1921/added": _tj(2)} for name in ("placed_tiled", "placed_agree")}
+_BAD = {"placed_tiled": {"1921/kept": _tj(1), "1921/broken": {"gcps": object()}}, "placed_agree": {}}
+
+
+def _cut_short(monkeypatch, out, fails):
+    """Run a write of _NEW that dies where fails(path) says, and undo the patch."""
+    import agree_series
+    real_rename, real_replace = Path.rename, agree_series.os.replace
+
+    def rename(self, target):
+        if fails(self):
+            raise OSError("disk gone")
+        return real_rename(self, target)
+
+    def replace(src, dst):
+        if fails(Path(src)):
+            raise OSError("disk gone")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(Path, "rename", rename)
+    monkeypatch.setattr(agree_series.os, "replace", replace)
+    with pytest.raises(OSError, match="disk gone"):
+        agree_series.write_series("1921", _NEW, {"ties": []}, out)
+    monkeypatch.undo()
+
+
+def _then_fails_while_writing(out):
+    import agree_series
+    with pytest.raises(TypeError):
+        agree_series.write_series("1921", _BAD, {"ties": []}, out)
+
+
+def _live_old(out, name):
+    return (sorted(p.name for p in (out / name / "1921").iterdir()) == ["dropped", "kept"]
+            and (out / name / "1921" / "kept" / "transform.json").read_text() == "old")
+
+
+def test_a_first_write_cut_short_between_its_renames_leaves_no_unrecorded_set(tmp_path, monkeypatch):
+    _cut_short(monkeypatch, tmp_path, lambda p: p.name == ".1921.new" and p.parent.name == "placed_agree")
+    assert (tmp_path / "placed_tiled" / "1921").is_dir()                # swapped in, but never recorded
+    _then_fails_while_writing(tmp_path)
+    for name in ("placed_tiled", "placed_agree"):
+        assert not (tmp_path / name / "1921").exists()
+    assert not (tmp_path / "agree" / "1921_agree.json").exists()
+    assert not (tmp_path / "agree" / "1921_agree.json.tmp").exists()
+
+
+def test_a_swap_cut_short_before_the_record_puts_back_the_old_folder_and_drops_the_first_ever_one(tmp_path,
+                                                                                                    monkeypatch):
+    _old_set(tmp_path)
+    shutil.rmtree(tmp_path / "placed_agree" / "1921")                   # placed_agree is written for the first time
+    _cut_short(monkeypatch, tmp_path, lambda p: p.name == "1921_agree.json.tmp")
+    _then_fails_while_writing(tmp_path)
+    assert _live_old(tmp_path, "placed_tiled")
+    assert not (tmp_path / "placed_agree" / "1921").exists()
+    assert (tmp_path / "agree" / "1921_agree.json").read_text() == "old record"
+
+
+def test_recovery_never_drops_a_recorded_set(tmp_path, monkeypatch):
+    import agree_series
+    _old_set(tmp_path)                                                   # cut short before any rename
+    _cut_short(monkeypatch, tmp_path, lambda p: p.name == "1921" and p.parent.name == "placed_tiled")
+    for name in ("placed_tiled", "placed_agree"):                       # and the next run cut short in its recovery,
+        shutil.rmtree(tmp_path / name / ".1921.new")                    # after it cleared the .new folders
+    _then_fails_while_writing(tmp_path)
+    assert _live_old(tmp_path, "placed_tiled") and _live_old(tmp_path, "placed_agree")
+    assert (tmp_path / "agree" / "1921_agree.json").read_text() == "old record"
+    first = tmp_path / "first"                                           # a first write, then a normal second one
+    agree_series.write_series("1921", _NEW, {"ties": [1]}, first)
+    _then_fails_while_writing(first)
+    for name in ("placed_tiled", "placed_agree"):
+        assert sorted(p.name for p in (first / name / "1921").iterdir()) == ["added", "kept"]
+    assert json.loads((first / "agree" / "1921_agree.json").read_text()) == {"ties": [1]}
+    agree_series.write_series("1921", {n: {"1921/kept": _tj(3)} for n in _NEW}, {"ties": [2]}, first)
+    for name in ("placed_tiled", "placed_agree"):
+        assert sorted(p.name for p in (first / name).iterdir()) == ["1921"]
+        assert json.loads((first / name / "1921" / "kept" / "transform.json").read_text()) == _tj(3)
+    assert json.loads((first / "agree" / "1921_agree.json").read_text()) == {"ties": [2]}
+
+
 def _affine_tj(dx=0.0):
     return {"smoothing": 0.1, "gcps": [{"px": px, "py": py, "wx": 6.5 * px + dx, "wy": 6.5 * py, "source": "auto",
                                         "enabled": True} for px, py in ((0.0, 0.0), (100.0, 0.0), (0.0, 100.0),
