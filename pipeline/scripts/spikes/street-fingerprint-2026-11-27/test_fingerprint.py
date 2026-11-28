@@ -468,6 +468,27 @@ def test_recovery_never_drops_a_recorded_set(tmp_path, monkeypatch):
     assert json.loads((first / "agree" / "1921_agree.json").read_text()) == {"ties": [2]}
 
 
+def test_a_first_write_cut_short_after_its_record_keeps_the_recorded_set(tmp_path, monkeypatch):
+    import agree_series
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self.name == ".1921.none":                                   # the cleanup after the record is in place
+            raise OSError("disk gone")
+        return real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(OSError, match="disk gone"):
+        agree_series.write_series("1921", _NEW, {"ties": [1]}, tmp_path)
+    monkeypatch.undo()
+    assert (tmp_path / "placed_tiled" / ".1921.none").exists()          # a marker beside a set that is recorded
+    _then_fails_while_writing(tmp_path)
+    for name in ("placed_tiled", "placed_agree"):
+        assert sorted(p.name for p in (tmp_path / name / "1921").iterdir()) == ["added", "kept"]
+        assert not (tmp_path / name / ".1921.none").exists()
+    assert json.loads((tmp_path / "agree" / "1921_agree.json").read_text()) == {"ties": [1]}
+
+
 def _affine_tj(dx=0.0):
     return {"smoothing": 0.1, "gcps": [{"px": px, "py": py, "wx": 6.5 * px + dx, "wy": 6.5 * py, "source": "auto",
                                         "enabled": True} for px, py in ((0.0, 0.0), (100.0, 0.0), (0.0, 100.0),
