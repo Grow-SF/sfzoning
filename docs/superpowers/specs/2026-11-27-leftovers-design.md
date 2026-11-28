@@ -287,8 +287,9 @@ From `D/agree/1921_different_today.txt` (and `.json`, one row per tie):
 Pictures:
 - `agree/1921_different_today_overview.jpg` (1800 x 1904 px). RESULT: every tie as a numbered dot on the 1921 map,
   green = same streets, magenta = shares a street, red = no street shared. Look at where they bunch: Van Ness
-  (1-3), 30th St and San Jose Ave (19-22), Bayview and the Bayshore streets (23-32) and Mission St (33, 35, 36);
-  #11 and #16 share one dot because they are the same printed crossing.
+  Ave (1-3), 30th St, Randall St and San Jose Ave (19-22), the ten ties of 094317284 / 094333266 (23-32, among
+  them Silver Ave, San Bruno Ave, Oakdale Ave, Jerrold Ave, Kirkwood Ave and Bay Shore Blvd) and Mission St (33,
+  35, 36); #11 and #16 share one dot because they are the same printed crossing.
 - `agree/1921_different_today_same_streets.jpg` (6 ties). RESULT: today's map has two crossings of the same two
   streets where the 1921 print has one. Look at #2 and #3 (Van Ness's two carriageways, drawn as two centre lines
   that join in X shapes at the block ends) and #34 (Monterey Blvd's two carriageways): the two rings sit on the two
@@ -301,7 +302,7 @@ Pictures:
   The far ones: #9 (106.7 ft; each dot sits beside its own sheet's ring), #4 (64.9 ft; A's dot south of both
   rings), #10 (57.5 ft), #5 (56.5 ft; both dots by B's ring, Main St), #22 (53.4 ft; each dot by its own ring) and
   #6 (51.3 ft; B's dot south of both rings). In #11 and #16 (Teresita Blvd) neither dot is on a ring: A's dot sits
-  south-west of both rings, and the other sheet's dot west of them.
+  west of both rings, between them north to south, and the other sheet's dot also west of them.
 - `agree/1921_different_today_no_street_shared.jpg` (3 ties). RESULT: the two matches are different places. Look
   at #15 (Diamond Heights): both dots sit on a crossing of the old 1921 grid, and today's two crossings (271 ft
   apart) are both off it; today's streets do not follow that grid. #26 is the Alemany freeway ramps and #30 is
@@ -389,10 +390,12 @@ judges, marks or drops a band, and there is no cut-off):
 - Neither sheet has a single scan crossing in the window, so no tie sits on this line. All 51 ties of the pair in
   the box lie west of it (x 5,999,702 ft or less; after the seam step the line is at x 6,000,000 to 6,000,036 in
   the nine bands that measure it).
-- The ties nearest the stretch where the gap is 16.3 ft (x about 5,999,670 to 5,999,700, some 300 ft west of the
-  line) end, after the seam step, 16.1 ft apart (y 2,096,691), 19.3 ft (y 2,096,475) and 35.2 ft (y 2,096,069).
-  Across the box the pair's ties end 14.8 ft apart (median of the 23 "neither" ties), up to 35.2 ft. So the ties
-  themselves keep a leftover as large as the line's gap, or larger.
+- The three ties nearest the stretch where the gap is 16.3 ft lie at x about 5,999,670 to 5,999,700, some 300 ft
+  west of the line. After the seam step they end 16.1 ft apart (y 2,096,691), 19.3 ft (y 2,096,475) and 35.2 ft
+  (y 2,096,069): as far apart as the line's gap, or further.
+- The other side: of the pair's 51 ties in the box, 22 end 16.3 ft or more apart, and the rest less (median of all
+  51: 15.6 ft; largest 50.3 ft). The 23 "neither" ties end 14.8 ft apart (median), up to 35.2 ft. A tie within the
+  rows where the gap is 16.3 ft, at x 5,999,617, y 2,097,555, ends 5.6 ft apart.
 - The two measures are not the same kind: a tie's "ft apart" is the straight-line distance between the two sheets'
   marks; the line's offset is east-west only.
 - So the numbers show that this line has no crossing and therefore no tie, and that the cross-over went away. They
