@@ -6,12 +6,15 @@ from every sheet whose kept area reaches it, at the finest of those sheets' own 
 before) and placed_agree (with tie points, after): left the darker-wins composite with today's block lines, right
 each sheet's ink in its own colour, its kept-area edge dashed, and every shared crossing of the record in the box as
 the two sheets place it.  It also measures, with --line-window, how far apart two sheets draw one north-south printed
-line, and then adds a bottom row: that window alone, enlarged, the two sheets' ink only, BEFORE beside AFTER, with
-each band's numbers beside it and, in a white strip beside each, a bar at the column each band's measurement picked.
-BEFORE's caption says it is the same as step 3 only when every covering sheet's placed/ and placed_tiled/ transforms
-are the same bytes; otherwise it names the sheets that differ.
+line, and then draws a second picture, the line picture: that window alone, enlarged, the two sheets' ink only,
+BEFORE beside AFTER, each band's numbers beside it and, in a white strip beside each, a bar at the column each band's
+measurement picked; the enlargement, the piece layout and the mark sizes are chosen so the bars and numbers stay
+bold when the line picture is viewed whole (mark_sizes, piece_grid).  BEFORE's caption says it is the same as step 3
+only when every covering sheet's placed/ and placed_tiled/ transforms are the same bytes; otherwise it names the
+sheets that differ.
 
-Numbers printed and written to agree/<series>_spot_<name>.json, picture agree/<series>_spot_<name>.jpg:
+Numbers printed and written to agree/<series>_spot_<name>.json (with both pictures' names), pictures
+agree/<series>_spot_<name>.jpg and, with --line-window, agree/<series>_spot_<name>_line.jpg:
   the box and ft; each sheet's share of the box under placed_agree; the record's ties whose target lies in the box,
   by sheet pair and kind (n, before / after median and max, ft); with --line-window XA XB: line_offsets of the two
   --line-sheets over that window and all rows of the box, before and after (per band each sheet's line, how many of
@@ -23,10 +26,11 @@ Numbers printed and written to agree/<series>_spot_<name>.json, picture agree/<s
 
 usage: spot_look.py SERIES X0 Y0 X1 Y1 --name NAME [--line-window XA XB --line-sheets A,B [--line-name TEXT]]
        (A and B are sheet names without the series, e.g. 20180102094219795; TEXT names the printed line the
-       window holds, for the picture's result line)
+       window holds, for the line picture's title and result line); main returns both pictures' paths
 """
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -49,10 +53,10 @@ COLOURS = [((255, 90, 0), "blue"), ((0, 140, 255), "orange"), ((0, 160, 0), "gre
            ((160, 160, 0), "teal"), ((30, 80, 140), "brown")]   # BGR, given to the sheets in name order
 RED = (0, 0, 230)
 KINDS = (("placed_tiled", "BEFORE"), ("placed_agree", "AFTER (with tie points)"))   # BEFORE's label: before_label
-WINDOW_ZOOM = 4   # display only: the line window row enlarges each px to 4 x 4, so strokes 1 px apart are 4 px apart
-BANDS_PER_PIECE = 5   # display only: the window row is cut into pieces of this many bands, set side by side
-LABEL_W = 190     # display only: the width of a band's numbers beside the enlarged window
-BAR_W = (10, 6)   # display only: the widths of sheet a's and sheet b's bars (b's on top, so both show where they meet)
+LINE_ZOOMS = (2, 3, 4, 5, 6)   # display only: the enlargements tried for the line picture; the one drawing the
+                               # window largest in a whole view wins
+BANDS_PER_PIECE = (2, 3, 4, 5, 6, 7, 10)   # display only: the piece lengths (bands) tried for the line picture
+VIEW_PX = 1800    # display only: the line picture's marks are sized for a whole view shrunk to this longer side
 DOT_R = 10        # display only: a tie's dot radius (px), inside a 2 px black edge and a 3 px white halo (as the
                   # different-today pictures draw their marks)
 DASH_ON, DASH_OFF = 14, 10   # display only: a kept-area edge's dashes and gaps (px along the edge)
@@ -66,22 +70,23 @@ KEY = ("Top two rows, the whole box: left as the stitched picture draws it, dark
        "side; dots radius 10 px in the sheet's colour with a 2 px black edge and a "
        "3 px white halo, joined by a black 3 px line on a white 7 px casing; light grey = outside every sheet's map "
        "area (off its page or cut away with its frame), on both sides; the black bracket (3 px) above each map marks "
-       "the line window, drawn enlarged in the bottom row.  Box x {x0:.0f}-{x1:.0f}, y {y0:.0f}-{y1:.0f} ft "
+       "the line window, drawn enlarged in the line picture.  Box x {x0:.0f}-{x1:.0f}, y {y0:.0f}-{y1:.0f} ft "
        "(EPSG:2227), north up, {ft:.2f} ft per px (the finest covering sheet's own scale).")
 WINDOW_RESULT = ("RESULT, measured: the line measured is {line}, printed by both sheets: {ca} = {a}, {cb} = {b}.  "
                  "Scan crossings inside the line window (x {xa:.0f}-{xb:.0f} ft, all rows of the box) under "
                  "placed_agree: {ca} {na}, {cb} {nb}.  Each band's numbers are printed beside it.")
-WINDOW_KEY = ("Bottom row: the line window only, enlarged {k}x nearest-neighbour (each px of {ft:.2f} ft drawn as "
-              "{k} x {k} px), north at the top of each piece and the pieces in order left to right.  In each piece, "
+WINDOW_KEY = ("The line window only, enlarged {k}x nearest-neighbour (each px of {ft:.2f} ft drawn as {k} x {k} "
+              "px), north at the top of each piece, the pieces in reading order (left to right, then down).  In each "
+              "piece, "
               "left to right: BEFORE print, BEFORE lines, AFTER lines, AFTER print.  'print' = only the two sheets' "
               "printed ink, {ca} and {cb}, dark where they coincide; no map-area edges and no other sheet; light grey "
               "= outside both sheets' map areas.  'lines' = a white strip of the same width and scale beside it: a "
               "bar marks the column the measurement picked in that band; the count beside it says how many of the "
-              "band's rows are inked there.  Bars: {ca} 10 px wide, {cb} 6 px wide on top of it (so both show where "
-              "they coincide), each with a 1 px black edge; no bar where a sheet has no ink in the band.  Black 3 px "
-              "ticks mark the {band:.0f} ft bands of the line report; beside each band: the y of its middle, {cb} "
-              "minus {ca} in ft (each line's x read to 1 px = {ft:.2f} ft), and each sheet's line: in how many of the "
-              "band's rows it is inked.")
+              "band's rows are inked there.  Bars: {ca} {wa} px wide, {cb} {wb} px wide on top of it (so both show "
+              "where they coincide), each in a {e} px black edge; no bar where a sheet has no ink in the band.  "
+              "Black {t} px ticks mark the {band:.0f} ft bands of the line report; beside each band: the y of its "
+              "middle, {cb} minus {ca} in ft (each line's x read to 1 px = {ft:.2f} ft), and each sheet's line: in "
+              "how many of the band's rows it is inked.")
 
 
 def before_label(out: Path, sheets: list) -> str:
@@ -213,75 +218,152 @@ def bar_px(x: float | None, x0: float, ft: float, zoom: int) -> int | None:
     return None if x is None else int(round((x - x0) / ft * zoom))
 
 
-def _bars(offs: list, r0: int, r1: int, band_px: int, x0: float, ft: float, cols: tuple, h: int, w: int) -> np.ndarray:
-    """A white strip w x h px (the enlarged window's width and the rows r0..r1 of it): for each band of the line
-    report one bar per sheet, running the band's height at the column the measurement picked (bar_px); a's bar
-    BAR_W[0] px wide, b's BAR_W[1] px on top of it, so both show where they coincide; each with a 1 px black edge;
-    no bar where a sheet has no ink in the band."""
-    z = WINDOW_ZOOM
+def mark_sizes(long_px: int) -> dict:
+    """Display only: the line picture's mark sizes (px) for a picture whose longer side is long_px, so that shrunk to
+    VIEW_PX on that side the narrower bar is still 4 px wide, the wider bar shows 2 px of rim either side of it
+    (outside its black edge), ticks stay 3 px and text keeps a cap height of about 12 px."""
+    k = long_px / VIEW_PX
+    edge = math.ceil(k)
+    narrow = math.ceil(4 * k)
+    return {"bar_narrow": narrow, "bar_wide": narrow + 2 * (edge + math.ceil(2 * k)), "edge": edge,
+            "tick": math.ceil(3 * k), "border": math.ceil(2 * k), "font": 12 * k / 22, "thick": math.ceil(1.5 * k)}
+
+
+def piece_grid(n: int, pw: int, ph: int, gap: int) -> int:
+    """How many columns to lay n pieces of pw x ph px in, gap px apart, so the grid's longer side is the smallest
+    (fewer columns on a tie)."""
+    def longer(c):
+        r = -(-n // c)
+        return max(c * pw + (c - 1) * gap, r * ph + (r - 1) * gap)
+    return min(range(1, n + 1), key=lambda c: (longer(c), c))
+
+
+def _bars(offs: list, r0: int, r1: int, band_px: int, x0: float, ft: float, z: int, cols: tuple, sz: dict,
+          h: int, w: int) -> np.ndarray:
+    """A white strip w x h px (the enlarged window's width and its rows r0..r1): for each band of the line report one
+    bar per sheet, running the band's height at the column the measurement picked (bar_px); a's bar sz["bar_wide"]
+    px wide, b's sz["bar_narrow"] px on top of it, so both show where they coincide; each in a sz["edge"] px black
+    edge; no bar where a sheet has no ink in the band."""
     img = np.full((h, w, 3), 255, np.uint8)
-    for b in range(r0 // band_px, (r1 + band_px - 1) // band_px):
+    e = sz["edge"]
+    for b in range(r0 // band_px, -(-r1 // band_px)):
         ya = (b * band_px - r0) * z
         yb = (min((b + 1) * band_px, r1) - r0) * z - 1
         _, _, xa, _, xb, _, _ = offs[b]
-        for x, col, bw in ((xa, cols[0], BAR_W[0]), (xb, cols[1], BAR_W[1])):
+        for x, col, bw in ((xa, cols[0], sz["bar_wide"]), (xb, cols[1], sz["bar_narrow"])):
             c = bar_px(x, x0, ft, z)
             if c is None:
                 continue
-            cv2.rectangle(img, (c - bw // 2, ya), (c + bw - bw // 2 - 1, yb), col, -1)
-            cv2.rectangle(img, (c - bw // 2 - 1, ya), (c + bw - bw // 2, yb), BLACK, 1)
+            left, right = c - bw // 2, c + bw - bw // 2 - 1
+            cv2.rectangle(img, (left - e, ya), (right + e, yb), BLACK, -1)
+            cv2.rectangle(img, (left, ya + e), (right, yb - e), col, -1)
     return img
 
 
-def _window_row(strips: dict, offs: dict, names: tuple, cols: tuple, x0: float, ft: float, band_px: int) -> np.ndarray:
-    """The line window enlarged WINDOW_ZOOM times, cut into pieces of BANDS_PER_PIECE bands set side by side; in
-    each piece BEFORE's print, BEFORE's measured lines (_bars), AFTER's measured lines and AFTER's print, each band
-    ticked at its edges, with band_text beside it (BEFORE's on the left, AFTER's on the right).  strips: {kind: (H, w,
-    3) uint8}; offs: {kind: line_offsets}; names, cols: the two sheets' colour names and BGR colours; x0: the
-    window's left edge (ft)."""
-    z = WINDOW_ZOOM
+def _piece(big: dict, offs: dict, r0: int, r1: int, band_px: int, x0: float, ft: float, z: int, names: tuple,
+           cols: tuple, sz: dict) -> np.ndarray | None:
+    """One piece of the line picture, rows r0..r1 of the window: BEFORE print | BEFORE lines | AFTER lines | AFTER
+    print, each band ticked in the margins, band_text beside it (BEFORE's left, AFTER's right).  None when a band's
+    numbers do not fit its height at this enlargement."""
     kb, ka = (k for k, _ in KINDS)
-    H = strips[kb].shape[0]
-    big = {k: cv2.resize(s, None, fx=z, fy=z, interpolation=cv2.INTER_NEAREST) for k, s in strips.items()}
-    sw = big[kb].shape[1]
-    step = BANDS_PER_PIECE * band_px
-    pieces = []
-    for r0 in range(0, H, step):
-        r1 = min(H, r0 + step)
-        head = 92                                       # display only: room for the piece's headings
-        h = (r1 - r0) * z + head
-        x = [int(v) for v in np.cumsum([0, LABEL_W, 12, sw, 6, sw, 16, sw, 6, sw, 12, LABEL_W])]
-        img = np.full((h, x[-1], 3), 255, np.uint8)
-        top = f"top: y {offs[kb][r0 // band_px][0] + band_px * ft / 2:.0f} ft"
-        cv2.putText(img, top, (x[0] + 4, 26), FONT, 0.7, BLACK, 2, cv2.LINE_AA)
-        cells = ((x[2], "BEFORE", "print", big[kb][r0 * z:r1 * z]),
-                 (x[4], "BEFORE", "lines", _bars(offs[kb], r0, r1, band_px, x0, ft, cols, h - head, sw)),
-                 (x[6], "AFTER", "lines", _bars(offs[ka], r0, r1, band_px, x0, ft, cols, h - head, sw)),
-                 (x[8], "AFTER", "print", big[ka][r0 * z:r1 * z]))
-        for xs, w1, w2, body in cells:
-            cv2.putText(img, w1, (xs + 4, 56), FONT, 0.8, BLACK, 2, cv2.LINE_AA)
-            cv2.putText(img, w2, (xs + 4, 84), FONT, 0.8, BLACK, 2, cv2.LINE_AA)
-            img[head:, xs:xs + sw] = body
-            cv2.rectangle(img, (xs - 2, head - 2), (xs + sw + 1, h - 1), DARK, 2)
-        margins = ((x[0], x[2] - 2), (x[9] + 2, x[11]))   # ticks in the margins, never across the print
-        for b in range(r0 // band_px, (r1 + band_px - 1) // band_px):
-            yb = head + (b * band_px - r0) * z
-            for xl, xr in margins:
-                cv2.line(img, (xl, yb), (xr, yb), BLACK, 3)
-            for kind, xt in ((kb, x[0] + 4), (ka, x[10] + 4)):
-                lines = band_text(offs[kind][b], *names)
-                for m, (t, c) in enumerate(zip(lines, [BLACK, BLACK, *cols])):
-                    cv2.putText(img, t, (xt, yb + 34 + 32 * m), FONT, 0.7, c, 2, cv2.LINE_AA)
-        yb = head + (r1 - r0) * z - 2
+    f, th, t = sz["font"], sz["thick"], sz["tick"]
+    bands = range(r0 // band_px, -(-r1 // band_px))
+    top = f"top: y {offs[kb][r0 // band_px][0] + band_px * ft / 2:.0f} ft"
+    texts = [ln for k in (kb, ka) for b in bands for ln in band_text(offs[k][b], *names)] + [top]
+    tw = max(cv2.getTextSize(x, FONT, f, th)[0][0] for x in texts)
+    lh = int(cv2.getTextSize("Xy", FONT, f, th)[0][1] * 1.7)
+    shortest = min(min((b + 1) * band_px, r1) - max(b * band_px, r0) for b in bands) * z
+    if 4 * lh + t + lh // 2 > shortest:
+        return None
+    pad = lh // 2
+    lw, sw = tw + 2 * pad, big[kb].shape[1]
+    x = [int(v) for v in np.cumsum([0, lw, pad, sw, pad, sw, 2 * pad, sw, pad, sw, pad, lw])]
+    head = 3 * lh + pad
+    h = (r1 - r0) * z + head
+    img = np.full((h, x[-1], 3), 255, np.uint8)
+    cv2.putText(img, top, (x[0] + 4, lh), FONT, f, BLACK, th, cv2.LINE_AA)
+    cells = ((x[2], "BEFORE", "print", big[kb][r0 * z:r1 * z]),
+             (x[4], "BEFORE", "lines", _bars(offs[kb], r0, r1, band_px, x0, ft, z, cols, sz, h - head, sw)),
+             (x[6], "AFTER", "lines", _bars(offs[ka], r0, r1, band_px, x0, ft, z, cols, sz, h - head, sw)),
+             (x[8], "AFTER", "print", big[ka][r0 * z:r1 * z]))
+    bd = sz["border"]
+    for xs, w1, w2, body in cells:
+        cv2.putText(img, w1, (xs + 4, 2 * lh), FONT, f, BLACK, th, cv2.LINE_AA)
+        cv2.putText(img, w2, (xs + 4, 3 * lh), FONT, f, BLACK, th, cv2.LINE_AA)
+        img[head:, xs:xs + sw] = body
+        cv2.rectangle(img, (xs - bd, head - bd), (xs + sw + bd - 1, h - 1), DARK, bd)
+    margins = ((x[0], x[2] - bd - 1), (x[9] + bd + 1, x[11]))   # ticks in the margins, never across the print
+    for b in bands:
+        yb = head + (b * band_px - r0) * z
         for xl, xr in margins:
-            cv2.line(img, (xl, yb), (xr, yb), BLACK, 3)
-        pieces.append(img)
-    hmax = max(p.shape[0] for p in pieces)
-    out = []
-    for p in pieces:
-        out += [np.pad(p, ((0, hmax - p.shape[0]), (0, 0), (0, 0)), constant_values=255),
-                np.full((hmax, GAP, 3), 255, np.uint8)]
-    return np.hstack(out[:-1])
+            cv2.line(img, (xl, yb + t // 2), (xr, yb + t // 2), BLACK, t)
+        for kind, xt in ((kb, x[0] + 4), (ka, x[10] + 4)):
+            for m, (ln, c) in enumerate(zip(band_text(offs[kind][b], *names), [BLACK, BLACK, *cols])):
+                cv2.putText(img, ln, (xt, yb + t + lh * (m + 1)), FONT, f, c, th, cv2.LINE_AA)
+    for xl, xr in margins:
+        cv2.line(img, (xl, h - 1 - t // 2), (xr, h - 1 - t // 2), BLACK, t)
+    return img
+
+
+def _grid(pieces: list, gap: int) -> np.ndarray:
+    """The pieces in piece_grid's columns, in reading order, gap px apart on white."""
+    pw, ph = max(pc.shape[1] for pc in pieces), max(pc.shape[0] for pc in pieces)
+    c = piece_grid(len(pieces), pw, ph, gap)
+    white = lambda h, w: np.full((h, w, 3), 255, np.uint8)
+    rows = []
+    for r in range(0, len(pieces), c):
+        row = [np.pad(pc, ((0, ph - pc.shape[0]), (0, pw - pc.shape[1]), (0, 0)), constant_values=255)
+               for pc in pieces[r:r + c]]
+        row += [white(ph, pw)] * (c - len(row))
+        rows.append(np.hstack([v for pc in row for v in (pc, white(ph, gap))][:-1]))
+    return np.vstack([v for r in rows for v in (r, white(gap, r.shape[1]))][:-1])
+
+
+def _line_picture(strips: dict, offs: dict, names: tuple, cols: tuple, x0: float, ft: float, band_px: int,
+                  head) -> tuple[np.ndarray, int, int, dict]:
+    """The line picture: head(z, sz) -> [(text, font scale)] over the pieces, gridded by piece_grid.  Every
+    enlargement of LINE_ZOOMS and piece length of BANDS_PER_PIECE is drawn with marks sized by mark_sizes for its own
+    longer side (redrawn until the sizes hold); of those under MAX_SIDE a side, the one that draws the window largest
+    when the picture is viewed whole (shrunk to VIEW_PX on its longer side) wins.  Returns the picture, its
+    enlargement, its bands per piece and its mark sizes."""
+    kb = KINDS[0][0]
+    H = strips[kb].shape[0]
+    best, tried = None, []
+    for z in LINE_ZOOMS:
+        big = {k: cv2.resize(v, None, fx=z, fy=z, interpolation=cv2.INTER_NEAREST) for k, v in strips.items()}
+        for n in BANDS_PER_PIECE:
+            step = n * band_px
+            long_px, img, sz = VIEW_PX, None, None
+            for _ in range(8):                          # engineering: settles in two or three rounds
+                # marks sized for a longer side at least the picture's own, so they hold when it is shrunk
+                sz = mark_sizes(long_px)
+                pieces = [_piece(big, offs, r0, min(H, r0 + step), band_px, x0, ft, z, names, cols, sz)
+                          for r0 in range(0, H, step)]
+                if any(pc is None for pc in pieces):
+                    img = None
+                    break
+                body = _grid(pieces, GAP)
+                img = np.vstack([_band(head(z, sz), body.shape[1]),
+                                 np.full((GAP, body.shape[1], 3), 255, np.uint8), body])
+                img = np.pad(img, ((GAP, GAP), (GAP, GAP), (0, 0)), constant_values=255)
+                if max(img.shape[:2]) <= long_px:
+                    break
+                long_px = max(img.shape[:2])
+            else:
+                img = None
+            if img is None or max(img.shape[:2]) >= MAX_SIDE:
+                tried.append(f"{z}x, {n} bands a piece: " + ("a band's numbers do not fit its height" if not pieces
+                             or any(pc is None for pc in pieces) else f"no size under {MAX_SIDE} px a side"))
+                continue
+            drawn = z * VIEW_PX / max(img.shape[:2])
+            tried.append(f"{z}x, {n} bands a piece: {img.shape[1]} x {img.shape[0]} px, {drawn:.2f}")
+            if best is None or drawn > best[0]:
+                best = (drawn, img, z, n, sz)
+    if best is None:
+        raise ValueError("no enlargement of the line window fits the line picture's limits")
+    print("line picture layouts (px drawn per scan px when viewed whole at "
+          f"{VIEW_PX} px):\n  " + "\n  ".join(tried))
+    return best[1:]
 
 
 def _colour_panel(greys: list, kepts: list, colours: list, ties: list) -> np.ndarray:
@@ -319,9 +401,10 @@ def _cell(panel: np.ndarray, caption: str, bracket: tuple | None) -> np.ndarray:
     return body
 
 
-def _key_band(title: str, key: str, sheets: list, colours: dict, cname: dict, width: int) -> np.ndarray:
-    """The title, the key and a swatch with its sheet's name per sheet."""
-    head = _band([(title, 1.0), (key, 0.8)], width)
+def _key_band(title: str, key: str, sheets: list, colours: dict, cname: dict, width: int,
+              note: str = "") -> np.ndarray:
+    """The title, the key (and a note line under it, if any) and a swatch with its sheet's name per sheet."""
+    head = _band([(title, 1.0), (key, 0.8)] + ([(note, 0.9)] if note else []), width)
     sw = np.full((60, width, 3), 255, np.uint8)
     x = 10
     for s in sheets:
@@ -339,8 +422,9 @@ def _stats(x) -> dict:
 
 
 def main(series: str, box: tuple, name: str, line_window: tuple | None, line_sheets: tuple | None,
-         line_name: str = "one north-south printed line") -> Path:
-    """Prints and writes the numbers and the picture; returns the picture's path."""
+         line_name: str = "one north-south printed line") -> tuple[Path, Path | None]:
+    """Prints and writes the numbers and the pictures; returns the spot picture's path and the line picture's (None
+    without --line-window)."""
     x0, y0, x1, y1 = box
     todo, _ = run_series.sheets_of(series)
     sheets, ft, warps = _covering(todo, box)
@@ -421,7 +505,11 @@ def main(series: str, box: tuple, name: str, line_window: tuple | None, line_she
             out["line_window"]["crossings_in_window"][s] = n
             print(f"  {s}: {n} scan crossings inside the window under placed_agree")
 
-    # the picture
+    # the pictures
+    d = sheetdata.OUT / "agree"
+    pic = d / f"{series}_spot_{name}.jpg"
+    line_pic = d / f"{series}_spot_{name}_line.jpg" if line_window is not None else None
+    out["pictures"] = {"spot": pic.name, "line": None if line_pic is None else line_pic.name}
     bracket = None
     if line_window is not None:
         bracket = tuple(int(round((v - x0) / ft)) for v in line_window)
@@ -436,40 +524,47 @@ def main(series: str, box: tuple, name: str, line_window: tuple | None, line_she
         right = _cell(_colour_panel(greys, kepts, [colours[s] for s in sheets], tp),
                       f"{label}: each sheet's ink in its own colour", bracket)
         rows.append(np.hstack([left, np.full((left.shape[0], GAP, 3), 255, np.uint8), right]))
-    parts = [rows[0], rows[1]]
+    width = rows[0].shape[1]
+    body = np.vstack([rows[0], np.full((GAP, width, 3), 255, np.uint8), rows[1]])
+    key = KEY.format(x0=x0, x1=x1, y0=y0, y1=y1, ft=ft)
+    title = TITLE.format(name=name.replace("_", " "), series=series,
+                         sheets=", ".join(f"{s} ({cname[s]})" for s in sheets))
+    note = "" if line_pic is None else (f"The line window, bracketed above each map, is drawn enlarged with its "
+                                        f"measurements in its own picture: {line_pic.name}")
+    img = np.vstack([_key_band(title, key, sheets, colours, cname, width, note),
+                     np.full((GAP, width, 3), 255, np.uint8), body])
+    img = np.pad(img, ((0, GAP), (GAP, GAP), (0, 0)), constant_values=255)
+    assert max(img.shape[:2]) < MAX_SIDE, f"picture {img.shape[1]} x {img.shape[0]} px is over {MAX_SIDE} px a side"
+    cv2.imwrite(str(pic), img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    print(f"{pic} ({img.shape[1]} x {img.shape[0]} px)")
+
     if line_window is not None:
         strips = {kind: _ink_layer([warps[(s, kind)][0][:, c0:c1] for s in (la, lb)],
                                    [warps[(s, kind)][1][:, c0:c1] for s in (la, lb)],
                                    [colours[la], colours[lb]])[0] for kind, _ in KINDS}
         names = (cname[la], cname[lb])
-        win = _window_row(strips, offsets, names, (colours[la], colours[lb]), x0 + c0 * ft, ft, band_px)
         crossings = out["line_window"]["crossings_in_window"]
-        width = max(win.shape[1], rows[0].shape[1])
-        head = _band([(WINDOW_RESULT.format(line=line_name, ca=names[0], a=la, cb=names[1], b=lb, xa=xa, xb=xb,
-                                            na=crossings[la],
-                                            nb=crossings[lb]), 0.9),
-                      (WINDOW_KEY.format(k=WINDOW_ZOOM, ft=ft, ca=names[0], cb=names[1], band=BAND_FT), 0.8)], width)
-        parts += [head, win]
-    width = max(p.shape[1] for p in parts)
-    body = []
-    for p in parts:
-        body += [np.pad(p, ((0, 0), (0, width - p.shape[1]), (0, 0)), constant_values=255),
-                 np.full((GAP, width, 3), 255, np.uint8)]
-    body = np.vstack(body[:-1])
-    key = KEY.format(x0=x0, x1=x1, y0=y0, y1=y1, ft=ft)
-    title = TITLE.format(name=name.replace("_", " "), series=series,
-                         sheets=", ".join(f"{s} ({cname[s]})" for s in sheets))
-    img = np.vstack([_key_band(title, key, sheets, colours, cname, width), np.full((GAP, width, 3), 255, np.uint8),
-                     body])
-    img = np.pad(img, ((0, GAP), (GAP, GAP), (0, 0)), constant_values=255)
-    assert max(img.shape[:2]) < MAX_SIDE, f"picture {img.shape[1]} x {img.shape[0]} px is over {MAX_SIDE} px a side"
+        line_title = (f"RESULT: {name.replace('_', ' ')} ({series}), {line_name}, before and after the sheets were "
+                      f"made to agree: where each sheet prints it, band by band")
 
-    d = sheetdata.OUT / "agree"
-    pic = d / f"{series}_spot_{name}.jpg"
-    cv2.imwrite(str(pic), img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        def head(z, sz):
+            f = sz["font"]                              # display only: the band numbers' size, a little larger above
+            return [(line_title, 1.4 * f),
+                    (WINDOW_RESULT.format(line=line_name, ca=names[0], a=la, cb=names[1], b=lb, xa=xa, xb=xb,
+                                          na=crossings[la], nb=crossings[lb]), 1.2 * f),
+                    (WINDOW_KEY.format(k=z, ft=ft, ca=names[0], cb=names[1], band=BAND_FT, wa=sz["bar_wide"],
+                                       wb=sz["bar_narrow"], e=sz["edge"], t=sz["tick"]), 1.1 * f)]
+
+        limg, z, n_piece, sz = _line_picture(strips, offsets, names, (colours[la], colours[lb]), x0 + c0 * ft, ft,
+                                             band_px, head)
+        assert max(limg.shape[:2]) < MAX_SIDE
+        cv2.imwrite(str(line_pic), limg, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        print(f"{line_pic} ({limg.shape[1]} x {limg.shape[0]} px, enlarged {z}x, {n_piece} bands a piece; bars "
+              f"{sz['bar_wide']} and {sz['bar_narrow']} px, the narrower "
+              f"{sz['bar_narrow'] * VIEW_PX / max(limg.shape[:2]):.1f} px when viewed whole at {VIEW_PX} px)")
     (d / f"{series}_spot_{name}.json").write_text(json.dumps(out, indent=1))
-    print(f"{d / f'{series}_spot_{name}.json'}\n{pic} ({img.shape[1]} x {img.shape[0]} px)")
-    return pic
+    print(d / f"{series}_spot_{name}.json")
+    return pic, line_pic
 
 
 if __name__ == "__main__":

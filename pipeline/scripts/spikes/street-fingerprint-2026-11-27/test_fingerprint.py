@@ -790,6 +790,25 @@ def test_a_bar_sits_on_the_centre_of_the_column_the_measurement_picked():
     assert spot_look.bar_px(None, 1000.0, 2.0, 4) is None          # no ink in the band: no bar
 
 
+def test_marks_stay_at_least_4_px_wide_when_the_line_picture_is_shrunk_to_1800_px():
+    import spot_look
+    assert spot_look.mark_sizes(1800)["bar_narrow"] == 4
+    for long_px in (1800, 2500, 3999, 4000, 6000, 7999):
+        s = spot_look.mark_sizes(long_px)
+        shrink = 1800 / long_px
+        assert s["bar_narrow"] * shrink >= 4                     # the narrower (top) bar is still a bar
+        assert s["bar_wide"] > s["bar_narrow"] + 2 * s["edge"]   # the wider bar shows on both sides of it
+        assert s["tick"] * shrink >= 3 - 1e-9                    # ticks stay 3 px
+
+
+def test_pieces_are_gridded_to_the_smallest_longer_side():
+    import spot_look
+    # four pieces 1300 x 1940 px, 40 px apart: 2 x 2 gives 2640 x 3920 (longer side 3920), the smallest
+    assert spot_look.piece_grid(4, 1300, 1940, 40) == 2
+    assert spot_look.piece_grid(4, 1300, 400, 40) == 1           # short pieces stack in one column
+    assert spot_look.piece_grid(1, 1300, 1940, 40) == 1
+
+
 def test_band_text_reports_each_band_as_measured():
     import spot_look
     assert spot_look.band_text((2097870.0, 92, 6000025.0, 92, 6000036.0, 92, 10.9), "blue", "green") == \
