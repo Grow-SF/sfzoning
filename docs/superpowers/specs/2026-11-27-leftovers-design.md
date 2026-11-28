@@ -80,8 +80,8 @@ a different crossing of today's map. Measured on 1921 (record `agree/1921_agree.
 back from its `placed_tiled` control points):
 
 - **Never a block off.** The two crossings of today's map are 31.5-271.2 ft apart, median 77.5 ft. In 34 of 36 they
-  the second is the first one's nearest crossing on today's map. The two sheets' own marks of the printed crossing are only
-  2.6-106.4 ft apart before the seam step (median 22.9), 21.0 median after: the sheets agree with each other on
+  the second is the first one's nearest crossing on today's map. The two sheets' own marks of the printed crossing are
+  only 2.6-106.4 ft apart before the seam step (median 22.9), 21.0 median after: the sheets agree with each other on
   where the crossing is printed; they disagree only on which of two close crossings of today's map it is.
 - **Three kinds, by the street names at today's two crossings** (`streets.parquet`, active rows; every crossing lies
   on its streets to within 1e-9 ft):
@@ -392,10 +392,11 @@ judges, marks or drops a band, and there is no cut-off):
   the nine bands that measure it).
 - The three ties nearest the stretch where the gap is 16.3 ft lie at x about 5,999,670 to 5,999,700, some 300 ft
   west of the line. After the seam step they end 16.1 ft apart (y 2,096,691), 19.3 ft (y 2,096,475) and 35.2 ft
-  (y 2,096,069): as far apart as the line's gap, or further.
-- The other side: of the pair's 51 ties in the box, 22 end 16.3 ft or more apart, and the rest less (median of all
-  51: 15.6 ft; largest 50.3 ft). The 23 "neither" ties end 14.8 ft apart (median), up to 35.2 ft. A tie within the
-  rows where the gap is 16.3 ft, at x 5,999,617, y 2,097,555, ends 5.6 ft apart.
+  (y 2,096,069): about as far apart as the line's gap (16.1 ft is within the 2.7 ft the line is read to), or further.
+- The other side: of the pair's 51 ties in the box, 22 end 16.3 ft or more apart, and the rest less, the 16.1 ft
+  tie above among them (median of all 51: 15.6 ft; largest 50.3 ft). The 23 "neither" ties end 14.8 ft apart
+  (median), up to 35.2 ft. A tie within the rows where the gap is 16.3 ft, at x 5,999,617, y 2,097,555, ends 5.6 ft
+  apart.
 - The two measures are not the same kind: a tie's "ft apart" is the straight-line distance between the two sheets'
   marks; the line's offset is east-west only.
 - So the numbers show that this line has no crossing and therefore no tie, and that the cross-over went away. They
