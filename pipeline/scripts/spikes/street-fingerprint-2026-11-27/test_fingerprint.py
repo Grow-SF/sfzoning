@@ -231,3 +231,121 @@ def test_no_ties_between_sheets_that_do_not_overlap():
     sheets, grid = _seam_pair()
     sheets["b"].foot = shapely.affinity.translate(sheets["b"].foot, 50000.0, 0.0)
     assert seams.ties(sheets, grid, _cvec) == []
+
+
+class _IdentityT:
+    """A stand-in placement that puts every page point on the same map point, with the given control points."""
+
+    def __init__(self, cps):
+        self.gcps = [GCP(x, y, x, y, "auto") for x, y in cps]
+
+    def to_world(self, xy):
+        return np.asarray(xy, float)
+
+
+def _growing_cvec(r):
+    """A core that grows with distance, 10 ft + 1 ft per 100 ft (the real table's grows from 10.2 to 29.7 ft)."""
+    r = np.atleast_1d(np.asarray(r, float))
+    return 10.0 + r / 100.0, np.full(len(r), 30.6), np.full(len(r), 0.2)
+
+
+def test_tie_kinds_and_targets_weigh_each_estimate_by_its_own_inverse_variance(monkeypatch):
+    # sheet a has a control point at (0, 0), sheet b at (1010, 0); 1 ft per page px and an identity placement
+    a = seams.Sheet(page=np.array([[100.0, 0], [200, 0], [300, 0], [600, 0]]), T=_IdentityT([(0, 0)]),
+                    foot=shapely.box(0, -5, 700, 5), today={0: 5, 1: 6, 2: 8}, ft_per_px=1.0)
+    b = seams.Sheet(page=np.array([[100.0, 0], [200, 0], [1210, 0], [610, 0]]), T=_IdentityT([(1010, 0)]),
+                    foot=shapely.box(100, -5, 1300, 5), today={0: 5, 1: 7}, ft_per_px=1.0)
+    today_xy = np.zeros((9, 2))
+    today_xy[8] = (1210.0, 5.0)                     # the crossing a matched to, in the "one today" tie
+    # pairs of crossings, as eigen.match would find them: same today (both on 5), different today (6 vs 7),
+    # one today (a on 8, b none), neither
+    monkeypatch.setattr(seams, "shared_crossings", lambda Wa, Wb, overlap, cvec: [(0, 0), (1, 1), (2, 2), (3, 3)])
+    got = seams.ties({"a": a, "b": b}, today_xy, _growing_cvec)
+    assert [t.kind for t in got] == ["same today", "different today", "one today", "neither"]
+    # "one today": a's estimate is today's crossing (1210, 5) with the well-drawn core 10 ft (core at 0 ft);
+    # b's is its own (1210, 0), 200 ft from its control point (1010, 0): core 10 + 200 / 100 = 12 ft.
+    # weights 1/10^2 and 1/12^2, that is 144 : 100, so today's crossing has 144 / 244 of the say.
+    assert got[2].target == pytest.approx([1210.0, 5.0 * 144 / 244])
+    # "neither": a's estimate (600, 0) is 600 ft from its control point: core 16; b's (610, 0) is 400 ft from its:
+    # core 14.  Weights 1/16^2 and 1/14^2, that is 196 : 256, so b has 256 / 452 of the say.
+    assert got[3].target == pytest.approx([600.0 + 10.0 * 256 / 452, 0.0])
+
+
+def _three_sheets_with_one_scale():
+    """Three sheets whose picks all have the same G, so each sheet's two others have an SD of exactly 0."""
+    g = 9866.0
+    return {"A": [_cand(246.0, (0, 0, 9850, 13000), g), _cand(100.0, (0, 20000, 9850, 33000), 2 * g)],
+            "B": [_cand(246.0, (20000, 0, 29850, 13000), g), _cand(100.0, (20000, 20000, 29850, 33000), 2 * g)],
+            "C": [_cand(246.0, (40000, 0, 49850, 13000), g), _cand(100.0, (40000, 20000, 49850, 33000), 2 * g)]}
+
+
+def test_others_with_identical_g_give_no_scale_evidence_and_no_nan():
+    s = _three_sheets_with_one_scale()
+    w, _ = agree.scale_fit(s, {"A": 0, "B": 0, "C": 0})
+    assert w == {k: [1.0, 1.0] for k in s}
+    pick, _, info = agree.pick_sheets(s)
+    assert pick == {"A": 0, "B": 0, "C": 0}
+    assert not any(math.isnan(v) for vs in info["log_values"].values() for v in vs)
+    assert all(v == -math.inf or math.isfinite(v) for vs in info["log_values"].values() for v in vs)
+
+
+def test_clearing_a_series_removes_only_its_own_two_output_folders(tmp_path):
+    import agree_series
+    for name in ("placed_tiled", "placed_agree", "placed_lines", "placed"):
+        for sheet in ("1921/dropped", "1948/kept"):
+            f = tmp_path / name / sheet
+            f.mkdir(parents=True)
+            (f / "transform.json").write_text("{}")
+    removed = agree_series.clear_written("1921", tmp_path)
+    assert sorted(p.parent.name for p in removed) == ["placed_agree", "placed_tiled"]
+    assert not (tmp_path / "placed_tiled" / "1921").exists()
+    assert not (tmp_path / "placed_agree" / "1921").exists()
+    assert (tmp_path / "placed_lines" / "1921" / "dropped" / "transform.json").exists()   # not this script's
+    assert (tmp_path / "placed" / "1921" / "dropped" / "transform.json").exists()
+    assert (tmp_path / "placed_agree" / "1948" / "kept" / "transform.json").exists()      # another series
+    assert agree_series.clear_written("1921", tmp_path) == []                              # nothing left: no error
+
+
+def test_a_newer_lower_precedence_transform_is_reported_stale(tmp_path):
+    import os
+    import stitch
+    files = []
+    for kind, mtime in (("placed_agree", 1000), ("placed_lines", 2000), ("placed", 500)):
+        f = tmp_path / f"{kind}.json"
+        f.write_text("{}")
+        os.utime(f, (mtime, mtime))
+        files.append((kind, f))
+    # the first is the one used; only placed_lines (2000 s) is newer than it (1000 s); placed (500 s) is older
+    assert stitch.newer_than_used(files) == [("placed_lines", files[1][1])]
+    assert stitch.newer_than_used(files[:1]) == []
+    assert stitch.newer_than_used([]) == []
+
+
+def test_a_pick_that_is_not_step_3s_says_what_step_3s_candidate_had():
+    import agree_series
+    table = [[0.0, 165.5, 0.0, 1.0, 3962.0], [0.0, 105.6, 0.69, 0.98, 67.0]]
+    assert agree_series.moved_note(0, table) == ""
+    note = agree_series.moved_note(1, table)
+    assert "step 3's candidate 1" in note and "evidence 166" in note and "new ground 0%" in note
+    assert "scale fit 1.00" in note
+
+
+class _Nan:
+    area = float("nan")
+
+    def difference(self, other):
+        return self
+
+
+class _Foot:
+    area = 100.0
+
+    def difference(self, other):
+        return _Nan()
+
+
+def test_new_share_refuses_a_nan_area_instead_of_giving_a_full_share():
+    with pytest.raises(ValueError, match="not finite"):
+        agree.new_share(_Nan(), [])
+    with pytest.raises(ValueError, match="not finite"):
+        agree.new_share(_Foot(), [shapely.box(0, 0, 1, 1)])

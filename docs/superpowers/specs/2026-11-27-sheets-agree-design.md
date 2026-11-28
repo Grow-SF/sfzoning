@@ -163,8 +163,10 @@ Approaches considered:
   - A sheet that did not match it says: where its placement puts it, spread = `core(r)`, where r is the distance in
     ft to that sheet's nearest control point. Paper bending grows with distance from what pins the sheet.
 - The target is the mean of the estimates, weighted by inverse variance.
-- With "neither", two printed positions are combined and today's map has no say, so the print decides.
-- With "one today", today's crossing enters as one estimate with its own spread. It is a prior, not an override.
+- With "neither", two printed positions are combined and today's map has no say, so the print decides. Where both
+  spreads are equal (all but 5 of 231 on 1921) the target is the plain midpoint.
+- With "one today", today's crossing enters as one estimate with its own spread. It is a prior, not an override. On
+  1921 its spread equals the other sheet's in 57 of 58 ties, so today's crossing gets half the say.
 - A crossing that ties with two or more sheets gets one target: the mean of its ties' targets.
 
 **Entering the control points.** Each sheet gets one new control point (`GCP`, source "auto") per shared crossing
@@ -172,8 +174,10 @@ that the sheet did not match to today's map, at the target. The TPS is refit wit
 today" and "different today" crossings add nothing: both sheets are already pinned there. "Different today" ones
 are counted and reported for the owner.
 
-Areas already pinned stay put because of the weights. Near a sheet's control points its spread is small, so the
-target sits where that sheet already puts the crossing. The check measures this: each sheet's control points'
+Areas already pinned stay put because of the TPS fit: the refit keeps passing close to each sheet's existing control
+points. The weights do not do this on 1921 (see "Weights on 1921" in the Results): the allowance table's first cell is
+at 858 ft, nearly every tied crossing is closer than that to its sheet's nearest control point, and so both sheets'
+spreads are the same number. The check measures how well the control points stay put: each sheet's control points'
 distance from their own targets, before and after.
 
 **Measured outputs:** distance apart of each shared crossing before (Part 1 placements) and after (Part 2), per kind
@@ -221,6 +225,10 @@ The existing `placed/` and `placed_lines/` files are not touched. Lake Merced's 
 4. In the measurement, a few control points moved up to 30 ft, while the medians moved under 1.1 ft. Acceptable,
    or should tie points pull more weakly than today's crossings? That would need a per-point TPS smoothing that
    `SheetTransform` does not have yet.
+5. **Scale term on a series with few placed sheets.** With only 2 or 3 other picks the spread of their log G is
+   itself very uncertain, so the scale term can look sharper than the evidence allows (the reviewer's alternative is a
+   Student-t predictive, which widens it for few sheets). 1921 has 13 others and is unaffected. Is that change wanted
+   before a series with few sheets is placed?
 
 ## Results
 
@@ -251,7 +259,8 @@ points" is the median distance of the sheet's own control points from their targ
 | 094355582 (Lake Merced) | 1 (1), lines reused | 21.5 | 6.1, cand. 8, 11,283 ft | 69 -> 68 ft | 8 | 11.61 -> 11.41 ft |
 | 100525362 (Section 12) | 1 (1) | 266.3 | 74.2, cand. 4, 238 ft | 2 -> 2 ft | 41 | 10.18 -> 10.13 ft |
 
-- Bayview: step 3 had it at candidate 1, 3,962 ft from today's placement (its `placed/` result). The pick takes candidate 4,
+- Bayview: step 3 had it at candidate 1, 3,962 ft from today's placement (its `placed/` result; that is the TPS
+  centre, while the 3,958 ft quoted earlier in this spec is the similarity centre measured while planning). The pick takes candidate 4,
   whose centre is 40 ft from today's placement.
 - Lake Merced: picks candidate 1 and reuses its straight-line placement (`placed_lines`); centre 69 ft from today's
   placement after Part 1, 68 ft after Part 2. Its plain `placed/` result is 232 ft from today's placement, the
@@ -274,12 +283,22 @@ shared crossings, 19 of them "neither", median apart 9.4 ft before and 8.8 ft af
 The pair with the most "neither" ties is 1921/20180102094317284 with Bayview (094325427): 103 shared crossings, 39
 "neither", median apart 35.5 ft before and 16.0 ft after.
 
+### Weights on 1921
+
+On 1921 the inverse-variance weights did nothing. Of the 231 "neither" ties, 226 give exactly half the weight to each
+sheet, and so do 57 of the 58 "one today" ties; in the 57, today's crossing gets exactly half the say. Every weight
+lies between 1/11.4^2 and 1/10.16^2. The cause: the allowance table's nearest cell for any distance under 858 ft is
+its first, and nearly every tied crossing is closer than that to its sheet's nearest control point, so core(r) is
+the same as the well-drawn core of 10.2 ft. So "neither" ties are plain midpoints. The control points staying put
+comes from the TPS fit, not from the weights.
+
 ### Pictures (all under `pipeline/data/place/street-fingerprint/`)
 
 - Part 1 + Part 2: `stitched/1921_stitched_lines.jpg` and `stitched/1921_stitched_lines_small.jpg`
 - Part 1 only: `stitched/1921_stitched_lines_tiled.jpg`, `stitched/1921_stitched_lines_small_tiled.jpg`
 - Step 3 only, Bayview in its wrong place: `stitched/1921_stitched_lines_step3.jpg`,
-  `stitched/1921_stitched_lines_small_step3.jpg`
+  `stitched/1921_stitched_lines_small_step3.jpg` (these show Lake Merced in its lines-refined placement, not its
+  plain `placed/` one)
 - Seams: `agree/1921_seam_20180102094348509_20180102100525362.jpg`,
   `agree/1921_seam_20180102094317284_20180102094325427.jpg`
 
@@ -322,5 +341,5 @@ under 0.35 ft. The other nine fell or were level. Largest control-point distance
 | 3 | Lake Merced candidate 1, lines reused, centre 68.7 ft | passed (69 ft in the printout) |
 | 4 | The other 12: centre equals `placed/.../result.json` `centre_vs_today_ft` rounded | passed (14, 3, 6, 10, 4, 33, 6, 1, 7, 11, 13, 2 on both sides) |
 | 5 | Median apart after is lower than before for "neither" and "one today" | passed (30.0 -> 14.3 and 48.9 -> 27.6 ft) |
-| 6 | Control-point medians before and after | finding: five sheets grew by under 0.35 ft (see above) |
+| 6 | Control-point medians before and after | finding: the median grew on five sheets, each by under 0.35 ft; the largest distance grew on eight sheets, by up to 13.5 ft (see above) |
 | 7 | By eye: no new seam, stray line or bent street | passed (see "What was seen") |

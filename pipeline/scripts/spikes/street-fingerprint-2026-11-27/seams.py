@@ -5,8 +5,8 @@ that crossing goes: the pair is found by the same eigenvector match step 3 uses 
 sheets' crossings on the map, and the crossing is pulled to one shared spot.  Today's crossing enters only as one
 weighted estimate among the two sheets' own, never as an override.  Each estimate carries a spread (the allowance
 table's core at the distance from the sheet's nearest control point, or at zero for a crossing step 3 already
-matched), and the target is their 1 / spread^2 weighted mean, so ground already pinned to today's streets stays put
-through the weights.  A sheet then gets one new control point per tied crossing and is refit.  Pure functions:
+matched), and the target is their 1 / spread^2 weighted mean (on 1921 the two spreads are nearly always equal, so
+the target is the midpoint; the control points stay put through the TPS fit, not the weights).  A sheet then gets one new control point per tied crossing and is refit.  Pure functions:
 nothing here reads or writes a file.
 """
 import sys

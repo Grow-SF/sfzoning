@@ -63,11 +63,15 @@ def footprint(kept: shapely.Geometry, pl: tuple) -> shapely.Geometry:
 
 
 def new_share(foot: shapely.Geometry, others: list) -> float:
+    if not math.isfinite(foot.area):
+        raise ValueError(f"new_share: the footprint's area is not finite ({foot.area}); a NaN would pass min() as a full share")
     if foot.area == 0:
         return 0.0
     # the part left after taking the others away, so the share is an area over an area: never negative, which
     # "1 - covered / area" was when floating point made the covered part a hair larger than the footprint
     left = foot.difference(shapely.union_all(others)).area if others else foot.area
+    if not math.isfinite(left):
+        raise ValueError(f"new_share: the uncovered area is not finite ({left}); a NaN would pass min() as a full share")
     return min(1.0, left / foot.area)
 
 
@@ -106,6 +110,9 @@ def _log_scale_fit(cands: dict, pick: dict) -> tuple:
         pi = new
         if done:
             break
+    if log_g and not 0.0 < pi < 1.0:
+        raise RuntimeError(f"_log_scale_fit: the fitted series share pi is {pi}, not strictly between 0 and 1; "
+                           "every log weight would be degenerate")
     r = resp(pi)
     return {s: [float(x) for x in r[s]] if s in r else [0.0] * len(cs) for s, cs in cands.items()}, pi
 

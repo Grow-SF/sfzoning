@@ -9,7 +9,8 @@ The warp is worked out on a coarse grid (every GRID px of the picture) and fille
 against the exact warp is measured on every sheet and printed.
 
 The pictures are stitched/<series>_stitched{tag}.jpg, _stitched_lines{tag}.jpg, _stitched_lines_small{tag}.jpg, and
-the sidecar <series>_stitched{tag}.json (x0, y1, ft, W, H and which folder each sheet came from).
+the sidecar <series>_stitched{tag}.json (x0, y1, ft, W, H, which folder each sheet came from, and "stale": the sheets
+whose used transform is older than one of a later kind, which is also printed as a warning).
 
 usage: stitch.py SERIES [FT_PER_PX] [--kinds a,b,c] [--tag NAME]   (tag NAME gives "_NAME" in the file names)
 """
@@ -35,22 +36,35 @@ MARGIN_FT = 500.0          # engineering: blank border around the sheets
 KINDS = ("placed_agree", "placed_lines", "placed")   # result folders, first with a transform.json wins
 
 
+def newer_than_used(found: list) -> list:
+    """found: [(kind, transform file)] in precedence order; the first is the one used.  The later ones whose file is
+    NEWER than the used one: a rerun of a lower-precedence step that the used placement now hides."""
+    if not found:
+        return []
+    used = found[0][1].stat().st_mtime
+    return [(kind, f) for kind, f in found[1:] if f.stat().st_mtime > used]
+
+
 def main(series: str, ft: float, kinds: tuple = KINDS, tag: str = "") -> None:
     todo, skipped = run_series.sheets_of(series)
-    placed = []
+    placed, stale = [], {}
     for sid in todo:
-        for kind in kinds:
-            f = sheetdata.OUT / kind / sid / "transform.json"
-            if f.exists():
-                page = inputs.erased_page(*sid.split("/"))
-                T = SheetTransform.from_json(json.loads(f.read_text()))
-                p = measures.Today(T, page.shape[:2])
-                h, w = page.shape[:2]
-                c = np.asarray(p.to_world(np.array([[0, 0], [w, 0], [w, h], [0, h]], float)))
-                placed.append((sid, kind, page, p, c))
-                break
-        else:
+        found = [(kind, sheetdata.OUT / kind / sid / "transform.json") for kind in kinds]
+        found = [(kind, f) for kind, f in found if f.exists()]
+        if not found:
             print(f"{sid}: no placement, left out")
+            continue
+        kind, f = found[0]
+        for k2, f2 in newer_than_used(found):
+            print(f"WARNING stale placement: {sid} is drawn from {kind} ({f}), but {k2} ({f2}) is newer; "
+                  f"the {k2} file is hidden behind an older one", flush=True)
+            stale.setdefault(sid, []).append([kind, str(f), k2, str(f2)])
+        page = inputs.erased_page(*sid.split("/"))
+        T = SheetTransform.from_json(json.loads(f.read_text()))
+        p = measures.Today(T, page.shape[:2])
+        h, w = page.shape[:2]
+        c = np.asarray(p.to_world(np.array([[0, 0], [w, 0], [w, h], [0, h]], float)))
+        placed.append((sid, kind, page, p, c))
     corners = np.vstack([c for *_, c in placed])
     x0, y1 = corners[:, 0].min() - MARGIN_FT, corners[:, 1].max() + MARGIN_FT
     W = int((corners[:, 0].max() + MARGIN_FT - x0) / ft)
@@ -103,7 +117,8 @@ def main(series: str, ft: float, kinds: tuple = KINDS, tag: str = "") -> None:
     cv2.imwrite(str(small), cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA),
                 [cv2.IMWRITE_JPEG_QUALITY, 88])
     (out / f"{series}_stitched{tag}.json").write_text(json.dumps(
-        {"x0": float(x0), "y1": float(y1), "ft": ft, "W": W, "H": H, "kinds": {s: kd for s, kd, *_ in placed}}))
+        {"x0": float(x0), "y1": float(y1), "ft": ft, "W": W, "H": H, "kinds": {s: kd for s, kd, *_ in placed},
+         "stale": stale}))
     print(f"today's block lines drawn in {time.perf_counter() - t0:.1f} s; {W} x {H} px at {ft} ft per px\n{plain}\n"
           f"{lined}\n{small}")
 

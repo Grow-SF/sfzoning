@@ -12,6 +12,7 @@ usage: agree_series.py SERIES [--no-write]
 """
 import json
 import math
+import shutil
 import sys
 from pathlib import Path
 
@@ -41,6 +42,7 @@ def candidates_of(sid: str, rec: dict) -> tuple[list, list]:
     series, sheet = sid.split("/")
     kept = agree.kept_outline(inputs.frame_cut(series, sheet))
     short = agree.short_side_px(kept)
+    # existing: step 3's own minimum of 4 matched pairs for a placement (run_series.place)
     spikes = [r for r in rec.get("_spikes", []) if len(r["pairs"]) >= 4]
     cands = [agree.Cand(agree.evidence(r["score"]), agree.footprint(kept, r["pl"]), math.log(short * r["pl"][0]))
              for r in spikes]
@@ -100,6 +102,31 @@ def _stats(x: np.ndarray) -> list:
 
 def _fmt(v):
     return "-" if v is None else f"{v:.0f}"
+
+
+def clear_written(series: str, out=None) -> list:
+    """Remove this script's own generated folders for the series (placed_tiled/<series>, placed_agree/<series>) so a
+    sheet that dropped out of this run does not keep an old placement.  Nothing else is touched.  Returns what it
+    removed."""
+    out = Path(out) if out is not None else sheetdata.OUT
+    if not series or "/" in series or series in (".", ".."):
+        raise ValueError(f"not a series name: {series!r}")
+    removed = []
+    for name in ("placed_tiled", "placed_agree"):
+        folder = out / name / series
+        if folder.is_dir():
+            shutil.rmtree(folder)
+            removed.append(folder)
+    return removed
+
+
+def moved_note(k: int, tab: list) -> str:
+    """When the pick is not step 3's (candidate 1), what step 3's candidate had, so a move because its ground was
+    drawn by others shows.  Reporting only; "" when the pick is step 3's."""
+    if k == 0:
+        return ""
+    return (f" | step 3's candidate 1 had evidence {tab[0][1]:.0f}, new ground {100 * tab[0][2]:.0f}%, "
+            f"scale fit {tab[0][3]:.2f}")
 
 
 def main(series: str, write: bool) -> None:
@@ -184,7 +211,7 @@ def main(series: str, write: bool) -> None:
         print(f"{sid} picks candidate {k + 1} of {r['candidates']} (step 3: 1) | value {math.exp(lv[k]):.1f} "
               f"(evidence {tab[k][1]:.0f}, new ground {100 * tab[k][2]:.0f}%, scale fit {tab[k][3]:.2f}) | {nxt} | "
               f"centre {_fmt(r['centre_tiled_ft'])} ft from today's | lines reused: "
-              f"{'yes' if r['lines_reused'] else 'no'}", flush=True)
+              f"{'yes' if r['lines_reused'] else 'no'}{moved_note(k, tab)}", flush=True)
     print(f"passes {passes}, pi {info['pi']:.2f}", flush=True)
     for kd, s in by_kind.items():
         b, a = s["before"], s["after"]
@@ -201,6 +228,8 @@ def main(series: str, write: bool) -> None:
               f"from today's", flush=True)
 
     if write:
+        for gone in clear_written(series):
+            print(f"cleared the old {gone}", flush=True)
         for sid in cands:
             for name, T in (("placed_tiled", base[sid]), ("placed_agree", refit[sid])):
                 folder = sheetdata.OUT / name / sid
