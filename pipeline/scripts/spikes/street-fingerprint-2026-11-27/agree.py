@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 import rasterio.features
 import shapely
+import shapely.geometry
 
 sys.path.insert(0, str(Path(__file__).parent))
 import sheetdata  # noqa: E402,F401  (puts the earlier spike's folder on the path)
@@ -41,6 +42,8 @@ def evidence(score: float) -> float:
 
 def kept_outline(mask: np.ndarray) -> shapely.Geometry:
     """The kept area (mask True) as a polygon in page pixels (x, row)."""
+    if not mask.any():
+        raise ValueError("kept_outline: the frame cut keeps nothing of this page")
     m = mask.astype(np.uint8)
     polys = [shapely.geometry.shape(g) for g, v in rasterio.features.shapes(m, mask=mask) if v == 1]
     return shapely.union_all(polys).simplify(SIMPLIFY_PX)
@@ -76,6 +79,11 @@ def new_share(foot: shapely.Geometry, others: list) -> float:
 
 
 def _log_scale_fit(cands: dict, pick: dict) -> tuple:
+    for s, cs in cands.items():
+        for k, c in enumerate(cs):
+            if not math.isfinite(c.log_g):
+                raise ValueError(f"_log_scale_fit: sheet {s} candidate {k + 1} has a ground G that is not finite "
+                                 f"(log G = {c.log_g}); its scale cannot be compared")
     logs = [c.log_g for cs in cands.values() for c in cs]
     span = max(logs) - min(logs)
     if span == 0:
@@ -110,9 +118,11 @@ def _log_scale_fit(cands: dict, pick: dict) -> tuple:
         pi = new
         if done:
             break
+    # reached by test_scale_fit_refuses_a_series_share_of_exactly_one (pi = 1.0 exactly)
     if log_g and not 0.0 < pi < 1.0:
-        raise RuntimeError(f"_log_scale_fit: the fitted series share pi is {pi}, not strictly between 0 and 1; "
-                           "every log weight would be degenerate")
+        raise RuntimeError(f"_log_scale_fit: the fitted series share pi is {pi}, not strictly between 0 and 1: one "
+                           "side of the scale mixture explains every candidate alone (seen when other sheets' picks "
+                           "share one G to the last bit, as the same input placed twice would)")
     r = resp(pi)
     return {s: [float(x) for x in r[s]] if s in r else [0.0] * len(cs) for s, cs in cands.items()}, pi
 

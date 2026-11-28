@@ -349,3 +349,61 @@ def test_new_share_refuses_a_nan_area_instead_of_giving_a_full_share():
         agree.new_share(_Nan(), [])
     with pytest.raises(ValueError, match="not finite"):
         agree.new_share(_Foot(), [shapely.box(0, 0, 1, 1)])
+
+
+def test_kept_area_lands_on_the_map_the_right_way_up():
+    mask = np.zeros((50, 80), bool)
+    mask[10:40, 5:75] = True
+    mask[10:20, 5:15] = False                   # a notch at the page's top-left (low rows are the top of the page)
+    kept = agree.kept_outline(mask)
+    assert kept.area == pytest.approx(70 * 30 - 10 * 10)
+    assert not kept.contains(shapely.Point(10, 15)) and kept.contains(shapely.Point(10, 35))
+    foot = agree.footprint(kept, (2.0, 0.0, np.array([1000.0, 5000.0])))
+    assert foot.area == pytest.approx(4 * (70 * 30 - 10 * 10))
+    # the page's top is north: rows 10-40 land at y 4,980-4,920; a sign slip in the flip gives 5,020-5,080 (mirrored)
+    assert foot.bounds == pytest.approx((1010.0, 4920.0, 1150.0, 4980.0))
+    assert not foot.contains(shapely.Point(1020.0, 4970.0))     # the notch (page row 15)
+    assert foot.contains(shapely.Point(1020.0, 4930.0))         # page row 35, below it
+
+
+def test_kept_outline_refuses_a_page_with_nothing_kept():
+    with pytest.raises(ValueError, match="keeps nothing"):
+        agree.kept_outline(np.zeros((5, 5), bool))
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_scale_fit_refuses_a_ground_that_is_not_finite(bad):
+    box = shapely.box(0, 0, 1, 1)
+    s = {k: [agree.Cand(1.0, box, math.log(9866.0) + 0.01 * n)] for n, k in enumerate("ABCD")}
+    s["B"].append(agree.Cand(1.0, box, bad))
+    with pytest.raises(ValueError, match="sheet B candidate 2 .*not finite"):
+        agree.scale_fit(s, {k: 0 for k in s})
+
+
+def test_scale_fit_refuses_a_series_share_of_exactly_one():
+    # measured (plan-scratch p10/p11): A's and C's picks have the same G to the last bit, so B (whose two others they
+    # are) has no spread and no scale evidence, yet B's far candidate still sets the uniform part's range.  A's and
+    # C's candidates all sit at the series' G, so EM gives the uniform part no share: pi = 1.0 exactly.
+    box, g = shapely.box(0, 0, 1, 1), math.log(9866.0)
+    s = {"A": [agree.Cand(1.0, box, g)], "B": [agree.Cand(1.0, box, g + 1e-6), agree.Cand(1.0, box, g - 3.0)],
+         "C": [agree.Cand(1.0, box, g)]}
+    with pytest.raises(RuntimeError, match="pi is 1.0"):
+        agree.scale_fit(s, {"A": 0, "B": 0, "C": 0})
+
+
+def test_a_sheet_without_control_points_has_no_spread():
+    s = seams.Sheet(page=np.array([[0.0, 0.0]]), T=_IdentityT([]), foot=shapely.box(0, 0, 1, 1), today={},
+                    ft_per_px=1.0)
+    with pytest.raises(ValueError, match="no control points"):
+        seams.spread_at(s, 0, _cvec)
+
+
+def test_seam_picture_refuses_a_box_outside_the_picture_or_without_area():
+    import seam_look
+    img = np.zeros((100, 100, 3), np.uint8)
+    side = {"x0": 0.0, "y1": 1000.0, "ft": 10.0}               # the picture covers x 0-1,000 ft, y 0-1,000 ft
+    none, flags = np.zeros((0, 2)), np.zeros(0, bool)
+    with pytest.raises(ValueError, match="outside the picture"):
+        seam_look._panel(img, side, (5000.0, 900.0, 6000.0, 800.0), none, none, flags, "BEFORE")
+    with pytest.raises(ValueError, match="no area"):
+        seam_look._panel(img, side, (100.0, 500.0, 100.0, 400.0), none, none, flags, "BEFORE")

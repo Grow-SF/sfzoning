@@ -55,6 +55,8 @@ def shared_crossings(Wa: np.ndarray, Wb: np.ndarray, overlap: shapely.Geometry, 
 
 def spread_at(sheet: Sheet, i: int, cvec) -> float:
     """core(r) at r = ft from crossing i to the sheet's nearest control point."""
+    if not sheet.T.gcps:
+        raise ValueError("spread_at: the sheet has no control points, so there is no nearest one to measure from")
     cp = np.array([[g.px, g.py] for g in sheet.T.gcps])
     r = float(np.min(np.hypot(*(cp - sheet.page[i]).T))) * sheet.ft_per_px
     return float(cvec(np.array([r]))[0][0])
