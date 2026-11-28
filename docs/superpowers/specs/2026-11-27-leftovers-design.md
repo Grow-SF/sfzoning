@@ -280,28 +280,32 @@ From `D/agree/1921_different_today.txt` (and `.json`, one row per tie):
 - The second crossing is the first one's nearest crossing of today's map in 34 of 36 (not in #24, Augusta vs
   Gaven at San Bruno Ave, and #27, Jerrold / Rankin vs Jerrold).
 - The two sheets' own marks of the printed crossing: before median 22.9 ft, max 106.4 ft; after median 21.0 ft, max
-  106.7 ft. The sheets agree on where the crossing is printed; they disagree on which of today's crossings it is.
+  106.7 ft. In most ties the two marks lie closer together (median 21.0 ft) than today's two crossings do (median
+  77.5 ft); in a few they are far apart (largest 106.7 ft, #9).
 - 51 of the 72 marks lie nearer their own sheet's match than the other sheet's.
 
 Pictures:
 - `agree/1921_different_today_overview.jpg` (1800 x 1904 px). RESULT: every tie as a numbered dot on the 1921 map,
   green = same streets, magenta = shares a street, red = no street shared. Look at where they bunch: Van Ness
-  (1-3), Bernal and Noe (19-22), Bayview (23-32) and Mission St (33, 35, 36); #11 and #16 share one dot because they
-  are the same printed crossing.
+  (1-3), 30th St and San Jose Ave (19-22), Bayview and the Bayshore streets (23-32) and Mission St (33, 35, 36);
+  #11 and #16 share one dot because they are the same printed crossing.
 - `agree/1921_different_today_same_streets.jpg` (6 ties). RESULT: today's map has two crossings of the same two
-  streets where the 1921 print has one. Look at #2 and #3 (Van Ness's jog) and #34 (Monterey Blvd's two
-  carriageways): the two rings sit either side, and both sheets' dots sit together on the one printed crossing
-  between them.
+  streets where the 1921 print has one. Look at #2 and #3 (Van Ness's two carriageways, drawn as two centre lines
+  that join in X shapes at the block ends) and #34 (Monterey Blvd's two carriageways): the two rings sit on the two
+  centre lines, and both sheets' dots sit between them, on the one printed crossing.
 - `agree/1921_different_today_shares_a_street_1.jpg`, `_2.jpg`, `_3.jpg` (27 ties, 9 a page). RESULT: two
-  neighbouring crossings along one street; each sheet picked a different one. Look at each pair of panels: the
-  orange and blue dots sit on the same printed crossing, while the orange and blue rings sit on two different
-  crossings of today's map, so at least one sheet's match is the wrong neighbour. Clear examples: #5 (Market St at
-  Drumm vs Main), #11 / #16 (Teresita Blvd, the dots on the 1921 "Surrey" crossing between today's two), #36
-  (Mission St at Rolph vs Niagara).
+  neighbouring crossings along one street; each sheet picked a different one. Look at the rings: in every tie the
+  orange and blue rings sit on two different crossings of today's map. Then the dots: in most ties the two sheets'
+  dots sit close together (median 24.9 ft apart for this kind), between or beside the rings, for example #18 (7.6 ft,
+  Nevada St), #23 (6.8 ft, Silver Ave at Barneveld vs Girard) and #33 (12.0 ft, Mission St at Guttenberg vs Foote).
+  The far ones: #9 (106.7 ft; each dot sits beside its own sheet's ring), #4 (64.9 ft; A's dot south of both
+  rings), #10 (57.5 ft), #5 (56.5 ft; both dots by B's ring, Main St), #22 (53.4 ft; each dot by its own ring) and
+  #6 (51.3 ft; B's dot south of both rings). In #11 and #16 (Teresita Blvd) neither dot is on a ring: A's dot sits
+  south-west of both rings, and the other sheet's dot west of them.
 - `agree/1921_different_today_no_street_shared.jpg` (3 ties). RESULT: the two matches are different places. Look
-  at #15 (Diamond Heights): both dots sit on the old 1921 grid crossing, and today's two crossings (271 ft apart) are
-  both off it, because the grid is gone today. #26 is the Alemany freeway ramps and #30 the I-280 ramp at Elmira /
-  Helena.
+  at #15 (Diamond Heights): both dots sit on a crossing of the old 1921 grid, and today's two crossings (271 ft
+  apart) are both off it; today's streets do not follow that grid. #26 is the Alemany freeway ramps and #30 is
+  Elmira / Helena vs the I-280 northbound ramp.
 
 ### Part C: the Glen Park spot
 
@@ -328,7 +332,7 @@ shared crossing, before the seam step and after it:
 | 094219795 / 100525362 | different today | 1 | 35.5 -> 25.6 | 35.5 -> 25.6 |
 | 094219795 / 100525362 | same crossing today | 1 | 21.4 -> 10.9 | 21.4 -> 10.9 |
 | 094219795 / 100525362 | one on today's map | 1 | 16.8 -> 7.3 | 16.8 -> 7.3 |
-| 094348509 / 100525362 | neither | 9 | 15.7 -> 12.4 | 42.4 -> 37.1 |
+| 094348509 / 100525362 | neither on today's map | 9 | 15.7 -> 12.4 | 42.4 -> 37.1 |
 | 094348509 / 100525362 | same crossing today | 6 | 9.9 -> 8.7 | 22.1 -> 17.4 |
 
 **Crossings in the line window** (x 5,999,940 to 6,000,080 ft, the whole height of the box), after the seam step:
@@ -368,40 +372,53 @@ rows that column is inked. Each line's x is read to 1 px = 2.72 ft. Offset = gre
 judges, marks or drops a band, and there is no cut-off):
 - y 2,099,122, 2,098,872 and 2,098,621: blue's column is inked in only 26 to 35 of 92 rows, before and after. In
   the line picture these bands hold no blue north-south line at all, only blue hatching strokes. Green's part there
-  is the top of its map area (band 2,099,122, green 13 and 20 of 92 rows), the circled "SECTION 13" (band 2,098,872,
-  52 and 58 rows), and then the start of green's own line (band 2,098,621, 82 and 88 rows). So the +16 to +98 ft
-  there pair blue's hatching with green's circle or line; they are not two copies of one printed line.
+  is the top arc of the circled "SECTION 13", with green's map-area edge just above it (band 2,099,122, green 13
+  and 20 of 92 rows), the circle itself (band 2,098,872, 52 and 58 rows), and then the circle's lower part with the
+  start of green's own line (band 2,098,621, 82 and 88 rows). So the +16 to +98 ft there pair blue's hatching with
+  green's circle or line; they are not two copies of one printed line.
 - North of y 2,099,248 only blue has ink in the window (7 to 33 of 92 rows, hatching and lettering), so no offset.
 - South of y 2,096,242 only green has ink (75 to 92 rows), so no offset.
 - Blue's line begins in band 2,098,371 (63 and 64 of 92 rows) and is whole (92 of 92) from 2,098,120 to 2,096,617.
   The nine bands from 2,098,371 to 2,096,367 measure the line in both sheets.
 
-**The cause.** Before the seam step, the two copies of the line cross over: green 10.9 ft west of blue at y
-2,098,371, on top of it at 2,097,870, and up to 21.8 ft east of it at 2,096,367. After it, they run side by side,
-green 16.3 ft (6 px) east of blue in every band from 2,097,619 south, and 2.7 to 10.9 ft east further north.
-Neither sheet has a single scan crossing in the window, so no tie sits on this line. The seam step pulled the
-grid's streets together (the pair's 23 "neither" ties from 39.4 ft apart to 14.8 ft, median), and the line moved
-only as those ties to its west carried it: the cross-over went away, but a steady 16 ft gap is left. A printed line
-with no crossing on it gets no tie, and the numbers bear that out.
+**What the numbers show, and what they do not.**
+- Before the seam step, the two copies of the line cross over: green 10.9 ft west of blue at y 2,098,371, on top
+  of it at 2,097,870, and up to 21.8 ft east of it at 2,096,367. After it, they run side by side: green 16.3 ft
+  (6 px) east of blue in every band from 2,097,619 south, and 2.7 to 10.9 ft east further north. The cross-over
+  went away; a gap of 16.3 ft is left.
+- Neither sheet has a single scan crossing in the window, so no tie sits on this line. All 51 ties of the pair in
+  the box lie west of it (x 5,999,702 ft or less; after the seam step the line is at x 6,000,000 to 6,000,036 in
+  the nine bands that measure it).
+- The ties nearest the stretch where the gap is 16.3 ft (x about 5,999,670 to 5,999,700, some 300 ft west of the
+  line) end, after the seam step, 16.1 ft apart (y 2,096,691), 19.3 ft (y 2,096,475) and 35.2 ft (y 2,096,069).
+  Across the box the pair's ties end 14.8 ft apart (median of the 23 "neither" ties), up to 35.2 ft. So the ties
+  themselves keep a leftover as large as the line's gap, or larger.
+- The two measures are not the same kind: a tie's "ft apart" is the straight-line distance between the two sheets'
+  marks; the line's offset is east-west only.
+- So the numbers show that this line has no crossing and therefore no tie, and that the cross-over went away. They
+  do not separate whether the 16 ft left over comes from the missing tie or from the leftover the ties themselves
+  keep.
 
 Pictures:
 - `agree/1921_spot_glen_park.jpg` (3438 x 4362 px). RESULT: the Glen Park box (the old 1921 grid with the circled
   "SECTION 13"), before (top row) and after (bottom row); left as the stitched picture draws it, right each sheet's
   ink in its own colour. Look at the right-hand panels: before, blue and green dots sit apart in pairs along the
   grid streets and the Glen Ave diagonal shows as a blue and a green line; after, most pairs are one dot and the
-  diagonal is one dark line. Then look under the "line window" bracket at the grid's east edge: there the blue and
-  green lines are still two.
+  diagonal is one dark line. The grid's east edge, under the "line window" bracket, is crowded here with hatching
+  and the dashed map-area edges; read it in the line picture below.
 - `agree/1921_spot_glen_park_line.jpg` (5756 x 7183 px). RESULT: the line window alone, enlarged 6 times, with
   every band's numbers beside it. Look at the two middle strips of each piece ("BEFORE lines", "AFTER lines"):
   one bar per sheet at the measured column. In the right-hand piece, before, the bars start as one dark bar (y
   2,097,870) and move apart down the strip; after, they stand apart by the same white gap (16.3 ft) in every band
   from y 2,097,619 south, a little narrower (10.9 ft) just above.
-  In the left-hand piece the bars of the northern bands jump about: those are the hatching readings named above.
+  In the left-hand piece blue's bars jump about from band to band north of y 2,098,371: those are the hatching
+  readings named above. In its last two bands (y 2,098,371 and 2,098,120), before, green's bar stands west of
+  blue's; after, east of it.
 - `agree/1921_seam_20180102094219795_20180102094348509.jpg` (3140 x 711 px; 114 shared crossings, 28 not on
   today's map). RESULT: the overlap of the two Glen Park sheets, before (left) and after (right) the seam step, each
   shared crossing as an orange dot (094219795) and a blue dot (094348509), yellow ring = not on today's map. Look
   at the old grid with the yellow rings on the right of each half: before, orange dots peek out beside the blue
-  ones; after, the blue dots cover them.
+  ones; after, the blue dots cover almost all of them.
 
 ### Calls made along the way (for the owner)
 
@@ -427,8 +444,8 @@ Pictures:
 ### Questions for the owner (kept from above)
 
 1. Is the Glen Park spot the one in your crop, and did you mean this east-edge line, or the last street / the
-   diagonal? (The spot picture shows both: the diagonal and the grid's streets close up after the seam step; the
-   east-edge line stays 16 ft apart.)
+   diagonal? (The spot picture shows the grid's streets and the diagonal; the line picture shows the east-edge
+   line.)
 2. Which print is right at the grid's east edge (094254223's street, or the single line of 094219795 and
    094348509)? This is a reading of the maps, so it is yours.
 3. Having seen the Part B pictures: does any of the three kinds need a rule? Nothing is decided here.
