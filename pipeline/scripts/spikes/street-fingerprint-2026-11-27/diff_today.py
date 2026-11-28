@@ -155,9 +155,9 @@ def _overlap(r, s, margin: float = 2.0) -> bool:
 
 def place_labels(dots: np.ndarray, sizes: list, r: float, width: int, height: int) -> list:
     """Display only: a box (x0, y0, x1, y1) px for each dot's label of sizes[k] = (w, h), beside its dot and as close
-    as it fits: tried at growing distances in 8 directions, the most crowded dots first, never over another label,
-    any dot (radius r) or the picture's edge, and never nearer another dot than its own (by the box's nearest point
-    and by its centre), so the eye pairs each label with its dot.  Raises when a label finds no room."""
+    as it fits: tried in 16 directions at distances growing in 6 px steps, the most crowded dots first, never over
+    another label, any dot (radius r) or the picture's edge, and never nearer another dot than its own (by the box's
+    nearest point and by its centre), so the eye pairs each label with its dot.  Raises when a label finds no room."""
     dots = np.asarray(dots, float).reshape(-1, 2)
     obst = [(x - r, y - r, x + r, y + r) for x, y in dots]
     crowd = [int((np.hypot(*(dots - d).T) < 120).sum()) for d in dots]   # display only: neighbours within 120 px
