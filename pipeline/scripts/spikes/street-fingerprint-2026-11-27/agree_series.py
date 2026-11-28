@@ -5,13 +5,17 @@ pick_sheets, which picks one per sheet from evidence, new ground and scale; the 
 pick's matches (or by the lines step's refinement of it when step 3's own candidate was the one lines.py ran from).
 Part 2 (seams.py): crossings that two overlapping sheets both drew become tie points, and each sheet is refit with
 them.  Written (unless --no-write) under data/place/street-fingerprint/: placed_tiled/ (Part 1), placed_agree/
-(Parts 1 and 2) and agree/<series>_agree.json, the record the checks and pictures read.  Today's placement is used
-for checks only.
+(Parts 1 and 2) and agree/<series>_agree.json, the record the checks and pictures read; each tie in the record names
+the crossing of today's that step 3 matched on each side (today_a, today_b), or null.  A run is written whole beside
+the old one and then swapped in, so a reader sees one run or the other, never a mix, and a sheet that dropped out of
+this run keeps no old placement.  Today's placement is used for checks only.
 
 usage: agree_series.py SERIES [--no-write]
 """
+import argparse
 import json
 import math
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -104,20 +108,43 @@ def _fmt(v):
     return "-" if v is None else f"{v:.0f}"
 
 
-def clear_written(series: str, out=None) -> list:
-    """Remove this script's own generated folders for the series (placed_tiled/<series>, placed_agree/<series>) so a
-    sheet that dropped out of this run does not keep an old placement.  Nothing else is touched.  Returns what it
-    removed."""
+def write_series(series: str, transforms: dict, record: dict, out=None) -> list:
+    """Write one run of the series whole: transforms = {folder name: {sid: transform json}} and the record.  Every
+    file is written beside the old set first (<name>/.<series>.new, agree/<series>_agree.json.tmp); only then is each
+    old folder swapped out for its new one and the record moved into place, so a failure while writing leaves the
+    old set whole and a sheet that dropped out of this run keeps no old placement.  Only this script's own folders
+    for the series are touched.  Returns the live folders."""
     out = Path(out) if out is not None else sheetdata.OUT
     if not series or "/" in series or series in (".", ".."):
         raise ValueError(f"not a series name: {series!r}")
-    removed = []
-    for name in ("placed_tiled", "placed_agree"):
-        folder = out / name / series
-        if folder.is_dir():
-            shutil.rmtree(folder)
-            removed.append(folder)
-    return removed
+    for name, by_sid in transforms.items():
+        new, old = out / name / f".{series}.new", out / name / f".{series}.old"
+        for leftover in (new, old):            # this script's own, from an interrupted earlier run
+            if leftover.is_dir():
+                shutil.rmtree(leftover)
+        new.mkdir(parents=True)
+        for sid, tj in by_sid.items():
+            parts = sid.split("/")
+            if len(parts) != 2 or parts[0] != series or parts[1] in ("", ".", ".."):
+                raise ValueError(f"not a sheet of series {series!r}: {sid!r}")
+            folder = new / parts[1]
+            folder.mkdir()
+            (folder / "transform.json").write_text(json.dumps(tj))
+    rec_dir = out / "agree"
+    rec_dir.mkdir(parents=True, exist_ok=True)
+    tmp = rec_dir / f"{series}_agree.json.tmp"
+    tmp.write_text(json.dumps(record, indent=1, default=float))
+    live = []
+    for name in transforms:
+        folder, new, old = out / name / series, out / name / f".{series}.new", out / name / f".{series}.old"
+        if folder.exists():
+            folder.rename(old)
+        new.rename(folder)
+        if old.exists():
+            shutil.rmtree(old)
+        live.append(folder)
+    os.replace(tmp, rec_dir / f"{series}_agree.json")
+    return live
 
 
 def moved_note(k: int, tab: list) -> str:
@@ -185,20 +212,23 @@ def main(series: str, write: bool) -> None:
         return 1.0 / (core0 if n in s.today else seams.spread_at(s, n, cvec)) ** 2
 
     for t, b, a in zip(tl, before, after):
+        ta, tb = sheets[t.a].today.get(t.i), sheets[t.b].today.get(t.j)
         tie_rec.append({"a": t.a, "i": t.i, "b": t.b, "j": t.j, "kind": t.kind, "target": [float(v) for v in t.target],
                         "wa_before": weight(sheets, t.a, t.i), "wb_before": weight(sheets, t.b, t.j),
                         "wa_after": weight(after_sheets, t.a, t.i), "wb_after": weight(after_sheets, t.b, t.j),
-                        "before_ft": float(b), "after_ft": float(a)})
-    kinds = sorted({t.kind for t in tl})
-    by_kind = {kd: {"n": int(m.sum()), "before": _stats(before[m]), "after": _stats(after[m])}
-               for kd in kinds for m in [np.array([t.kind == kd for t in tl])]}
+                        "before_ft": float(b), "after_ft": float(a),
+                        "today_a": None if ta is None else int(ta), "today_b": None if tb is None else int(tb)})
+    by_kind = {}
+    for kd in sorted({t.kind for t in tl}):
+        m = np.array([t.kind == kd for t in tl])
+        by_kind[kd] = {"n": int(m.sum()), "before": _stats(before[m]), "after": _stats(after[m])}
     by_pair = {}
     for key in sorted({f"{t.a}|{t.b}" for t in tl}):
         m = np.array([f"{t.a}|{t.b}" == key for t in tl])
         by_pair[key] = {"n": int(m.sum()), "neither": int(sum(1 for t, x in zip(tl, m) if x and t.kind == "neither")),
                         "before_median": float(np.median(before[m])), "after_median": float(np.median(after[m]))}
-    out = {"passes": passes, "pi": info["pi"], "sheets": sheet_rec, "ties": tie_rec, "by_kind": by_kind,
-           "by_pair": by_pair}
+    record = {"passes": passes, "pi": info["pi"], "sheets": sheet_rec, "ties": tie_rec, "by_kind": by_kind,
+              "by_pair": by_pair}
 
     # the printout
     for sid in cands:
@@ -228,17 +258,15 @@ def main(series: str, write: bool) -> None:
               f"from today's", flush=True)
 
     if write:
-        for gone in clear_written(series):
-            print(f"cleared the old {gone}", flush=True)
-        for sid in cands:
-            for name, T in (("placed_tiled", base[sid]), ("placed_agree", refit[sid])):
-                folder = sheetdata.OUT / name / sid
-                folder.mkdir(parents=True, exist_ok=True)
-                (folder / "transform.json").write_text(json.dumps(runner._transform_json(T, "auto")))
-        folder = sheetdata.OUT / "agree"
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / f"{series}_agree.json").write_text(json.dumps(out, indent=1, default=float))
+        transforms = {name: {sid: runner._transform_json(by_sid[sid], "auto") for sid in cands}
+                      for name, by_sid in (("placed_tiled", base), ("placed_agree", refit))}
+        for folder in write_series(series, transforms, record):
+            print(f"wrote {folder} ({len(cands)} sheets)", flush=True)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], "--no-write" not in sys.argv)
+    ap = argparse.ArgumentParser(description="Place a whole series so its sheets tile the city and agree.")
+    ap.add_argument("series")
+    ap.add_argument("--no-write", action="store_true", help="print only; write nothing")
+    args = ap.parse_args()
+    main(args.series, not args.no_write)

@@ -1,4 +1,5 @@
 """Tests for the fingerprint spike's own steps on a made-up city (the earlier spike's generator)."""
+import json
 import math
 import sys
 import warnings
@@ -289,21 +290,50 @@ def test_others_with_identical_g_give_no_scale_evidence_and_no_nan():
     assert all(v == -math.inf or math.isfinite(v) for vs in info["log_values"].values() for v in vs)
 
 
-def test_clearing_a_series_removes_only_its_own_two_output_folders(tmp_path):
+def _tj(n):
+    return {"smoothing": 0.1, "gcps": [{"px": float(n), "py": 0.0, "wx": 0.0, "wy": 0.0, "source": "auto",
+                                        "enabled": True}]}
+
+
+def _old_set(out):
+    for name in ("placed_tiled", "placed_agree", "placed_lines"):
+        for sheet in ("1921/dropped", "1921/kept", "1948/other"):
+            f = out / name / sheet / "transform.json"
+            f.parent.mkdir(parents=True)
+            f.write_text("old")
+    (out / "agree").mkdir()
+    (out / "agree" / "1921_agree.json").write_text("old record")
+
+
+def test_writing_a_series_swaps_in_the_whole_new_set(tmp_path):
     import agree_series
-    for name in ("placed_tiled", "placed_agree", "placed_lines", "placed"):
-        for sheet in ("1921/dropped", "1948/kept"):
-            f = tmp_path / name / sheet
-            f.mkdir(parents=True)
-            (f / "transform.json").write_text("{}")
-    removed = agree_series.clear_written("1921", tmp_path)
-    assert sorted(p.parent.name for p in removed) == ["placed_agree", "placed_tiled"]
-    assert not (tmp_path / "placed_tiled" / "1921").exists()
-    assert not (tmp_path / "placed_agree" / "1921").exists()
-    assert (tmp_path / "placed_lines" / "1921" / "dropped" / "transform.json").exists()   # not this script's
-    assert (tmp_path / "placed" / "1921" / "dropped" / "transform.json").exists()
-    assert (tmp_path / "placed_agree" / "1948" / "kept" / "transform.json").exists()      # another series
-    assert agree_series.clear_written("1921", tmp_path) == []                              # nothing left: no error
+    _old_set(tmp_path)
+    (tmp_path / "placed_agree" / ".1921.new" / "junk").mkdir(parents=True)      # an interrupted earlier run's leftover
+    new = {name: {"1921/kept": _tj(1), "1921/added": _tj(2)} for name in ("placed_tiled", "placed_agree")}
+    agree_series.write_series("1921", new, {"ties": []}, tmp_path)
+    for name in ("placed_tiled", "placed_agree"):
+        assert sorted(p.name for p in (tmp_path / name).iterdir()) == ["1921", "1948"]     # no .new / .old left
+        assert sorted(p.name for p in (tmp_path / name / "1921").iterdir()) == ["added", "kept"]
+        assert json.loads((tmp_path / name / "1921" / "kept" / "transform.json").read_text()) == _tj(1)
+        assert (tmp_path / name / "1948" / "other" / "transform.json").read_text() == "old"
+    assert (tmp_path / "placed_lines" / "1921" / "dropped" / "transform.json").read_text() == "old"
+    assert json.loads((tmp_path / "agree" / "1921_agree.json").read_text()) == {"ties": []}
+    assert sorted(p.name for p in (tmp_path / "agree").iterdir()) == ["1921_agree.json"]
+    with pytest.raises(ValueError, match="not a series name"):
+        agree_series.write_series("..", new, {}, tmp_path)
+
+
+def test_an_interrupted_write_leaves_the_old_set_whole(tmp_path):
+    import agree_series
+    _old_set(tmp_path)
+    bad = {"placed_tiled": {"1921/kept": _tj(1), "1921/broken": {"gcps": object()}},
+           "placed_agree": {"1921/kept": _tj(1)}}
+    with pytest.raises(TypeError):
+        agree_series.write_series("1921", bad, {"ties": []}, tmp_path)
+    for name in ("placed_tiled", "placed_agree"):
+        assert sorted(p.name for p in (tmp_path / name / "1921").iterdir()) == ["dropped", "kept"]
+        assert (tmp_path / name / "1921" / "kept" / "transform.json").read_text() == "old"
+    assert (tmp_path / "agree" / "1921_agree.json").read_text() == "old record"
 
 
 def test_a_newer_lower_precedence_transform_is_reported_stale(tmp_path):
@@ -410,7 +440,6 @@ def test_seam_picture_refuses_a_box_outside_the_picture_or_without_area():
 
 
 def test_seam_picture_refuses_a_stitched_picture_drawn_without_one_of_the_sheets(tmp_path, monkeypatch):
-    import json
     import seam_look
     (tmp_path / "agree").mkdir()
     (tmp_path / "stitched").mkdir()

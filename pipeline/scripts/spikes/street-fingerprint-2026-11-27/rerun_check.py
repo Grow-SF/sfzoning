@@ -1,0 +1,135 @@
+"""SPIKE (2026-11-27): prove a rerun of a series moved nothing, against a snapshot of the earlier run's outputs.
+
+A change that should only tidy how agree_series.py writes, or only add fields to what it records, must leave every
+placement where it was.  This compares the live outputs under data/place/street-fingerprint/ with a snapshot folder
+holding the same layout: every placed_tiled/ and placed_agree/ transform byte for byte (and the same sheets), and, for
+a transform that differs, the largest move of any of its old control points under the new placement (world ft); the
+record agree/<series>_agree.json value for value, where each tie may carry only the named added fields beyond its old
+ones; and with --pictures every stitched picture and seam picture of the snapshot byte for byte, and each stitched
+picture's sidecar on the snapshot's own keys (a sidecar may gain keys).  Prints one line per check, or every
+difference, and exits 1 when there is any.
+
+usage: rerun_check.py SERIES SNAPSHOT [--pictures]
+"""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
+import sheetdata  # noqa: E402
+from sfzmaps.transform import SheetTransform  # noqa: E402
+
+FOLDERS = ("placed_tiled", "placed_agree")
+ADDED_TIE_FIELDS = {"today_a", "today_b"}
+
+
+def _largest_move(old: dict, new: dict) -> float:
+    """World ft: the largest distance between where the old and the new placement put the old control points."""
+    To, Tn = SheetTransform.from_json(old), SheetTransform.from_json(new)
+    px = np.array([[g["px"], g["py"]] for g in old["gcps"]])
+    return float(np.hypot(*(Tn.to_world(px) - To.to_world(px)).T).max())
+
+
+def _same_folder(series: str, snap: Path, name: str) -> tuple[int, list[str]]:
+    """(sheets in the snapshot's folder, differences) for one result folder."""
+    old_dir, new_dir = Path(snap) / name / series, sheetdata.OUT / name / series
+    if not old_dir.is_dir():
+        return 0, [f"{name}: the snapshot has no {old_dir}"]
+    old = {p.parent.name for p in old_dir.glob("*/transform.json")}
+    new = {p.parent.name for p in new_dir.glob("*/transform.json")}
+    diffs = [f"{name}: {series}/{s} only in the snapshot" for s in sorted(old - new)]
+    diffs += [f"{name}: {series}/{s} only in the rerun" for s in sorted(new - old)]
+    for s in sorted(old & new):
+        a, b = (old_dir / s / "transform.json").read_bytes(), (new_dir / s / "transform.json").read_bytes()
+        if a != b:
+            move = _largest_move(json.loads(a), json.loads(b))
+            diffs.append(f"{name}: {series}/{s} differs, largest control point move {move:.3f} ft")
+    return len(old), diffs
+
+
+def same_transforms(series: str, snap: Path) -> list[str]:
+    """Differences between the snapshot's and the live placed_tiled/ and placed_agree/ transforms; [] when every
+    file is byte-identical and the sheet sets are the same."""
+    return [d for name in FOLDERS for d in _same_folder(series, snap, name)[1]]
+
+
+def same_record(old: dict, new: dict, added: set[str]) -> list[str]:
+    """Differences between two records: every key of the old record must hold an equal value in the new one; ties
+    are compared pairwise on each old tie's own keys, and a new tie may carry only the keys in added beyond them."""
+    diffs = []
+    for key, v in old.items():
+        if key not in new:
+            diffs.append(f"record: {key} missing")
+        elif key == "ties":
+            nt = new["ties"]
+            if len(nt) != len(v):
+                diffs.append(f"record: {len(v)} ties before, {len(nt)} now")
+            for n, (a, b) in enumerate(zip(v, nt)):
+                diffs += [f"record: tie {n} {k} missing" for k in a if k not in b]
+                diffs += [f"record: tie {n} {k} {a[k]!r} -> {b[k]!r}" for k in a if k in b and b[k] != a[k]]
+                diffs += [f"record: tie {n} has the unexpected field {k}" for k in b if k not in a and k not in added]
+        elif new[key] != v:
+            if isinstance(v, dict) and isinstance(new[key], dict):
+                diffs += [f"record: {key}/{k} differs" for k in sorted(set(v) | set(new[key]))
+                          if v.get(k) != new[key].get(k)]
+            else:
+                diffs.append(f"record: {key} {v!r} -> {new[key]!r}")
+    return diffs
+
+
+def _pictures(series: str, snap: Path) -> tuple[int, int, list[str]]:
+    """(pictures compared, sidecars compared, differences)."""
+    snap = Path(snap)
+    pics = sorted(snap.glob(f"stitched/{series}_stitched*.jpg")) + sorted(snap.glob(f"agree/{series}_seam_*.jpg"))
+    diffs = []
+    for p in pics:
+        live = sheetdata.OUT / p.relative_to(snap)
+        if not live.exists():
+            diffs.append(f"pictures: {live.relative_to(sheetdata.OUT)} missing")
+        elif live.read_bytes() != p.read_bytes():
+            diffs.append(f"pictures: {live.relative_to(sheetdata.OUT)} differs")
+    cars = sorted(snap.glob(f"stitched/{series}_stitched*.json"))
+    for p in cars:
+        live = sheetdata.OUT / p.relative_to(snap)
+        if not live.exists():
+            diffs.append(f"pictures: {live.relative_to(sheetdata.OUT)} missing")
+            continue
+        old, new = json.loads(p.read_text()), json.loads(live.read_text())
+        where = live.relative_to(sheetdata.OUT)
+        diffs += [f"pictures: {where} {k} missing" for k in old if k not in new]
+        diffs += [f"pictures: {where} {k} differs" for k in old if k in new and new[k] != old[k]]
+    return len(pics), len(cars), diffs
+
+
+def same_pictures(series: str, snap: Path) -> list[str]:
+    """Differences between the snapshot's stitched and seam pictures (byte for byte) and stitched sidecars (on the
+    snapshot's keys) and the live ones; [] when they all match."""
+    return _pictures(series, snap)[2]
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="Prove a rerun of a series moved nothing, against a snapshot.")
+    ap.add_argument("series")
+    ap.add_argument("snapshot", type=Path)
+    ap.add_argument("--pictures", action="store_true", help="also compare the stitched and seam pictures")
+    args = ap.parse_args()
+    bad = False
+    for name in FOLDERS:
+        n, diffs = _same_folder(args.series, args.snapshot, name)
+        print("\n".join(diffs) if diffs else f"{name}: {n} sheets byte-identical", flush=True)
+        bad |= bool(diffs)
+    rec = f"agree/{args.series}_agree.json"
+    diffs = same_record(json.loads((args.snapshot / rec).read_text()), json.loads((sheetdata.OUT / rec).read_text()),
+                        ADDED_TIE_FIELDS)
+    print("\n".join(diffs) if diffs else
+          f"record: identical apart from the added tie fields {', '.join(sorted(ADDED_TIE_FIELDS))}", flush=True)
+    bad |= bool(diffs)
+    if args.pictures:
+        n, m, diffs = _pictures(args.series, args.snapshot)
+        print("\n".join(diffs) if diffs else f"pictures: {n} byte-identical, {m} sidecars identical on their old keys",
+              flush=True)
+        bad |= bool(diffs)
+    sys.exit(1 if bad else 0)
