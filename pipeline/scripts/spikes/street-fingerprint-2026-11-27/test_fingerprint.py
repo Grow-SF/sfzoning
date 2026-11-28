@@ -1,6 +1,7 @@
 """Tests for the fingerprint spike's own steps on a made-up city (the earlier spike's generator)."""
 import json
 import math
+import re
 import shutil
 import sys
 import warnings
@@ -490,6 +491,110 @@ def test_a_first_write_cut_short_after_its_record_keeps_the_recorded_set(tmp_pat
     assert json.loads((tmp_path / "agree" / "1921_agree.json").read_text()) == {"ties": [1]}
 
 
+def test_writing_refuses_part_of_the_set_before_touching_anything(tmp_path):
+    import agree_series
+    _old_set(tmp_path)
+    before = _tree(tmp_path)
+    for part in ({"placed_tiled": {"1921/kept": _tj(1)}}, {"placed_agree": {"1921/kept": _tj(1)}}, {}):
+        with pytest.raises(ValueError, match="writes placed_tiled and placed_agree together"):
+            agree_series.write_series("1921", part, {"ties": []}, tmp_path)
+    assert _tree(tmp_path) == before
+
+
+def test_rerun_check_and_agree_series_share_one_folder_list():
+    import agree_series
+    import rerun_check
+    import series_set
+    assert agree_series.FOLDERS is series_set.FOLDERS is rerun_check.FOLDERS == ("placed_tiled", "placed_agree")
+
+
+def _refused(out):
+    import series_set
+    with pytest.raises(SystemExit, match="an interrupted write of 1921 was found: run agree_series.py 1921 again"):
+        series_set.whole_set("1921", out)
+
+
+def _passes(out):
+    import series_set
+    assert series_set.whole_set("1921", out) is None
+
+
+@pytest.mark.parametrize("fails", [
+    lambda p: p.name == ".1921.new" and p.parent.name == "placed_tiled",     # placed_tiled moved aside, none live
+    lambda p: p.name == "1921" and p.parent.name == "placed_agree",          # new placed_tiled beside old agree
+    lambda p: p.name == ".1921.new" and p.parent.name == "placed_agree",     # placed_agree moved aside, none live
+    lambda p: p.name == "1921_agree.json.tmp"])                              # both new, the old record
+def test_readers_refuse_a_swap_cut_short(tmp_path, monkeypatch, fails):
+    _old_set(tmp_path)
+    _cut_short(monkeypatch, tmp_path, fails)
+    _refused(tmp_path)
+
+
+def test_readers_refuse_a_first_write_cut_short_and_a_putting_back_cut_short(tmp_path, monkeypatch):
+    _cut_short(monkeypatch, tmp_path, lambda p: p.name == ".1921.new" and p.parent.name == "placed_agree")
+    assert (tmp_path / "placed_tiled" / ".1921.none").exists()          # swapped in with nothing before it
+    _refused(tmp_path)
+    again = tmp_path / "again"                                           # the next run dies putting the old set back:
+    _old_set(again)                                                      # placed_tiled's live copy removed, its .old
+    _cut_short(monkeypatch, again, lambda p: p.name == "1921" and p.parent.name == "placed_agree")
+    shutil.rmtree(again / "placed_tiled" / "1921")                       # not yet renamed back
+    _refused(again)
+    lone = tmp_path / "lone"                                             # an .old folder with no live one, no .tmp
+    _old_set(lone)
+    (lone / "placed_agree" / "1921").rename(lone / "placed_agree" / ".1921.old")
+    _refused(lone)
+
+
+def test_readers_accept_a_whole_set_with_or_without_leftovers_of_a_finished_or_unstarted_swap(tmp_path,
+                                                                                               monkeypatch):
+    import agree_series
+    _old_set(tmp_path)
+    _passes(tmp_path)                                                    # a clean set
+    (tmp_path / "placed_agree" / ".1921.new").mkdir()                   # a leftover .new beside the whole old set
+    _passes(tmp_path)
+    shutil.rmtree(tmp_path / "placed_agree" / ".1921.new")
+    _cut_short(monkeypatch, tmp_path, lambda p: p.name == "1921" and p.parent.name == "placed_tiled")
+    assert (tmp_path / "agree" / "1921_agree.json.tmp").exists()        # written, but no folder swapped yet
+    _passes(tmp_path)
+    first = tmp_path / "first"                                           # a record in place, .none left beside
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self.name == ".1921.none":
+            raise OSError("disk gone")
+        return real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(OSError, match="disk gone"):
+        agree_series.write_series("1921", _NEW, {"ties": [1]}, first)
+    monkeypatch.undo()
+    _passes(first)
+    (first / "placed_tiled" / ".1921.old").mkdir()                      # an .old not yet removed after the record
+    _passes(first)
+
+
+def test_every_reader_of_the_set_refuses_one_cut_short(tmp_path, monkeypatch):
+    import diff_today
+    import rerun_check
+    import seam_look
+    import spot_look
+    import stitch
+    _old_set(tmp_path)
+    _cut_short(monkeypatch, tmp_path, lambda p: p.name == "1921" and p.parent.name == "placed_agree")
+    monkeypatch.setattr(sheetdata, "OUT", tmp_path)
+    says = "an interrupted write of 1921 was found"
+    for run in (lambda: stitch.main("1921", 6.5), lambda: seam_look.main("1921", "kept", "dropped"),
+                lambda: diff_today.main("1921"), lambda: rerun_check.main(["1921", str(tmp_path / "snap")]),
+                lambda: spot_look.main("1921", (0.0, 0.0, 1.0, 1.0), "t", None, None)):
+        with pytest.raises(SystemExit, match=says):
+            run()
+    stitch_step3 = []                                  # step 3's stitch reads none of the set: it is not refused
+    monkeypatch.setattr(stitch.run_series, "sheets_of", lambda series: stitch_step3.append(series) or ([], []))
+    with pytest.raises(SystemExit, match="no sheet has a placement in placed_lines, placed"):
+        stitch.main("1921", 6.5, ("placed_lines", "placed"))
+    assert stitch_step3 == ["1921"]
+
+
 def _affine_tj(dx=0.0):
     return {"smoothing": 0.1, "gcps": [{"px": px, "py": py, "wx": 6.5 * px + dx, "wy": 6.5 * py, "source": "auto",
                                         "enabled": True} for px, py in ((0.0, 0.0), (100.0, 0.0), (0.0, 100.0),
@@ -549,6 +654,22 @@ def test_same_record_accepts_only_the_added_tie_fields():
     assert rerun_check.same_record(old, {**old, "ties": []}, added) == ["record: 1 ties before, 0 now"]
     assert rerun_check.same_record(old, {"sheets": {"s": {"pick": 1}}, "ties": old["ties"]}, added) == [
         "record: passes missing", "record: sheets/s differs"]
+    assert rerun_check.same_record(old, {**old, "extra": 1, "today_a": 2}, added) == [
+        "record: extra is new", "record: today_a is new"]        # the added fields are allowed on ties only
+
+
+def test_a_sidecar_may_gain_only_the_grid_error(tmp_path, monkeypatch):
+    import rerun_check
+    snap, live = tmp_path / "snap", tmp_path / "live"
+    old = {"x0": 0.0, "kinds": {"1921/s1": "placed_agree"}}
+    for root, side in ((snap, old), (live, {**old, "grid_error_px": {}, "extra": 1})):
+        (root / "stitched").mkdir(parents=True)
+        (root / "stitched" / "1921_stitched.jpg").write_bytes(b"jpg")
+        (root / "stitched" / "1921_stitched.json").write_text(json.dumps(side))
+    monkeypatch.setattr(sheetdata, "OUT", live)
+    assert rerun_check.same_pictures("1921", snap) == ["pictures: stitched/1921_stitched.json extra is new"]
+    (live / "stitched" / "1921_stitched.json").write_text(json.dumps({**old, "grid_error_px": {}}))
+    assert rerun_check.same_pictures("1921", snap) == []
 
 
 def test_a_newer_lower_precedence_transform_is_reported_stale(tmp_path):
@@ -746,20 +867,118 @@ def test_a_tie_without_a_street_name_is_refused_by_name():
 
 def test_line_offsets_read_each_sheets_line_band_by_band():
     import spot_look
-    a, b = np.zeros((500, 60), bool), np.zeros((500, 60), bool)
-    a[:, 10] = True                                   # a's line: column 10 all the way down
-    b[:250, 22] = True                                # b's: column 22 in the north band, 25 in the south band
-    b[250:, 25] = True
+    a, b = np.zeros((500, 60)), np.zeros((500, 60))
+    a[:, 10] = 1.0                                    # a's line: column 10 black all the way down
+    b[:250, 22] = 1.0                                 # b's: column 22 in the north band, 25 in the south band
+    b[250:, 25] = 1.0
     r = np.arange(500)
-    b[r, (r * 7) % 60] = True                         # hatching: a diagonal inks each column in few rows
+    b[r, (r * 7) % 60] = 1.0                          # hatching: a diagonal darkens each column in few rows
     got = spot_look.line_offsets(a, b, x0=1000.0, y1=5000.0, ft=2.0, band_px=250)
-    assert got == [(4750.0, 250, 1021.0, 250, 1045.0, 250, 24.0), (4250.0, 250, 1021.0, 250, 1051.0, 250, 30.0)]
-    # b's south band holds only the hatching: its best column (6, inked in 5 of 250 rows) is reported as it is
-    b[250:, 25] = False
-    b[r, (r * 7) % 60] = True
-    assert spot_look.line_offsets(a, b, 1000.0, 5000.0, 2.0, 250)[1] == (4250.0, 250, 1021.0, 250, 1013.0, 5, -8.0)
-    a[250:, :] = False
-    assert spot_look.line_offsets(a, b, 1000.0, 5000.0, 2.0, 250)[1] == (4250.0, 250, None, 0, 1013.0, 5, None)
+    assert got == [(4750.0, 250, 1021.0, 1.0, 1045.0, 1.0, 24.0), (4250.0, 250, 1021.0, 1.0, 1051.0, 1.0, 30.0)]
+    # b's south band holds only the hatching: its darkest column (6, black in 5 of 250 rows) is reported as it is
+    b[250:, 25] = 0.0
+    b[r, (r * 7) % 60] = 1.0
+    assert spot_look.line_offsets(a, b, 1000.0, 5000.0, 2.0, 250)[1] == (4250.0, 250, 1021.0, 1.0, 1013.0, 0.02,
+                                                                          -8.0)
+    # no threshold: a faint line half dark all the way down outweighs a black stroke in a third of the rows
+    a[250:, :] = 0.0
+    a[250:, 40] = 0.5
+    a[250:333, 50] = 1.0
+    assert spot_look.line_offsets(a, b, 1000.0, 5000.0, 2.0, 250)[1][2:4] == (1081.0, 0.5)
+    # a band with no darkness at all (white, or outside the sheet's map area) is no reading, never a position
+    a[250:, :] = 0.0
+    assert spot_look.line_offsets(a, b, 1000.0, 5000.0, 2.0, 250)[1] == (4250.0, 250, None, 0.0, 1013.0, 0.02, None)
+
+
+def test_darkness_has_no_threshold_and_nothing_outside_the_map_area():
+    import spot_look
+    grey = np.array([[0, 51, 128, 255], [0, 0, 0, 0]], np.uint8)
+    kept = np.array([[True, True, True, True], [False, False, True, False]])
+    assert spot_look.darkness(grey, kept) == pytest.approx(np.array([[1.0, 0.8, 127 / 255, 0.0], [0, 0, 1.0, 0]]))
+
+
+def test_ink_is_blended_by_darkness_and_coinciding_ink_multiplies():
+    import spot_look
+    white, black, mid = (np.full((1, 3), v, np.uint8) for v in (255, 0, 51))
+    kept, gone = np.ones((1, 3), bool), np.zeros((1, 3), bool)
+    blue, orange = (255, 90, 0), (0, 140, 255)
+    img, alpha = spot_look._ink_layer([black], [kept], [blue])
+    assert (img == blue).all() and (alpha == 1.0).all()
+    img, alpha = spot_look._ink_layer([white], [kept], [blue])
+    assert (img == 255).all() and (alpha == 0.0).all()
+    img, _ = spot_look._ink_layer([mid], [kept], [blue])             # darkness 0.8: 80% of the way to blue
+    assert img[0, 0].tolist() == [255, round(255 - 0.8 * 165), round(255 - 0.8 * 255)]
+    img, _ = spot_look._ink_layer([black, black], [kept, kept], [blue, orange])
+    assert img[0, 0].tolist() == [0, round(90 * 140 / 255), 0]       # both black: the colours multiply to dark
+    img, alpha = spot_look._ink_layer([black], [gone], [blue])       # outside every map area: grey, no ink
+    assert (img == spot_look.OUTSIDE).all() and (alpha == 0.0).all()
+
+
+def _line_args(**kw):
+    a = {"box": ["1000", "2000", "3000", "4000"], "window": ["1500", "1600"], "sheets": "A,B"}
+    a.update(kw)
+    argv = ["1921", *a["box"], "--name", "t"]
+    if a["window"] is not None:
+        argv += ["--line-window", *a["window"]]
+    if a["sheets"] is not None:
+        argv += ["--line-sheets", a["sheets"]]
+    return argv
+
+
+@pytest.mark.parametrize("kw, says", [
+    ({"box": ["3000", "2000", "1000", "4000"]}, r"the box: X1 must be east of X0 \(given X0 3000, X1 1000\)"),
+    ({"box": ["1000", "4000", "3000", "2000"]}, r"the box: Y1 must be north of Y0 \(given Y0 4000, Y1 2000\)"),
+    ({"window": ["1600", "1500"]}, r"--line-window: XB must be east of XA \(given XA 1600, XB 1500\)"),
+    ({"window": ["1500", "1500"]}, r"--line-window: XB must be east of XA \(given XA 1500, XB 1500\)"),
+    ({"window": ["900", "1600"]}, r"--line-window: must lie inside the box's x 1000-3000 \(given 900-1600\)"),
+    ({"window": ["1500", "3100"]}, r"--line-window: must lie inside the box's x 1000-3000 \(given 1500-3100\)"),
+    ({"sheets": "A,B,C"}, r"--line-sheets: needs two different sheet names, comma separated \(given 'A,B,C'\)"),
+    ({"sheets": "A"}, r"--line-sheets: needs two different sheet names, comma separated \(given 'A'\)"),
+    ({"sheets": "A,A"}, r"--line-sheets: needs two different sheet names, comma separated \(given 'A,A'\)"),
+    ({"sheets": None}, r"--line-window and --line-sheets go together"),
+])
+def test_spot_refuses_bad_arguments_before_any_warping(monkeypatch, capsys, kw, says):
+    import spot_look
+    monkeypatch.setattr(spot_look.warpbox, "warp_box", lambda *a: pytest.fail("warped"))
+    monkeypatch.setattr(spot_look, "main", lambda *a, **k: pytest.fail("ran"))
+    with pytest.raises(SystemExit) as e:
+        spot_look.cli(_line_args(**kw))
+    assert e.value.code == 2
+    assert re.search(says, capsys.readouterr().err)
+
+
+def _placed(out, sid, kinds=("placed_tiled", "placed_agree")):
+    for kind in kinds:
+        f = out / kind / sid / "transform.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("{}")
+
+
+def test_spot_refuses_a_line_sheet_that_cannot_reach_the_box_before_any_warping(tmp_path, monkeypatch, capsys):
+    import spot_look
+    for s in ("A", "B", "C"):
+        _placed(tmp_path, f"1921/{s}")
+    monkeypatch.setattr(sheetdata, "OUT", tmp_path)
+    monkeypatch.setattr(spot_look.run_series, "sheets_of", lambda series: ([f"1921/{s}" for s in "ABCD"], []))
+    far = {"1921/A": (0, 0, 5000, 5000), "1921/B": (90000, 0, 95000, 5000), "1921/C": (0, 0, 5000, 5000)}
+    monkeypatch.setattr(spot_look, "_border_world", lambda sid, kind: shapely.box(*far[sid]))
+    monkeypatch.setattr(spot_look.warpbox, "warp_box", lambda *a: pytest.fail("warped"))
+    for sheets, missing in (("A,B", "1921/B"), ("A,D", "1921/D")):          # B is far off; D has no placement
+        with pytest.raises(SystemExit) as e:
+            spot_look.cli(_line_args(sheets=sheets))
+        assert e.value.code == 2
+        err = capsys.readouterr().err
+        assert f"--line-sheets: {missing} is not a placed sheet of 1921 that may reach the box" in err
+        assert "(those that may: 1921/A, 1921/C)" in err
+
+
+def test_a_sheet_without_a_placement_is_left_out_by_name(tmp_path):
+    import spot_look
+    _placed(tmp_path, "1921/A")
+    _placed(tmp_path, "1921/B", ("placed_tiled",))                         # Part 1 only
+    placed, left = spot_look.placed_only(["1921/A", "1921/B", "1921/C"], tmp_path)
+    assert placed == ["1921/A"]
+    assert left == {"1921/B": ["placed_agree"], "1921/C": ["placed_tiled", "placed_agree"]}
 
 
 def test_before_caption_says_same_as_step_3_only_when_every_sheet_is(tmp_path):
@@ -780,6 +999,15 @@ def test_before_caption_says_same_as_step_3_only_when_every_sheet_is(tmp_path):
     (tmp_path / "placed" / "1921/A" / "transform.json").unlink()
     assert spot_look.before_label(tmp_path, ["1921/A", "1921/B"]) == \
         "BEFORE (Part 1; differs from step 3: 1921/A, 1921/B)"
+    # step 3 draws placed_lines first, then placed (stitch.py --kinds placed_lines,placed): as Lake Merced, a
+    # placed_tiled that is placed_lines' bytes is step 3's, whatever placed/ holds
+    put("placed", "1921/A", '{"t": 1}')
+    put("placed_tiled", "1921/B", '{"t": 2}')
+    put("placed_tiled", "1921/A", '{"lines": 1}')
+    put("placed_lines", "1921/A", '{"lines": 1}')
+    assert spot_look.before_label(tmp_path, ["1921/A", "1921/B"]) == same
+    put("placed_lines", "1921/B", '{"lines": 2}')     # B's step 3 is now its placed_lines, which placed_tiled is not
+    assert spot_look.before_label(tmp_path, ["1921/A", "1921/B"]) == "BEFORE (Part 1; differs from step 3: 1921/B)"
 
 
 def test_a_bar_sits_on_the_centre_of_the_column_the_measurement_picked():
@@ -793,7 +1021,7 @@ def test_a_bar_sits_on_the_centre_of_the_column_the_measurement_picked():
 def test_marks_stay_at_least_4_px_wide_when_the_line_picture_is_shrunk_to_1800_px():
     import spot_look
     assert spot_look.mark_sizes(1800)["bar"] == 4
-    assert spot_look.mark_sizes(7183)["bar"] == 16               # the Glen Park line picture's size (5756 x 7183)
+    assert spot_look.mark_sizes(7301)["bar"] == 17               # the Glen Park line picture's size (5792 x 7301)
     assert spot_look.mark_sizes(5956)["bar"] == 14               # a longer side that is not a multiple of 1800
     for long_px in (1800, 2500, 3999, 4000, 5956, 6000, 7999):
         s = spot_look.mark_sizes(long_px)
@@ -813,7 +1041,7 @@ def test_pieces_are_gridded_to_the_smallest_longer_side():
 
 def test_band_text_reports_each_band_as_measured():
     import spot_look
-    assert spot_look.band_text((2097870.0, 92, 6000025.0, 92, 6000036.0, 92, 10.9), "blue", "green") == \
-        ["y 2097870", "+10.9 ft", "blue 92/92", "green 92/92"]
-    assert spot_look.band_text((2100375.0, 92, 5999949.0, 12, None, 0, None), "blue", "green") == \
-        ["y 2100375", "no offset", "blue 12/92", "green 0/92"]
+    assert spot_look.band_text((2097870.0, 92, 6000025.0, 0.954, 6000036.0, 0.976, 10.9), "blue", "green") == \
+        ["y 2097870", "+10.9 ft", "blue ink 0.95", "green ink 0.98"]
+    assert spot_look.band_text((2100375.0, 92, 5999949.0, 0.126, None, 0.0, None), "blue", "green") == \
+        ["y 2100375", "no offset", "blue ink 0.13", "green no ink"]

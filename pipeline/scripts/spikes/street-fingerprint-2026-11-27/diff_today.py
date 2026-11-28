@@ -18,7 +18,8 @@ written to agree/<series>_different_today.json, with pictures in agree/:
                                                  PER_PAGE ties a page; a relation with more ties than that gets
   <series>_different_today_<relation>_<n>.jpg    pages 1, 2, ... instead
 (<relation> with "_" for spaces).  Pictures of an earlier run under these names that this run does not write are
-removed, so the folder holds one run's pages.
+removed, so the folder holds one run's pages.  A series whose placements are cut short mid-write is refused
+(series_set.whole_set).
 
 usage: diff_today.py SERIES
 """
@@ -37,6 +38,7 @@ from scipy.spatial import cKDTree
 sys.path.insert(0, str(Path(__file__).parent))
 import sheetdata  # noqa: E402
 import warpbox  # noqa: E402
+from series_set import whole_set  # noqa: E402
 
 ON_LINE_FT = 1e-6          # engineering: the 72 crossings measured lie on their lines to within 9.2e-10 ft
 BOX_FT = 600.0             # display only: the side of each panel's square of today's map
@@ -62,8 +64,8 @@ KEY = ("orange = sheet A (left panel, labelled A), blue = sheet B (right panel, 
        "2 px black edge and a 3 px white halo = the sheet's own printed crossing; bright cyan 3 px = centre lines of "
        "the streets that meet at either matched crossing; pale grey-cyan 2 px = today's other street centre lines; "
        "grey = outside this sheet's map area (off its page, or cut away with its frame); each panel (dark 3 px "
-       "border) is a 600 ft square of today's map, north up, drawn at 600 x 600 px (1 ft per px), the scan's own px "
-       "enlarged without smoothing")
+       "border) is a 600 ft square of today's map, north up, the sheet sampled at the finer of the two sheets' own ft "
+       "per px and enlarged without smoothing to 600 x 600 px (1 ft per px)")
 OVERVIEW_KEY = ("dot radius 9 px with a 2 px black edge, coloured by the street names at today's two crossings: "
                 "green = same streets, magenta = shares a street, red = no street shared; each number (white box) is "
                 "the tie's row in {series}_different_today.json, joined to its dot by a black 3 px leader on a white "
@@ -253,7 +255,7 @@ def _panel(sid: str, row: dict, ft: float, streets, tree, bold: set, mark, colou
     x0, y1 = (ca + cb)[0] / 2 - side / 2, (ca + cb)[1] / 2 + side / 2
     grey, kept = warpbox.warp_box(sid, "placed_agree", warpbox.world_grid(x0, y1, ft, n, n), n, n)
     grey[~kept] = np.minimum(grey[~kept], OUTSIDE)
-    img =cv2.cvtColor(cv2.resize(grey, (PANEL_PX, PANEL_PX), interpolation=cv2.INTER_NEAREST), cv2.COLOR_GRAY2BGR)
+    img = cv2.cvtColor(cv2.resize(grey, (PANEL_PX, PANEL_PX), interpolation=cv2.INTER_NEAREST), cv2.COLOR_GRAY2BGR)
     px = lambda w: (np.asarray(w, float).reshape(-1, 2) - [x0, y1]) * [1, -1] / side * PANEL_PX
     active = (streets["active"].astype(str).str.lower() == "true").to_numpy()
     inside = tree.query(shapely.box(x0, y1 - side, x0 + side, y1))
@@ -276,7 +278,7 @@ def _panel(sid: str, row: dict, ft: float, streets, tree, bold: set, mark, colou
 
 def _tie_cell(row: dict, streets, tree, bold: set) -> tuple[np.ndarray, np.ndarray]:
     """The tie's caption band and its two panels side by side."""
-    ft =min(row["ft_per_px_a"], row["ft_per_px_b"])
+    ft = min(row["ft_per_px_a"], row["ft_per_px_b"])
     pa = _panel(row["a"], row, ft, streets, tree, bold, row["mark_a"], ORANGE, "A")
     pb = _panel(row["b"], row, ft, streets, tree, bold, row["mark_b"], BLUE, "B")
     panels = np.hstack([pa, np.full((pa.shape[0], PANEL_GAP, 3), 255, np.uint8), pb])
@@ -296,10 +298,9 @@ def _grid(ties: list) -> np.ndarray:
         cells.append([np.vstack([b, np.full((hb - b.shape[0], b.shape[1], 3), 255, np.uint8), p]) for b, p in r])
     cw = max(c.shape[1] for row in cells for c in row)
     hs = [max(c.shape[0] for c in r) for r in cells]
-    rows = cells
-    img = np.full((sum(hs) + GAP * (len(rows) + 1), min(len(ties), PER_ROW) * (cw + GAP) + GAP, 3), 255, np.uint8)
+    img = np.full((sum(hs) + GAP * (len(cells) + 1), min(len(ties), PER_ROW) * (cw + GAP) + GAP, 3), 255, np.uint8)
     y = GAP
-    for r, h in zip(rows, hs):
+    for r, h in zip(cells, hs):
         for k, c in enumerate(r):
             x = GAP + k * (cw + GAP)
             img[y:y + c.shape[0], x:x + c.shape[1]] = c
@@ -326,10 +327,10 @@ def _overview(series: str, rows: list) -> np.ndarray:
     boxes = place_labels(shown, sizes, DOT_R + 3, img.shape[1], img.shape[0])
     leaders = []
     for t, s, box in zip(true, shown, boxes):
-        if np.hypot(*(s - t)) > 1:
+        if np.hypot(*(s - t)) > 1:              # display: a leader from a dot pushed more than 1 px off its place
             leaders.append((t, s))
         near = np.clip(s, box[:2], box[2:])
-        if np.hypot(*(near - s)) > DOT_R + 8:
+        if np.hypot(*(near - s)) > DOT_R + 8:    # display: a leader to a label further than the dot's halo away
             leaders.append((s, near))
     for w, c in ((7, WHITE), (3, BLACK)):        # each leader black 3 px on a white 7 px casing
         for p, q in leaders:
@@ -351,6 +352,7 @@ def _stats(x) -> str:
 
 def main(series: str) -> list[Path]:
     """Prints and writes the numbers; returns [the json, the overview, each relation's pages in RELATIONS order]."""
+    whole_set(series, sheetdata.OUT)
     agree_dir = sheetdata.OUT / "agree"
     rec = json.loads((agree_dir / f"{series}_agree.json").read_text())
     if any("today_a" not in t or "today_b" not in t for t in rec["ties"]):

@@ -4,11 +4,12 @@ A change that should only tidy how agree_series.py writes, or only add fields to
 placement where it was.  This compares the live outputs under data/place/street-fingerprint/ with a snapshot folder
 holding the same layout: every placed_tiled/ and placed_agree/ transform byte for byte (and the same sheets), and, for
 a transform that differs, the largest move of any of its old control points under the new placement (world ft); the
-record agree/<series>_agree.json value for value, where each tie may carry only the named added fields beyond its old
-ones; and with --pictures every stitched picture and seam picture of the snapshot byte for byte, and each stitched
-picture's sidecar on the snapshot's own keys (a sidecar may gain keys).  A check that would compare nothing (no
-sheets, pictures or sidecars in the snapshot) and a missing record count as differences, so a wrong snapshot path
-cannot pass.  Prints one line per check, or every difference, and exits 1 when there is any.
+record agree/<series>_agree.json value for value, with no new key, where each tie may carry only the named added
+fields beyond its old ones; and with --pictures every stitched picture and seam picture of the snapshot byte for
+byte, and each stitched picture's sidecar on the snapshot's own keys (a sidecar may gain only grid_error_px).  A
+check that would compare nothing (no sheets, pictures or sidecars in the snapshot) and a missing record count as
+differences, so a wrong snapshot path cannot pass.  It refuses to start while the live set is cut short mid-write
+(series_set.whole_set).  Prints one line per check, or every difference, and exits 1 when there is any.
 
 usage: rerun_check.py SERIES SNAPSHOT [--pictures]
 """
@@ -21,10 +22,11 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 import sheetdata  # noqa: E402
+from series_set import FOLDERS, whole_set  # noqa: E402
 from sfzmaps.transform import SheetTransform  # noqa: E402
 
-FOLDERS = ("placed_tiled", "placed_agree")
 ADDED_TIE_FIELDS = {"today_a", "today_b"}
+ADDED_SIDECAR_FIELDS = {"grid_error_px"}
 
 
 def _largest_move(old: Path, new: Path) -> float:
@@ -63,8 +65,9 @@ def same_transforms(series: str, snap: Path) -> list[str]:
 
 
 def same_record(old: dict, new: dict, added: set[str]) -> list[str]:
-    """Differences between two records: every key of the old record must hold an equal value in the new one; ties
-    are compared pairwise on each old tie's own keys, and a new tie may carry only the keys in added beyond them."""
+    """Differences between two records: every key of the old record must hold an equal value in the new one, and the
+    new one has no other key; ties are compared pairwise on each old tie's own keys, and a new tie may carry only the
+    keys in added beyond them."""
     diffs = []
     for key, v in old.items():
         if key not in new:
@@ -83,6 +86,7 @@ def same_record(old: dict, new: dict, added: set[str]) -> list[str]:
                           if v.get(k) != new[key].get(k)]
             else:
                 diffs.append(f"record: {key} {v!r} -> {new[key]!r}")
+    diffs += [f"record: {key} is new" for key in new if key not in old]
     return diffs
 
 
@@ -120,21 +124,24 @@ def _pictures(series: str, snap: Path) -> tuple[int, int, list[str]]:
         where = live.relative_to(sheetdata.OUT)
         diffs += [f"pictures: {where} {k} missing" for k in old if k not in new]
         diffs += [f"pictures: {where} {k} differs" for k in old if k in new and new[k] != old[k]]
+        diffs += [f"pictures: {where} {k} is new" for k in new if k not in old and k not in ADDED_SIDECAR_FIELDS]
     return len(pics), len(cars), diffs
 
 
 def same_pictures(series: str, snap: Path) -> list[str]:
     """Differences between the snapshot's stitched and seam pictures (byte for byte) and stitched sidecars (on the
-    snapshot's keys) and the live ones; [] when they all match."""
+    snapshot's keys, plus only ADDED_SIDECAR_FIELDS) and the live ones; [] when they all match."""
     return _pictures(series, snap)[2]
 
 
-if __name__ == "__main__":
+def main(argv: list | None = None) -> None:
+    """The command line (argv, or sys.argv's): prints each check and exits 1 when there is any difference."""
     ap = argparse.ArgumentParser(description="Prove a rerun of a series moved nothing, against a snapshot.")
     ap.add_argument("series")
     ap.add_argument("snapshot", type=Path)
     ap.add_argument("--pictures", action="store_true", help="also compare the stitched and seam pictures")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+    whole_set(args.series, sheetdata.OUT)
     bad = False
     for name in FOLDERS:
         n, diffs = _same_folder(args.series, args.snapshot, name)
@@ -146,7 +153,11 @@ if __name__ == "__main__":
     bad |= bool(diffs)
     if args.pictures:
         n, m, diffs = _pictures(args.series, args.snapshot)
-        print("\n".join(diffs) if diffs else f"pictures: {n} byte-identical, {m} sidecars identical on their old keys",
-              flush=True)
+        print("\n".join(diffs) if diffs else f"pictures: {n} byte-identical, {m} sidecars identical on their old keys "
+              f"(new keys: only {', '.join(sorted(ADDED_SIDECAR_FIELDS))})", flush=True)
         bad |= bool(diffs)
     sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

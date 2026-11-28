@@ -10,8 +10,9 @@ the crossing of today's that step 3 matched on each side (today_a, today_b), or 
 the old one and then swapped in by renames, so an interruption while writing leaves the old run whole and a sheet
 that dropped out of this run keeps no old placement.  The one window left is the swap itself: for the instant of its
 few renames a reader can find the new placed_tiled/ beside the old placed_agree/ and record, or one folder absent
-between its two renames.  The old run is kept beside until the swap is done, and a run that finds a swap cut short
-puts the old run back first.  Today's placement is used for checks only.
+between its two renames; every reader refuses such a set (series_set.whole_set).  The old run is kept beside until the
+swap is done, and a run that finds a swap cut short puts the old run back first.  Today's placement is used for
+checks only.
 
 usage: agree_series.py SERIES [--no-write]
 """
@@ -36,13 +37,13 @@ import place_sheet  # noqa: E402
 import run_series  # noqa: E402
 import spectrum  # noqa: E402
 import vote as oldvote  # noqa: E402
+from series_set import FOLDERS  # noqa: E402  (this script's own result folders, the only ones it writes)
 from sfzmaps import config, runner  # noqa: E402
 from sfzmaps.place import inputs  # noqa: E402
 from sfzmaps.transform import GCP, SheetTransform  # noqa: E402
 
 CANDIDATES = 3   # existing need: Lake Merced is right only with 3 step 1 candidates
 run_series.CANDIDATES = CANDIDATES
-FOLDERS = ("placed_tiled", "placed_agree")   # this script's own result folders, the only ones write_series touches
 
 
 def candidates_of(sid: str, rec: dict) -> tuple[list, list]:
@@ -115,23 +116,28 @@ def _fmt(v):
 def write_series(series: str, transforms: dict, record: dict, out=None) -> list:
     """Write one run of the series whole: transforms = {folder name: {sid: transform json}} and the record.
 
-    Every name, series and sheet is checked before anything is touched: only this script's own FOLDERS, a series name
-    that cannot be one of the hidden working names, and sheets of that series.  Then each folder is written beside
-    the old set (<name>/.<series>.new) and the record beside its file (agree/<series>_agree.json.tmp).  Only then are
-    the folders swapped by renames (live to .<series>.old, .new to live) and the record moved into place last.  A
-    folder with no live copy yet gets an empty marker file .<series>.none instead of an .old, before its rename, so
-    a later run knows that live folder had nothing before it.  The .old folders and markers are removed after the
-    record is in place, so until then the old set is still whole on disk.  A failure while writing leaves the old set
-    live; the window left is the instant of the swap's renames, when a reader can see one folder swapped and not the
-    other.  A run that finds a swap cut short (the record's .tmp still there, or an .old folder with no live one)
-    first puts every .old folder back and removes every live folder marked .none, which no record ever named, so
-    the old set is whole again.  Returns the live folders."""
+    Every name, series and sheet is checked before anything is touched: exactly this script's own FOLDERS (a part of
+    them would pair the new record with an old folder), a series name that cannot be one of the hidden working names,
+    and sheets of that series.  Then each folder is written beside the old set (<name>/.<series>.new) and the record
+    beside its file (agree/<series>_agree.json.tmp).  Only then are the folders swapped by renames (live to
+    .<series>.old, .new to live) and the record moved into place last.  A folder with no live copy yet gets an empty
+    marker file .<series>.none instead of an .old, before its rename, so a later run knows that live folder had
+    nothing before it.  The .old folders and markers are removed after the record is in place, so until then the old
+    set is still whole on disk.  A failure while writing leaves the old set live; the window left is the instant of
+    the swap's renames, when a reader can see one folder swapped and not the other (the readers refuse that state:
+    series_set.whole_set).  A run that finds a swap cut short (the record's .tmp still there, or an .old folder with
+    no live one) first puts every .old folder back and removes every live folder marked .none, which no record ever
+    named, so the old set is whole again.  Returns the live folders."""
     out = Path(out) if out is not None else sheetdata.OUT
     if not series or "/" in series or series.startswith("."):
         raise ValueError(f"not a series name: {series!r}")
-    for name, by_sid in transforms.items():
+    for name in transforms:
         if name not in FOLDERS:
             raise ValueError(f"not a folder this script writes: {name!r} (only {', '.join(FOLDERS)})")
+    if set(transforms) != set(FOLDERS):
+        raise ValueError(f"write_series writes {' and '.join(FOLDERS)} together, with the record; given "
+                         f"{', '.join(transforms) or 'none'}")
+    for by_sid in transforms.values():
         for sid in by_sid:
             parts = sid.split("/")
             if len(parts) != 2 or parts[0] != series or parts[1] in ("", ".", ".."):

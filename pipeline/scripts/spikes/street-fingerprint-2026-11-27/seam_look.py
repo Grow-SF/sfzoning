@@ -8,6 +8,7 @@ then see whether the two sheets' copies of a crossing came together.  Reads agre
 pictures, by default stitch.py ... --kinds placed_tiled,placed_lines,placed --tag tiled (before) and stitch.py's
 default (after).  Each picture's sidecar gives its own frame and the result folder each sheet was drawn from, and each
 sheet's crossings are placed by that same folder's transform, so the marks always sit on the picture they are drawn on.
+A series whose placements are cut short mid-write is refused (series_set.whole_set).
 
 usage: seam_look.py SERIES SHEET_A SHEET_B [--before-tag NAME] [--after-tag NAME]
        (sheet names without the series; tags as given to stitch.py --tag, defaults tiled and none)
@@ -22,6 +23,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 import sheetdata  # noqa: E402
+from series_set import whole_set  # noqa: E402
 from sfzmaps.transform import SheetTransform  # noqa: E402
 
 MARGIN_FT = 500.0          # display only: ground shown around the crossings
@@ -75,6 +77,7 @@ def _panel(img: np.ndarray, side: dict, box: tuple, wa: np.ndarray, wb: np.ndarr
 
 
 def main(series: str, a: str, b: str, before_tag: str = "_tiled", after_tag: str = "") -> Path:
+    whole_set(series, sheetdata.OUT)
     rec = json.loads((sheetdata.OUT / "agree" / f"{series}_agree.json").read_text())
     sa, sb = f"{series}/{a}", f"{series}/{b}"
     ties = [t for t in rec["ties"] if {t["a"], t["b"]} == {sa, sb}]

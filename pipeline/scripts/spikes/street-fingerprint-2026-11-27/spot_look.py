@@ -2,27 +2,32 @@
 
 The stitched picture lets the darker px win where sheets overlap, so a line printed twice (two sheets placed a little
 apart) shows as two lines with no word on which sheet drew which.  This draws one box of today's map (EPSG:2227 ft)
-from every sheet whose kept area reaches it, at the finest of those sheets' own ft per px, under placed_tiled (Part 1,
-before) and placed_agree (with tie points, after): left the darker-wins composite with today's block lines, right
-each sheet's ink in its own colour, its kept-area edge dashed, and every shared crossing of the record in the box as
-the two sheets place it.  It also measures, with --line-window, how far apart two sheets draw one north-south printed
-line, and then draws a second picture, the line picture: that window alone, enlarged, the two sheets' ink only,
-BEFORE beside AFTER, each band's numbers beside it and, in a white strip beside each, a bar at the column each band's
-measurement picked; the enlargement, the piece layout and the mark sizes are chosen so the bars and numbers stay
-bold when the line picture is viewed whole (mark_sizes, piece_grid).  BEFORE's caption says it is the same as step 3
-only when every covering sheet's placed/ and placed_tiled/ transforms are the same bytes; otherwise it names the
-sheets that differ.
+from every placed sheet whose kept area reaches it, at the finest of those sheets' own ft per px, under placed_tiled
+(Part 1, before) and placed_agree (with tie points, after): left the darker-wins composite with today's block lines,
+right each sheet's ink in its own colour (blended from white by the scan's darkness, no threshold), its kept-area
+edge dashed, and every shared crossing of the record in the box as the two sheets place it.  It also measures, with
+--line-window, how far apart two sheets draw one north-south printed line, and then draws a second picture, the line
+picture: that window alone, enlarged, the two sheets' ink only, BEFORE beside AFTER, each band's numbers beside it
+and, in a white strip beside each, a bar at the column each band's measurement picked; the enlargement, the piece
+layout and the mark sizes are chosen so the bars and numbers stay bold when the line picture is viewed whole
+(mark_sizes, piece_grid).  BEFORE's caption says it is the same as step 3 only when every covering sheet's
+placed_tiled/ transform is the same bytes as its step 3 one (placed_lines/, else placed/, as stitch.py --kinds
+placed_lines,placed draws step 3); otherwise it names the sheets that differ.
 
 Numbers printed and written to agree/<series>_spot_<name>.json (with both pictures' names), pictures
 agree/<series>_spot_<name>.jpg and, with --line-window, agree/<series>_spot_<name>_line.jpg:
-  the box and ft; each sheet's share of the box under placed_agree; the record's ties whose target lies in the box,
-  by sheet pair and kind (n, before / after median and max, ft); with --line-window XA XB: line_offsets of the two
-  --line-sheets over that window and all rows of the box, before and after (per band each sheet's line, how many of
-  the band's rows it inks, and the offset), and each sheet's count of scan crossings that its placed_agree placement
-  puts inside the window.  The window must hold exactly one north-south printed line of each of the two sheets
-  (check it by eye on the colour panels, where the window is bracketed above the map): each band's line is the
-  window's column with the most inked rows, whatever that is, and a band where it inks few of the rows holds
-  hatching or lettering there, not a line.
+  the box and ft; the sheets of the series left out for want of a placement; each sheet's share of the box under
+  placed_agree; the record's ties whose target lies in the box, by sheet pair and kind (n, before / after median and
+  max, ft); with --line-window XA XB: line_offsets of the two --line-sheets over that window and all rows of the box,
+  before and after (per band each sheet's line, its ink share, and the offset), and each sheet's count of scan
+  crossings that its placed_agree placement puts inside the window.  The window must hold exactly one north-south
+  printed line of each of the two sheets (check it by eye on the colour panels, where the window is bracketed above
+  the map): each band's line is the window's column with the most ink summed down the band (each px's darkness,
+  (255 - grey) / 255, inside the sheet's map area; no threshold), whatever that is, and its ink share (that sum over
+  the band's rows: 1.00 = solid black all the way down, 0 = blank) is reported beside it; a band where the share is
+  low holds hatching or lettering there, not a line, and the reader tells them apart.  Bad arguments are refused
+  before anything is warped, and a series whose placements are cut short mid-write is refused
+  (series_set.whole_set).
 
 usage: spot_look.py SERIES X0 Y0 X1 Y1 --name NAME [--line-window XA XB --line-sheets A,B [--line-name TEXT]]
        (A and B are sheet names without the series, e.g. 20180102094219795; TEXT names the printed line the
@@ -43,12 +48,16 @@ import sheetdata  # noqa: E402
 import run_series  # noqa: E402
 import warpbox  # noqa: E402
 from diff_today import BLACK, DARK, FONT, MAX_SIDE, OUTSIDE, WHITE, _band, _dot, _pt  # noqa: E402
+from series_set import FOLDERS, whole_set  # noqa: E402
 from sfzmaps.place import inputs  # noqa: E402
 
 BAND_FT = 250.0   # display only: rows of the line report, about one block of the old Glen Park grid (~290 ft)
-INK = 128         # the 1921 scans are black and white: ink is darker than mid-grey
-BORDER_STEP_PX = 64   # engineering: the page border is sampled this often to find the sheets that may reach the box
-                      # (a superset; every candidate's kept area is then tested px by px)
+BORDER_STEP_PX = 64   # engineering: the page border is sampled this often (page px) to find the candidate sheets
+                      # that may reach the box; between samples the TPS can bend the border a little past the straight
+                      # line drawn, so this picks candidates only, and each candidate's kept area is then tested px by
+                      # px in the box
+STEP3_KINDS = ("placed_lines", "placed")   # step 3's placement: the first that exists (stitch.py's step 3 picture)
+PANEL_BORDER = 3  # display only: the dark border round each panel of the spot picture (px)
 COLOURS = [((255, 90, 0), "blue"), ((0, 140, 255), "orange"), ((0, 160, 0), "green"), ((200, 0, 200), "magenta"),
            ((160, 160, 0), "teal"), ((30, 80, 140), "brown")]   # BGR, given to the sheets in name order
 RED = (0, 0, 230)
@@ -62,41 +71,44 @@ DOT_R = 10        # display only: a tie's dot radius (px), inside a 2 px black e
 DASH_ON, DASH_OFF = 14, 10   # display only: a kept-area edge's dashes and gaps (px along the edge)
 GAP = 40          # display only: white px between panels
 TITLE = "RESULT: {name} ({series}), before and after the sheets were made to agree; sheets shown: {sheets}"
-KEY = ("Top two rows, the whole box: left as the stitched picture draws it, darker ink wins, today's block lines red "
-       "3 px; right each sheet's ink in its colour (dark where two sheets' ink coincides), kept-area edge 3 px, dots = "
-       "one shared crossing as each sheet places it, joined in black.  Printed ink is solid and drawn over the dashes "
-       "and their casings; dashed = the edge of that sheet's map area, not printed.  Drawn widths: block lines red "
-       "3 px; kept-area edge dashed 3 px (14 px on, 10 px off) in the sheet's colour on a 1 px white casing each "
-       "side; dots radius 10 px in the sheet's colour with a 2 px black edge and a "
-       "3 px white halo, joined by a black 3 px line on a white 7 px casing; light grey = outside every sheet's map "
-       "area (off its page or cut away with its frame), on both sides; the black bracket (3 px) above each map marks "
-       "the line window, drawn enlarged in the line picture.  Box x {x0:.0f}-{x1:.0f}, y {y0:.0f}-{y1:.0f} ft "
-       "(EPSG:2227), north up, {ft:.2f} ft per px (the finest covering sheet's own scale).")
+KEY = ("Each row is the whole box, BEFORE above, AFTER below: on the left as the stitched picture draws it, darker "
+       "ink wins, today's block lines red; on the right each sheet's ink in its colour, blended from white by how "
+       "dark the scan is there (dark where two sheets' ink coincides), dots = one shared crossing as each sheet places "
+       "it, joined in black.  Printed ink is drawn over the dashes and their casings, covering them as far as it is "
+       "dark; dashed = the edge of that sheet's map area, not printed.  Drawn widths: each panel in a dark {pb} px "
+       "border; block lines red 3 px; kept-area edge dashed 3 px (14 px on, 10 px off) in the sheet's colour on a "
+       "1 px white casing each side; dots radius 10 px in the sheet's colour with a 2 px black edge and a 3 px white "
+       "halo, joined by a black 3 px line on a white 7 px casing; light grey = outside every sheet's map area (off "
+       "its page or cut away with its frame), on both sides{bracket}.  Box x {x0:.0f}-{x1:.0f}, y {y0:.0f}-{y1:.0f} "
+       "ft (EPSG:2227), north up, {ft:.2f} ft per px (the finest covering sheet's own scale).")
+KEY_BRACKET = "; the black bracket (3 px) above each map marks the line window, drawn enlarged in the line picture"
 WINDOW_RESULT = ("RESULT, measured: the line measured is {line}, printed by both sheets: {ca} = {a}, {cb} = {b}.  "
                  "Scan crossings inside the line window (x {xa:.0f}-{xb:.0f} ft, all rows of the box) under "
                  "placed_agree: {ca} {na}, {cb} {nb}.  Each band's numbers are printed beside it.")
 WINDOW_KEY = ("The line window only, enlarged {k}x nearest-neighbour (each px of {ft:.2f} ft drawn as {k} x {k} "
               "px), north at the top of each piece, the pieces in reading order (left to right, then down).  In each "
-              "piece, "
-              "left to right: BEFORE print, BEFORE lines, AFTER lines, AFTER print.  'print' = only the two sheets' "
-              "printed ink, {ca} and {cb}, dark where they coincide; no map-area edges and no other sheet; light grey "
-              "= outside both sheets' map areas.  'lines' = a white strip of the same width and scale beside it: a "
-              "bar marks the column the measurement picked in that band; the count beside it says how many of the "
-              "band's rows are inked there.  Equal bars, one per sheet, each {wb} px wide, centred on its sheet's "
-              "measured column, with no edge; dark where the two coincide; white between them where the lines are "
-              "apart; no bar where a sheet has no ink in the band.  "
-              "Black {t} px ticks mark the {band:.0f} ft bands of the line report; beside each band: the y of its "
-              "middle, {cb} minus {ca} in ft (each line's x read to 1 px = {ft:.2f} ft), and each sheet's line: in "
-              "how many of the band's rows it is inked.")
+              "piece, left to right: BEFORE print, BEFORE lines, AFTER lines, AFTER print, each strip in a dark {bd} "
+              "px border.  'print' = only the two sheets' printed ink, {ca} and {cb}, each blended from white toward "
+              "its colour by how dark the scan is there, dark where they coincide; no map-area edges and no other "
+              "sheet; light grey = outside both sheets' map areas.  'lines' = a white strip of the same width and "
+              "scale beside it: in each band, a bar marks each sheet's line, the column with the most ink summed down "
+              "the band (no threshold).  Equal bars, one per sheet, each {wb} px wide, centred on its sheet's column, "
+              "with no edge; dark where the two coincide; white between them where the lines are apart; no bar where "
+              "a sheet has no ink at all in the band.  Black {t} px ticks mark the {band:.0f} ft bands of the line "
+              "report; beside each band: the y of its middle, {cb} minus {ca} in ft (each line's x read to 1 px = "
+              "{ft:.2f} ft), and each sheet's ink share: its column's summed darkness down the band over the band's "
+              "rows (1.00 = solid black all the way down, 0 = blank).")
 
 
 def before_label(out: Path, sheets: list) -> str:
-    """BEFORE's label: "for these sheets the same as step 3" only when every sheet's placed/ and placed_tiled/
-    transform.json under out are the same bytes; otherwise it names the sheets where they differ (or one is missing)."""
+    """BEFORE's label: "for these sheets the same as step 3" only when every sheet's placed_tiled/ transform.json
+    under out is the same bytes as its step 3 one (the first of STEP3_KINDS that has one, as stitch.py --kinds
+    placed_lines,placed draws step 3); otherwise it names the sheets where they differ (or one is missing)."""
     differ = []
     for sid in sheets:
-        p, t = (out / kind / sid / "transform.json" for kind in ("placed", "placed_tiled"))
-        if not (p.exists() and t.exists() and p.read_bytes() == t.read_bytes()):
+        t = out / "placed_tiled" / sid / "transform.json"
+        step3 = next((f for f in (out / kind / sid / "transform.json" for kind in STEP3_KINDS) if f.exists()), None)
+        if not (step3 is not None and t.exists() and step3.read_bytes() == t.read_bytes()):
             differ.append(sid)
     if not differ:
         return "BEFORE (Part 1; for these sheets the same as step 3)"
@@ -105,27 +117,36 @@ def before_label(out: Path, sheets: list) -> str:
 
 def band_text(o: tuple, name_a: str, name_b: str) -> list[str]:
     """The lines printed beside a band of the line report o (as line_offsets gives it): the y of its middle, b minus a
-    in ft, and each sheet's inked rows of the band's rows, as measured."""
-    y, n, _, ra, _, rb, d = o
-    return [f"y {y:.0f}", "no offset" if d is None else f"{d:+.1f} ft", f"{name_a} {ra}/{n}", f"{name_b} {rb}/{n}"]
+    in ft, and each sheet's ink share, as measured ("no ink" for a sheet with no reading in the band)."""
+    y, _, xa, sa, xb, sb, d = o
+    share = lambda name, x, s: f"{name} no ink" if x is None else f"{name} ink {s:.2f}"
+    return [f"y {y:.0f}", "no offset" if d is None else f"{d:+.1f} ft", share(name_a, xa, sa), share(name_b, xb, sb)]
 
 
-def line_offsets(ink_a: np.ndarray, ink_b: np.ndarray, x0: float, y1: float, ft: float, band_px: int) -> list:
-    """Per band of band_px rows of the two sheets' ink (H, W) bool, north first (a shorter last band covers the rows
-    left): (y of the band's middle, the band's rows, x of a's line, rows a's line inks, x of b's line, rows b's line
-    inks, b minus a), each line the column with the largest number of inked rows in the band.  The counts are
-    reported as they are, with no judgement: a column inked in few of the band's rows is hatching or lettering, not a
-    line, and the reader tells them apart.  A sheet with no ink in the band has x None and 0 rows, and the offset is
-    then None.  x0, y1: the world ft of the window's top-left corner; ft: ft per px."""
+def darkness(grey: np.ndarray, kept: np.ndarray) -> np.ndarray:
+    """Each px's darkness (H, W) float, (255 - grey) / 255 (1 = black, 0 = white) inside the sheet's kept area and 0
+    outside it: no threshold."""
+    return (255.0 - grey.astype(float)) / 255.0 * kept
+
+
+def line_offsets(dark_a: np.ndarray, dark_b: np.ndarray, x0: float, y1: float, ft: float, band_px: int) -> list:
+    """Per band of band_px rows of the two sheets' darkness (H, W) (as darkness gives it), north first (a shorter last
+    band covers the rows left): (y of the band's middle, the band's rows, x of a's line, a's ink share, x of b's line,
+    b's ink share, b minus a).  Each line is the column with the largest summed darkness down the band, and its ink
+    share is that sum over the band's rows (1.0 = black in every row, 0 = blank); no threshold.  The shares are
+    reported as they are, with no judgement: a column with a low share is hatching or lettering, not a line, and the
+    reader tells them apart.  A sheet with no darkness at all in the band (every px white, or outside its map area)
+    has no reading: x None and share 0.0, and the offset is then None.  x0, y1: the world ft of the window's top-left
+    corner; ft: ft per px."""
     out = []
-    for r0 in range(0, ink_a.shape[0], band_px):
-        sa, sb = ink_a[r0:r0 + band_px], ink_b[r0:r0 + band_px]
+    for r0 in range(0, dark_a.shape[0], band_px):
+        sa, sb = dark_a[r0:r0 + band_px], dark_b[r0:r0 + band_px]
         y = float(y1 - (r0 + sa.shape[0] / 2) * ft)
         reads = []
         for s in (sa, sb):
-            counts = s.sum(0)
-            c = int(np.argmax(counts))
-            reads += [float(x0 + (c + 0.5) * ft), int(counts[c])] if counts[c] else [None, 0]
+            sums = s.sum(0)
+            c = int(np.argmax(sums))
+            reads += [float(x0 + (c + 0.5) * ft), float(sums[c] / s.shape[0])] if sums[c] > 0 else [None, 0.0]
         xa, na, xb, nb = reads
         out.append((y, int(sa.shape[0]), xa, na, xb, nb, None if xa is None or xb is None else xb - xa))
     return out
@@ -139,13 +160,26 @@ def _border_world(sid: str, kind: str) -> shapely.Polygon:
     return shapely.Polygon(warpbox.placement(sid, kind).to_world(shapely.get_coordinates(ring))).buffer(0)
 
 
-def _covering(todo: list, box: tuple) -> tuple[list, float, dict]:
-    """The sheets whose kept area, under placed_tiled or placed_agree, covers any px of the box at the picture's
-    scale (the finest of those sheets' own ft per px under placed_agree), that scale, and every such sheet's warp
-    {(sid, kind): (grey, kept)} at it."""
-    x0, y0, x1, y1 = box
+def placed_only(todo: list, out: Path) -> tuple[list, dict]:
+    """The sheets of todo with a transform under out in every result folder this reads (FOLDERS), in todo's order,
+    and {sheet: the folders it has none in} for the rest, which are left out (as stitch.py leaves out a sheet with no
+    placement)."""
+    missing = {s: [k for k in FOLDERS if not (out / k / s / "transform.json").exists()] for s in todo}
+    return [s for s in todo if not missing[s]], {s: m for s, m in missing.items() if m}
+
+
+def _candidates(placed: list, box: tuple) -> list:
+    """The placed sheets whose page border, under placed_tiled or placed_agree, may reach the box (BORDER_STEP_PX);
+    no warping."""
     area = shapely.box(*box)
-    cand = [s for s in todo if any(_border_world(s, k).intersects(area) for k, _ in KINDS)]
+    return [s for s in placed if any(_border_world(s, k).intersects(area) for k, _ in KINDS)]
+
+
+def _covering(cand: list, box: tuple) -> tuple[list, float, dict]:
+    """Of the candidate sheets, those whose kept area, under placed_tiled or placed_agree, covers any px of the box at
+    the picture's scale (the finest of those sheets' own ft per px under placed_agree), that scale, and every such
+    sheet's warp {(sid, kind): (grey, kept)} at it."""
+    x0, y0, x1, y1 = box
     own = {s: warpbox.own_ft_per_px(s, "placed_agree") for s in cand}
     done = {}                                           # (sid, kind, ft): warp, so a scale is never warped twice
     while cand:
@@ -200,17 +234,19 @@ def _grey_panel(greys: list, kepts: list, lines: list) -> np.ndarray:
 
 
 def _ink_layer(greys: list, kepts: list, colours: list) -> tuple[np.ndarray, np.ndarray]:
-    """White multiplied, sheet by sheet, by its colour where grey < INK and kept; light grey outside every kept area.
-    Returns the picture (uint8) and where any sheet's ink is."""
+    """White (light grey outside every kept area) multiplied, sheet by sheet, by a blend of white toward the sheet's
+    colour by each px's darkness (darkness: 0 outside its kept area), so a black px takes the colour, a white px stays
+    white and two sheets' coinciding ink multiplies to dark; no threshold.  Returns the picture (uint8) and each px's
+    largest darkness over the sheets (how far the ink covers what is drawn under it)."""
     H, W = greys[0].shape
     canvas = np.full((H, W, 3), 255.0)
     canvas[~np.logical_or.reduce(kepts)] = OUTSIDE
-    inked = np.zeros((H, W), bool)
+    alpha = np.zeros((H, W))
     for grey, kept, col in zip(greys, kepts, colours):
-        ink = (grey < INK) & kept
-        canvas[ink] *= np.array(col) / 255.0
-        inked |= ink
-    return np.round(canvas).astype(np.uint8), inked
+        d = darkness(grey, kept)
+        canvas *= 1.0 - d[..., None] * (1.0 - np.array(col) / 255.0)
+        alpha = np.maximum(alpha, d)
+    return np.round(canvas).astype(np.uint8), alpha
 
 
 def bar_px(x: float | None, x0: float, ft: float, zoom: int) -> int | None:
@@ -244,7 +280,7 @@ def _bars(offs: list, r0: int, r1: int, band_px: int, x0: float, ft: float, z: i
     bar per sheet, running the band's height, sz["bar"] px wide (the same for both sheets) and centred on the column
     the measurement picked (bar_px), with no edge; white multiplied by each sheet's colour, as the print strips draw
     ink, so the two bars are dark where they coincide and have white between them where the lines are apart; no bar
-    where a sheet has no ink in the band."""
+    where a sheet has no reading in the band (no darkness at all)."""
     img = np.full((h, w, 3), 255.0)
     bw = sz["bar"]
     for b in range(r0 // band_px, -(-r1 // band_px)):
@@ -332,14 +368,14 @@ def _line_picture(strips: dict, offs: dict, names: tuple, cols: tuple, x0: float
         big = {k: cv2.resize(v, None, fx=z, fy=z, interpolation=cv2.INTER_NEAREST) for k, v in strips.items()}
         for n in BANDS_PER_PIECE:
             step = n * band_px
-            long_px, img, sz = VIEW_PX, None, None
+            long_px, img, sz, failed = VIEW_PX, None, None, None
             for _ in range(8):                          # engineering: settles in two or three rounds
                 # marks sized for a longer side at least the picture's own, so they hold when it is shrunk
                 sz = mark_sizes(long_px)
                 pieces = [_piece(big, offs, r0, min(H, r0 + step), band_px, x0, ft, z, names, cols, sz)
                           for r0 in range(0, H, step)]
                 if any(pc is None for pc in pieces):
-                    img = None
+                    failed = "a band's numbers do not fit its height"
                     break
                 body = _grid(pieces, GAP)
                 img = np.vstack([_band(head(z, sz), body.shape[1]),
@@ -349,10 +385,11 @@ def _line_picture(strips: dict, offs: dict, names: tuple, cols: tuple, x0: float
                     break
                 long_px = max(img.shape[:2])
             else:
-                img = None
-            if img is None or max(img.shape[:2]) >= MAX_SIDE:
-                tried.append(f"{z}x, {n} bands a piece: " + ("a band's numbers do not fit its height" if not pieces
-                             or any(pc is None for pc in pieces) else f"no size under {MAX_SIDE} px a side"))
+                failed = "the mark sizes did not settle in 8 rounds"
+            if failed is None and max(img.shape[:2]) >= MAX_SIDE:
+                failed = f"no size under {MAX_SIDE} px a side"
+            if failed is not None:
+                tried.append(f"{z}x, {n} bands a piece: {failed}")
                 continue
             drawn = z * VIEW_PX / max(img.shape[:2])
             tried.append(f"{z}x, {n} bands a piece: {img.shape[1]} x {img.shape[0]} px, {drawn:.2f}")
@@ -366,14 +403,16 @@ def _line_picture(strips: dict, offs: dict, names: tuple, cols: tuple, x0: float
 
 
 def _colour_panel(greys: list, kepts: list, colours: list, ties: list) -> np.ndarray:
-    """ties: [(px a, px b, colour a, colour b)]."""
-    img, inked = _ink_layer(greys, kepts, colours)
+    """Each sheet's ink in its colour (_ink_layer), its kept-area edge dashed under the ink, and the ties.  ties:
+    [(px a, px b, colour a, colour b)]."""
+    img, alpha = _ink_layer(greys, kepts, colours)
     dashes = [_edge_dashes(k) for k in kepts]
     paper = img.copy()
     for w, cols in ((5, [WHITE] * len(colours)), (3, colours)):   # every dash on a 1 px white casing each side
         for ds, col in zip(dashes, cols):
             cv2.polylines(paper, [np.round(d).astype(np.int32) for d in ds], False, col, w, cv2.LINE_AA)
-    img = np.where(inked[..., None], img, paper)        # printed ink over the dashes and their casings
+    # printed ink over the dashes and their casings, covering them as far as it is dark (no threshold)
+    img = np.round(img * alpha[..., None] + paper * (1.0 - alpha[..., None])).astype(np.uint8)
     for w, c in ((7, WHITE), (3, BLACK)):
         for pa, pb, _, _ in ties:
             cv2.line(img, _pt(pa), _pt(pb), c, w, cv2.LINE_AA)
@@ -384,8 +423,8 @@ def _colour_panel(greys: list, kepts: list, colours: list, ties: list) -> np.nda
 
 
 def _cell(panel: np.ndarray, caption: str, bracket: tuple | None) -> np.ndarray:
-    """The panel under its caption band and a strip holding the line window's bracket (px columns), in a dark 3 px
-    border."""
+    """The panel under its caption band and a strip holding the line window's bracket (px columns), in a dark
+    PANEL_BORDER px border."""
     W = panel.shape[1]
     strip = np.full((44, W, 3), 255, np.uint8)          # display only: the bracket's strip
     if bracket is not None:
@@ -395,8 +434,9 @@ def _cell(panel: np.ndarray, caption: str, bracket: tuple | None) -> np.ndarray:
         cv2.line(strip, (b, 14), (b, 43), BLACK, 3)
         cv2.putText(strip, "line window", (b + 10, 26), FONT, 0.7, BLACK, 2, cv2.LINE_AA)
     body = np.vstack([_band([(caption, 0.9)], W), strip, panel])
-    body = np.pad(body, ((3, 3), (3, 3), (0, 0)))
-    body[:3], body[-3:], body[:, :3], body[:, -3:] = DARK, DARK, DARK, DARK
+    b = PANEL_BORDER
+    body = np.pad(body, ((b, b), (b, b), (0, 0)))
+    body[:b], body[-b:], body[:, :b], body[:, -b:] = DARK, DARK, DARK, DARK
     return body
 
 
@@ -420,13 +460,58 @@ def _stats(x) -> dict:
     return {"median": float(np.median(x)), "max": float(x.max())}
 
 
-def main(series: str, box: tuple, name: str, line_window: tuple | None, line_sheets: tuple | None,
-         line_name: str = "one north-south printed line") -> tuple[Path, Path | None]:
-    """Prints and writes the numbers and the pictures; returns the spot picture's path and the line picture's (None
-    without --line-window)."""
+def _num(v: float) -> str:
+    return f"{v:.0f}" if float(v).is_integer() else f"{v}"
+
+
+def argument_problems(box: tuple, line_window: tuple | None, line_sheets: str | None) -> list[str]:
+    """What is wrong with the arguments, each saying what was given and what is needed; [] when nothing is.
+    line_sheets: the --line-sheets text as given."""
     x0, y0, x1, y1 = box
+    out = []
+    if x1 <= x0:
+        out.append(f"the box: X1 must be east of X0 (given X0 {_num(x0)}, X1 {_num(x1)})")
+    if y1 <= y0:
+        out.append(f"the box: Y1 must be north of Y0 (given Y0 {_num(y0)}, Y1 {_num(y1)})")
+    if (line_window is None) != (line_sheets is None):
+        out.append("--line-window and --line-sheets go together")
+    if line_window is not None:
+        xa, xb = line_window
+        if xb <= xa:
+            out.append(f"--line-window: XB must be east of XA (given XA {_num(xa)}, XB {_num(xb)})")
+        if xa < x0 or xb > x1:
+            out.append(f"--line-window: must lie inside the box's x {_num(x0)}-{_num(x1)} (given {_num(xa)}-"
+                       f"{_num(xb)})")
+    if line_sheets is not None:
+        names = line_sheets.split(",")
+        if len(names) != 2 or names[0] == names[1] or not all(names):
+            out.append(f"--line-sheets: needs two different sheet names, comma separated (given {line_sheets!r})")
+    return out
+
+
+def _refuse(message: str):
+    raise SystemExit(message)
+
+
+def main(series: str, box: tuple, name: str, line_window: tuple | None, line_sheets: tuple | None,
+         line_name: str = "one north-south printed line", refuse=_refuse) -> tuple[Path, Path | None]:
+    """Prints and writes the numbers and the pictures; returns the spot picture's path and the line picture's (None
+    without --line-window).  A line sheet that is not a placed sheet of the series whose border may reach the box is
+    refused through refuse(message) before anything is warped."""
+    x0, y0, x1, y1 = box
+    whole_set(series, sheetdata.OUT)
     todo, _ = run_series.sheets_of(series)
-    sheets, ft, warps = _covering(todo, box)
+    placed, left_out = placed_only(todo, sheetdata.OUT)
+    for s, kinds in left_out.items():
+        print(f"{s}: no placement in {', '.join(kinds)}; left out")
+    cand = _candidates(placed, box)
+    for s in (f"{series}/{s}" for s in line_sheets or ()):
+        if s not in cand:
+            refuse(f"--line-sheets: {s} is not a placed sheet of {series} that may reach the box (those that may: "
+                   f"{', '.join(sorted(cand)) or 'none'})")
+    if not cand:
+        raise SystemExit(f"no placed sheet of {series} reaches the box {box}")
+    sheets, ft, warps = _covering(cand, box)
     sheets = sorted(sheets)
     if len(sheets) > len(COLOURS):
         raise ValueError(f"{len(sheets)} sheets reach the box; only {len(COLOURS)} colours")
@@ -454,7 +539,7 @@ def main(series: str, box: tuple, name: str, line_window: tuple | None, line_she
     labels["placed_tiled"] = before_label(sheetdata.OUT, sheets)
 
     # the numbers
-    out = {"box": list(box), "ft": ft, "W": W, "H": H, "before_label": labels["placed_tiled"],
+    out = {"box": list(box), "ft": ft, "W": W, "H": H, "before_label": labels["placed_tiled"], "left_out": left_out,
            "sheets": {s: {"colour": cname[s], "share_agree": float(warps[(s, "placed_agree")][1].mean())}
                       for s in sheets},
            "ties": {}}
@@ -479,24 +564,28 @@ def main(series: str, box: tuple, name: str, line_window: tuple | None, line_she
         la, lb = (f"{series}/{s}" for s in line_sheets)
         if la not in sheets or lb not in sheets:
             raise SystemExit(f"--line-sheets {la}, {lb}: both must reach the box (those that do: {', '.join(sheets)})")
+        if c1 <= c0:
+            raise SystemExit(f"--line-window {_num(xa)}-{_num(xb)}: narrower than one px of {ft:.2f} ft")
         band_px = int(round(BAND_FT / ft))
         out["line_window"] = {"x": [xa, xb], "sheets": [la, lb], "x_read_to_ft": ft, "offsets": {},
                               "crossings_in_window": {}}
         na, nb = la.split("/")[1], lb.split("/")[1]
         print(f"line window x {xa:.0f}-{xb:.0f}, by band of {BAND_FT:.0f} ft: each sheet's line = the window's column "
-              f"inked in the most rows of the band (x ft, and in how many of the band's rows), and {nb} minus {na}; "
-              f"x read to 1 px = {ft:.2f} ft")
-        fields = ("y", "band_rows", "x_a", "rows_a", "x_b", "rows_b", "b_minus_a")
+              f"with the most ink summed down the band, each px's darkness (255 - grey) / 255, no threshold (x ft, "
+              f"and its ink share: that sum over the band's rows, 1.00 = solid black all the way down, 0 = blank), "
+              f"and {nb} minus {na}; x read to 1 px = {ft:.2f} ft")
+        fields = ("y", "band_rows", "x_a", "ink_share_a", "x_b", "ink_share_b", "b_minus_a")
         offsets = {}
         for kind, _ in KINDS:
             label = labels[kind]
-            ink = [(warps[(s, kind)][0][:, c0:c1] < INK) & warps[(s, kind)][1][:, c0:c1] for s in (la, lb)]
-            offs = offsets[kind] = line_offsets(ink[0], ink[1], x0 + c0 * ft, y1, ft, band_px)
+            dark = [darkness(warps[(s, kind)][0][:, c0:c1], warps[(s, kind)][1][:, c0:c1]) for s in (la, lb)]
+            offs = offsets[kind] = line_offsets(dark[0], dark[1], x0 + c0 * ft, y1, ft, band_px)
             out["line_window"]["offsets"][kind] = [dict(zip(fields, o)) for o in offs]
-            print(f"  {label}\n  {'y':>9s} {na + ' x':>22s} {'rows':>7s} {nb + ' x':>22s} {'rows':>7s} {'b - a':>7s}")
-            for y, n, xa_, ra, xb_, rb, d in offs:
+            print(f"  {label}\n  {'y':>9s} {na + ' x':>22s} {'ink share':>10s} {nb + ' x':>22s} {'ink share':>10s} "
+                  f"{'b - a':>7s}")
+            for y, n, xa_, sa, xb_, sb, d in offs:
                 fx = lambda v: "-" if v is None else f"{v:.0f}"
-                print(f"  {y:9.0f} {fx(xa_):>22s} {f'{ra}/{n}':>7s} {fx(xb_):>22s} {f'{rb}/{n}':>7s} "
+                print(f"  {y:9.0f} {fx(xa_):>22s} {sa:10.2f} {fx(xb_):>22s} {sb:10.2f} "
                       f"{'-' if d is None else f'{d:+.1f}':>7s}")
         for s in sheets:
             w = warpbox.placement(s, "placed_agree").to_world(sheetdata.scan(s)["xy"] * [1, -1])
@@ -525,7 +614,7 @@ def main(series: str, box: tuple, name: str, line_window: tuple | None, line_she
         rows.append(np.hstack([left, np.full((left.shape[0], GAP, 3), 255, np.uint8), right]))
     width = rows[0].shape[1]
     body = np.vstack([rows[0], np.full((GAP, width, 3), 255, np.uint8), rows[1]])
-    key = KEY.format(x0=x0, x1=x1, y0=y0, y1=y1, ft=ft)
+    key = KEY.format(x0=x0, x1=x1, y0=y0, y1=y1, ft=ft, pb=PANEL_BORDER, bracket="" if bracket is None else KEY_BRACKET)
     title = TITLE.format(name=name.replace("_", " "), series=series,
                          sheets=", ".join(f"{s} ({cname[s]})" for s in sheets))
     note = "" if line_pic is None else (f"The line window, bracketed above each map, is drawn enlarged with its "
@@ -552,7 +641,7 @@ def main(series: str, box: tuple, name: str, line_window: tuple | None, line_she
                     (WINDOW_RESULT.format(line=line_name, ca=names[0], a=la, cb=names[1], b=lb, xa=xa, xb=xb,
                                           na=crossings[la], nb=crossings[lb]), 1.2 * f),
                     (WINDOW_KEY.format(k=z, ft=ft, ca=names[0], cb=names[1], band=BAND_FT, wb=sz["bar"],
-                                       t=sz["tick"]), 1.1 * f)]
+                                       t=sz["tick"], bd=sz["border"]), 1.1 * f)]
 
         limg, z, n_piece, sz = _line_picture(strips, offsets, names, (colours[la], colours[lb]), x0 + c0 * ft, ft,
                                              band_px, head)
@@ -566,17 +655,24 @@ def main(series: str, box: tuple, name: str, line_window: tuple | None, line_she
     return pic, line_pic
 
 
-if __name__ == "__main__":
+def cli(argv: list | None = None) -> tuple[Path, Path | None]:
+    """The command line (argv, or sys.argv's): every bad argument is refused (argparse's usage error, exit 2) before
+    anything is warped; then main."""
     ap = argparse.ArgumentParser(description="one spot of a series before and after, each sheet in its own colour")
     ap.add_argument("series")
-    ap.add_argument("box", nargs=4, type=float, metavar=("X0", "Y0", "X1", "Y1"))
-    ap.add_argument("--name", required=True)
-    ap.add_argument("--line-window", nargs=2, type=float, metavar=("XA", "XB"))
+    ap.add_argument("box", nargs=4, type=float, metavar=("X0", "Y0", "X1", "Y1"), help="today's map, EPSG:2227 ft")
+    ap.add_argument("--name", required=True, help="the spot's name, in the output file names")
+    ap.add_argument("--line-window", nargs=2, type=float, metavar=("XA", "XB"),
+                    help="the x range (ft) holding one north-south printed line of each --line-sheets sheet")
     ap.add_argument("--line-sheets", help="the two sheets (names without the series), comma separated")
     ap.add_argument("--line-name", default="one north-south printed line",
                     help="display only: which printed line the window holds, in words, for the picture's result line")
-    a = ap.parse_args()
-    if (a.line_window is None) != (a.line_sheets is None):
-        ap.error("--line-window and --line-sheets go together")
-    main(a.series, tuple(a.box), a.name, None if a.line_window is None else tuple(a.line_window),
-         None if a.line_sheets is None else tuple(a.line_sheets.split(",")), a.line_name)
+    a = ap.parse_args(argv)
+    for problem in argument_problems(tuple(a.box), a.line_window, a.line_sheets):
+        ap.error(problem)
+    return main(a.series, tuple(a.box), a.name, None if a.line_window is None else tuple(a.line_window),
+                None if a.line_sheets is None else tuple(a.line_sheets.split(",")), a.line_name, ap.error)
+
+
+if __name__ == "__main__":
+    cli()

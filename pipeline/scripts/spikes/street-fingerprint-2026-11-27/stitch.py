@@ -3,7 +3,8 @@
 Each sheet's page (after the frame cut) is warped by its fingerprint placement
 (data/place/street-fingerprint/<kind>/<series>/<sheet>/transform.json, the first of KINDS that has one:
 placed_agree (sheets agreed at their shared crossings), else placed_lines, else placed).  Where sheets overlap
-the darker px wins (ink over paper).
+the darker px wins (ink over paper).  When the kinds include placed_tiled or placed_agree, a series whose
+agree_series.py set is cut short mid-write is refused (series_set.whole_set).
 
 The warp is worked out on a coarse grid (every GRID px of the picture) and filled in between; the error of that
 against the exact warp is measured on every sheet, printed, and kept in the sidecar.
@@ -35,6 +36,7 @@ import shapely
 sys.path.insert(0, str(Path(__file__).parent))
 import sheetdata  # noqa: E402
 import run_series  # noqa: E402
+from series_set import FOLDERS, whole_set  # noqa: E402
 from sfzmaps.place import inputs, measures  # noqa: E402
 from sfzmaps.transform import SheetTransform  # noqa: E402
 
@@ -65,6 +67,8 @@ def grid_error(err: np.ndarray) -> tuple[dict, str]:
 
 
 def main(series: str, ft: float, kinds: tuple = KINDS, tag: str = "") -> None:
+    if set(kinds) & set(FOLDERS):              # reads agree_series.py's set: refuse one cut short mid-write
+        whole_set(series, sheetdata.OUT)
     todo, skipped = run_series.sheets_of(series)
     placed, stale = [], {}
     for sid in todo:
