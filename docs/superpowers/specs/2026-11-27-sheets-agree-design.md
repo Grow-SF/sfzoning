@@ -302,8 +302,10 @@ comes from the TPS fit, not from the weights.
 - Seams: `agree/1921_seam_20180102094348509_20180102100525362.jpg`,
   `agree/1921_seam_20180102094317284_20180102094325427.jpg`
 
-Every sheet's coarse warp grid is within 0.078 page px of the exact warp in all three stitches (the largest is
-Section 12 at 0.078 in the Part 1 and step 3 pictures, and 0.070 after Part 2).
+Each stitched sidecar records every sheet's coarse warp grid error against the exact warp (`grid_error_px`, 2,000
+sampled px a sheet). The largest `worst` in each, all on Section 12 (1921/20180102100525362):
+`stitched/1921_stitched.json` (Part 1 + Part 2) 0.0696 page px; `stitched/1921_stitched_tiled.json` (Part 1 only)
+0.0782 page px; `stitched/1921_stitched_step3.json` (step 3 only) 0.0782 page px.
 
 ### What was seen (by eye)
 
