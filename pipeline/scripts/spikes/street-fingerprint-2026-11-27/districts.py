@@ -6,11 +6,15 @@
 
 A scan's district box is the box around its named neighbourhoods, in the map's feet (EPSG:2227).
 
-`python districts.py set series/sheet "name; name" "who when"` writes a row's district;
-`python districts.py apply FILE` does so for every line `series/sheet|name; name|who when` of FILE.
-`python districts.py check` compares every annotated scan with today's placement (check only): how much of the
-sheet lies inside its district box, and how large the box is against the sheet.
+`set` writes a row's district (SID series/sheet, NAMES "name; name", WHO "who when"); `apply` does so for every
+line `series/sheet|name; name|who when` of FILE; `check` compares every annotated scan with today's placement
+(check only): how much of the sheet lies inside its district box, and how large the box is against the sheet.
+
+usage: districts.py set SID NAMES WHO
+       districts.py apply FILE
+       districts.py check
 """
+import argparse
 import csv
 import sys
 from pathlib import Path
@@ -84,10 +88,20 @@ def check():
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "set":
-        set_district(*sys.argv[2:5])
-    elif sys.argv[1] == "apply":                                      # a file of lines: series/sheet|names|who
-        for line in Path(sys.argv[2]).read_text().splitlines():
+    ap = argparse.ArgumentParser(description="each scan's district, from two hand-made files")
+    sub = ap.add_subparsers(dest="command", required=True)
+    p_set = sub.add_parser("set", help="write a row's district")
+    p_set.add_argument("sid", metavar="SID", help="series/sheet")
+    p_set.add_argument("names", metavar="NAMES", help='"name; name"')
+    p_set.add_argument("who", metavar="WHO", help='"who when"')
+    p_apply = sub.add_parser("apply", help="set every line series/sheet|names|who of FILE")
+    p_apply.add_argument("file", metavar="FILE")
+    sub.add_parser("check", help="compare every annotated scan with today's placement")
+    a = ap.parse_args()
+    if a.command == "set":
+        set_district(a.sid, a.names, a.who)
+    elif a.command == "apply":                                        # a file of lines: series/sheet|names|who
+        for line in Path(a.file).read_text().splitlines():
             if line.strip():
                 set_district(*[x.strip() for x in line.split("|")])
     else:

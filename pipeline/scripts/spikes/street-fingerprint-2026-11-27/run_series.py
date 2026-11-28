@@ -38,7 +38,8 @@ import vote as oldvote  # noqa: E402
 SIDE = 2048                # engineering: same placements as 4096 on the 8 sheets (place_fp.py)
 BUDGET = 200_000           # engineering: same placements as no budget on the 8 sheets; 50,000 lost one
 SPIKES = 4                 # engineering: spikes fitted and matched, per step 1 candidate
-CANDIDATES = int(__import__("os").environ.get("FP_CANDIDATES", 1))   # step 1 candidates carried on (testing 1 against 3)
+# step 1 candidates carried on (testing 1 against 3)
+CANDIDATES = int(__import__("os").environ.get("FP_CANDIDATES", 1))
 UPSIDE_DOWN = False        # owner 2026-11-27: no sheet is scanned upside down
 
 
@@ -116,7 +117,8 @@ def place(sid: str, city: dict, city_tree, nums: dict, cvec, tol: float, zone: f
     ms = dict(zip(("district", "step1", "step2", "fit_and_step3", "tps"),
                   [round(1000 * (b - a)) for a, b in zip(t, t[1:])]))
     rec.update(result="placed", ms=ms, ms_placing=sum(v for k, v in ms.items() if k != "district"),
-               votes=win["votes"], candidate=win["candidate"], score=win["score"], rival_score=rival, matched=len(win["pairs"]),
+               votes=win["votes"], candidate=win["candidate"], score=win["score"], rival_score=rival,
+               matched=len(win["pairs"]),
                today=int((st == "today").sum()), retired=int((st != "today").sum()),
                placed_ft_per_px=win["pl"][0], placed_turn_deg=math.degrees(win["pl"][1]) % 360)
     wd = sheetdata.PIPE / "data" / "warp" / sid

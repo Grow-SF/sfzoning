@@ -7,9 +7,10 @@ hand-made district, the one thing here taken from the known answer.
   3. eigen.py        which crossing is which from the leading eigenvector; the spike whose matches agree most wins
   then a TPS through the matches.
 
-usage: place_fp.py [--side N] [--budget V] [--spikes K] [--annotated 1] [sheet ...]
+usage: place_fp.py [--side N] [--budget V] [--spikes K] [--annotated 0|1] [sheet ...]
   --annotated 1: the district is the scan's hand-made one (inputs/page_kinds.csv), not the stand-in.
 """
+import argparse
 import json
 import math
 import sys
@@ -34,14 +35,16 @@ import vote as oldvote  # noqa: E402
 def main(argv):
     from sfzmaps import config
     from sfzmaps.transform import GCP, SheetTransform
-    opt = {"--side": spectrum.MAX_SIDE, "--budget": 0, "--spikes": 4, "--annotated": 0}
-    sheets = []
-    it = iter(argv)
-    for a in it:
-        if a in opt:
-            opt[a] = int(next(it))
-        else:
-            sheets.append(a)
+    ap = argparse.ArgumentParser(description="the three steps end to end, checked against today's placement")
+    ap.add_argument("--side", type=int, default=spectrum.MAX_SIDE)
+    ap.add_argument("--budget", type=int, default=0)
+    ap.add_argument("--spikes", type=int, default=4)
+    ap.add_argument("--annotated", type=int, choices=(0, 1), default=0,
+                    help="1: the district is the scan's hand-made one (inputs/page_kinds.csv)")
+    ap.add_argument("sheets", nargs="*")
+    a = ap.parse_intermixed_args(argv)
+    opt = {"--side": a.side, "--budget": a.budget, "--spikes": a.spikes, "--annotated": a.annotated}
+    sheets = a.sheets
     spectrum.MAX_SIDE = opt["--side"]
     city = sheetdata.city()
     nums = place_sheet.training_numbers()
@@ -51,7 +54,8 @@ def main(argv):
     tol = 3 * math.sqrt(2) * core
     zone = fp.zone_ft(city["xy"])
     from scipy.spatial import cKDTree
-    city_tree = cKDTree(city["xy"])       # the district narrows steps 1 and 2 only; the fit and the matching use every crossing
+    # the district narrows steps 1 and 2 only; the fit and the matching use every crossing
+    city_tree = cKDTree(city["xy"])
     print(f"city crossings {len(city['xy'])}; zone {zone:.0f} ft, key tolerance {tol:.1f} ft; options {opt}",
           flush=True)
     out = {}
@@ -110,8 +114,9 @@ def main(argv):
                            "centre_vs_today_ft": float(math.dist(r["centre"], home))} for r in spikes]}
         out[sid] = rec
         locate_ms = ms["step1"] + ms["step2"] + ms["fits"] + ms["step3"] + ms["tps"]
-        print(f"{sid:44s} final {rec['centre_vs_today_ft']:5.1f} ft from today's (fit {rec['fit_centre_vs_today_ft']:5.1f})"
-              f" | matched {rec['matched']} of {rec['crossings']} ({rec['today']} today, {rec['retired']} retired) | "
+        print(f"{sid:44s} final {rec['centre_vs_today_ft']:5.1f} ft from today's "
+              f"(fit {rec['fit_centre_vs_today_ft']:5.1f}) | matched {rec['matched']} of {rec['crossings']} "
+              f"({rec['today']} today, {rec['retired']} retired) | "
               f"score {win['score']:.0f} vs rival {'none' if rival is None else round(rival)} | ms: step 1 "
               f"{ms['step1']}, step 2 {ms['step2']}, fits {ms['fits']}, step 3 {ms['step3']}, TPS {ms['tps']}; all "
               f"{locate_ms}; district once {ms['district']}", flush=True)

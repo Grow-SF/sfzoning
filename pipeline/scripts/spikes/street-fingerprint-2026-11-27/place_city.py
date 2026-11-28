@@ -12,6 +12,7 @@ uses where the sheet is, except the check against today's placement.
 
 usage: place_city.py [--side N] [--budget V] [--spikes K] [--windows W] [sheet ...]
 """
+import argparse
 import json
 import math
 import sys
@@ -69,14 +70,15 @@ def proposals(LPs, rs0, maps, rm0):
 def main(argv):
     from sfzmaps import config
     from sfzmaps.transform import GCP, SheetTransform
-    opt = {"--side": spectrum.MAX_SIDE, "--budget": 0, "--spikes": 4, "--windows": 5}
-    sheets = []
-    it = iter(argv)
-    for a in it:
-        if a in opt:
-            opt[a] = int(next(it))
-        else:
-            sheets.append(a)
+    ap = argparse.ArgumentParser(description="the three steps with no district, the city window by window")
+    ap.add_argument("--side", type=int, default=spectrum.MAX_SIDE)
+    ap.add_argument("--budget", type=int, default=0)
+    ap.add_argument("--spikes", type=int, default=4)
+    ap.add_argument("--windows", type=int, default=5)
+    ap.add_argument("sheets", nargs="*")
+    a = ap.parse_intermixed_args(argv)
+    opt = {"--side": a.side, "--budget": a.budget, "--spikes": a.spikes, "--windows": a.windows}
+    sheets = a.sheets
     spectrum.MAX_SIDE = opt["--side"]
     city = sheetdata.city()
     nums = place_sheet.training_numbers()

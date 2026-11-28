@@ -119,8 +119,9 @@ def test_no_scale_evidence_without_two_other_sheets_and_no_ground_without_area()
 
 def _rotated_sheets(rng, n):
     """n sheet-sized areas, each turned a few degrees and moved, so their union has slanted edges."""
-    return [shapely.affinity.translate(shapely.affinity.rotate(shapely.box(0, 0, 9850, 13000), rng.uniform(-5, 5), origin=(0, 0)),
-                               rng.uniform(0, 9000), rng.uniform(0, 13000)) for _ in range(n)]
+    return [shapely.affinity.translate(
+        shapely.affinity.rotate(shapely.box(0, 0, 9850, 13000), rng.uniform(-5, 5), origin=(0, 0)),
+        rng.uniform(0, 9000), rng.uniform(0, 13000)) for _ in range(n)]
 
 
 def test_new_share_is_a_share_and_a_footprint_on_others_ground_never_wins():

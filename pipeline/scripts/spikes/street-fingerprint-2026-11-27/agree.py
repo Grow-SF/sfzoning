@@ -67,14 +67,16 @@ def footprint(kept: shapely.Geometry, pl: tuple) -> shapely.Geometry:
 
 def new_share(foot: shapely.Geometry, others: list) -> float:
     if not math.isfinite(foot.area):
-        raise ValueError(f"new_share: the footprint's area is not finite ({foot.area}); a NaN would pass min() as a full share")
+        raise ValueError(f"new_share: the footprint's area is not finite ({foot.area}); "
+                         "a NaN would pass min() as a full share")
     if foot.area == 0:
         return 0.0
     # the part left after taking the others away, so the share is an area over an area: never negative, which
     # "1 - covered / area" was when floating point made the covered part a hair larger than the footprint
     left = foot.difference(shapely.union_all(others)).area if others else foot.area
     if not math.isfinite(left):
-        raise ValueError(f"new_share: the uncovered area is not finite ({left}); a NaN would pass min() as a full share")
+        raise ValueError(f"new_share: the uncovered area is not finite ({left}); "
+                         "a NaN would pass min() as a full share")
     return min(1.0, left / foot.area)
 
 

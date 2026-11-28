@@ -10,10 +10,13 @@ Neighbouring sheets repeat a strip along their shared edge, so a rightly placed 
 most of that agreeing.
 
 With a sheet name, every candidate the placement fitted for that sheet is measured the same way against the other
-sheets as placed (and its page centre's distance from today's placement, check only).
+sheets as placed (and its page centre's distance from today's placement, check only; "-" when the sheet has no
+placement of today's).  The candidates are those of the three step 1 candidates, as in agree_series.py: the list
+the picks chose from.
 
 usage: tiling.py SERIES [SHEET]
 """
+import argparse
 import json
 import math
 import sys
@@ -26,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import sheetdata  # noqa: E402
 import fingerprint as fp  # noqa: E402
 import run_series  # noqa: E402
+import agree_series  # noqa: E402
 import spectrum  # noqa: E402
 import stitch  # noqa: E402
 import place_sheet  # noqa: E402
@@ -62,6 +66,8 @@ def main(series: str, sheet: str | None):
         T = placed_transform(sid)
         if T is not None:
             world[sid] = T.to_world(sheetdata.scan(sid)["xy"] * [1, -1])
+    if len(world) < 2:
+        raise SystemExit(f"{series}: fewer than two placed sheets, nothing to measure against")
     print(f"zone {zone:.0f} ft, agreement within {tol:.0f} ft")
     for sid, W in world.items():
         others = np.vstack([w for s, w in world.items() if s != sid])
@@ -72,13 +78,15 @@ def main(series: str, sheet: str | None):
         return
     sid = f"{series}/{sheet}"
     spectrum.MAX_SIDE = run_series.SIDE
+    run_series.CANDIDATES = agree_series.CANDIDATES                   # the list the picks chose from
     cvec = oldvote.cells_vec_from_table(nums["table"], len(nums["table"]["bands"]) - 1)
     rec = run_series.place(sid, city, cKDTree(city["xy"]), nums, cvec, tol, zone)
     sc = sheetdata.scan(sid)
     page = sc["xy"] * [1, -1]
     others = np.vstack([w for s, w in world.items() if s != sid])
     wd = sheetdata.PIPE / "data" / "warp" / sid
-    Tt = SheetTransform.from_json(json.loads((wd / "transform.json").read_text()), wd)
+    tf = wd / "transform.json"
+    Tt = SheetTransform.from_json(json.loads(tf.read_text()), wd) if tf.exists() else None
     centre = np.array([[sc["w"] / 2, sc["h"] / 2]])
     print(f"\n{sid}: its {len(rec['_spikes'])} fitted candidates against the other sheets as placed")
     for k, r in enumerate(rec["_spikes"]):
@@ -88,11 +96,15 @@ def main(series: str, sheet: str | None):
              for i, a in r["pairs"]]
         T = SheetTransform(g, config.TPS_SMOOTHING)
         n_in, n_ag = against(T.to_world(page), others, zone, tol)
-        off = float(np.hypot(*(T.to_world(centre) - Tt.to_world(centre))[0]))
-        print(f"  candidate {k + 1:2d}: step 3 score {r['score']:6.0f} | {off:6.0f} ft from today's | on another "
+        off = "-" if Tt is None else f"{float(np.hypot(*(T.to_world(centre) - Tt.to_world(centre))[0])):.0f}"
+        print(f"  candidate {k + 1:2d}: step 3 score {r['score']:6.0f} | {off:>6s} ft from today's | on another "
               f"sheet's ground {n_in:4d} ({100 * n_in / len(page):3.0f}%) | same crossing on both {n_ag:4d} "
               f"({100 * n_ag / max(n_in, 1):3.0f}%)")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None)
+    ap = argparse.ArgumentParser(description="how the placed sheets of a series tile the city")
+    ap.add_argument("series")
+    ap.add_argument("sheet", nargs="?", help="also measure every candidate fitted for this sheet")
+    a = ap.parse_args()
+    main(a.series, a.sheet)

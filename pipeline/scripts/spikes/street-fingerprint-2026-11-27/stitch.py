@@ -1,19 +1,27 @@
 """SPIKE (2026-11-27): every placed sheet of a series warped onto one north-up picture of today's map.
 
 Each sheet's page (after the frame cut) is warped by its fingerprint placement
-(data/place/street-fingerprint/<kind>/<series>/<sheet>/transform.json, the first of KINDS that has one: placed_agree
-(sheets agreed at their shared crossings), else placed_lines, else placed).  Where sheets overlap the darker px wins (ink over paper).  Two pictures: the scans alone,
-and the same with today's block lines (the year's lots merged by block) drawn thin in red on top.
+(data/place/street-fingerprint/<kind>/<series>/<sheet>/transform.json, the first of KINDS that has one:
+placed_agree (sheets agreed at their shared crossings), else placed_lines, else placed).  Where sheets overlap
+the darker px wins (ink over paper).
 
 The warp is worked out on a coarse grid (every GRID px of the picture) and filled in between; the error of that
-against the exact warp is measured on every sheet and printed.
+against the exact warp is measured on every sheet, printed, and kept in the sidecar.
 
-The pictures are stitched/<series>_stitched{tag}.jpg, _stitched_lines{tag}.jpg, _stitched_lines_small{tag}.jpg, and
-the sidecar <series>_stitched{tag}.json (x0, y1, ft, W, H, which folder each sheet came from, and "stale": the sheets
-whose used transform is older than one of a later kind, which is also printed as a warning).
+Three pictures and a sidecar, in stitched/:
+  <series>_stitched{tag}.jpg              the scans alone
+  <series>_stitched_lines{tag}.jpg        the same with today's block lines (the year's lots merged by block)
+                                          drawn thin in red on top
+  <series>_stitched_lines_small{tag}.jpg  that one shrunk to 1,800 px on its long side
+  <series>_stitched{tag}.json             x0, y1, ft, W, H; "kinds": which folder each sheet came from; "stale":
+                                          the sheets whose used transform is older than one of a later kind (also
+                                          printed as a warning); "grid_error_px": per sheet, the coarse grid's
+                                          worst error against the exact warp in page px ("worst", null when no
+                                          sampled px lands on the page) and how many px were sampled ("sampled")
 
 usage: stitch.py SERIES [FT_PER_PX] [--kinds a,b,c] [--tag NAME]   (tag NAME gives "_NAME" in the file names)
 """
+import argparse
 import json
 import sys
 import time
@@ -29,7 +37,8 @@ import run_series  # noqa: E402
 from sfzmaps.place import inputs, measures  # noqa: E402
 from sfzmaps.transform import SheetTransform  # noqa: E402
 
-GRID = 16                  # engineering: the warp is exact every GRID px (its error against the exact warp is printed)
+GRID = 16                  # engineering: the warp is exact every GRID px (its error against the exact warp is
+                           # printed and kept in the sidecar)
 MARGIN_FT = 500.0          # engineering: blank border around the sheets
 
 
@@ -65,12 +74,15 @@ def main(series: str, ft: float, kinds: tuple = KINDS, tag: str = "") -> None:
         h, w = page.shape[:2]
         c = np.asarray(p.to_world(np.array([[0, 0], [w, 0], [w, h], [0, h]], float)))
         placed.append((sid, kind, page, p, c))
+    if not placed:
+        raise SystemExit(f"{series}: no sheet has a placement in {', '.join(kinds)}")
     corners = np.vstack([c for *_, c in placed])
     x0, y1 = corners[:, 0].min() - MARGIN_FT, corners[:, 1].max() + MARGIN_FT
     W = int((corners[:, 0].max() + MARGIN_FT - x0) / ft)
     H = int((y1 - (corners[:, 1].min() - MARGIN_FT)) / ft)
     canvas = np.full((H, W), 255, np.uint8)
     rng = np.random.default_rng(0)
+    grid_error = {}
     for sid, kind, page, p, c in placed:
         t0 = time.perf_counter()
         c0 = max(0, int((c[:, 0].min() - x0) / ft))
@@ -91,6 +103,7 @@ def main(series: str, ft: float, kinds: tuple = KINDS, tag: str = "") -> None:
         exact = np.asarray(p.to_page(np.c_[x0 + (ix + c0) * ft, y1 - (iy + r0) * ft]), float)
         ok = np.isfinite(exact).all(1) & np.isfinite(mx[iy, ix])
         err = np.hypot(mx[iy, ix][ok] - exact[ok, 0], my[iy, ix][ok] - exact[ok, 1])
+        grid_error[sid] = {"worst": float(err.max()) if len(err) else None, "sampled": int(len(err))}
         warped = cv2.remap(page, mx, my, cv2.INTER_AREA if ft > 6 else cv2.INTER_LINEAR,
                            borderMode=cv2.BORDER_CONSTANT, borderValue=255)
         canvas[r0:r1, c0:c1] = np.minimum(canvas[r0:r1, c0:c1], warped)
@@ -118,20 +131,16 @@ def main(series: str, ft: float, kinds: tuple = KINDS, tag: str = "") -> None:
                 [cv2.IMWRITE_JPEG_QUALITY, 88])
     (out / f"{series}_stitched{tag}.json").write_text(json.dumps(
         {"x0": float(x0), "y1": float(y1), "ft": ft, "W": W, "H": H, "kinds": {s: kd for s, kd, *_ in placed},
-         "stale": stale}))
+         "stale": stale, "grid_error_px": grid_error}))
     print(f"today's block lines drawn in {time.perf_counter() - t0:.1f} s; {W} x {H} px at {ft} ft per px\n{plain}\n"
           f"{lined}\n{small}")
 
 
 if __name__ == "__main__":
-    args, opts, k = [], {}, 1
-    while k < len(sys.argv):
-        if sys.argv[k] in ("--kinds", "--tag"):
-            opts[sys.argv[k]] = sys.argv[k + 1]
-            k += 2
-        else:
-            args.append(sys.argv[k])
-            k += 1
-    main(args[0], float(args[1]) if len(args) > 1 else 6.0,
-         tuple(opts["--kinds"].split(",")) if "--kinds" in opts else KINDS,
-         "_" + opts["--tag"] if opts.get("--tag") else "")
+    ap = argparse.ArgumentParser(description="every placed sheet of a series warped onto one picture of today's map")
+    ap.add_argument("series")
+    ap.add_argument("ft_per_px", nargs="?", type=float, default=6.0)
+    ap.add_argument("--kinds", default=",".join(KINDS), help="result folders in precedence order, comma separated")
+    ap.add_argument("--tag", default="", help='NAME gives "_NAME" in the file names')
+    a = ap.parse_args()
+    main(a.series, a.ft_per_px, tuple(a.kinds.split(",")), "_" + a.tag if a.tag else "")

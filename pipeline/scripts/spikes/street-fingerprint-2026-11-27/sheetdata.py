@@ -14,7 +14,8 @@ sys.path.insert(0, str(OLD))
 OUT = PIPE / "data" / "place" / "street-fingerprint"
 OUT.mkdir(parents=True, exist_ok=True)
 SHEETS = ["1921/20180102094142210", "1921/20180102094149543", "1921/20180102094348509", "1921/20180102100525362",
-          "1960/1", "1960/7", "2000-digital-zoning/2000-digital-zoning-p07", "2000-digital-zoning/2000-digital-zoning-p08"]
+          "1960/1", "1960/7", "2000-digital-zoning/2000-digital-zoning-p07",
+          "2000-digital-zoning/2000-digital-zoning-p08"]
 
 
 def scan(sid: str) -> dict:
