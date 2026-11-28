@@ -182,7 +182,7 @@ def _candidates(placed: list, box: tuple) -> list:
     return [s for s in placed if any(_border_world(s, k).intersects(area) for k, _ in KINDS)]
 
 
-def _covering(cand: list, box: tuple) -> tuple[list, float, dict]:
+def covering(cand: list, box: tuple) -> tuple[list, float, dict]:
     """Of the candidate sheets, those whose kept area, under placed_tiled or placed_agree, covers any px of the box at
     the picture's scale (the finest of those sheets' own ft per px under placed_agree), that scale, and every such
     sheet's warp {(sid, kind): (grey, kept)} at it."""
@@ -240,7 +240,7 @@ def _grey_panel(greys: list, kepts: list, lines: list) -> np.ndarray:
     return img
 
 
-def _ink_layer(greys: list, kepts: list, colours: list) -> tuple[np.ndarray, np.ndarray]:
+def ink_layer(greys: list, kepts: list, colours: list) -> tuple[np.ndarray, np.ndarray]:
     """White (light grey outside every kept area) multiplied, sheet by sheet, by a blend of white toward the sheet's
     colour by each px's darkness (darkness: 0 outside its kept area), so a black px takes the colour, a white px stays
     white and two sheets' coinciding ink multiplies to dark; no threshold.  Returns the picture (uint8) and each px's
@@ -411,9 +411,9 @@ def _line_picture(strips: dict, offs: dict, names: tuple, cols: tuple, x0: float
 
 
 def _colour_panel(greys: list, kepts: list, colours: list, ties: list) -> np.ndarray:
-    """Each sheet's ink in its colour (_ink_layer), its kept-area edge dashed under the ink, and the ties.  ties:
+    """Each sheet's ink in its colour (ink_layer), its kept-area edge dashed under the ink, and the ties.  ties:
     [(px a, px b, colour a, colour b)]."""
-    img, alpha = _ink_layer(greys, kepts, colours)
+    img, alpha = ink_layer(greys, kepts, colours)
     dashes = [_edge_dashes(k) for k in kepts]
     paper = img.copy()
     for w, cols in ((5, [WHITE] * len(colours)), (3, colours)):   # every dash on a 1 px white casing each side
@@ -519,7 +519,7 @@ def main(series: str, box: tuple, name: str, line_window: tuple | None, line_she
                    f"{', '.join(sorted(cand)) or 'none'})")
     if not cand:
         raise SystemExit(f"no placed sheet of {series} reaches the box {box}")
-    sheets, ft, warps = _covering(cand, box)
+    sheets, ft, warps = covering(cand, box)
     sheets = sorted(sheets)
     if len(sheets) > len(COLOURS):
         raise ValueError(f"{len(sheets)} sheets reach the box; only {len(COLOURS)} colours")
@@ -635,9 +635,9 @@ def main(series: str, box: tuple, name: str, line_window: tuple | None, line_she
     print(f"{pic} ({img.shape[1]} x {img.shape[0]} px)")
 
     if line_window is not None:
-        strips = {kind: _ink_layer([warps[(s, kind)][0][:, c0:c1] for s in (la, lb)],
-                                   [warps[(s, kind)][1][:, c0:c1] for s in (la, lb)],
-                                   [colours[la], colours[lb]])[0] for kind, _ in KINDS}
+        strips = {kind: ink_layer([warps[(s, kind)][0][:, c0:c1] for s in (la, lb)],
+                                  [warps[(s, kind)][1][:, c0:c1] for s in (la, lb)],
+                                  [colours[la], colours[lb]])[0] for kind, _ in KINDS}
         names = (cname[la], cname[lb])
         crossings = out["line_window"]["crossings_in_window"]
         line_title = (f"RESULT: {name.replace('_', ' ')} ({series}), {line_name}, before and after the sheets were "

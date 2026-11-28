@@ -38,9 +38,11 @@ def own_ft_per_px(sid: str, kind: str) -> float:
     return placement(sid, kind).median_scale_ft_per_px((sc["h"], sc["w"]))
 
 
-def warp_box(sid: str, kind: str, world: np.ndarray, H: int, W: int) -> tuple[np.ndarray, np.ndarray]:
+def warp_box(sid: str, kind: str, world: np.ndarray, H: int, W: int,
+             nearest: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """The page at the world points (H*W, 2) ft (row by row, as world_grid gives them): grey (H, W) uint8 sampled
-    bilinearly, white off the page; kept (H, W) bool, the frame cut's kept area sampled nearest, False off the page."""
+    bilinearly (with nearest, each point takes its scan px as scanned: for a magnifier finer than the scan), white off
+    the page; kept (H, W) bool, the frame cut's kept area sampled nearest, False off the page."""
     series, sheet = sid.split("/")
     page = inputs.erased_page(series, sheet)
     kept = inputs.frame_cut(series, sheet)
@@ -48,6 +50,7 @@ def warp_box(sid: str, kind: str, world: np.ndarray, H: int, W: int) -> tuple[np
     q[~np.isfinite(q).all(1)] = -1e6               # no warp there: off the page
     mx = q[:, 0].reshape(H, W).astype(np.float32)
     my = q[:, 1].reshape(H, W).astype(np.float32)
-    grey = cv2.remap(page, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=255)
+    grey = cv2.remap(page, mx, my, cv2.INTER_NEAREST if nearest else cv2.INTER_LINEAR,
+                     borderMode=cv2.BORDER_CONSTANT, borderValue=255)
     k = cv2.remap(kept.astype(np.uint8), mx, my, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     return grey, k.astype(bool)

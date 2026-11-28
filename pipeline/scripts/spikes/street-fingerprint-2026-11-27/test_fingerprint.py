@@ -945,15 +945,15 @@ def test_ink_is_blended_by_darkness_and_coinciding_ink_multiplies():
     white, black, mid = (np.full((1, 3), v, np.uint8) for v in (255, 0, 51))
     kept, gone = np.ones((1, 3), bool), np.zeros((1, 3), bool)
     blue, orange = (255, 90, 0), (0, 140, 255)
-    img, alpha = spot_look._ink_layer([black], [kept], [blue])
+    img, alpha = spot_look.ink_layer([black], [kept], [blue])
     assert (img == blue).all() and (alpha == 1.0).all()
-    img, alpha = spot_look._ink_layer([white], [kept], [blue])
+    img, alpha = spot_look.ink_layer([white], [kept], [blue])
     assert (img == 255).all() and (alpha == 0.0).all()
-    img, _ = spot_look._ink_layer([mid], [kept], [blue])             # darkness 0.8: 80% of the way to blue
+    img, _ = spot_look.ink_layer([mid], [kept], [blue])             # darkness 0.8: 80% of the way to blue
     assert img[0, 0].tolist() == [255, round(255 - 0.8 * 165), round(255 - 0.8 * 255)]
-    img, _ = spot_look._ink_layer([black, black], [kept, kept], [blue, orange])
+    img, _ = spot_look.ink_layer([black, black], [kept, kept], [blue, orange])
     assert img[0, 0].tolist() == [0, round(90 * 140 / 255), 0]       # both black: the colours multiply to dark
-    img, alpha = spot_look._ink_layer([black], [gone], [blue])       # outside every map area: grey, no ink
+    img, alpha = spot_look.ink_layer([black], [gone], [blue])       # outside every map area: grey, no ink
     assert (img == spot_look.OUTSIDE).all() and (alpha == 0.0).all()
 
 
@@ -1088,3 +1088,100 @@ def test_band_text_reports_each_band_as_measured():
         ["y 2097870", "+10.9 ft", "blue ink 0.95", "green ink 0.98"]
     assert spot_look.band_text((2100375.0, 92, 5999949.0, 0.126, None, 0.0, None), "blue", "green") == \
         ["y 2100375", "no offset", "blue ink 0.13", "green no ink"]
+
+
+def _pair_args(**kw):
+    a = {"box": ["1000", "2000", "3000", "4000"], "sheets": "A,B", "window": ["1500", "1600"], "arrow": "3000",
+         "clear": None}
+    a.update(kw)
+    argv = ["1921", *a["box"], "--name", "t", "--sheets", a["sheets"], "--line-window", *a["window"],
+            "--arrow-y", a["arrow"]]
+    if a["clear"] is not None:
+        argv += ["--keep-clear", *a["clear"]]
+    return argv
+
+
+@pytest.mark.parametrize("kw, says", [
+    ({"box": ["3000", "2000", "1000", "4000"]}, r"the box: X1 must be east of X0 \(given X0 3000, X1 1000\)"),
+    ({"box": ["1000", "4000", "3000", "2000"]}, r"the box: Y1 must be north of Y0 \(given Y0 4000, Y1 2000\)"),
+    ({"sheets": "A,B,C"}, r"--sheets: needs two different sheet names, comma separated \(given 'A,B,C'\)"),
+    ({"sheets": "A,A"}, r"--sheets: needs two different sheet names, comma separated \(given 'A,A'\)"),
+    ({"window": ["1600", "1500"]}, r"--line-window: XB must be east of XA \(given XA 1600, XB 1500\)"),
+    ({"window": ["900", "1600"]}, r"--line-window: must lie inside the box's x 1000-3000 \(given 900-1600\)"),
+    # the magnifier shows the 250 ft of ground the gap is read over, centred on the arrow: it must fit in the box
+    ({"window": ["1020", "1100"]}, r"--line-window: its middle x 1060 must be at least 125 ft inside the box's x "
+                                   r"1000-3000, for the magnified ground"),
+    ({"arrow": "4100"}, r"--arrow-y: must be at least 125 ft inside the box's y 2000-4000, for the magnified ground "
+                        r"\(given 4100\)"),
+    ({"arrow": "2100"}, r"--arrow-y: must be at least 125 ft inside the box's y 2000-4000, for the magnified ground "
+                        r"\(given 2100\)"),
+    ({"clear": ["2000", "3000", "1500", "3500"]}, r"--keep-clear: X1 must be east of X0 \(given X0 2000, X1 1500\)"),
+])
+def test_pair_picture_refuses_bad_arguments_before_any_warping(monkeypatch, capsys, kw, says):
+    import spot_pair
+    monkeypatch.setattr(spot_pair.warpbox, "warp_box", lambda *a: pytest.fail("warped"))
+    monkeypatch.setattr(spot_pair, "main", lambda *a, **k: pytest.fail("ran"))
+    with pytest.raises(SystemExit) as e:
+        spot_pair.cli(_pair_args(**kw))
+    assert e.value.code == 2
+    assert re.search(says, capsys.readouterr().err)
+
+
+def test_pair_picture_number_is_the_bands_gap_in_whole_feet():
+    import spot_pair
+    reading = lambda d: (2096617.0, 92, 6000000.0, 0.98, None if d is None else 6000000.0 + d, 0.81, d)
+    assert spot_pair.gap_text(reading(19.1), 2.72) == "two copies of this line, 19 ft apart"
+    assert spot_pair.gap_text(reading(-13.6), 2.72) == "two copies of this line, 14 ft apart"   # either order
+    assert spot_pair.gap_text(reading(0.0), 2.72) == "one line here: the two copies coincide (read to 2.7 ft)"
+    with pytest.raises(ValueError, match="no gap to show: a sheet has no ink in the band at y 2096617"):
+        spot_pair.gap_text(reading(None), 2.72)
+
+
+def test_magnifier_enlarges_the_smaller_gap_to_16_px_in_a_whole_view():
+    import spot_pair
+    # a 13.6 ft gap at 2.72 ft per px is 5 px; in a picture 5600 px long shown whole at 1800 px, 16 px needs 10x
+    assert spot_pair.inset_zoom(13.6, 2.72, 5600) == 10
+    for gap, ft, long_px in ((13.6, 2.72, 5600), (19.1, 2.72, 7999), (5.4, 2.0, 3000), (40.0, 2.72, 1800)):
+        z = spot_pair.inset_zoom(gap, ft, long_px)
+        seen = lambda k: gap / ft * k * 1800 / long_px
+        assert seen(z) >= 16 > seen(z - 1)                       # the smallest whole enlargement that shows it
+    with pytest.raises(ValueError, match="the copies coincide"):
+        spot_pair.inset_zoom(0.0, 2.72, 5600)
+
+
+def test_magnifier_sits_beside_its_spot_clear_of_what_must_stay_visible():
+    import spot_pair
+    # panel 2000 x 1500 px, a 400 px inset, arrow 100 px; the arrow's tip just west of the line at (1200, 700), or
+    # just east of it at (1260, 700): west first, centred on the tip's row
+    w, e = (1200, 700), (1260, 700)
+    assert spot_pair.inset_place(2000, 1500, 400, w, e, 100, []) == (700, 500, "west")
+    # moved inside the panel near the top
+    assert spot_pair.inset_place(2000, 1500, 400, (1200, 50), (1260, 50), 100, []) == (700, 0, "west")
+    # no room to the west: east of the east tip
+    assert spot_pair.inset_place(2000, 1500, 400, (300, 700), (360, 700), 100, []) == (460, 500, "east")
+    # west is kept clear (the circled 13, say): east
+    assert spot_pair.inset_place(2000, 1500, 400, w, e, 100, [(650, 600, 760, 640)]) == (1360, 500, "east")
+    # a keep-clear box only touching the inset's edge does not block it
+    assert spot_pair.inset_place(2000, 1500, 400, w, e, 100, [(1100, 0, 1300, 1500)]) == (700, 500, "west")
+    with pytest.raises(ValueError, match="no room for the magnifier beside the spot at \\(1200, 700\\)"):
+        spot_pair.inset_place(2000, 1500, 400, w, e, 100, [(0, 0, 900, 1500), (1500, 0, 2000, 1500)])
+
+
+def test_the_arrows_band_is_centred_on_the_arrow():
+    import spot_pair
+    assert spot_pair.band_rows(500, 92) == (454 % 92, 454 // 92)    # band 454..545 holds row 500 in its middle
+    first, k = spot_pair.band_rows(500, 92)
+    assert first + k * 92 + 46 == 500
+    assert spot_pair.band_rows(46, 92) == (0, 0)
+
+
+def test_pair_ties_are_the_two_sheets_crossings_in_the_box_either_way_round():
+    import spot_pair
+    t = lambda a, b, x, y, bf, af: {"a": a, "b": b, "target": [x, y], "before_ft": bf, "after_ft": af,
+                                    "kind": "neither"}
+    ties = [t("S/A", "S/B", 10, 10, 30.0, 10.0), t("S/B", "S/A", 20, 20, 50.0, 20.0),
+            t("S/A", "S/B", 30, 30, 40.0, 30.0),
+            t("S/A", "S/C", 15, 15, 99.0, 99.0),       # another pair
+            t("S/A", "S/B", 500, 15, 99.0, 99.0)]      # outside the box
+    assert spot_pair.pair_ties(ties, "S/A", "S/B", (0, 0, 100, 100)) == {"n": 3, "before": 40.0, "after": 20.0}
+    assert spot_pair.pair_ties(ties, "S/A", "S/D", (0, 0, 100, 100)) == {"n": 0, "before": None, "after": None}
