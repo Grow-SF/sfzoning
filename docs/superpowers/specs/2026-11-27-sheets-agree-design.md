@@ -88,8 +88,8 @@ where their kept areas overlap, as described in Part 2. That gives 1,246 shared 
 | neither sheet matched it to today's map | 231 | 30.0 / 64.5 ft |
 
 One refit (Part 2) brought the last two kinds to 27.6 and 14.2 ft median. That run used Lake Merced's lines refit
-again from its street fit, not its saved `placed_lines` placement. Each sheet's own control points moved 0.0-1.1 ft median, and 0.6-30 ft at the most. No page
-centre moved by more than 1 ft.
+again from its street fit, not its saved `placed_lines` placement. Each sheet's own control points moved 0.0-1.1 ft
+median, and 0.6-30 ft at the most. No page centre moved by more than 1 ft.
 
 ## Part 1: pick placements so the series tiles the city
 
@@ -260,8 +260,8 @@ points" is the median distance of the sheet's own control points from their targ
 | 100525362 (Section 12) | 1 (1) | 266.3 | 74.2, cand. 4, 238 ft | 2 -> 2 ft | 41 | 10.18 -> 10.13 ft |
 
 - Bayview: step 3 had it at candidate 1, 3,962 ft from today's placement (its `placed/` result; that is the TPS
-  centre, while the 3,958 ft quoted earlier in this spec is the similarity centre measured while planning). The pick takes candidate 4,
-  whose centre is 40 ft from today's placement.
+  centre, while the 3,958 ft quoted earlier in this spec is the similarity centre measured while planning). The
+  pick takes candidate 4, whose centre is 40 ft from today's placement.
 - Lake Merced: picks candidate 1 and reuses its straight-line placement (`placed_lines`); centre 69 ft from today's
   placement after Part 1, 68 ft after Part 2. Its plain `placed/` result is 232 ft from today's placement, the
   `placed_lines` fit is the one that is 69.
@@ -279,6 +279,8 @@ Counts are over all 24 sheet pairs; 1,246 shared crossings in all.
 
 The Glen Park / Sunnyside pair (1921/20180102094348509 with 1921/20180102100525362, the Section 12 sheet): 119
 shared crossings, 19 of them "neither", median apart 9.4 ft before and 8.8 ft after, over all 119.
+(Later finding: the pair behind the owner's Glen Park crop is 094219795 / 094348509, and this pair lies further
+south-east; see Part C of `2026-11-27-leftovers-design.md`.)
 
 The pair with the most "neither" ties is 1921/20180102094317284 with Bayview (094325427): 103 shared crossings, 39
 "neither", median apart 35.5 ft before and 16.0 ft after.
@@ -318,6 +320,8 @@ pictures (about 2,000 px wide).
   area is no longer doubled. The Sunset and Richmond blocks line up with today's block lines (red). I saw no new
   seam, no stray line and no bent street. The grey-looking patches around Twin Peaks and the south-centre are where
   sheets overlap with hatched ink; they are in the step 3 picture too.
+- (Later finding: this pair is not the one behind the owner's Glen Park crop, which is 094219795 / 094348509; see
+  Part C of `2026-11-27-leftovers-design.md`.)
 - Seam picture, Glen Park / Sunnyside: the crossings of the two sheets (orange and blue dots) already lie almost on
   top of each other. In the "after" half the streets look the same as before, with no street bent where tie points
   were added. At this size the orange offsets are only a few pixels and I cannot see the magenta joins, so the

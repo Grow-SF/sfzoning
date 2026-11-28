@@ -79,8 +79,8 @@ A "different today" tie is a printed crossing that two neighbouring sheets both 
 a different crossing of today's map. Measured on 1921 (record `agree/1921_agree.json`; each sheet's matches read
 back from its `placed_tiled` control points):
 
-- **Never a block off.** The two crossings of today's map are 31.5-271.2 ft apart, median 77.5 ft. In 34 of 36 they
-  the second is the first one's nearest crossing on today's map. The two sheets' own marks of the printed crossing are
+- **Never a block off.** The two crossings of today's map are 31.5-271.2 ft apart, median 77.5 ft. In 34 of 36 the
+  second is the first one's nearest crossing on today's map. The two sheets' own marks of the printed crossing are
   only 2.6-106.4 ft apart before the seam step (median 22.9), 21.0 median after: the sheets agree with each other on
   where the crossing is printed; they disagree only on which of two close crossings of today's map it is.
 - **Three kinds, by the street names at today's two crossings** (`streets.parquet`, active rows; every crossing lies
@@ -127,10 +127,11 @@ back from its `placed_tiled` control points):
   street, 12-53 ft; the Glen Ave diagonal shows as two crossed lines. After: 14.8 ft median, last street 3-35 ft.
 - **The grid's east edge line is not reached by the seam step.** Neither sheet has a single crossing on that line
   (0 crossings on each between x 5,999,900 and 6,000,150; the streets end there), so no tie can hold it. Their
-  copies of the line are -14 to +21 ft apart before and +3 to +18 ft after, band by band (094348509 minus
-  094219795; a slight relative turn). 094254223 prints a street there instead (edges at about x 6,000,002 and
-  6,000,068) and shares no crossing with 094348509 at all. In the darker-wins stitched picture these give two to
-  four parallel lines within about 70 ft along the grid's east side.
+  copies of the line are -10.9 to +19.1 ft apart before and +5.4 to +16.3 ft after, measured band by band in the
+  nine bands that hold the line in both sheets (094348509 minus 094219795; Results, Part C). 094254223 prints a
+  street there instead (edges at about x 6,000,002 and 6,000,068) and shares no crossing with 094348509 at all. In
+  the darker-wins stitched picture these give two to four parallel lines within about 70 ft along the grid's east
+  side (a planning-time reading by eye; the Results do not measure it).
 - This is a finding, not a fix: a printed line with no crossing on it gets no tie under the current method.
 
 **The picture** (my design): one full-size picture of the box x 5,996,500-6,001,000, y 2,095,500-2,100,500 at the
@@ -147,8 +148,9 @@ by a black line. Plus the measured numbers and the seam picture of the pair (`se
   `warpbox.py`, `diff_today.py`, `spot_look.py`; tests in `test_fingerprint.py`.
 - Record: each tie in `agree/<series>_agree.json` gains `today_a` / `today_b` (the index into today's crossings each
   sheet matched, or null); each stitched sidecar gains `grid_error_px`. Nothing else in either changes.
-- Pictures and numbers (not committed): `agree/1921_different_today_*.jpg` and `.json`, `agree/1921_spot_glen_park.jpg`
-  and `.json`, `agree/1921_seam_20180102094219795_20180102094348509.jpg`.
+- Pictures and numbers (not committed): `agree/1921_different_today_*.jpg`, `.json` and the printout `.txt`;
+  `agree/1921_spot_glen_park.jpg`, `agree/1921_spot_glen_park_line.jpg`, `.json` and the printout `.txt`;
+  `agree/1921_seam_20180102094219795_20180102094348509.jpg`.
 
 ## Questions only the owner can answer
 
@@ -159,8 +161,8 @@ by a black line. Plus the measured numbers and the seam picture of the pair (`se
 2. **Which print is right at the grid's east edge?** 094219795 and 094348509 draw a single line there with the grid
    to the west (094348509 hatches the land east of it with no streets); 094254223 draws a street there with blocks
    to the east and hatched land to the west. Whether 094254223's west street edge is the same printed line as the
-   other two decides whether the sheets disagree there by about 9 ft or by 23-32 ft. This is a reading of the maps,
-   so it is yours.
+   other two decides whether the sheets disagree there by about 9 ft or by 23-32 ft (planning-time readings; the
+   Results do not measure 094254223's street). This is a reading of the maps, so it is yours.
 3. After the Part B pictures: does any of the three kinds need a rule? (Your earlier answer was "will need to see
    what you mean"; nothing is decided here.)
 
@@ -170,7 +172,8 @@ Run on 2026-11-27 at commit 91d00c0, cost $0. Paths in this section are under `p
 `scripts/spikes/street-fingerprint-2026-11-27`, `D` = `data/place/street-fingerprint`); pictures are under `D/`.
 Tests named below are in `S/test_fingerprint.py`. Each command check below was run by the task that made the
 change (its report is in `.superpowers/sdd/2026-11-27-leftovers/`); the `awk` line check and `tiling.py
-nosuchseries` were run in the last task.
+nosuchseries` were run in the last task. The final review's fixes (commit 767200f) reran the Glen Park spot and Part
+B; Part C below is from that rerun.
 
 ### Part A: every finding done, and the check that shows it
 
@@ -250,6 +253,48 @@ nosuchseries` were run in the last task.
   `test_marks_stay_at_least_4_px_wide_when_the_line_picture_is_shrunk_to_1800_px`,
   `test_pieces_are_gridded_to_the_smallest_longer_side`.
 
+**Final review** (the whole-branch review's findings, each done, with its test or check):
+- F1. The grey-level cut-off of 128 is gone. The Part C line is read by summed darkness with no threshold, and the
+  ink is drawn by blending with no threshold (see "How the line is read" in Part C):
+  `test_line_offsets_read_each_sheets_line_band_by_band`,
+  `test_darkness_has_no_threshold_and_nothing_outside_the_map_area`,
+  `test_ink_is_blended_by_darkness_and_coinciding_ink_multiplies`, `test_band_text_reports_each_band_as_measured`.
+  `grep` finds no "rows inked" wording and no `INK` left in `spot_look.py`.
+- F2. The BEFORE caption compares `placed_tiled` with step 3's own file, `placed_lines` first, then `placed`:
+  `test_before_caption_says_same_as_step_3_only_when_every_sheet_is`.
+- F3. `rerun_check` reports a key that is new in the record, and a sidecar key other than `grid_error_px`:
+  `test_same_record_accepts_only_the_added_tie_fields`, `test_a_sidecar_may_gain_only_the_grid_error`.
+- F4. `spot_look.py` refuses bad arguments before it warps anything, and says what was given and what is needed:
+  `test_spot_refuses_bad_arguments_before_any_warping` (9 cases),
+  `test_spot_refuses_a_line_sheet_that_cannot_reach_the_box_before_any_warping`.
+- F5. A sheet with no placement is left out with a message and listed in the json (`left_out`):
+  `test_a_sheet_without_a_placement_is_left_out_by_name`.
+- F6. The spot key says "Each row is the whole box" and gives the 3 px panel border; the line key gives the strip
+  border from `mark_sizes`. The docstrings, usage text, option help and keys of `spot_look.py` and `diff_today.py`
+  were read against the code. Part B's key now says each panel is the sheet sampled at the finer of the two
+  sheets' own ft per px, then enlarged without smoothing. `diff_today.py 1921` was rerun and its json is
+  byte-identical (`cmp`).
+- F7. The line picture's layout note now says when the mark sizes did not settle. This was checked by reading the
+  code; no test.
+- F8. This doc's design sections: the recon offsets are replaced by the measured ones, the unmeasured readings are
+  marked as planning-time readings, the typo is fixed, the "35 of 36" is counted from the json, and the Outputs list
+  is complete.
+- F9. The sheets-agree spec points to Part C beside its two "Glen Park / Sunnyside pair" passages.
+- D1. Every reader of the placements or the record refuses a set cut short mid-write ("an interrupted write of 1921
+  was found: run agree_series.py 1921 again"). The step 3 stitch reads none of that set and is not refused:
+  `test_readers_refuse_a_swap_cut_short` (4 states),
+  `test_readers_refuse_a_first_write_cut_short_and_a_putting_back_cut_short`,
+  `test_readers_accept_a_whole_set_with_or_without_leftovers_of_a_finished_or_unstarted_swap`,
+  `test_every_reader_of_the_set_refuses_one_cut_short`.
+- D2. `FOLDERS` lives in one light module, `series_set.py`:
+  `test_rerun_check_and_agree_series_share_one_folder_list`.
+- D3. `write_series` refuses a part of the set: `test_writing_refuses_part_of_the_set_before_touching_anything`.
+- D4. The `BORDER_STEP_PX` comment now says it finds candidates only. This was checked by reading; no test.
+- D5. The sheets-agree spec's prose lines over 120 characters are re-wrapped and no word changed (`git diff
+  --word-diff`). Its four table rows over 120 characters stay, because a table row cannot be wrapped.
+- Tidy-ups in `diff_today.py`: two spacing typos are fixed, and a name that was bound a second time for no reason is
+  dropped. Its json is byte-identical.
+
 ### How "nothing moved" was shown
 
 - Tests: `TESTS` gives `49 passed`.
@@ -266,6 +311,23 @@ nosuchseries` were run in the last task.
 - Seams (Step 4): the two earlier seam pictures and the new Glen Park pair were redrawn.
 - Pictures (Step 5): `PY S/rerun_check.py 1921 D/leftovers-check/before --pictures` printed the three lines above
   and `pictures: 11 byte-identical, 3 sidecars identical on their old keys` (9 stitched pictures, 2 seam pictures).
+- **After the final review's fixes** (commit 767200f), the tests gave `73 passed`, and the same command printed:
+  ```
+  placed_tiled: 14 sheets byte-identical
+  placed_agree: 14 sheets byte-identical
+  record: identical apart from the added tie fields today_a, today_b
+  pictures: stitched/1921_stitched_step3.json stale is new
+  ```
+  - **The last line is not a moved picture.** It comes from the check made stricter in that review (F3), which now
+    reports a sidecar key that the snapshot does not have.
+  - **The key and its value.** `stale` is the sidecar's list of stale placements. `stitch.py` has written it since
+    commit 25f4d76, which is older than this branch. The snapshot's step 3 sidecar was made by an older stitch run,
+    so it does not have the key. The live value is `{}`: no placement is stale.
+  - **The rest is unchanged.** No other difference was printed: all 11 pictures are byte-identical, and every
+    sidecar key the snapshot has holds its old value.
+  - **Not loosened.** I left the check as it is rather than loosen it to pass.
+  - **Part B and C.** `diff_today.py 1921` was rerun after its key text changed; its json is byte-identical to
+    before (`cmp`). The Glen Park spot was rerun with the new line reading (Part C).
 
 ### Part B: the 36 "different today" crossings
 
@@ -280,8 +342,9 @@ From `D/agree/1921_different_today.txt` (and `.json`, one row per tie):
 - The second crossing is the first one's nearest crossing of today's map in 34 of 36 (not in #24, Augusta vs
   Gaven at San Bruno Ave, and #27, Jerrold / Rankin vs Jerrold).
 - The two sheets' own marks of the printed crossing: before median 22.9 ft, max 106.4 ft; after median 21.0 ft, max
-  106.7 ft. In most ties the two marks lie closer together (median 21.0 ft) than today's two crossings do (median
-  77.5 ft); in a few they are far apart (largest 106.7 ft, #9).
+  106.7 ft. In 35 of the 36 ties the two marks end closer together than today's two crossings are (counted from
+  each row's `after_ft` and `gap_ft` in the json; medians 21.0 and 77.5 ft); the one exception is #9, where the
+  marks end 106.7 ft apart and today's crossings are 96.6 ft apart.
 - 51 of the 72 marks lie nearer their own sheet's match than the other sheet's.
 
 Pictures:
@@ -339,69 +402,99 @@ shared crossing, before the seam step and after it:
 **Crossings in the line window** (x 5,999,940 to 6,000,080 ft, the whole height of the box), after the seam step:
 094219795 0, 094348509 0, 100525362 0, 094254223 7 (it prints a street there).
 
-**The grid's east-edge line, band by band.** Each band is 250 ft tall (92 rows of 2.72 ft; the last band 88). In
-each band, each sheet's line is the window's column inked in the most rows; "rows" says in how many of the band's
-rows that column is inked. Each line's x is read to 1 px = 2.72 ft. Offset = green (094348509) minus blue
-(094219795), in ft. Before is Part 1 (for these four sheets the same as step 3); after is with the tie points.
+**How the line is read.** The line is read one band at a time. Each band is 250 ft tall: 92 rows of 2.72 ft, and
+the last band 88 rows. In each band, each sheet's line is the window's column with
+the most ink, adding up each px's darkness down the band. A px's darkness runs from 0 for white to 1 for black, and
+it is 0 outside the sheet's map area. No grey level is used as a cut-off.
+
+The "ink share" beside each column is that sum divided by the band's rows. 1.00 means solid black all the way down;
+0 means blank. A sheet with no darkness at all in a band has no reading ("-").
+
+Each line's x is read to 1 px (2.72 ft). The printed line is 2 to 3 px wide (5 to 8 ft) at this scale. So an offset
+between the two sheets is good to about one px each way, and a difference of 2.7 ft between two bands is within
+that.
+
+The plan first read the line as the column with the most rows darker than grey 128. That reading leaned west. Where
+the line is 2 or 3 columns wide, those columns were all darker than 128 in every row, and the tie went to the
+westmost. It also moved by 1 to 3 px with the grey level chosen.
+
+The final review removed that cut-off. Of the 36 readings in the nine bands that hold the line, 12 moved 1 px east
+under the new reading, and none moved further. The comparison is in
+`D/plan-scratch/f1_ink_share_compare.txt` and `f1b_ties.txt` (not committed).
+
+Offset = green (094348509) minus blue (094219795), in ft. Before is Part 1 (for these four sheets the same as step 3);
+after is with the tie points.
 
 ```
              BEFORE                                         AFTER
-      y      blue x   rows   green x   rows   offset       blue x   rows   green x   rows   offset
-2100375     5999954  12/92         -   0/92        -      5999949  12/92         -   0/92        -
-2100124     5999957   8/92         -   0/92        -      5999949   7/92         -   0/92        -
-2099874     6000017  28/92         -   0/92        -      5999940  25/92         -   0/92        -
-2099623     5999989  33/92         -   0/92        -      5999954  32/92         -   0/92        -
-2099373     6000033  30/92         -   0/92        -      5999940  31/92         -   0/92        -
-2099122     6000011  35/92   6000028  13/92    +16.3      5999946  35/92   6000044  20/92    +98.0
-2098872     5999979  26/92   6000030  58/92    +51.7      5999987  28/92   6000068  52/92    +81.7
-2098621     5999951  28/92   6000030  82/92    +79.0      5999946  28/92   6000044  88/92    +98.0
-2098371     6000038  63/92   6000028  92/92    -10.9      6000033  64/92   6000036  92/92     +2.7
-2098120     6000033  92/92   6000028  92/92     -5.4      6000030  92/92   6000036  92/92     +5.4
-2097870     6000030  92/92   6000030  92/92     +0.0      6000025  92/92   6000036  92/92    +10.9
-2097619     6000019  92/92   6000028  92/92     +8.2      6000017  92/92   6000033  92/92    +16.3
-2097369     6000014  92/92   6000028  92/92    +13.6      6000014  92/92   6000030  92/92    +16.3
-2097118     6000006  92/92   6000022  92/92    +16.3      6000008  92/92   6000025  92/92    +16.3
-2096868     6000003  92/92   6000022  81/92    +19.1      6000006  92/92   6000022  82/92    +16.3
-2096617     6000000  92/92   6000019  77/92    +19.1      6000003  92/92   6000019  76/92    +16.3
-2096367     5999995  52/92   6000017  92/92    +21.8      6000000  56/92   6000017  92/92    +16.3
-2096116           -   0/92   6000014  75/92        -            -   0/92   6000014  76/92        -
-2095866           -   0/92   6000011  92/92        -            -   0/92   6000011  92/92        -
-2095621           -   0/88   6000011  88/88        -            -   0/88   6000011  88/88        -
+      y      blue x  share   green x  share   offset       blue x  share   green x  share   offset
+2100375     5999954   0.13         -   0.00        -      5999949   0.13         -   0.00        -
+2100124     5999957   0.08         -   0.00        -      5999951   0.09         -   0.00        -
+2099874     5999940   0.29         -   0.00        -      6000011   0.27         -   0.00        -
+2099623     5999962   0.36         -   0.00        -      5999981   0.35         -   0.00        -
+2099373     6000033   0.32         -   0.00        -      5999940   0.33         -   0.00        -
+2099122     5999957   0.37   6000028   0.13    +70.8      5999946   0.37   6000044   0.20    +98.0
+2098872     5999976   0.27   6000033   0.60    +57.2      5999984   0.28   6000071   0.55    +87.1
+2098621     5999951   0.29   6000030   0.87    +79.0      5999946   0.30   6000041   0.92    +95.3
+2098371     6000038   0.67   6000028   0.99    -10.9      6000033   0.70   6000038   0.99     +5.4
+2098120     6000036   0.99   6000028   0.99     -8.2      6000030   0.99   6000036   0.99     +5.4
+2097870     6000030   0.94   6000030   0.98     +0.0      6000028   0.95   6000036   0.98     +8.2
+2097619     6000022   0.98   6000030   0.98     +8.2      6000019   0.98   6000033   0.97    +13.6
+2097369     6000014   0.97   6000028   0.95    +13.6      6000014   0.98   6000030   0.93    +16.3
+2097118     6000008   0.99   6000025   0.97    +16.3      6000011   0.99   6000025   0.95    +13.6
+2096868     6000006   0.98   6000022   0.85    +16.3      6000006   0.98   6000022   0.85    +16.3
+2096617     6000000   0.98   6000019   0.81    +19.1      6000006   0.98   6000019   0.80    +13.6
+2096367     5999998   0.55   6000017   0.98    +19.1      6000000   0.59   6000017   0.98    +16.3
+2096116           -   0.00   6000014   0.78        -            -   0.00   6000014   0.78        -
+2095866           -   0.00   6000011   0.94        -            -   0.00   6000014   0.95        -
+2095621           -   0.00   6000011   0.97        -            -   0.00   6000011   0.97        -
 ```
 
-**Which bands do not measure the line** (an observation from the table and the line picture; nothing in the code
-judges, marks or drops a band, and there is no cut-off):
-- y 2,099,122, 2,098,872 and 2,098,621: blue's column is inked in only 26 to 35 of 92 rows, before and after. In
-  the line picture these bands hold no blue north-south line at all, only blue hatching strokes. Green's part there
-  is the top arc of the circled "SECTION 13", with green's map-area edge just above it (band 2,099,122, green 13
-  and 20 of 92 rows), the circle itself (band 2,098,872, 52 and 58 rows), and then the circle's lower part with the
-  start of green's own line (band 2,098,621, 82 and 88 rows). So the +16 to +98 ft there pair blue's hatching with
-  green's circle or line; they are not two copies of one printed line.
-- North of y 2,099,248 only blue has ink in the window (7 to 33 of 92 rows, hatching and lettering), so no offset.
-- South of y 2,096,242 only green has ink (75 to 92 rows), so no offset.
-- Blue's line begins in band 2,098,371 (63 and 64 of 92 rows) and is whole (92 of 92) from 2,098,120 to 2,096,617.
+**Which bands do not measure the line.** This is read from the table and the line picture. Nothing in the code
+judges, marks or drops a band, and there is no cut-off.
+- **y 2,099,122, 2,098,872 and 2,098,621.** Blue's ink share is only 0.27 to 0.37, before and after. In the line
+  picture these bands hold no blue north-south line at all, only blue hatching strokes.
+  - Green's part there is the "SECTION 13" circle. At 2,099,122 it is the circle's top arc, with green's map-area
+    edge just above it (share 0.13 before, 0.20 after). At 2,098,872 it is the circle itself (0.60 and 0.55). At
+    2,098,621 it is the circle's lower part where green's own line begins (0.87 and 0.92).
+  - So the +57 to +98 ft offsets there pair blue's hatching with green's circle or line. They are not two copies of
+    one printed line.
+  - Blue's column in these bands jumps from band to band, and between the two readings (for example +16.3 ft under
+    the old reading and +70.8 ft under the new one at 2,099,122, before). That is expected where there is no line
+    to find.
+- **North of y 2,099,248.** Only blue has ink in the window (share 0.08 to 0.36: hatching and lettering), so there
+  is no offset.
+- **South of y 2,096,242.** Only green has ink (share 0.78 to 0.97), so there is no offset.
+- **Where the line is read.** Blue's line begins in band 2,098,371 (share 0.67 before, 0.70 after). It is nearly
+  solid (0.94 to 0.99) from 2,098,120 to 2,096,617, and half the band at 2,096,367 (0.55 and 0.59), where it ends.
   The nine bands from 2,098,371 to 2,096,367 measure the line in both sheets.
 
 **What the numbers show, and what they do not.**
-- Before the seam step, the two copies of the line cross over: green 10.9 ft west of blue at y 2,098,371, on top
-  of it at 2,097,870, and up to 21.8 ft east of it at 2,096,367. After it, they run side by side: green 16.3 ft
-  (6 px) east of blue in every band from 2,097,619 south, and 2.7 to 10.9 ft east further north. The cross-over
-  went away; a gap of 16.3 ft is left.
-- Neither sheet has a single scan crossing in the window, so no tie sits on this line. All 51 ties of the pair in
-  the box lie west of it (x 5,999,702 ft or less; after the seam step the line is at x 6,000,000 to 6,000,036 in
-  the nine bands that measure it).
-- The three ties nearest the stretch where the gap is 16.3 ft lie at x about 5,999,670 to 5,999,700, some 300 ft
-  west of the line. After the seam step they end 16.1 ft apart (y 2,096,691), 19.3 ft (y 2,096,475) and 35.2 ft
-  (y 2,096,069): about as far apart as the line's gap (16.1 ft is within the 2.7 ft the line is read to), or further.
-- The other side: of the pair's 51 ties in the box, 22 end 16.3 ft or more apart, and the rest less, the 16.1 ft
-  tie above among them (median of all 51: 15.6 ft; largest 50.3 ft). The 23 "neither" ties end 14.8 ft apart
-  (median), up to 35.2 ft. A tie within the rows where the gap is 16.3 ft, at x 5,999,617, y 2,097,555, ends 5.6 ft
-  apart.
-- The two measures are not the same kind: a tie's "ft apart" is the straight-line distance between the two sheets'
-  marks; the line's offset is east-west only.
-- So the numbers show that this line has no crossing and therefore no tie, and that the cross-over went away. They
-  do not separate whether the 16 ft left over comes from the missing tie or from the leftover the ties themselves
-  keep.
+- **Before the seam step,** the two copies of the line cross over. Green is 10.9 ft west of blue at y 2,098,371, on
+  top of it at 2,097,870, and up to 19.1 ft east of it at 2,096,617 and 2,096,367.
+- **After it,** they run side by side. Green is 13.6 to 16.3 ft (5 or 6 px) east of blue in every band from
+  2,097,619 south, and 5.4 to 8.2 ft east further north. The cross-over went away, and a gap of 13.6 to 16.3 ft is
+  left.
+- **No tie sits on this line.** Neither sheet has a single scan crossing in the window. All 51 ties of the pair in
+  the box lie west of it, at x 5,999,702 ft or less. After the seam step the line is at x 6,000,000 to 6,000,038 in
+  the nine bands that measure it.
+- **The three nearest ties.** These are the ties nearest the stretch where the gap is 13.6 to 16.3 ft. They lie at
+  x about 5,999,670 to 5,999,700, some 300 ft west of the line. After the seam step they end 16.1 ft apart
+  (y 2,096,691), 19.3 ft apart (y 2,096,475) and 35.2 ft apart (y 2,096,069). That is about as far apart as the
+  line's two copies, or further.
+- **The pair's other ties.** Of the pair's 51 ties in the box:
+  - 22 end 16.3 ft or more apart;
+  - 10 end between 13.6 and 16.3 ft apart, the 16.1 ft tie above among them;
+  - 19 end less than 13.6 ft apart.
+
+  The median of all 51 is 15.6 ft, inside the line's 13.6 to 16.3 ft, and the largest is 50.3 ft. The 23
+  "neither" ties end 14.8 ft apart (median), up to 35.2 ft. A tie within the rows of that stretch, at x 5,999,617,
+  y 2,097,555, ends 5.6 ft apart.
+- **Two different measures.** A tie's "ft apart" is the straight-line distance between the two sheets' marks. The
+  line's offset is east-west only.
+- **So:** the numbers show that this line has no crossing and therefore no tie, and that the cross-over went away.
+  They do not separate whether the 14 to 16 ft left over comes from the missing tie or from the leftover the ties
+  themselves keep.
 
 Pictures:
 - `agree/1921_spot_glen_park.jpg` (3438 x 4362 px). RESULT: the Glen Park box (the old 1921 grid with the circled
@@ -410,14 +503,18 @@ Pictures:
   grid streets and the Glen Ave diagonal shows as a blue and a green line; after, most pairs are one dot and the
   diagonal is one dark line. The grid's east edge, under the "line window" bracket, is crowded here with hatching
   and the dashed map-area edges; read it in the line picture below.
-- `agree/1921_spot_glen_park_line.jpg` (5756 x 7183 px). RESULT: the line window alone, enlarged 6 times, with
-  every band's numbers beside it. Look at the two middle strips of each piece ("BEFORE lines", "AFTER lines"):
-  one bar per sheet at the measured column. In the right-hand piece, before, the bars start as one dark bar (y
-  2,097,870) and move apart down the strip; after, they stand apart by the same white gap (16.3 ft) in every band
-  from y 2,097,619 south, a little narrower (10.9 ft) just above.
-  In the left-hand piece blue's bars jump about from band to band north of y 2,098,371: those are the hatching
-  readings named above. In its last two bands (y 2,098,371 and 2,098,120), before, green's bar stands west of
-  blue's; after, east of it.
+- `agree/1921_spot_glen_park_line.jpg` (5792 x 7301 px). RESULT: the line window alone, enlarged 6 times, in two
+  pieces of 10 bands, with every band's numbers beside it.
+  - Look at the two middle strips of each piece ("BEFORE lines", "AFTER lines"). They hold one bar per sheet at
+    the measured column, and each bar sits on its sheet's line in the print strip beside it.
+  - In the right-hand piece, before, the bars start as one dark bar (y 2,097,870) and move apart down the strip.
+    After, they stand apart by a white gap of 13.6 to 16.3 ft in every band from y 2,097,619 south, and a narrower
+    one (8.2 ft) just above.
+  - In the left-hand piece, blue's bars jump about from band to band north of y 2,098,371: those are the hatching
+    readings named above. In its last two bands (y 2,098,371 and 2,098,120), green's bar stands west of blue's
+    before and east of it after.
+  - The print strips draw each px blended from white toward its sheet's colour by how dark the scan is. So the ink
+    has soft, pale edges, not the hard edges of the earlier threshold picture.
 - `agree/1921_seam_20180102094219795_20180102094348509.jpg` (3140 x 711 px; 114 shared crossings, 28 not on
   today's map). RESULT: the overlap of the two Glen Park sheets, before (left) and after (right) the seam step, each
   shared crossing as an orange dot (094219795) and a blue dot (094348509), yellow ring = not on today's map. Look
@@ -441,9 +538,17 @@ Pictures:
   radius 10 with a white halo; a title saying what the picture is of; the line window moved to a picture of its
   own, enlarged, with equal bars per sheet per band (dark where they coincide, white between them where apart);
   the BEFORE caption checked against the step 3 files; the 2.72 ft reading resolution stated.
-- **In Part C three northern bands are reported, not dropped.** The table gives, for every band, how many rows
-  each sheet's column inks, and the bands that are not the line are named above by observation. No cut-off was
-  added.
+- **In Part C three northern bands are reported, not dropped.** The table gives each sheet's ink share for every
+  band, and the bands that are not the line are named above by observation. No cut-off was added.
+- **The 128 grey-level cut-off the plan set for Part C was removed in the final review.** The line is now the column
+  with the most summed darkness, and its ink share is reported beside it. The pictures draw ink by blending white
+  toward each sheet's colour by darkness. Neither uses any cut-off. This moved 12 of the 36 line readings in the
+  nine line bands by 1 px (2.72 ft) east, and none further. The old reading leaned west through how ties between
+  equally inked columns were broken, and it moved 1 to 3 px with the grey level chosen ("How the line is read").
+  As a result the gap left after the seam step reads 13.6 to 16.3 ft, where the old reading gave 16.3 ft.
+- **Part B's panels stay as drawn** (final review). Each sheet is sampled bilinearly at the finer sheet's own ft
+  per px, then enlarged to 600 px nearest-neighbour by a factor that is not a whole number, so a panel is slightly
+  soft. This is display only; the key now says how the panel is sampled.
 
 ### Questions for the owner (kept from above)
 
