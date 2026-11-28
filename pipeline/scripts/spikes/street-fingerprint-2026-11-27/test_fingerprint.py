@@ -678,3 +678,16 @@ def test_seam_picture_refuses_a_stitched_picture_drawn_without_one_of_the_sheets
     monkeypatch.setattr(sheetdata, "OUT", tmp_path)
     with pytest.raises(SystemExit, match=r"1921_stitched_tiled\.jpg was drawn without 1921/b$"):
         seam_look.main("1921", "a", "b")
+
+
+def test_two_crossings_of_today_are_told_apart_by_their_street_names():
+    import diff_today
+    f = frozenset
+    rel = diff_today.street_relation
+    assert rel(f({"DETROIT ST", "MONTEREY BLVD"}), f({"MONTEREY BLVD", "DETROIT ST"})) == "same streets"
+    assert rel(f({"MISSION ST", "ROLPH ST"}), f({"MISSION ST", "NIAGARA AVE"})) == "shares a street"
+    assert rel(f({"BERNAL HEIGHTS BLVD", "NEVADA ST", "POWHATTAN AVE"}), f({"NEVADA ST", "POWHATTAN AVE"})) \
+        == "shares a street"
+    assert rel(f({"DEL VALE AVE", "ENCLINE CT"}), f({"MARIETTA DR", "REPOSA WAY"})) == "no street shared"
+    with pytest.raises(ValueError, match="no street name"):
+        rel(f(), f({"MISSION ST"}))
