@@ -2,8 +2,10 @@
 
 agree_series.write_series writes a series' run beside the old one and swaps it in by renames, the record last.  A
 process that dies during the swap leaves a mixed set on disk (a new placed_tiled/ beside the old placed_agree/ and
-record, or a folder missing) until the next agree_series.py run puts it right.  Every reader of placed_tiled/,
-placed_agree/ or the record calls whole_set first, so it refuses such a set instead of reading it without a word.
+record, or a folder missing) until the next agree_series.py run puts it right.  Every script of this spike that
+reads placed_tiled/, placed_agree/ or the record calls whole_set first (stitch.py when its kinds hold either
+folder, seam_look.py, diff_today.py, spot_look.py, rerun_check.py, tiling.py; warpbox.py reads only for spot_look
+and diff_today), so it refuses such a set instead of reading it without a word.
 No heavy imports: agree_series.py, rerun_check.py and the readers all import this.
 """
 from pathlib import Path

@@ -12,7 +12,7 @@ most of that agreeing.
 With a sheet name, every candidate the placement fitted for that sheet is measured the same way against the other
 sheets as placed (and its page centre's distance from today's placement, check only; "-" when the sheet has no
 placement of today's).  The candidates are those of the three step 1 candidates, as in agree_series.py: the list
-the picks chose from.
+the picks chose from.  A series whose placements are cut short mid-write is refused (series_set.whole_set).
 
 usage: tiling.py SERIES [SHEET]
 """
@@ -33,6 +33,7 @@ import agree_series  # noqa: E402
 import spectrum  # noqa: E402
 import stitch  # noqa: E402
 import place_sheet  # noqa: E402
+from series_set import whole_set  # noqa: E402
 import vote as oldvote  # noqa: E402
 from sfzmaps import config  # noqa: E402
 from sfzmaps.transform import GCP, SheetTransform  # noqa: E402
@@ -55,6 +56,7 @@ def against(W: np.ndarray, others: np.ndarray, zone: float, tol: float) -> tuple
 
 
 def main(series: str, sheet: str | None):
+    whole_set(series, sheetdata.OUT)                   # reads placed_agree (stitch.KINDS): refuse a cut-short set
     city = sheetdata.city()
     nums = place_sheet.training_numbers()
     core = min(c["core"] for c in nums["table"]["bands"][-1]["cells"] if "core" in c)

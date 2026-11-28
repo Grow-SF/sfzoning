@@ -579,13 +579,15 @@ def test_every_reader_of_the_set_refuses_one_cut_short(tmp_path, monkeypatch):
     import seam_look
     import spot_look
     import stitch
+    import tiling
     _old_set(tmp_path)
     _cut_short(monkeypatch, tmp_path, lambda p: p.name == "1921" and p.parent.name == "placed_agree")
     monkeypatch.setattr(sheetdata, "OUT", tmp_path)
     says = "an interrupted write of 1921 was found"
     for run in (lambda: stitch.main("1921", 6.5), lambda: seam_look.main("1921", "kept", "dropped"),
                 lambda: diff_today.main("1921"), lambda: rerun_check.main(["1921", str(tmp_path / "snap")]),
-                lambda: spot_look.main("1921", (0.0, 0.0, 1.0, 1.0), "t", None, None)):
+                lambda: spot_look.main("1921", (0.0, 0.0, 1.0, 1.0), "t", None, None),
+                lambda: tiling.main("1921", None)):
         with pytest.raises(SystemExit, match=says):
             run()
     stitch_step3 = []                                  # step 3's stitch reads none of the set: it is not refused
@@ -676,16 +678,26 @@ def test_a_new_stale_record_passes_only_when_empty_and_is_named():
     import rerun_check
     old = {"x0": 0.0}
     # an older stitch.py wrote no stale record; today's writes {} when nothing is stale: equal, and said so
-    assert rerun_check.same_sidecar(old, {**old, "stale": {}}, "s.json") == (
-        [], ["pictures: s.json stale: {} where the snapshot has no such key (nothing stale)"])
+    assert rerun_check.same_sidecar(old, {**old, "stale": {}, "grid_error_px": {}}, "s.json") == (
+        [], ["pictures: s.json stale: {} where the snapshot has no such key (nothing stale)"],
+        ["grid_error_px", "stale"])                    # the new keys accepted, named for the printout
     # a stale record that names a sheet means a picture drawn from an out-of-date placement: a difference
     stale = {"1921/A": [["placed_agree", "a", "placed_lines", "b"]]}
     assert rerun_check.same_sidecar(old, {**old, "stale": stale}, "s.json") == (
-        [f"pictures: s.json stale is new: {json.dumps(stale)}"], [])
+        [f"pictures: s.json stale is new: {json.dumps(stale)}"], [], [])
     # a stale record in both is compared as any old key
-    assert rerun_check.same_sidecar({**old, "stale": {}}, {**old, "stale": {}}, "s.json") == ([], [])
+    assert rerun_check.same_sidecar({**old, "stale": {}}, {**old, "stale": {}}, "s.json") == ([], [], [])
     assert rerun_check.same_sidecar({**old, "stale": {}}, {**old, "stale": stale}, "s.json") == (
-        ["pictures: s.json stale differs"], [])
+        ["pictures: s.json stale differs"], [], [])
+
+
+def test_the_pictures_line_names_the_new_sidecar_keys_found():
+    import rerun_check
+    assert rerun_check.pictures_line(11, 3, ["grid_error_px", "stale"]) == (
+        "pictures: 11 byte-identical, 3 sidecars identical on their old keys; new keys found and accepted: "
+        "grid_error_px, stale")
+    assert rerun_check.pictures_line(2, 1, []) == ("pictures: 2 byte-identical, 1 sidecars identical on their old "
+                                                   "keys; no new keys")
 
 
 def test_a_newer_lower_precedence_transform_is_reported_stale(tmp_path):
@@ -904,6 +916,21 @@ def test_line_offsets_read_each_sheets_line_band_by_band():
     # a band with no darkness at all (white, or outside the sheet's map area) is no reading, never a position
     a[250:, :] = 0.0
     assert spot_look.line_offsets(a, b, 1000.0, 5000.0, 2.0, 250)[1] == (4250.0, 250, None, 0.0, 1013.0, 0.02, None)
+
+
+def test_equally_dark_columns_are_read_at_the_centre_of_their_run():
+    import spot_look
+    blank = np.zeros((10, 20))
+    a = np.zeros((10, 20))
+    a[:, 6:8] = 1.0                                   # two adjacent columns equally dark (a saturated 2 px line)
+    x = spot_look.line_offsets(a, blank, 1000.0, 5000.0, 2.0, 10)[0][2]
+    assert x == 1000.0 + 7.0 * 2.0                    # midway between columns 6 and 7: on the px edge, half a px
+    a[:, 8] = 1.0                                     # three adjacent: the middle one, column 7
+    assert spot_look.line_offsets(a, blank, 1000.0, 5000.0, 2.0, 10)[0][2] == 1000.0 + 7.5 * 2.0
+    a[:, 15] = 1.0                                    # an equally dark column apart from the run: the first run stays
+    assert spot_look.line_offsets(a, blank, 1000.0, 5000.0, 2.0, 10)[0][2] == 1000.0 + 7.5 * 2.0
+    # a half-px x (columns 3 and 4 tied, enlarged 6x: px 18-23 and 24-29): the bar centred on their shared edge
+    assert spot_look.bar_px(1000.0 + 4.0 * 2.0, 1000.0, 2.0, 6) == 24
 
 
 def test_darkness_has_no_threshold_and_nothing_outside_the_map_area():

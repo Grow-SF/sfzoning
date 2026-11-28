@@ -96,8 +96,8 @@ WINDOW_KEY = ("The line window only, enlarged {k}x nearest-neighbour (each px of
               "with no edge; dark where the two coincide; white between them where the lines are apart; no bar where "
               "a sheet has no ink at all in the band.  Black {t} px ticks mark the {band:.0f} ft bands of the line "
               "report; beside each band: the y of its middle, {cb} minus {ca} in ft (each line's x read to 1 px = "
-              "{ft:.2f} ft), and each sheet's ink share: its column's summed darkness down the band over the band's "
-              "rows (1.00 = solid black all the way down, 0 = blank).")
+              "{ft:.2f} ft, half a px where equally dark columns tie), and each sheet's ink share: its column's summed "
+              "darkness down the band over the band's rows (1.00 = solid black all the way down, 0 = blank).")
 
 
 def before_label(out: Path, sheets: list) -> str:
@@ -133,7 +133,11 @@ def line_offsets(dark_a: np.ndarray, dark_b: np.ndarray, x0: float, y1: float, f
     """Per band of band_px rows of the two sheets' darkness (H, W) (as darkness gives it), north first (a shorter last
     band covers the rows left): (y of the band's middle, the band's rows, x of a's line, a's ink share, x of b's line,
     b's ink share, b minus a).  Each line is the column with the largest summed darkness down the band, and its ink
-    share is that sum over the band's rows (1.0 = black in every row, 0 = blank); no threshold.  The shares are
+    share is that sum over the band's rows (1.0 = black in every row, 0 = blank); no threshold.  Where adjacent
+    columns tie exactly for the largest sum (a saturated or 1-bit line), the line is the centre of that run of tied
+    columns: its middle column, or the edge between its two middle columns (x then falls on a half px); so x is read
+    to 1 px, half a px where equally dark columns tie.  An equal sum in a column apart from that run does not join
+    it: the westmost run holding the largest sum is read.  The shares are
     reported as they are, with no judgement: a column with a low share is hatching or lettering, not a line, and the
     reader tells them apart.  A sheet with no darkness at all in the band (every px white, or outside its map area)
     has no reading: x None and share 0.0, and the offset is then None.  x0, y1: the world ft of the window's top-left
@@ -145,8 +149,11 @@ def line_offsets(dark_a: np.ndarray, dark_b: np.ndarray, x0: float, y1: float, f
         reads = []
         for s in (sa, sb):
             sums = s.sum(0)
-            c = int(np.argmax(sums))
-            reads += [float(x0 + (c + 0.5) * ft), float(sums[c] / s.shape[0])] if sums[c] > 0 else [None, 0.0]
+            c = e = int(np.argmax(sums))
+            while e + 1 < len(sums) and sums[e + 1] == sums[c]:   # the run of adjacent columns tied with the first
+                e += 1
+            reads += ([float(x0 + ((c + e) / 2 + 0.5) * ft), float(sums[c] / s.shape[0])] if sums[c] > 0
+                      else [None, 0.0])
         xa, na, xb, nb = reads
         out.append((y, int(sa.shape[0]), xa, na, xb, nb, None if xa is None or xb is None else xb - xa))
     return out
@@ -250,8 +257,9 @@ def _ink_layer(greys: list, kepts: list, colours: list) -> tuple[np.ndarray, np.
 
 
 def bar_px(x: float | None, x0: float, ft: float, zoom: int) -> int | None:
-    """The px column, in the window enlarged zoom times, of the centre of the column whose world x (its px centre, as
-    line_offsets gives it) is x; x0: the window's left edge (ft), ft: ft per px.  None when x is None (no ink)."""
+    """The px column, in the window enlarged zoom times, of the world x that line_offsets gives (a column's centre,
+    or the edge between two tied columns); x0: the window's left edge (ft), ft: ft per px.  None when x is None (no
+    ink)."""
     return None if x is None else int(round((x - x0) / ft * zoom))
 
 
@@ -573,7 +581,7 @@ def main(series: str, box: tuple, name: str, line_window: tuple | None, line_she
         print(f"line window x {xa:.0f}-{xb:.0f}, by band of {BAND_FT:.0f} ft: each sheet's line = the window's column "
               f"with the most ink summed down the band, each px's darkness (255 - grey) / 255, no threshold (x ft, "
               f"and its ink share: that sum over the band's rows, 1.00 = solid black all the way down, 0 = blank), "
-              f"and {nb} minus {na}; x read to 1 px = {ft:.2f} ft")
+              f"and {nb} minus {na}; x read to 1 px = {ft:.2f} ft, half a px where equally dark columns tie")
         fields = ("y", "band_rows", "x_a", "ink_share_a", "x_b", "ink_share_b", "b_minus_a")
         offsets = {}
         for kind, _ in KINDS:

@@ -30,23 +30,31 @@ ADDED_TIE_FIELDS = {"today_a", "today_b"}
 ADDED_SIDECAR_FIELDS = {"grid_error_px"}
 
 
-def same_sidecar(old: dict, new: dict, where: str) -> tuple[list[str], list[str]]:
-    """(differences, notes) between a snapshot's stitched sidecar and the live one: every old key must hold an equal
-    value; a new key is a difference unless it is in ADDED_SIDECAR_FIELDS, or it is "stale" holding {} (an older
-    stitch.py wrote no stale record where today's writes an empty one: nothing stale), which is accepted and named
-    in a note.  A new stale record that names any sheet is a difference, given with its content: a picture drawn
-    from an out-of-date placement."""
+def same_sidecar(old: dict, new: dict, where: str) -> tuple[list[str], list[str], list[str]]:
+    """(differences, notes, the new keys accepted, sorted) between a snapshot's stitched sidecar and the live one:
+    every old key must hold an equal value; a new key is a difference unless it is in ADDED_SIDECAR_FIELDS, or it is
+    "stale" holding {} (an older stitch.py wrote no stale record where today's writes an empty one: nothing stale),
+    which is accepted and named in a note.  A new stale record that names any sheet is a difference, given with its
+    content: a picture drawn from an out-of-date placement."""
     diffs = [f"pictures: {where} {k} missing" for k in old if k not in new]
     diffs += [f"pictures: {where} {k} differs" for k in old if k in new and new[k] != old[k]]
-    notes = []
+    notes, added = [], sorted(k for k in new if k not in old and k in ADDED_SIDECAR_FIELDS)
     for k in (k for k in new if k not in old and k not in ADDED_SIDECAR_FIELDS):
         if k == "stale" and new[k] == {}:
             notes.append(f"pictures: {where} stale: {{}} where the snapshot has no such key (nothing stale)")
+            added.append(k)
         elif k == "stale":
             diffs.append(f"pictures: {where} stale is new: {json.dumps(new[k])}")
         else:
             diffs.append(f"pictures: {where} {k} is new")
-    return diffs, notes
+    return diffs, notes, sorted(added)
+
+
+def pictures_line(n: int, m: int, added: list[str]) -> str:
+    """The printout's line when the pictures and sidecars match: n pictures, m sidecars, and the new sidecar keys
+    that were found and accepted (same_sidecar), or that there were none."""
+    new = f"new keys found and accepted: {', '.join(added)}" if added else "no new keys"
+    return f"pictures: {n} byte-identical, {m} sidecars identical on their old keys; {new}"
 
 
 def _largest_move(old: Path, new: Path) -> float:
@@ -121,15 +129,15 @@ def record_check(series: str, snap: Path) -> list[str]:
     return same_record(json.loads(old.read_text()), json.loads(new.read_text()), ADDED_TIE_FIELDS)
 
 
-def _pictures(series: str, snap: Path) -> tuple[int, int, list[str], list[str]]:
-    """(pictures compared, sidecars compared, differences, notes); a snapshot with no pictures or no sidecars for
-    the series is a difference, since nothing would have been compared."""
+def _pictures(series: str, snap: Path) -> tuple[int, int, list[str], list[str], list[str]]:
+    """(pictures compared, sidecars compared, differences, notes, the new sidecar keys accepted); a snapshot with no
+    pictures or no sidecars for the series is a difference, since nothing would have been compared."""
     snap = Path(snap)
     pics = sorted(snap.glob(f"stitched/{series}_stitched*.jpg")) + sorted(snap.glob(f"agree/{series}_seam_*.jpg"))
     cars = sorted(snap.glob(f"stitched/{series}_stitched*.json"))
     diffs = [f"pictures: the snapshot {snap} holds no {series} {what}"
              for what, got in (("pictures", pics), ("sidecars", cars)) if not got]
-    notes = []
+    notes, added = [], set()
     for p in pics:
         live = sheetdata.OUT / p.relative_to(snap)
         if not live.exists():
@@ -141,10 +149,12 @@ def _pictures(series: str, snap: Path) -> tuple[int, int, list[str], list[str]]:
         if not live.exists():
             diffs.append(f"pictures: {live.relative_to(sheetdata.OUT)} missing")
             continue
-        d, n = same_sidecar(json.loads(p.read_text()), json.loads(live.read_text()), live.relative_to(sheetdata.OUT))
+        d, n, a = same_sidecar(json.loads(p.read_text()), json.loads(live.read_text()),
+                               live.relative_to(sheetdata.OUT))
         diffs += d
         notes += n
-    return len(pics), len(cars), diffs, notes
+        added |= set(a)
+    return len(pics), len(cars), diffs, notes, sorted(added)
 
 
 def same_pictures(series: str, snap: Path) -> list[str]:
@@ -171,9 +181,8 @@ def main(argv: list | None = None) -> None:
           f"record: identical apart from the added tie fields {', '.join(sorted(ADDED_TIE_FIELDS))}", flush=True)
     bad |= bool(diffs)
     if args.pictures:
-        n, m, diffs, notes = _pictures(args.series, args.snapshot)
-        print("\n".join(diffs) if diffs else f"pictures: {n} byte-identical, {m} sidecars identical on their old keys "
-              f"(new keys: only {', '.join(sorted(ADDED_SIDECAR_FIELDS))})", flush=True)
+        n, m, diffs, notes, added = _pictures(args.series, args.snapshot)
+        print("\n".join(diffs) if diffs else pictures_line(n, m, added), flush=True)
         if notes:
             print("\n".join(notes), flush=True)
         bad |= bool(diffs)
