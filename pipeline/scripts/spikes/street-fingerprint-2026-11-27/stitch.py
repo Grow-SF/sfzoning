@@ -17,7 +17,8 @@ Three pictures and a sidecar, in stitched/:
                                           the sheets whose used transform is older than one of a later kind (also
                                           printed as a warning); "grid_error_px": per sheet, the coarse grid's
                                           worst error against the exact warp in page px ("worst", null when no
-                                          sampled px lands on the page) and how many px were sampled ("sampled")
+                                          sampled px has a finite warp) and how many sampled px have one
+                                          ("sampled")
 
 usage: stitch.py SERIES [FT_PER_PX] [--kinds a,b,c] [--tag NAME]   (tag NAME gives "_NAME" in the file names)
 """
@@ -54,6 +55,15 @@ def newer_than_used(found: list) -> list:
     return [(kind, f) for kind, f in found[1:] if f.stat().st_mtime > used]
 
 
+def grid_error(err: np.ndarray) -> tuple[dict, str]:
+    """The coarse grid's error against the exact warp at the sampled px whose warp is finite (page px): the
+    sidecar's entry and the printed text.  With no such px there is no worst: None, and the text says so."""
+    if not len(err):
+        return {"worst": None, "sampled": 0}, "worst none: no sampled px has a finite warp"
+    return ({"worst": float(err.max()), "sampled": int(len(err))},
+            f"worst {err.max():.3f} page px of {len(err)} sampled")
+
+
 def main(series: str, ft: float, kinds: tuple = KINDS, tag: str = "") -> None:
     todo, skipped = run_series.sheets_of(series)
     placed, stale = [], {}
@@ -82,7 +92,7 @@ def main(series: str, ft: float, kinds: tuple = KINDS, tag: str = "") -> None:
     H = int((y1 - (corners[:, 1].min() - MARGIN_FT)) / ft)
     canvas = np.full((H, W), 255, np.uint8)
     rng = np.random.default_rng(0)
-    grid_error = {}
+    grid_errors = {}
     for sid, kind, page, p, c in placed:
         t0 = time.perf_counter()
         c0 = max(0, int((c[:, 0].min() - x0) / ft))
@@ -103,12 +113,12 @@ def main(series: str, ft: float, kinds: tuple = KINDS, tag: str = "") -> None:
         exact = np.asarray(p.to_page(np.c_[x0 + (ix + c0) * ft, y1 - (iy + r0) * ft]), float)
         ok = np.isfinite(exact).all(1) & np.isfinite(mx[iy, ix])
         err = np.hypot(mx[iy, ix][ok] - exact[ok, 0], my[iy, ix][ok] - exact[ok, 1])
-        grid_error[sid] = {"worst": float(err.max()) if len(err) else None, "sampled": int(len(err))}
+        grid_errors[sid], err_text = grid_error(err)
         warped = cv2.remap(page, mx, my, cv2.INTER_AREA if ft > 6 else cv2.INTER_LINEAR,
                            borderMode=cv2.BORDER_CONSTANT, borderValue=255)
         canvas[r0:r1, c0:c1] = np.minimum(canvas[r0:r1, c0:c1], warped)
-        print(f"{sid:28s} ({kind}) warped in {time.perf_counter() - t0:.1f} s; coarse grid against exact: worst "
-              f"{err.max():.3f} page px of {len(err)} sampled", flush=True)
+        print(f"{sid:28s} ({kind}) warped in {time.perf_counter() - t0:.1f} s; coarse grid against exact: "
+              f"{err_text}", flush=True)
     out = sheetdata.OUT / "stitched"
     out.mkdir(parents=True, exist_ok=True)
     plain = out / f"{series}_stitched{tag}.jpg"
@@ -131,7 +141,7 @@ def main(series: str, ft: float, kinds: tuple = KINDS, tag: str = "") -> None:
                 [cv2.IMWRITE_JPEG_QUALITY, 88])
     (out / f"{series}_stitched{tag}.json").write_text(json.dumps(
         {"x0": float(x0), "y1": float(y1), "ft": ft, "W": W, "H": H, "kinds": {s: kd for s, kd, *_ in placed},
-         "stale": stale, "grid_error_px": grid_error}))
+         "stale": stale, "grid_error_px": grid_errors}))
     print(f"today's block lines drawn in {time.perf_counter() - t0:.1f} s; {W} x {H} px at {ft} ft per px\n{plain}\n"
           f"{lined}\n{small}")
 

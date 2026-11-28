@@ -566,6 +566,19 @@ def test_a_newer_lower_precedence_transform_is_reported_stale(tmp_path):
     assert stitch.newer_than_used([]) == []
 
 
+def test_the_coarse_grid_error_is_kept_and_printed_with_or_without_samples():
+    import stitch
+    err = np.array([0.02, 0.0507126, 0.01])
+    entry, text = stitch.grid_error(err)
+    # a sheet with samples: the recorded worst is the largest error, the text is today's printed one
+    assert entry == {"worst": float(err.max()), "sampled": 3}
+    assert text == f"worst {err.max():.3f} page px of {len(err)} sampled" == "worst 0.051 page px of 3 sampled"
+    # no sampled px has a finite warp: nothing to take the largest of, recorded as None and said so
+    entry, text = stitch.grid_error(np.array([]))
+    assert entry == {"worst": None, "sampled": 0}
+    assert text == "worst none: no sampled px has a finite warp"
+
+
 def test_a_pick_that_is_not_step_3s_says_what_step_3s_candidate_had():
     import agree_series
     table = [[0.0, 165.5, 0.0, 1.0, 3962.0], [0.0, 105.6, 0.69, 0.98, 67.0]]
