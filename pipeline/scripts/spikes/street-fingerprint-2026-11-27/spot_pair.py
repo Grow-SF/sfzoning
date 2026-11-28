@@ -7,21 +7,26 @@ colour by the scan's darkness (spot_look.ink_layer: no threshold, dark where the
 panel at one printed north-south line both sheets draw, one magnifier at the arrow and one number beside it.  The map
 is drawn at the largest whole nearest-neighbour enlargement that keeps the picture under diff_today.MAX_SIDE a side.
 
-The magnifier is INSET_VIEW px square in a whole view (VIEW_PX on the longer side), centred on the line window's
-middle and the arrow.  Its enlargement (inset_zoom) is the smallest whole number that draws the gap at least
-GAP_VIEW_PX wide in a whole view, the gap taken from a first reading on the map's grid over spot_look.BAND_FT of rows
-centred on the arrow (display sizing only: no number shown or reported comes from it).  Its ground is then the
-inset's px size over that enlargement, and it is warped again at ft / enlargement per px, each px taking its scan px
-as scanned (nearest), so the scan's own px show as blocks where they lie.
+What depends on what.  The map's scale is the finer of the two sheets' own ft per scan px under placed_agree
+(warpbox.own_ft_per_px, as spot_look.covering sets it); the box's px size follows, and from it the map's enlargement,
+the picture's size and every mark's size (plan_picture, _sizes: display constants only).  The magnifier is
+INSET_VIEW px square in a whole view (VIEW_PX on the longer side), centred on the line window's middle and the arrow.
+Its enlargement (inset_zoom) is the smallest whole number that draws one scan px of the coarser sheet (the larger
+own_ft_per_px of the two sheets under both placements) at least SCAN_PX_VIEW px wide in a whole view, and the ground
+it shows is the inset's px size over that enlargement.  None of this reads the scans, so the magnified ground is
+known, and refused when it does not lie wholly inside the box (ground_problem), before anything is warped.  The
+magnifier's ground is then warped at ft / enlargement per px, each px taking its scan px as scanned (nearest), so the
+scan's own px show as blocks where they lie.
 
 The number on each plate is read from that magnifier's own warp, the ground drawn beside it: spot_look.line_offsets
 over the line window's columns and all the magnifier's rows as one band (magnifier_reading: the column with the most
 ink summed down the band, no threshold), so the number describes what is shown.  A copy's position is known no
-better than its sheet's own scan px, so one rule (line_change) reads both plates against one scan px of the coarser
-sheet (warpbox.own_ft_per_px): a gap under it is one line ("agree to within N ft"), and the AFTER plate says the line
-is unchanged when the signed offsets agree within it, or that the copies are now on the other side (plate_lines).  The second title line says where the change is: the median distance, before and after, between the
-crossings both sheets drew in the box (the seam record's ties of this pair with their target in the box, every kind),
-and what the arrowed line did (note_text).
+better than its sheet's own scan px, so one rule (line_change) reads both readings against one scan px of the
+coarser sheet: a gap under it is one line ("agree to within N ft", N that px rounded up), and AFTER is unchanged when
+the signed offsets agree within it, or the copies are now on the other side.  The plates (plate_lines), the second
+title line (note_text) and the verdict printed and recorded all come from that rule (wording).  The second title
+line also says where the change is: the median distance, before and after, between the crossings both sheets drew
+in the box (the seam record's ties of this pair with their target in the box, every kind).
 
 For the record, the line window is also read band by band down the whole box at the magnifier's scale and grid (a
 strip of the window's columns, bands as tall as the magnifier, one of them the magnifier's own ground), printed and
@@ -51,11 +56,12 @@ import spot_look  # noqa: E402
 import warpbox  # noqa: E402
 from diff_today import BLACK, FONT, MAX_SIDE, WHITE  # noqa: E402
 from series_set import whole_set  # noqa: E402
-from spot_look import BAND_FT, KINDS, VIEW_PX, darkness, line_offsets  # noqa: E402
+from spot_look import KINDS, VIEW_PX, darkness, line_offsets  # noqa: E402
 
 COLOURS = (((255, 90, 0), "blue"), ((0, 160, 0), "green"))   # BGR: spot_look's blue and green, sheet A then B
-GAP_VIEW_PX = 16   # display: the magnifier's enlargement draws the two copies' centres at least this many px apart
-                   # in a whole view (VIEW_PX on the longer side), so they show as two lines side by side
+SCAN_PX_VIEW = 6   # display: the magnifier draws one scan px of the coarser sheet at least this many px wide in a
+                   # whole view (VIEW_PX on the longer side), so the scan's own px show as blocks and two copies a few
+                   # scan px apart show as two lines side by side
 
 # display: the picture's layout.  Mark sizes are px of a whole view (VIEW_PX on the longer side), scaled up to the
 # picture's own size by _sizes; the text spacings are in cap heights of the text they space.
@@ -80,8 +86,9 @@ def _num(v: float) -> str:
     return f"{v:.0f}" if float(v).is_integer() else f"{v}"
 
 
-def argument_problems(box: tuple, sheets: str, line_window: tuple, arrow_y: float, keep_clear: list) -> list[str]:
-    """What is wrong with the arguments, each saying what was given and what is needed; [] when nothing is."""
+def argument_problems(box: tuple, sheets: str, line_window: tuple, keep_clear: list) -> list[str]:
+    """What is wrong with the arguments, each saying what was given and what is needed; [] when nothing is.  Where
+    --arrow-y may lie is decided with the magnified ground's size (ground_problem), before any warping."""
     x0, y0, x1, y1 = box
     out = []
     if x1 <= x0:
@@ -96,9 +103,6 @@ def argument_problems(box: tuple, sheets: str, line_window: tuple, arrow_y: floa
         out.append(f"--line-window: XB must be east of XA (given XA {_num(xa)}, XB {_num(xb)})")
     if xa < x0 or xb > x1:
         out.append(f"--line-window: must lie inside the box's x {_num(x0)}-{_num(x1)} (given {_num(xa)}-{_num(xb)})")
-    if not y0 + BAND_FT / 2 <= arrow_y <= y1 - BAND_FT / 2:
-        out.append(f"--arrow-y: must be at least {_num(BAND_FT / 2)} ft inside the box's y {_num(y0)}-{_num(y1)}, "
-                   f"for the first reading of the gap over {_num(BAND_FT)} ft centred on it (given {_num(arrow_y)})")
     for cx0, cy0, cx1, cy1 in keep_clear:
         if cx1 <= cx0:
             out.append(f"--keep-clear: X1 must be east of X0 (given X0 {_num(cx0)}, X1 {_num(cx1)})")
@@ -131,10 +135,10 @@ def line_change(d_before: float | None, d_after: float | None, scan_px_ft: float
 
 def plate_lines(d_before: float | None, d_after: float | None, scan_px_ft: float) -> dict:
     """The two plates' lines, by kind, from the magnifiers' offsets (b minus a, ft), as line_change decides: "about N
-    ft apart" (N to the foot) for two copies, "the two copies agree to within N ft" (N the scan px, to the foot) for
-    one line; AFTER says "unchanged" or "now on the other side" where the line is."""
+    ft apart" (N to the foot) for two copies, "the two copies agree to within N ft" (N the scan px rounded up, so never
+    under the gap it covers) for one line; AFTER says "unchanged" or "now on the other side" where the line is."""
     change = line_change(d_before, d_after, scan_px_ft)
-    one = ["one line:", f"the two copies agree to within {scan_px_ft:.0f} ft"]
+    one = ["one line:", f"the two copies agree to within {math.ceil(scan_px_ft)} ft"]
     two = lambda d: ["two copies of this line,", f"about {abs(d):.0f} ft apart"]
     before = one if change in ("one line", "opened") else two(d_before)
     after = {"one line": one, "closed": one, "opened": two(d_after), "changed": two(d_after),
@@ -147,9 +151,9 @@ def note_text(ties: dict, d_before: float, d_after: float, scan_px_ft: float) ->
     """The second title line: how to read the colours, where the change is (the crossings both sheets drew, median
     before and after) and what the arrowed line did (line_change)."""
     change = line_change(d_before, d_after, scan_px_ft)
-    b, a, px = abs(d_before), abs(d_after), scan_px_ft
-    line = {"one line": f"the arrowed line was one line before and after (to within {px:.0f} ft)",
-            "closed": f"the arrowed line closed (to within {px:.0f} ft)",
+    b, a, px = abs(d_before), abs(d_after), math.ceil(scan_px_ft)        # the bound rounded up, as on the plates
+    line = {"one line": f"the arrowed line was one line before and after (to within {px} ft)",
+            "closed": f"the arrowed line closed (to within {px} ft)",
             "opened": f"the arrowed line came apart, now about {a:.0f} ft",
             "unchanged": "the arrowed line did not close",
             "swapped": f"the arrowed line's copies swapped sides, now about {a:.0f} ft apart",
@@ -159,23 +163,22 @@ def note_text(ties: dict, d_before: float, d_after: float, scan_px_ft: float) ->
             f"{ties['n']}); {line}.")
 
 
-def sizing_gap(diffs: list) -> float:
-    """Display sizing: the gap (ft) the magnifier's enlargement is set for, from the first readings' b minus a: the
-    smallest that is not 0 (a reading of 0, copies that coincide, needs no gap drawn); ValueError when none is."""
-    gaps = [abs(d) for d in diffs if d]
-    if not gaps:
-        raise ValueError(f"no gap to magnify: the first readings are {diffs}")
-    return min(gaps)
+def wording(ties: dict, d_before: float | None, d_after: float | None, scan_px_ft: float) -> dict:
+    """Everything said about the arrowed line, from one verdict: line_change's word, the plates and the note line, so
+    nothing printed or recorded can disagree with the picture."""
+    return {"line_change": line_change(d_before, d_after, scan_px_ft),
+            "plates": plate_lines(d_before, d_after, scan_px_ft),
+            "note": note_text(ties, d_before, d_after, scan_px_ft)}
 
 
-def inset_zoom(gap_ft: float, ft: float, long_px: int) -> int:
-    """The magnifier's enlargement (px of the picture per px of the map's warp): the smallest whole number that draws
-    two lines gap_ft apart at least GAP_VIEW_PX apart when the picture, long_px on its longer side, is shrunk to
-    VIEW_PX."""
-    if gap_ft <= 0:
-        raise ValueError("the copies coincide: no gap to magnify")
+def inset_zoom(scan_px_ft: float, ft: float, long_px: int) -> int:
+    """The magnifier's enlargement (px of the picture per px of the map's warp, ft per px): the smallest whole number
+    that draws one scan px of scan_px_ft at least SCAN_PX_VIEW px wide when the picture, long_px on its longer side,
+    is shrunk to VIEW_PX."""
+    if scan_px_ft <= 0:
+        raise ValueError(f"no scan px to draw: {scan_px_ft} ft")
     # engineering: 1e-9 keeps a ratio that is a whole number up to float error from being rounded up past it
-    return math.ceil(GAP_VIEW_PX * long_px / VIEW_PX * ft / gap_ft - 1e-9)
+    return math.ceil(SCAN_PX_VIEW * long_px / VIEW_PX * ft / scan_px_ft - 1e-9)
 
 
 def inset_place(panel_w: int, panel_h: int, side: int, west_tip: tuple, east_tip: tuple, arrow_len: int,
@@ -195,17 +198,6 @@ def inset_place(panel_w: int, panel_h: int, side: int, west_tip: tuple, east_tip
         return int(x), y, where
     raise ValueError(f"no room for the magnifier beside the spot at ({sx}, {sy}): {side} px square, {arrow_len} px "
                      f"from it, in a panel {panel_w} x {panel_h} px clear of {keep_out}")
-
-
-def band_rows(arrow_row: int, band_px: int, n_rows: int) -> tuple[int, int]:
-    """Bands of band_px rows laid so that one is centred on arrow_row: (the first band's first row, the arrow's band's
-    index); rows above the first band (fewer than band_px) are not read.  ValueError when the arrow's band does not
-    lie wholly within rows 0..n_rows - 1 (a band starting above row 0 would be indexed from the last band)."""
-    start = arrow_row - band_px // 2
-    if start < 0 or start + band_px > n_rows:
-        raise ValueError(f"the band centred on row {arrow_row} ({band_px} rows from row {start}) does not lie within "
-                         f"rows 0-{n_rows - 1}")
-    return start % band_px, start // band_px
 
 
 def ground_problem(box: tuple, centre: tuple, ground_ft: float) -> str | None:
@@ -328,6 +320,31 @@ def _sizes(long_px: int) -> dict:
             "margin": math.ceil(MARGIN_VIEW * k)}
 
 
+def _picture_size(W: int, H: int, kp: int, sz: dict) -> tuple[int, int]:
+    """The picture's width and height (px) for a map of W x H px enlarged kp times and the mark sizes sz: two panels
+    with their label bands, the gap between them, the two title lines' band (its height set by the full cap heights,
+    whatever the text's own size) and the margin round it all."""
+    m = sz["margin"]
+    top = int(sz["title"] * TITLE_STEP + sz["note"] * TITLE_STEP + m)
+    return 2 * W * kp + PANEL_GAP * m + 2 * m, top + int(sz["panel"] * LABEL_BAND) + H * kp + 2 * m
+
+
+def plan_picture(W: int, H: int) -> tuple[int, int, dict]:
+    """The map's enlargement (the largest whole one that keeps the picture under MAX_SIDE a side), the picture's
+    longer side and the mark sizes for it (_sizes), from the map's px size alone: decided before anything is warped."""
+    for kp in range(int(MAX_SIDE // (2 * W)), 0, -1):
+        long_px = 2 * W * kp
+        for _ in range(8):                                  # engineering: sizes settle in two or three rounds
+            sz = _sizes(long_px)
+            size = max(_picture_size(W, H, kp, sz))
+            if size <= long_px:
+                break
+            long_px = size
+        if size < MAX_SIDE:
+            return kp, long_px, sz
+    raise SystemExit(f"the picture does not fit under {MAX_SIDE} px a side")
+
+
 def _refuse(message: str):
     raise SystemExit(message)
 
@@ -347,7 +364,8 @@ def _table(offs: dict, mark: int | None) -> None:
 def main(series: str, box: tuple, name: str, sheets: tuple, line_window: tuple, arrow_y: float,
          keep_clear: list, place: str | None = None, sheet_names: tuple | None = None, refuse=_refuse) -> Path:
     """Prints and writes the numbers and the picture; returns the picture's path.  A sheet that is not placed in both
-    of agree_series.py's result folders is refused through refuse(message) before anything is warped."""
+    of agree_series.py's result folders, and a magnified ground that would not lie wholly inside the box, are refused
+    through refuse(message) before anything is warped."""
     x0, y0, x1, y1 = box
     whole_set(series, sheetdata.OUT)
     sids = [f"{series}/{s}" for s in sheets]
@@ -356,14 +374,27 @@ def main(series: str, box: tuple, name: str, sheets: tuple, line_window: tuple, 
     for s in sids:
         if s not in placed:
             refuse(f"--sheets: {s} is not a sheet of {series} placed in both placed_tiled and placed_agree")
-    got, ft, warps = spot_look.covering(list(sids), box)
-    if len(got) < 2:
-        raise SystemExit(f"both sheets must reach the box; only {', '.join(got)} does")
-    H, W = warps[(sids[0], "placed_agree")][0].shape
-    place = place or name.replace("_", " ")
-    sheet_names = sheet_names or tuple(sids)
+
+    # everything the picture's layout and the magnified ground depend on, from the placements alone (no warping)
     own = {s: {k: warpbox.own_ft_per_px(s, k) for k, _ in KINDS} for s in sids}
     scan_px_ft = max(v for s in sids for v in own[s].values())      # the coarser sheet's own scan px
+    ft = min(own[s]["placed_agree"] for s in sids)                  # the map's scale, as spot_look.covering sets it
+    W, H = int(round((x1 - x0) / ft)), int(round((y1 - y0) / ft))
+    kp, long_px, sz = plan_picture(W, H)
+    zoom = inset_zoom(scan_px_ft, ft, long_px)
+    side = sz["inset"]
+    xm = sum(line_window) / 2
+    problem = ground_problem(box, (xm, arrow_y), side * ft / zoom)
+    if problem:
+        refuse(problem)
+
+    got, ft_box, warps = spot_look.covering(list(sids), box)
+    if len(got) < 2:
+        raise SystemExit(f"both sheets must reach the box; only {', '.join(got)} does")
+    if ft_box != ft or warps[(sids[0], "placed_agree")][0].shape != (H, W):
+        raise SystemExit(f"the box was warped at {ft_box} ft per px, not the {ft} planned")
+    place = place or name.replace("_", " ")
+    sheet_names = sheet_names or tuple(sids)
     out = {"box": list(box), "ft": ft, "W": W, "H": H, "line_window": list(line_window), "arrow_y": arrow_y,
            "sheets": {s: {"colour": COLOURS[i][1], "words": sheet_names[i], "own_ft_per_px": own[s]}
                       for i, s in enumerate(sids)},
@@ -381,23 +412,7 @@ def main(series: str, box: tuple, name: str, sheets: tuple, line_window: tuple, 
           f"own scan px: " + ", ".join(f"{s} {own[s]['placed_tiled']:.3f} / {own[s]['placed_agree']:.3f} ft"
                                        for s in sids))
 
-    # display sizing only: a first reading of the gap on the map's grid, over BAND_FT of rows centred on the arrow,
-    # sets the magnifier's enlargement; no number shown or reported comes from it
     c0, c1 = window_columns(x0, ft, W, line_window)
-    band_px = int(round(BAND_FT / ft))
-    try:
-        first, k_arrow = band_rows(int((y1 - arrow_y) / ft), band_px, H)
-    except ValueError as e:
-        raise SystemExit(f"--arrow-y {_num(arrow_y)}: the first reading of the gap cannot be taken: {e}")
-    sizing = {}
-    for kind, _ in KINDS:
-        dark = [darkness(warps[(s, kind)][0][first:, c0:c1], warps[(s, kind)][1][first:, c0:c1]) for s in sids]
-        sizing[kind] = line_offsets(dark[0], dark[1], x0 + c0 * ft, y1 - first * ft, ft, band_px)[k_arrow]
-    out["sizing_reading_display_only"] = {k: sizing[k][6] for k, _ in KINDS}
-    try:
-        gap0 = sizing_gap([sizing[k][6] for k, _ in KINDS])
-    except ValueError as e:
-        raise SystemExit(f"at the arrow: {e}")
 
     # the crossings both sheets drew in this box
     rec = json.loads((sheetdata.OUT / "agree" / f"{series}_agree.json").read_text())
@@ -410,99 +425,69 @@ def main(series: str, box: tuple, name: str, sheets: tuple, line_window: tuple, 
 
     inks = {kind: spot_look.ink_layer([warps[(s, kind)][0] for s in sids], [warps[(s, kind)][1] for s in sids],
                                       [c for c, _ in COLOURS])[0] for kind, _ in KINDS}
-    xm = sum(line_window) / 2
-    fine = {}
 
-    def magnified(zoom: int, side: int) -> dict:
-        """The magnifier's ground, side px square at ft / zoom per px centred on (xm, arrow_y), warped nearest: its
-        grid, each kind's ink layer and its reading (magnifier_reading)."""
-        if (zoom, side) not in fine:
-            f = ft / zoom
-            gx0, gy1 = xm - side * f / 2, arrow_y + side * f / 2
-            world = warpbox.world_grid(gx0, gy1, f, side, side)
-            w = {(s, k): warpbox.warp_box(s, k, world, side, side, nearest=True) for s in sids for k, _ in KINDS}
-            m = {"f": f, "x0": gx0, "y1": gy1}
-            for k, _ in KINDS:
-                m[k] = spot_look.ink_layer([w[(s, k)][0] for s in sids], [w[(s, k)][1] for s in sids],
-                                           [c for c, _ in COLOURS])[0]
-                dark = [darkness(*w[(s, k)]) for s in sids]
-                m["read_" + k] = magnifier_reading(dark[0], dark[1], gx0, gy1, f, line_window)
-            fine[(zoom, side)] = m
-        return fine[(zoom, side)]
+    # the magnifier: its ground, side px square at ft / zoom per px centred on (xm, arrow_y), warped nearest, and the
+    # gap read over exactly that ground
+    f = ft / zoom
+    gx0, gy1 = xm - side * f / 2, arrow_y + side * f / 2
+    world = warpbox.world_grid(gx0, gy1, f, side, side)
+    mw = {(s, k): warpbox.warp_box(s, k, world, side, side, nearest=True) for s in sids for k, _ in KINDS}
+    mag = {k: spot_look.ink_layer([mw[(s, k)][0] for s in sids], [mw[(s, k)][1] for s in sids],
+                                  [c for c, _ in COLOURS])[0] for k, _ in KINDS}
+    reads = {}
+    for kind, label in KINDS:
+        dark = [darkness(*mw[(s, kind)]) for s in sids]
+        r = reads[kind] = magnifier_reading(dark[0], dark[1], gx0, gy1, f, line_window)
+        r["own_ft_per_px"] = {s: own[s][kind] for s in sids}
+        if r["b_minus_a"] is not None:
+            print(f"magnifier {label}: x {r['x_range'][0]:.1f}-{r['x_range'][1]:.1f}, y {r['y_range'][0]:.1f}-"
+                  f"{r['y_range'][1]:.1f} ft at {f:.4f} ft per px: a x {r['x_a']:.1f} (ink {r['ink_share_a']:.2f}), "
+                  f"b x {r['x_b']:.1f} (ink {r['ink_share_b']:.2f}), b - a {r['b_minus_a']:+.1f} ft; own scan px "
+                  + ", ".join(f"{s} {own[s][kind]:.3f} ft" for s in sids))
+    d = {k: reads[k]["b_minus_a"] for k, _ in KINDS}
+    try:
+        said = wording(ties, d["placed_tiled"], d["placed_agree"], scan_px_ft)
+    except ValueError as e:
+        raise SystemExit(f"at the arrow: {e}")
+    numbers, note = said["plates"], said["note"]
+    print(f"coarser sheet's scan px {scan_px_ft:.3f} ft: the arrowed line {said['line_change']}; plates: {numbers}")
 
-    # the picture: the largest whole enlargement of the map that keeps it under MAX_SIDE a side
+    # the picture, at the sizes planned before warping
     title = (f"RESULT: {place}, {series}: the two sheets that overlap here, {sheet_names[0]} in blue, "
              f"{sheet_names[1]} in green, before and after they were made to agree")
     labels = {"placed_tiled": "BEFORE the sheets were made to agree", "placed_agree": "AFTER"}
     pic = sheetdata.OUT / "agree" / f"{series}_pair_{name}.jpg"
-    for kp in range(int(MAX_SIDE // (2 * W)), 0, -1):
-        long_px = 2 * W * kp
-        for _ in range(8):                                  # engineering: sizes settle in two or three rounds
-            sz = _sizes(long_px)
-            zoom = inset_zoom(gap0, ft, long_px)
-            side = sz["inset"]
-            problem = ground_problem(box, (xm, arrow_y), side * ft / zoom)
-            if problem:
-                raise SystemExit(problem)
-            mag = magnified(zoom, side)
-            reads = {k: mag["read_" + k] for k, _ in KINDS}
-            d = {k: reads[k]["b_minus_a"] for k, _ in KINDS}
-            try:
-                numbers = plate_lines(d["placed_tiled"], d["placed_agree"], scan_px_ft)
-            except ValueError as e:
-                raise SystemExit(f"at the arrow: {e}")
-            note = note_text(ties, d["placed_tiled"], d["placed_agree"], scan_px_ft)
-            spot_y = int((y1 - arrow_y) / ft * kp)
-            keep = [(c0 * kp, 0, c1 * kp, H * kp)] + [
-                (int((a - x0) / ft * kp), int((y1 - t) / ft * kp), int((c - x0) / ft * kp), int((y1 - b) / ft * kp))
-                for a, b, c, t in keep_clear]
-            xs = [x for k, _ in KINDS for x in (reads[k]["x_a"], reads[k]["x_b"])]
-            tip_w = (int((min(xs) - x0) / ft * kp) - sz["tip"], spot_y)
-            tip_e = (int((max(xs) - x0) / ft * kp) + sz["tip"], spot_y)
-            at = inset_place(W * kp, H * kp, side, tip_w, tip_e, sz["arrow"], keep)
-            tip = tip_w if at[2] == "west" else tip_e
-            tail_x = at[0] + side + sz["outline"] if at[2] == "west" else at[0] - sz["outline"]
-            inside = TAIL_IN * sz["shaft"]
-            tail = (tail_x, int(min(max(spot_y, at[1] + inside), at[1] + side - inside)))
-            panels = []
-            for kind, _ in KINDS:
-                body = _panel(inks[kind], kp, mag[kind], at, tail, tip, numbers[kind], sz)
-                head = np.full((int(sz["panel"] * LABEL_BAND), body.shape[1], 3), 255, np.uint8)
-                _text(head, labels[kind], 0, int(sz["panel"] * LABEL_BASE), sz["panel"])
-                panels.append(np.vstack([head, body]))
-            m = sz["margin"]
-            row = np.hstack([panels[0], np.full((panels[0].shape[0], PANEL_GAP * m, 3), 255, np.uint8), panels[1]])
-            caps = {}
-            for key, text in (("title", title), ("note", note)):  # one line each: smaller type if it would not fit
-                caps[key] = min(sz[key], sz[key] * row.shape[1] / _text_w(text, sz[key]))
-            th = int(caps["title"] * TITLE_STEP + caps["note"] * TITLE_STEP + m)
-            top = np.full((th, row.shape[1], 3), 255, np.uint8)
-            _text(top, title, 0, int(caps["title"] * TITLE_BASE), caps["title"])
-            _text(top, note, 0, int(caps["title"] * TITLE_STEP + caps["note"] * TITLE_BASE), caps["note"])
-            img = np.pad(np.vstack([top, row]), ((m, m), (m, m), (0, 0)), constant_values=255)
-            if max(img.shape[:2]) <= long_px:
-                break
-            long_px = max(img.shape[:2])
-        if max(img.shape[:2]) < MAX_SIDE:
-            break
-    else:
-        raise SystemExit(f"the picture does not fit under {MAX_SIDE} px a side")
+    spot_y = int((y1 - arrow_y) / ft * kp)
+    keep = [(c0 * kp, 0, c1 * kp, H * kp)] + [
+        (int((a - x0) / ft * kp), int((y1 - t) / ft * kp), int((c - x0) / ft * kp), int((y1 - b) / ft * kp))
+        for a, b, c, t in keep_clear]
+    xs = [x for k, _ in KINDS for x in (reads[k]["x_a"], reads[k]["x_b"])]
+    tip_w = (int((min(xs) - x0) / ft * kp) - sz["tip"], spot_y)
+    tip_e = (int((max(xs) - x0) / ft * kp) + sz["tip"], spot_y)
+    at = inset_place(W * kp, H * kp, side, tip_w, tip_e, sz["arrow"], keep)
+    tip = tip_w if at[2] == "west" else tip_e
+    tail_x = at[0] + side + sz["outline"] if at[2] == "west" else at[0] - sz["outline"]
+    inside = TAIL_IN * sz["shaft"]
+    tail = (tail_x, int(min(max(spot_y, at[1] + inside), at[1] + side - inside)))
+    panels = []
+    for kind, _ in KINDS:
+        body = _panel(inks[kind], kp, mag[kind], at, tail, tip, numbers[kind], sz)
+        head = np.full((int(sz["panel"] * LABEL_BAND), body.shape[1], 3), 255, np.uint8)
+        _text(head, labels[kind], 0, int(sz["panel"] * LABEL_BASE), sz["panel"])
+        panels.append(np.vstack([head, body]))
+    m = sz["margin"]
+    row = np.hstack([panels[0], np.full((panels[0].shape[0], PANEL_GAP * m, 3), 255, np.uint8), panels[1]])
+    caps = {}
+    for key, text in (("title", title), ("note", note)):  # one line each: smaller type if it would not fit
+        caps[key] = min(sz[key], sz[key] * row.shape[1] / _text_w(text, sz[key]))
+    top = np.full((int(sz["title"] * TITLE_STEP + sz["note"] * TITLE_STEP + m), row.shape[1], 3), 255, np.uint8)
+    _text(top, title, 0, int(caps["title"] * TITLE_BASE), caps["title"])
+    _text(top, note, 0, int(sz["title"] * TITLE_STEP + caps["note"] * TITLE_BASE), caps["note"])
+    img = np.pad(np.vstack([top, row]), ((m, m), (m, m), (0, 0)), constant_values=255)
+    assert (img.shape[1], img.shape[0]) == _picture_size(W, H, kp, sz), "the picture is not the size planned"
     cv2.imwrite(str(pic), img, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
 
-    f = mag["f"]
-    for kind, label in KINDS:
-        r = reads[kind]
-        r["own_ft_per_px"] = {s: own[s][kind] for s in sids}
-        print(f"magnifier {label}: x {r['x_range'][0]:.1f}-{r['x_range'][1]:.1f}, y {r['y_range'][0]:.1f}-"
-              f"{r['y_range'][1]:.1f} ft at {f:.4f} ft per px: a x {r['x_a']:.1f} (ink {r['ink_share_a']:.2f}), "
-              f"b x {r['x_b']:.1f} (ink {r['ink_share_b']:.2f}), b - a {r['b_minus_a']:+.1f} ft; own scan px "
-              + ", ".join(f"{s} {own[s][kind]:.3f} ft" for s in sids))
-    print(f"coarser sheet's scan px {scan_px_ft:.3f} ft: BEFORE and AFTER "
-          f"{'the same' if same_within_scan_px(d['placed_tiled'], d['placed_agree'], scan_px_ft) else 'differ'} "
-          f"within it; plates: {numbers}")
-
     # for the record: the line window down the whole box, at the magnifier's scale and grid, bands as tall as it
-    gx0, gy1 = mag["x0"], mag["y1"]
     s0, s1 = window_columns(gx0, f, side, line_window)
     k_top = math.floor((y1 - gy1) / (side * f))             # whole magnifier heights from its top up to the box's
     ty1 = gy1 + k_top * side * f
@@ -524,10 +509,9 @@ def main(series: str, box: tuple, name: str, sheets: tuple, line_window: tuple, 
     fields = ("y", "band_rows", "x_a", "ink_share_a", "x_b", "ink_share_b", "b_minus_a")
     out.update({"magnifier": {"enlargement": zoom, "side_px": side, "px_ft": f, "ground_ft": side * f,
                               "ground": [gx0, gy1 - side * f, gx0 + side * f, gy1], "at": at,
-                              "sizing_gap_ft_display_only": gap0},
-                "readings": reads, "same_within_scan_px": same_within_scan_px(d["placed_tiled"], d["placed_agree"],
-                                                                              scan_px_ft),
-                "plates": numbers, "title": title, "note": note,
+                              "draws_scan_px_view": SCAN_PX_VIEW},
+                "readings": reads, "line_change": said["line_change"], "plates": numbers, "title": title,
+                "note": note,
                 "bands_at_magnifier_scale": {"px_ft": f, "band_rows": side, "band_ft": side * f,
                                              "magnifier_band": mark, "matches_magnifier": same,
                                              **{k: [dict(zip(fields, o)) for o in strip[k]] for k, _ in KINDS}},
@@ -557,8 +541,7 @@ def cli(argv: list | None = None) -> Path:
     ap.add_argument("--sheet-names", nargs=2, metavar=("TEXT_A", "TEXT_B"),
                     help="display only: the two sheets in words, for the title")
     a = ap.parse_args(argv)
-    for problem in argument_problems(tuple(a.box), a.sheets, tuple(a.line_window), a.arrow_y,
-                                     [tuple(c) for c in a.keep_clear]):
+    for problem in argument_problems(tuple(a.box), a.sheets, tuple(a.line_window), [tuple(c) for c in a.keep_clear]):
         ap.error(problem)
     return main(a.series, tuple(a.box), a.name, tuple(a.sheets.split(",")), tuple(a.line_window), a.arrow_y,
                 [tuple(c) for c in a.keep_clear], a.place, None if a.sheet_names is None else tuple(a.sheet_names),

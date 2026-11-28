@@ -1108,9 +1108,6 @@ def _pair_args(**kw):
     ({"sheets": "A,A"}, r"--sheets: needs two different sheet names, comma separated \(given 'A,A'\)"),
     ({"window": ["1600", "1500"]}, r"--line-window: XB must be east of XA \(given XA 1600, XB 1500\)"),
     ({"window": ["900", "1600"]}, r"--line-window: must lie inside the box's x 1000-3000 \(given 900-1600\)"),
-    # the first reading of the gap (it sizes the magnifier) spans 250 ft of rows centred on the arrow
-    *[({"arrow": y}, r"--arrow-y: must be at least 125 ft inside the box's y 2000-4000, for the first reading of the "
-                     rf"gap over 250 ft centred on it \(given {y}\)") for y in ("4100", "3900", "2100", "2000")],
     ({"clear": ["2000", "3000", "1500", "3500"]}, r"--keep-clear: X1 must be east of X0 \(given X0 2000, X1 1500\)"),
 ])
 def test_pair_picture_refuses_bad_arguments_before_any_warping(monkeypatch, capsys, kw, says):
@@ -1152,7 +1149,7 @@ def test_one_rule_decides_what_the_arrowed_line_did():
 def test_pair_plates_follow_the_rule_in_plain_words():
     import spot_pair
     two = lambda n: ["two copies of this line,", f"about {n} ft apart"]
-    one = ["one line:", "the two copies agree to within 5 ft"]          # 5.215 ft scan px, to the foot
+    one = ["one line:", "the two copies agree to within 6 ft"]          # 5.215 ft scan px, rounded up
     p = spot_pair.plate_lines
     assert p(16.1, 16.6, 5.215) == {"placed_tiled": two(16),
                                     "placed_agree": ["still two copies,", "about 17 ft apart: unchanged"]}
@@ -1164,7 +1161,8 @@ def test_pair_plates_follow_the_rule_in_plain_words():
                                      "placed_agree": ["still two copies,", "about 16 ft apart, now on the other side"]}
     with pytest.raises(ValueError, match="no gap to show"):
         p(16.1, None, 5.215)
-
+    # the bound is never smaller than the gap it covers, nor 0 ft for a fine scan
+    assert p(0.2, 0.0, 0.3)["placed_agree"] == ["one line:", "the two copies agree to within 1 ft"]
 
 def test_pair_note_says_where_the_change_is():
     import spot_pair
@@ -1175,19 +1173,23 @@ def test_pair_note_says_where_the_change_is():
     assert note(15.1, 15.9) == head + "the arrowed line did not close."
     assert note(19.4, -9.6) == head + "the arrowed line's copies swapped sides, now about 10 ft apart."
     assert note(19.4, 9.6) == head + "the arrowed line went from about 19 to 10 ft apart."
-    assert note(19.4, 2.0) == head + "the arrowed line closed (to within 5 ft)."
+    assert note(19.4, 2.0) == head + "the arrowed line closed (to within 6 ft)."
     assert note(2.0, 15.0) == head + "the arrowed line came apart, now about 15 ft."
-    assert note(1.0, -2.0) == head + "the arrowed line was one line before and after (to within 5 ft)."
+    assert note(1.0, -2.0) == head + "the arrowed line was one line before and after (to within 6 ft)."
 
 
-def test_the_magnifier_is_sized_for_the_gap_that_is_not_zero():
+def test_the_verdict_recorded_is_the_one_the_plates_and_note_are_built_from():
     import spot_pair
-    assert spot_pair.sizing_gap([18.8, 14.1]) == 14.1
-    assert spot_pair.sizing_gap([-18.8, 0.0]) == 18.8               # AFTER coincides: size for BEFORE's gap
-    assert spot_pair.sizing_gap([0.0, None, 9.4]) == 9.4
-    for diffs in ([0.0, 0.0], [None, 0.0], [None, None]):
-        with pytest.raises(ValueError, match="no gap to magnify"):
-            spot_pair.sizing_gap(diffs)
+    ties = {"n": 51, "before": 35.9, "after": 15.6}
+    w = spot_pair.wording(ties, 6.0, 2.0, 5.215)       # apart, then under a scan px: closed (the old key said "same")
+    assert w["line_change"] == "closed"
+    assert w["plates"] == spot_pair.plate_lines(6.0, 2.0, 5.215)
+    assert w["plates"]["placed_agree"] == ["one line:", "the two copies agree to within 6 ft"]
+    assert w["note"] == spot_pair.note_text(ties, 6.0, 2.0, 5.215) and w["note"].endswith("closed (to within 6 ft).")
+    assert set(w) == {"line_change", "plates", "note"}
+    # copies that coincide at the magnifier are drawn and worded as one line, not refused
+    w = spot_pair.wording(ties, 0.0, 0.0, 5.215)
+    assert w["line_change"] == "one line" and w["plates"]["placed_tiled"][0] == "one line:"
 
 
 def test_the_plates_number_is_read_from_the_magnifiers_own_ground():
@@ -1206,16 +1208,33 @@ def test_the_plates_number_is_read_from_the_magnifiers_own_ground():
     assert r["x_range"] == [100.0, 108.0] and r["x_b"] is None and r["b_minus_a"] is None
 
 
-def test_magnifier_enlarges_the_smaller_gap_to_16_px_in_a_whole_view():
+def test_magnifier_draws_one_scan_px_of_the_coarser_sheet_6_px_wide_in_a_whole_view():
     import spot_pair
-    # a 13.6 ft gap at 2.72 ft per px is 5 px; in a picture 5600 px long shown whole at 1800 px, 16 px needs 10x
-    assert spot_pair.inset_zoom(13.6, 2.72, 5600) == 10
-    for gap, ft, long_px in ((13.6, 2.72, 5600), (19.1, 2.72, 7999), (5.4, 2.0, 3000), (40.0, 2.72, 1800)):
-        z = spot_pair.inset_zoom(gap, ft, long_px)
-        seen = lambda k: gap / ft * k * 1800 / long_px
-        assert seen(z) >= 16 > seen(z - 1)                       # the smallest whole enlargement that shows it
-    with pytest.raises(ValueError, match="the copies coincide"):
+    # Glen Park: map 4.693 ft per px, coarser scan px 5.215 ft, picture 7605 px long shown whole at 1800 px: 23x
+    assert spot_pair.inset_zoom(5.215, 4.693, 7605) == 23
+    for scan, ft, long_px in ((5.215, 4.693, 7605), (5.215, 4.693, 1800), (2.0, 2.0, 7999), (9.0, 2.72, 3000)):
+        z = spot_pair.inset_zoom(scan, ft, long_px)
+        seen = lambda k: scan / ft * k * 1800 / long_px
+        assert seen(z) >= 6 > seen(z - 1)                        # the smallest whole enlargement that does it
+    with pytest.raises(ValueError, match="no scan px"):
         spot_pair.inset_zoom(0.0, 2.72, 5600)
+
+
+def test_a_magnified_ground_outside_the_box_is_refused_before_any_warping(tmp_path, monkeypatch, capsys):
+    import spot_pair
+    for s in ("A", "B"):
+        _placed(tmp_path, f"1921/{s}")
+    monkeypatch.setattr(sheetdata, "OUT", tmp_path)
+    monkeypatch.setattr(spot_pair.run_series, "sheets_of", lambda series: (["1921/A", "1921/B"], []))
+    monkeypatch.setattr(spot_pair.warpbox, "own_ft_per_px", lambda sid, kind: {"1921/A": 5.215, "1921/B": 4.693}[sid])
+    monkeypatch.setattr(spot_pair.warpbox, "warp_box", lambda *a, **k: pytest.fail("the magnifier was warped"))
+    monkeypatch.setattr(spot_pair.spot_look, "covering", lambda *a, **k: pytest.fail("the box was warped"))
+    with pytest.raises(SystemExit) as e:                        # 100 ft below the box's top edge
+        spot_pair.cli(_pair_args(arrow="3900"))
+    assert e.value.code == 2
+    assert re.search(r"the magnified ground, \d+ ft square centred on x 1550, y 3900, does not lie inside the box x "
+                     r"1000-3000, y 2000-4000: --arrow-y and the line window's middle must be at least \d+ ft inside "
+                     r"it", capsys.readouterr().err)
 
 
 def test_magnifier_sits_beside_its_spot_clear_of_what_must_stay_visible():
@@ -1236,24 +1255,12 @@ def test_magnifier_sits_beside_its_spot_clear_of_what_must_stay_visible():
         spot_pair.inset_place(2000, 1500, 400, w, e, 100, [(0, 0, 900, 1500), (1500, 0, 2000, 1500)])
 
 
-def test_the_arrows_band_is_centred_on_the_arrow_and_never_wraps():
-    import spot_pair
-    assert spot_pair.band_rows(500, 92, 1000) == (454 % 92, 454 // 92)   # band 454..545 holds row 500 in its middle
-    first, k = spot_pair.band_rows(500, 92, 1000)
-    assert first + k * 92 + 46 == 500
-    assert spot_pair.band_rows(46, 92, 1000) == (0, 0)
-    assert spot_pair.band_rows(954, 92, 1000) == (908 % 92, 908 // 92)   # the band ends on the last row
-    # a band starting above the first row would index from the end: refused; so is one running past the last row
-    for row in (45, 0, 955):
-        with pytest.raises(ValueError, match=f"the band centred on row {row} .* does not lie within rows 0-999"):
-            spot_pair.band_rows(row, 92, 1000)
-
-
 def test_the_magnified_ground_must_lie_inside_the_box():
     import spot_pair
     box = (1000.0, 2000.0, 3000.0, 4000.0)
     assert spot_pair.ground_problem(box, (2000.0, 3000.0), 241.4) is None
     assert spot_pair.ground_problem(box, (2000.0, 3880.0), 240.0) is None        # touching the top edge
+    assert spot_pair.ground_problem(box, (2000.0, 3880.0), 240.2) is not None    # just over it
     for centre in ((2000.0, 3900.0), (2000.0, 2100.0), (1100.0, 3000.0), (2900.0, 3000.0)):
         msg = spot_pair.ground_problem(box, centre, 241.4)
         assert msg == (f"the magnified ground, 241 ft square centred on x {centre[0]:.0f}, y {centre[1]:.0f}, does "
