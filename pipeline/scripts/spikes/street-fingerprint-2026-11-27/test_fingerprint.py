@@ -793,7 +793,8 @@ def test_a_bar_sits_on_the_centre_of_the_column_the_measurement_picked():
 def test_marks_stay_at_least_4_px_wide_when_the_line_picture_is_shrunk_to_1800_px():
     import spot_look
     assert spot_look.mark_sizes(1800)["bar"] == 4
-    assert spot_look.mark_sizes(5956)["bar"] == 14               # the Glen Park line picture's size
+    assert spot_look.mark_sizes(7183)["bar"] == 16               # the Glen Park line picture's size (5756 x 7183)
+    assert spot_look.mark_sizes(5956)["bar"] == 14               # a longer side that is not a multiple of 1800
     for long_px in (1800, 2500, 3999, 4000, 5956, 6000, 7999):
         s = spot_look.mark_sizes(long_px)
         shrink = 1800 / long_px
