@@ -407,3 +407,17 @@ def test_seam_picture_refuses_a_box_outside_the_picture_or_without_area():
         seam_look._panel(img, side, (5000.0, 900.0, 6000.0, 800.0), none, none, flags, "BEFORE")
     with pytest.raises(ValueError, match="no area"):
         seam_look._panel(img, side, (100.0, 500.0, 100.0, 400.0), none, none, flags, "BEFORE")
+
+
+def test_seam_picture_refuses_a_stitched_picture_drawn_without_one_of_the_sheets(tmp_path, monkeypatch):
+    import json
+    import seam_look
+    (tmp_path / "agree").mkdir()
+    (tmp_path / "stitched").mkdir()
+    tie = {"a": "1921/a", "i": 0, "b": "1921/b", "j": 0, "kind": "neither"}
+    (tmp_path / "agree" / "1921_agree.json").write_text(json.dumps({"ties": [tie]}))
+    side = {"x0": 0.0, "y1": 1000.0, "ft": 10.0, "kinds": {"1921/a": "placed_tiled"}}     # sheet b was not drawn
+    (tmp_path / "stitched" / "1921_stitched_tiled.json").write_text(json.dumps(side))
+    monkeypatch.setattr(sheetdata, "OUT", tmp_path)
+    with pytest.raises(SystemExit, match=r"1921_stitched_tiled\.jpg was drawn without 1921/b$"):
+        seam_look.main("1921", "a", "b")
