@@ -67,17 +67,15 @@ def _sheet(d: Path, x0: float, value: int, rgb, res) -> None:
 
 
 @pytest.fixture
-def tmp_tree(tmp_path, monkeypatch):
+def tmp_tree(tmp_path, monkeypatch, page_types):
     data = tmp_path / "data"
     monkeypatch.setattr(config, "DATA_DIR", data)
     monkeypatch.setattr(config, "WORK_DIR", data / "work")
     monkeypatch.setattr(config, "OUT_DIR", data / "out")
     monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921"}))
     work, warp = data / "work", data / "warp"
-    config.INPUTS_DIR.mkdir(parents=True, exist_ok=True)
-    (config.INPUTS_DIR / "page_kinds.csv").write_text(
-        "series,sheet,kind,map_type\n" + "".join(f"{s},{p},map,zoning\n" for s, p in (
-            ("1921", "a"), ("1921", "b"), ("1921", "dup"), ("1948", "c"))))
+    page_types("1921", ["a", "b", "dup"])
+    page_types("1948", ["c", "d", "e"])                 # d and e: the sheets one test adds
     # data/work: the old placement; dup has the best score, so it would be on top were it drawn
     for sid, x0, p50 in (("a", X0, 4.0), ("b", X0 + 20, 3.0), ("dup", X0 + 10, 2.0)):
         _sheet(work / "1921" / sid, x0, 10, OLD_RGB, OLD_RES)

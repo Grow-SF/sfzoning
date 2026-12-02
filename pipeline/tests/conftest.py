@@ -90,6 +90,22 @@ def _no_vision_api(request, monkeypatch, tmp_path):
 
 
 @pytest.fixture
+def page_types():
+    """`page_types(series, sheets, map_type="zoning")`: types the `map` pages `sheets` (a list, or {sheet: map_type})
+    of `series` in the test's inputs/page_kinds.csv, which a call creates when there is none; calls add up.  A zoning
+    edition's layer (`stitch.layer_sheets`) and its manifest refuse a placed page the table does not list."""
+    def write(series, sheets, map_type="zoning"):
+        path = config.INPUTS_DIR / "page_kinds.csv"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            path.write_text("series,sheet,kind,map_type\n")
+        types = sheets if isinstance(sheets, dict) else {s: map_type for s in sheets}
+        with open(path, "a") as f:
+            f.write("".join(f"{series},{s},map,{t}\n" for s, t in types.items()))
+    return write
+
+
+@pytest.fixture
 def tiny_backbone():
     """A stand-in for the frozen DINOv2 backbone with the output structure `frame.layout` relies on: called with
     `pixel_values` and `output_hidden_states=True`, it returns `.hidden_states` (the embeddings, then one entry per

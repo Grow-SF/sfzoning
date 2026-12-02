@@ -54,6 +54,17 @@ def test_dvc_yaml_is_the_same_with_no_data(tmp_path, monkeypatch):
     assert build.dvc_yaml() == build.dvc_yaml_path().read_text()
 
 
+def test_a_stage_that_tiles_a_zoning_series_declares_the_page_table(on_the_per_sheet_warp):
+    # `stitch.layer_sheets` reads inputs/page_kinds.csv, so editing a page's type makes these stages stale: an edition
+    # on the per-sheet warp and a period's zoning series are tiled by their stage; a switched series' stage does not
+    # tile (publish-<S> does), a height-only period never reads the table
+    t = build.stages()
+    for name in ("edition-1964", "period-1990-1996"):
+        assert "inputs/page_kinds.csv" in build.stage_deps(t[name]), name
+    assert "inputs/page_kinds.csv" not in build.stage_deps(t["edition-1921"])
+    assert "inputs/page_kinds.csv" in build.stage_deps(t["publish-1921"])
+
+
 def test_stage_deps_are_per_series_and_skip_the_editor(on_the_per_sheet_warp):
     st = build.stages()["edition-1964"]
     deps = build.stage_deps(st)

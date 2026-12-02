@@ -206,7 +206,8 @@ def paper_backing(series: str, order: list[str]) -> Path | None:
 def layer_sheets(series: str, order: list[str]) -> list[str]:
     """`order` without the pages typed other than `zoning` (`pages.map_types`: the height, special-use and sign-district
     pages the 1964-1980 books bind beside the zoning sheets) when `series` is a zoning (use) edition; height and other
-    series keep every sheet.  The same fact, from the same hand-made type, that picks the sheets the placement works on
+    series keep every sheet.  ValueError, naming series and pages, for a page of a zoning edition that the table does
+    not list.  The same fact, from the same hand-made type, that picks the sheets the placement works on
     (`place.streets.series_sheets`)."""
     from sfzmaps import pages
     from sfzmaps.districts.series import SERIES
@@ -215,7 +216,11 @@ def layer_sheets(series: str, order: list[str]) -> list[str]:
     if info is None or info.role != "use":
         return order
     types = pages.map_types(series)
-    return [s for s in order if types.get(s, "zoning") == "zoning"]
+    unlisted = [s for s in order if s not in types]
+    if unlisted:
+        raise ValueError(f"{series}: placed page(s) {', '.join(unlisted)} are not map pages in inputs/page_kinds.csv "
+                         "(their `map_type` says whether they belong in the layer)")
+    return [s for s in order if types[s] == "zoning"]
 
 
 def build_vrt(series: str, scores: dict[str, SheetScore] | None = None, paper: bool = False) -> Path:

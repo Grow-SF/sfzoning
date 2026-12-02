@@ -40,7 +40,6 @@ def _score(sheet_dir, passed, p50, reason=None):
 def work(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
     monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
-    _types(tmp_path, monkeypatch, "none", {})        # no typed page: a zoning edition's layer keeps every sheet
     return tmp_path
 
 
@@ -58,8 +57,9 @@ def _sources(vrt):
     return out
 
 
-def test_vrt_order_passed_on_top(work):
+def test_vrt_order_passed_on_top(work, page_types):
     w = config.WORK_DIR / "1960"
+    page_types("1960", ["a", "b", "c", "d"])
     for i, (sid, p, p50, reason) in enumerate([("a", False, 6.0, "holdout_median"), ("b", True, 4.9, None),
                                                ("c", True, 3.0, None), ("d", False, 5.5, "holdout_median")]):
         _tif(w / sid / "warped.tif", 6_000_000 + 45 * i, 100)   # disjoint: no cutting
@@ -71,8 +71,9 @@ def test_vrt_order_passed_on_top(work):
     assert names == ["a", "d", "b", "c"]
 
 
-def test_vrt_skips_sheets_without_warp(work):
+def test_vrt_skips_sheets_without_warp(work, page_types):
     w = config.WORK_DIR / "1960"
+    page_types("1960", ["a", "b"])
     _tif(w / "a" / "warped.tif", 6_000_000, 100)
     _score(w / "a", True, 3.0)
     (w / "b").mkdir()
@@ -81,7 +82,8 @@ def test_vrt_skips_sheets_without_warp(work):
     assert names == ["a"]
 
 
-def test_vrt_no_sheets_raises(work, monkeypatch):
+def test_vrt_no_sheets_raises(work, monkeypatch, page_types):
+    page_types("1960", [])
     with pytest.raises(RuntimeError):
         stitch.build_vrt("1960")
     monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921"}))       # placed by the stitch: its stage is named
@@ -97,9 +99,10 @@ def _px(vrt, x, y=2_100_000 - 10):
 
 
 @pytest.mark.parametrize("top", ["a", "b"])
-def test_overlap_shows_only_top_sheet(work, top):
+def test_overlap_shows_only_top_sheet(work, top, page_types):
     """a spans x 6000000-6000040 (value 50), b 6000020-6000060 (value 200). Only the
     higher-priority sheet has pixels in the overlap 6000020-6000040; the other keeps the rest."""
+    page_types("1960", ["a", "b"])
     w = config.WORK_DIR / "1960"
     _tif(w / "a" / "warped.tif", 6_000_000, 50)
     _tif(w / "b" / "warped.tif", 6_000_020, 200)
@@ -118,8 +121,9 @@ def test_overlap_shows_only_top_sheet(work, top):
             assert a[r, c] == want
 
 
-def test_fully_covered_sheet_dropped(work):
+def test_fully_covered_sheet_dropped(work, page_types):
     """Sanity: a fully covered lower sheet is dropped from the VRT."""
+    page_types("1960", ["a", "b"])
     w = config.WORK_DIR / "1960"
     _tif(w / "a" / "warped.tif", 6_000_000, 50)
     _tif(w / "b" / "warped.tif", 6_000_000, 200)
@@ -140,7 +144,8 @@ def test_polygonal_drops_lines_from_collections():
     assert polygonal(box(0, 0, 1, 1)).geom_type == "Polygon"
 
 
-def test_black_ink_is_not_nodata(work):
+def test_black_ink_is_not_nodata(work, page_types):
+    page_types("1929", ["a"])
     """A source carrying nodata=0 must not make pure-black ink transparent in the stitch."""
     w = config.WORK_DIR / "1929"
     _tif(w / "a" / "warped.tif", 6_000_000, 0)          # solid black, opaque
@@ -154,20 +159,12 @@ def test_black_ink_is_not_nodata(work):
         assert ds.read(4).min() == 255 and ds.read(1).max() == 0
 
 
-def _types(tmp_path, monkeypatch, series, types):
-    """a temporary inputs/page_kinds.csv typing the map pages of `series` ({sheet: map_type})"""
-    monkeypatch.setattr(config, "INPUTS_DIR", tmp_path / "inputs")
-    (tmp_path / "inputs").mkdir(exist_ok=True)
-    (tmp_path / "inputs" / "page_kinds.csv").write_text(
-        "series,sheet,kind,map_type\n" + "".join(f"{series},{s},map,{t}\n" for s, t in types.items()))
-
-
-def test_zoning_layer_keeps_only_the_pages_typed_zoning(work, tmp_path, monkeypatch):
+def test_zoning_layer_keeps_only_the_pages_typed_zoning(work, page_types):
     # mixed books (1964-1980) bind height, special-use and sign-district pages beside the zoning sheets; only the
     # pages typed `zoning` belong in a zoning edition's map layers
     w = config.WORK_DIR / "1972"
     types = {"z1": "zoning", "z5a": "zoning", "h": "height", "sh": "height", "su": "special_use", "ssd": "sign"}
-    _types(tmp_path, monkeypatch, "1972", types)
+    page_types("1972", types)
     for i, sid in enumerate(types):
         _tif(w / sid / "warped.tif", 6_000_000 + 45 * i, 100)
         _score(w / sid, True, 3.0 + i)
@@ -175,6 +172,16 @@ def test_zoning_layer_keeps_only_the_pages_typed_zoning(work, tmp_path, monkeypa
     assert names == ["z1", "z5a"]
     from sfzmaps.districts import sampling
     assert len(sampling.sheet_order("1972")) == len(types)   # districts still see every sheet
+
+
+def test_a_zoning_layer_refuses_a_placed_page_the_type_table_does_not_list(work, page_types):
+    w = config.WORK_DIR / "1972"
+    page_types("1972", ["z1"])
+    for sid in ("z1", "stray"):
+        _tif(w / sid / "warped.tif", 6_000_000, 100)
+        _score(w / sid, True, 3.0)
+    with pytest.raises(ValueError, match="1972.*stray"):
+        stitch.build_vrt("1972")
 
 
 def test_height_series_keeps_its_height_sheets(work):
@@ -188,12 +195,12 @@ def test_height_series_keeps_its_height_sheets(work):
 # --- publish_layer: skip unchanged layers -----------------------------------------------------
 
 @pytest.fixture
-def layer(tmp_path, monkeypatch):
+def layer(tmp_path, monkeypatch, page_types):
     from sfzmaps import stitch, tiles
     from sfzmaps.score import SheetScore
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
     monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
-    _types(tmp_path, monkeypatch, "1948", {"a": "zoning", "b": "zoning"})
+    page_types("1948", ["a", "b", "c"])        # c: the sheet one test adds
     for sid in ("a", "b"):
         d = tmp_path / "work" / "1948" / sid
         d.mkdir(parents=True)

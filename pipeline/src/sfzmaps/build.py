@@ -603,6 +603,16 @@ def _command_stage_deps(st: Stage) -> list[str]:
     return sorted(files) + ["pyproject.toml", "uv.lock", *st.reads]
 
 
+def _draws_a_zoning_layer(st: Stage) -> bool:
+    """An edition's or period's stage whose commands tile a zoning (use) series: `run` without --no-publish and `paper`
+    (`stitch.layer_sheets` keeps a zoning edition's pages typed zoning); `districts` only rewrites a review page from
+    the manifest."""
+    from sfzmaps.districts.series import SERIES
+
+    return any(c[0] in ("run", "paper") and "--no-publish" not in c and SERIES[c[2]].role == "use"
+               for c in stage_commands_of(st) if c[0] in ("run", "paper"))
+
+
 def stage_deps(st: Stage) -> list[str]:
     if st.command:
         return _command_stage_deps(st)
@@ -623,6 +633,8 @@ def stage_deps(st: Stage) -> list[str]:
         deps += ["../docs/research/zoning-districts.csv"]   # the rules: each code's category
     if st.series:
         deps += ["data/raw", "inputs/label_scale.json"] + [f"inputs/{s}" for s in st.series]
+        if _draws_a_zoning_layer(st):
+            deps += ["inputs/page_kinds.csv"]     # which pages a zoning edition's layer holds (`stitch.layer_sheets`)
     if st.districts:
         deps += ["inputs/parks.csv", "inputs/park_maps.csv"]
     return deps

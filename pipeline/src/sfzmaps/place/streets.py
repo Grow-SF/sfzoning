@@ -403,7 +403,7 @@ def streets_series(series: str, root: Path = config.DATA_DIR, device: str | None
     `root`/streets/<series>/<sheet>.npz with a sidecar naming what they were made from (`run`, `model_sha256`, the
     frame cut's `frame_cut_sha256`, the read's `read_sha256`) and their counts. Files of sheets no longer listed are
     removed from `root`/streets/<series>/ and from the run's sheets/<series>/. Refused (ValueError, one line per
-    sheet, before anything is read): no map sheet, a sheet `wholesheet.check` refuses (no page image, no frame cut), no model. `device`: "cpu" or "mps"
+    sheet, before anything is read): no zoning page, a sheet `wholesheet.check` refuses (no page image, no frame cut), no model. `device`: "cpu" or "mps"
     (default: mps where there is one). Returns sheet -> its number of crossings."""
     from sfzmaps import gpu
     from sfzmaps.find.device import default_device

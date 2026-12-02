@@ -22,7 +22,6 @@ def test_publish_reads_the_switched_root_and_writes_the_changes_file(tmp_tree, m
     from sfzmaps.districts import assemble, read
 
     monkeypatch.setattr(config, "REF_DIR", tmp_tree / "ref")          # no parcels: the review page draws no blocks
-    monkeypatch.setattr(config, "INPUTS_DIR", tmp_tree / "inputs")    # no reviews: every sheet's status its score's
     listed = {}
 
     def make_pmtiles(vrt, out, **k):
@@ -55,8 +54,8 @@ def test_publish_reads_the_switched_root_and_writes_the_changes_file(tmp_tree, m
     assert [f["properties"] for f in changes] == [{"kind": "moved", "sheet_id": "a", "dist_ft": 12.3}]
     lon, lat = changes[0]["geometry"]["coordinates"]
     assert -123 < lon < -122 and 37 < lat < 38
-    # the manifest: data/warp's bounds, null for the duplicate scan
+    # the manifest: data/warp's bounds, and no row for the duplicate scan (it was never placed)
     sheets = {s["sheet_id"]: s for s in json.loads((tmp_tree / "out" / "1921" / "manifest.json").read_text())["sheets"]}
     assert sheets["a"]["bounds_wgs84"] == manifest.bounds_wgs84(tmp_tree / "warp" / "1921" / "a" / "warped.tif")
     assert sheets["a"]["bounds_wgs84"] != manifest.bounds_wgs84(work / "a" / "warped.tif")
-    assert sheets["dup"]["bounds_wgs84"] is None
+    assert "dup" not in sheets
