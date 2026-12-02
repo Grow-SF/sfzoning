@@ -5,7 +5,8 @@ branch's `place start` and `place fine` read from the scan today, where the find
 place of the printed lines, how a sheet's stored answers are read, and what has to be on one branch. Nothing was
 changed on the placement branch.
 
-Code cited from branch `placement-one-process`, a local branch, not pushed when this was written; the line numbers
+Code cited from branch `placement-one-process` (on the remote; `place/start.py` and the other functions that are not
+on `main` exist only there); the line numbers
 are as of commit 0f9a1ab. Paths are under `pipeline/src/sfzmaps/`. Line numbers checked against that code on
 2026-11-25.
 
@@ -93,14 +94,14 @@ The read's own confidence is the per-px chances above.
 ## What has to be on one branch
 
 - `sfzmaps/find/` (the finder; kept out of the build stages' dependencies by `build.CODE_EXCLUDE`).
-- **`sfzmaps/solver/hatching.py` and `sfzmaps/solver/hatchnet/`**: `find` imports both (`find/model.py` imports
+- **`sfzmaps/solver/hatching.py` and `sfzmaps/solver/hatchnet/`** (on branch `hatch-experiments-archive`, not on `main`): `find` imports both (`find/model.py` imports
   `solver.hatchnet.model`; `find/wholesheet.py` and `find/pages.py` import `solver.hatching` for the duplicate
   scans). Neither exists on `placement-one-process`. (Since this note: the few pieces `find` used were moved into
   `find/` on branch `street-block-finder`, which has neither file: `find/pagegrid.py`, `find/streetlabels.py`,
   `find/cldice.py`, `find/device.py`, `find/model.py` and `find/pages.py`.)
 - `pipeline/inputs/find/` and `pipeline/inputs/find-labels/` (the finder's label sources and hand pieces).
 - `pipeline/inputs/<series>/duplicate_scans.csv`, which the finder reads through `solver/hatching.py`
-  `duplicate_scans` (line 733 on this branch; moved to `find/pages.py`) to refuse duplicate scans: on this branch for 1921, 1929, 1935, 1975,
+  `duplicate_scans` (on branch `hatch-experiments-archive`; now `find/pages.py` `duplicate_scans`) to refuse duplicate scans: on this branch for 1921, 1929, 1935, 1975,
   1980 and 1996-2000-su. Commit 243af8c added 1921's; none is on `placement-one-process`. That branch has its own
   reader of the same file name (`place/inputs.py` `duplicate_scans`, line 211), which finds no file there today.
 - The run `pipeline/data/find/runs/all-pieces/`: on `main` its weights, `model.pt`, are the recorded output of the

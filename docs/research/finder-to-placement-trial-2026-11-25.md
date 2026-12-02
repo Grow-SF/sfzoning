@@ -90,8 +90,8 @@ rough fit on the same 106 label candidates with only the hint changed:
 
 So today's pass on this sheet rests on a hint that is off the true scale but happens to shut the false group out. The
 finder's blocks reach the failure only through the hint they give. The street widths (16.8 and 13.3 px) and the hints were
-recorded when the trial ran; the rough fits per hint are as the script printed them (recorded in the work log; the
-script kept no log file).
+recorded when the trial ran; the rough fits per hint are as the script printed them (the script `rough_hint.py` prints them; it
+kept no log file).
 
 **A separate check from the right rough start** (`pipeline/scripts/spikes/finder-to-placement-2026-11-25/` (`make_root.py`, `mark_rough.py`, `proofs.py`, `snap.sh`);
 run in a data folder of its own). Refine, score and warp were run from the finder's
@@ -236,4 +236,4 @@ uv run sfzmaps find trial compare --trial all-pieces --run all-pieces
 ```
 
 Commits: the trial ran at 6656acf; the pictures were redrawn at 7839903 (`compare` run again, figures unchanged).
-The two cause tests are scratch scripts outside the repository (paths above). $0.
+The two cause tests are the scripts in `pipeline/scripts/spikes/finder-to-placement-2026-11-25/` (paths above). $0.
