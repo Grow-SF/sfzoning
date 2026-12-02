@@ -29,8 +29,8 @@ def test_a_period_reads_heights_before_zoning_and_never_special_use():
     assert st.districts == ("1980-1990-height", "1980-1990-zoning")
     assert build.stage_commands("period-1980-1990")[-2:] == [
         ["districts", "--series", "1980-1990-height"], ["districts", "--series", "1980-1990-zoning"]]
-    assert build.stage_commands("edition-1960") == [
-        ["run", "--year", "1960"], ["paper", "--year", "1960"], ["districts", "--series", "1960"]]
+    assert build.stage_commands("edition-1964") == [
+        ["run", "--year", "1964"], ["paper", "--year", "1964"], ["districts", "--series", "1964"]]
     assert build.stage_commands("shared") == [["districts", "--shared"]]
 
 
@@ -48,11 +48,11 @@ def test_dvc_yaml_is_the_same_with_no_data(tmp_path, monkeypatch):
 
 
 def test_stage_deps_are_per_series_and_skip_the_editor():
-    st = build.stages()["edition-1960"]
+    st = build.stages()["edition-1964"]
     deps = build.stage_deps(st)
-    assert "inputs/1960" in deps and "inputs/1921" not in deps and "data/raw" in deps
+    assert "inputs/1964" in deps and "inputs/1921" not in deps and "data/raw" in deps
     assert not any(d.startswith("src/sfzmaps/editor") or d.endswith("build.py") for d in deps)
-    assert build.stage_outs(st) == ["data/work/1960", "data/out/1960"]
+    assert build.stage_outs(st) == ["data/work/1964", "data/out/1964"]
     assert "data/out/1975/districts" in build.stage_deps(build.stages()["shared"])
     assert "data/out/1980-1990-height/districts" not in build.stage_deps(build.stages()["shared"])
 
@@ -228,7 +228,7 @@ def test_a_build_asks_dvc_again_about_the_stages_after_a_stale_one(monkeypatch, 
 
 def _stage_env(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
-    sj = tmp_path / "work" / "1960" / "s1" / "score.json"
+    sj = tmp_path / "work" / "1964" / "s1" / "score.json"
     sj.parent.mkdir(parents=True)
     sj.write_text(json.dumps({"reason": "holdout_median"}))
     return sj
@@ -237,8 +237,8 @@ def _stage_env(tmp_path, monkeypatch):
 def test_stage_runs_its_commands_at_zero_dollars(tmp_path, monkeypatch):
     _stage_env(tmp_path, monkeypatch)
     got = []
-    build.run_stage("edition-1960", run=lambda argv, env: (got.append((argv, env["SFZMAPS_MAX_USD"])) or (0, "")))
-    assert [a for a, _ in got] == build.stage_commands("edition-1960") and {u for _, u in got} == {"0"}
+    build.run_stage("edition-1964", run=lambda argv, env: (got.append((argv, env["SFZMAPS_MAX_USD"])) or (0, "")))
+    assert [a for a, _ in got] == build.stage_commands("edition-1964") and {u for _, u in got} == {"0"}
 
 
 def test_stage_fails_while_any_sheet_is_in_error_even_on_a_retry(tmp_path, monkeypatch):
@@ -249,17 +249,17 @@ def test_stage_fails_while_any_sheet_is_in_error_even_on_a_retry(tmp_path, monke
             sj.write_text(json.dumps({"reason": "error: MemoryError"}))
         return 0, ""
 
-    with pytest.raises(build.StageFailed, match="1960/s1"):
-        build.run_stage("edition-1960", run=run)
+    with pytest.raises(build.StageFailed, match="1964/s1"):
+        build.run_stage("edition-1964", run=run)
 
 
 def test_stage_fails_when_paper_skips_or_a_paid_read_is_needed(tmp_path, monkeypatch):
     _stage_env(tmp_path, monkeypatch)
     with pytest.raises(build.StageFailed, match="skipped"):
-        build.run_stage("edition-1960", run=lambda a, e: (0, "1960: skipped (no warped sheets)\n")
+        build.run_stage("edition-1964", run=lambda a, e: (0, "1964: skipped (no warped sheets)\n")
                         if a[0] == "paper" else (0, ""))
     with pytest.raises(build.StageFailed) as e:
-        build.run_stage("edition-1960", run=lambda a, e: (build.PAID_READ_EXIT, "") if a[0] == "districts" else (0, ""))
+        build.run_stage("edition-1964", run=lambda a, e: (build.PAID_READ_EXIT, "") if a[0] == "districts" else (0, ""))
     assert e.value.paid_read and "SFZMAPS_MAX_USD" in str(e.value)
 
 
@@ -375,11 +375,11 @@ def test_every_series_has_one_warp_stage_after_the_stage_that_places_it():
 
 
 def test_a_warp_stage_reads_its_series_work_and_writes_data_warp():
-    st = build.stages()["warp-1960"]
-    assert build.stage_commands("warp-1960") == [["warp", "1960"]]
+    st = build.stages()["warp-1964"]
+    assert build.stage_commands("warp-1964") == [["warp", "1964"]]
     assert build.stage_deps(st) == build._code_deps() + [
-        "pyproject.toml", "uv.lock", "../pixi.toml", "../pixi.lock", "data/ref", "data/work/1960"]
-    assert build.stage_outs(st) == ["data/warp/1960"]
+        "pyproject.toml", "uv.lock", "../pixi.toml", "../pixi.lock", "data/ref", "data/work/1964"]
+    assert build.stage_outs(st) == ["data/warp/1964"]
 
 
 def test_the_old_pipeline_stages_are_frozen():
@@ -391,8 +391,8 @@ def test_the_old_pipeline_stages_are_frozen():
 
 def test_a_build_prepares_only_for_the_old_stages():
     t = build.stages()
-    assert build.needs_prepare(["warp-1960"], t) is False
-    assert build.needs_prepare(["warp-1960", "today"], t) is True
+    assert build.needs_prepare(["warp-1964"], t) is False
+    assert build.needs_prepare(["warp-1964", "today"], t) is True
 
 
 def _command_stage():
@@ -649,7 +649,7 @@ def _with_a_solve(series, monkeypatch):
     return t
 
 
-@pytest.mark.parametrize("series, owner, height", [("1960", "edition-1960", None),
+@pytest.mark.parametrize("series, owner, height", [("1964", "edition-1964", None),
                                                    ("1990-1996-zoning", "period-1990-1996", "1990-1996-height")])
 def test_a_series_published_from_its_solve_gets_its_own_stage_and_its_edition_hands_over(series, owner, height,
                                                                                          monkeypatch):
@@ -683,9 +683,9 @@ def test_a_series_published_from_its_solve_gets_its_own_stage_and_its_edition_ha
 def test_a_series_in_solved_before_its_solver_has_stages_stops_the_stage_table(monkeypatch):
     from sfzmaps.districts import solved
     from sfzmaps.solver import paths
-    monkeypatch.setattr(solved, "SOLVED", solved.SOLVED | {"1960"})
-    monkeypatch.setattr(paths, "ALL_YEARS", tuple(s for s in paths.ALL_YEARS if s != "1960"))
-    with pytest.raises(ValueError, match="1960 is in districts.solved.SOLVED but no stage writes data/solver/1960/"):
+    monkeypatch.setattr(solved, "SOLVED", solved.SOLVED | {"1964"})
+    monkeypatch.setattr(paths, "ALL_YEARS", tuple(s for s in paths.ALL_YEARS if s != "1964"))
+    with pytest.raises(ValueError, match="1964 is in districts.solved.SOLVED but no stage writes data/solver/1964/"):
         build.stages()
 
 
@@ -699,8 +699,8 @@ def test_the_warp_stages_a_build_runs_at_once_share_one_budget_of_workers(monkey
     monkeypatch.setenv(build.BUILD_JOBS_ENV, str(build_jobs))
     monkeypatch.setattr(build, "WARP_WORKERS", 6)
     got = []
-    build.run_stage("warp-1960", run=lambda argv, env: got.append(argv) or (0, ""))
-    assert got == [["warp", "1960", "--jobs", str(workers)]]
+    build.run_stage("warp-1964", run=lambda argv, env: got.append(argv) or (0, ""))
+    assert got == [["warp", "1964", "--jobs", str(workers)]]
 
 
 # --- the placement's stages (a series placed by the stitch: place.switch.SWITCHED) -----------------------------

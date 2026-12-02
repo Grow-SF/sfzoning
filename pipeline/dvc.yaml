@@ -258,7 +258,7 @@ stages:
     outs:
       - data/work/1960:
           persist: true
-      - data/out/1960:
+      - data/out/1960/districts:
           persist: true
   edition-1964:
     cmd: uv run --frozen sfzmaps stage edition-1964
@@ -866,47 +866,6 @@ stages:
       - data/work/today:
           persist: true
       - data/out/today:
-          persist: true
-  warp-1960:
-    cmd: uv run --frozen sfzmaps stage warp-1960
-    deps:
-      - src/sfzmaps/__init__.py
-      - src/sfzmaps/anchors.py
-      - src/sfzmaps/answers.py
-      - src/sfzmaps/cli.py
-      - src/sfzmaps/config.py
-      - src/sfzmaps/crossref.py
-      - src/sfzmaps/districts
-      - src/sfzmaps/fresh.py
-      - src/sfzmaps/inputs.py
-      - src/sfzmaps/linework.py
-      - src/sfzmaps/llm.py
-      - src/sfzmaps/manifest.py
-      - src/sfzmaps/pages.py
-      - src/sfzmaps/parks.py
-      - src/sfzmaps/placement.py
-      - src/sfzmaps/pointsfile.py
-      - src/sfzmaps/reading.py
-      - src/sfzmaps/refine.py
-      - src/sfzmaps/reviewpage.py
-      - src/sfzmaps/runner.py
-      - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
-      - src/sfzmaps/sources
-      - src/sfzmaps/stitch.py
-      - src/sfzmaps/templates
-      - src/sfzmaps/tiles.py
-      - src/sfzmaps/transform.py
-      - src/sfzmaps/warp.py
-      - src/sfzmaps/place/switch.py
-      - pyproject.toml
-      - uv.lock
-      - ../pixi.toml
-      - ../pixi.lock
-      - data/ref
-      - data/work/1960
-    outs:
-      - data/warp/1960:
           persist: true
   warp-1964:
     cmd: uv run --frozen sfzmaps stage warp-1964
@@ -1678,6 +1637,8 @@ stages:
           persist: true
       - data/frame/1948:
           persist: true
+      - data/frame/1960:
+          persist: true
       - data/frame/2000-digital-zoning:
           persist: true
       - data/frame/features/1921:
@@ -1687,6 +1648,8 @@ stages:
       - data/frame/features/1935:
           persist: true
       - data/frame/features/1948:
+          persist: true
+      - data/frame/features/1960:
           persist: true
       - data/frame/features/2000-digital-zoning:
           persist: true
@@ -1932,6 +1895,66 @@ stages:
       - data/find/runs/all-pieces/sheets/1948:
           persist: true
       - data/streets/1948:
+          persist: true
+  streets-1960:
+    cmd: uv run --frozen sfzmaps stage streets-1960
+    deps:
+      - src/sfzmaps/__init__.py
+      - src/sfzmaps/config.py
+      - src/sfzmaps/districts/__init__.py
+      - src/sfzmaps/districts/lots.py
+      - src/sfzmaps/districts/read.py
+      - src/sfzmaps/districts/series.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/areas.py
+      - src/sfzmaps/find/counts.py
+      - src/sfzmaps/find/cuts.py
+      - src/sfzmaps/find/data.py
+      - src/sfzmaps/find/device.py
+      - src/sfzmaps/find/drawn.py
+      - src/sfzmaps/find/handlabels.py
+      - src/sfzmaps/find/look.py
+      - src/sfzmaps/find/lotlabels.py
+      - src/sfzmaps/find/model.py
+      - src/sfzmaps/find/pagegrid.py
+      - src/sfzmaps/find/pages.py
+      - src/sfzmaps/find/placeblocks.py
+      - src/sfzmaps/find/read.py
+      - src/sfzmaps/find/streetlabels.py
+      - src/sfzmaps/find/trial.py
+      - src/sfzmaps/find/wholesheet.py
+      - src/sfzmaps/frame/__init__.py
+      - src/sfzmaps/frame/data.py
+      - src/sfzmaps/inputs.py
+      - src/sfzmaps/linework.py
+      - src/sfzmaps/place/__init__.py
+      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/streets.py
+      - src/sfzmaps/sheetwarp/__init__.py
+      - src/sfzmaps/sheetwarp/sheet.py
+      - src/sfzmaps/sheetwarp/targets.py
+      - src/sfzmaps/solver/__init__.py
+      - src/sfzmaps/solver/codes.py
+      - src/sfzmaps/solver/frame.py
+      - src/sfzmaps/solver/grid.py
+      - src/sfzmaps/solver/lots.py
+      - src/sfzmaps/solver/page.py
+      - src/sfzmaps/solver/paths.py
+      - src/sfzmaps/solver/table.py
+      - src/sfzmaps/solver/textread/store.py
+      - src/sfzmaps/sources/__init__.py
+      - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/transform.py
+      - pyproject.toml
+      - uv.lock
+      - data/find/runs/all-pieces/model.pt
+      - data/work/1960
+      - data/frame/1960
+      - inputs/page_kinds.csv
+    outs:
+      - data/find/runs/all-pieces/sheets/1960:
+          persist: true
+      - data/streets/1960:
           persist: true
   streets-2000-digital-zoning:
     cmd: uv run --frozen sfzmaps stage streets-2000-digital-zoning
@@ -2674,6 +2697,169 @@ stages:
       - data/out/1948/manifest.json:
           persist: true
       - data/out/1948/review.html:
+          persist: true
+  warp-1960:
+    cmd: uv run --frozen sfzmaps stage warp-1960
+    deps:
+      - src/sfzmaps/__init__.py
+      - src/sfzmaps/config.py
+      - src/sfzmaps/districts/__init__.py
+      - src/sfzmaps/districts/lots.py
+      - src/sfzmaps/districts/read.py
+      - src/sfzmaps/districts/series.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/areas.py
+      - src/sfzmaps/find/counts.py
+      - src/sfzmaps/find/cuts.py
+      - src/sfzmaps/find/data.py
+      - src/sfzmaps/find/device.py
+      - src/sfzmaps/find/drawn.py
+      - src/sfzmaps/find/handlabels.py
+      - src/sfzmaps/find/look.py
+      - src/sfzmaps/find/lotlabels.py
+      - src/sfzmaps/find/model.py
+      - src/sfzmaps/find/pagegrid.py
+      - src/sfzmaps/find/pages.py
+      - src/sfzmaps/find/placeblocks.py
+      - src/sfzmaps/find/read.py
+      - src/sfzmaps/find/streetlabels.py
+      - src/sfzmaps/find/trial.py
+      - src/sfzmaps/find/wholesheet.py
+      - src/sfzmaps/frame/__init__.py
+      - src/sfzmaps/frame/data.py
+      - src/sfzmaps/inputs.py
+      - src/sfzmaps/linework.py
+      - src/sfzmaps/llm.py
+      - src/sfzmaps/pages.py
+      - src/sfzmaps/place/__init__.py
+      - src/sfzmaps/place/compose.py
+      - src/sfzmaps/place/composeworker.py
+      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/finefit.py
+      - src/sfzmaps/place/fingerprint.py
+      - src/sfzmaps/place/inputs.py
+      - src/sfzmaps/place/pairs.py
+      - src/sfzmaps/place/placeref.py
+      - src/sfzmaps/place/rough.py
+      - src/sfzmaps/place/seam.py
+      - src/sfzmaps/place/similarity.py
+      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/stitch.py
+      - src/sfzmaps/place/stitched.py
+      - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warpkind.py
+      - src/sfzmaps/place/whole.py
+      - src/sfzmaps/reading.py
+      - src/sfzmaps/sheetwarp/__init__.py
+      - src/sfzmaps/sheetwarp/apply.py
+      - src/sfzmaps/sheetwarp/device.py
+      - src/sfzmaps/sheetwarp/probabilistic.py
+      - src/sfzmaps/sheetwarp/sheet.py
+      - src/sfzmaps/sheetwarp/targets.py
+      - src/sfzmaps/solver/__init__.py
+      - src/sfzmaps/solver/codes.py
+      - src/sfzmaps/solver/frame.py
+      - src/sfzmaps/solver/grid.py
+      - src/sfzmaps/solver/lots.py
+      - src/sfzmaps/solver/page.py
+      - src/sfzmaps/solver/paths.py
+      - src/sfzmaps/solver/table.py
+      - src/sfzmaps/solver/textread/store.py
+      - src/sfzmaps/sources/__init__.py
+      - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/transform.py
+      - src/sfzmaps/warp.py
+      - pyproject.toml
+      - uv.lock
+      - data/streets/1960
+      - data/frame/1960
+      - data/work/1960
+      - data/ref
+      - data/placeref
+      - inputs/page_kinds.csv
+      - inputs/districts.csv
+      - inputs/print_turns.csv
+      - inputs/sheet_anchors.csv
+      - data/streets/1921
+      - data/frame/1921
+      - data/work/1921
+      - inputs/1921/duplicate_scans.csv
+      - ../pixi.toml
+      - ../pixi.lock
+    outs:
+      - data/warp/1960:
+          persist: true
+      - data/stitch/1960:
+          persist: true
+  publish-1960:
+    cmd: uv run --frozen sfzmaps stage publish-1960
+    deps:
+      - src/sfzmaps/__init__.py
+      - src/sfzmaps/anchors.py
+      - src/sfzmaps/answers.py
+      - src/sfzmaps/config.py
+      - src/sfzmaps/districts/__init__.py
+      - src/sfzmaps/districts/assemble.py
+      - src/sfzmaps/districts/categories.py
+      - src/sfzmaps/districts/labels.py
+      - src/sfzmaps/districts/lots.py
+      - src/sfzmaps/districts/pattern.py
+      - src/sfzmaps/districts/read.py
+      - src/sfzmaps/districts/regionread.py
+      - src/sfzmaps/districts/rules.py
+      - src/sfzmaps/districts/sampling.py
+      - src/sfzmaps/districts/series.py
+      - src/sfzmaps/districts/solved.py
+      - src/sfzmaps/districts/today.py
+      - src/sfzmaps/fresh.py
+      - src/sfzmaps/inputs.py
+      - src/sfzmaps/linework.py
+      - src/sfzmaps/llm.py
+      - src/sfzmaps/manifest.py
+      - src/sfzmaps/pages.py
+      - src/sfzmaps/parks.py
+      - src/sfzmaps/place/__init__.py
+      - src/sfzmaps/place/switch.py
+      - src/sfzmaps/placement.py
+      - src/sfzmaps/pointsfile.py
+      - src/sfzmaps/reading.py
+      - src/sfzmaps/refine.py
+      - src/sfzmaps/reviewpage.py
+      - src/sfzmaps/runner.py
+      - src/sfzmaps/score.py
+      - src/sfzmaps/solver/__init__.py
+      - src/sfzmaps/solver/codes.py
+      - src/sfzmaps/solver/paths.py
+      - src/sfzmaps/solver/runs.py
+      - src/sfzmaps/sources/__init__.py
+      - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/stitch.py
+      - src/sfzmaps/tiles.py
+      - src/sfzmaps/transform.py
+      - src/sfzmaps/warp.py
+      - pyproject.toml
+      - uv.lock
+      - data/warp/1960
+      - data/work/1960
+      - data/out/1960/districts
+      - data/ref/parcels.parquet
+      - src/sfzmaps/templates/review.html
+      - ../pixi.toml
+      - ../pixi.lock
+    outs:
+      - data/out/1960/1960.pmtiles:
+          persist: true
+      - data/out/1960/1960.inputs.json:
+          persist: true
+      - data/out/1960/1960-paper.pmtiles:
+          persist: true
+      - data/out/1960/1960-paper.inputs.json:
+          persist: true
+      - data/out/1960/changes.wgs84.geojson:
+          persist: true
+      - data/out/1960/manifest.json:
+          persist: true
+      - data/out/1960/review.html:
           persist: true
   solver-page:
     cmd: uv run --frozen sfzmaps stage solver-page

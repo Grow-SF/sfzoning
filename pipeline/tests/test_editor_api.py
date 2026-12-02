@@ -209,7 +209,7 @@ def test_rebuild_series_failing_steps_do_not_raise(monkeypatch, tmp_path, caplog
     monkeypatch.setattr(manifest, "write", lambda s, sc, tr=None: seen.append(tr))
     monkeypatch.setattr(reviewpage, "write", lambda s: (_ for _ in ()).throw(RuntimeError("no blocks")))
     with caplog.at_level("WARNING"):
-        server._rebuild_series("1960")  # must not raise
+        server._rebuild_series("1964")  # must not raise
     assert "skipping" in caplog.text
     assert seen == [None]  # manifest still rewritten, no tile report (previous one is kept)
 
@@ -222,11 +222,11 @@ def test_rebuild_series_calls_task14_functions_in_order(monkeypatch, tmp_path):
     sentinel = {"s1": object()}
     monkeypatch.setattr(stitch, "load_scores", lambda s: sentinel)
     monkeypatch.setattr(stitch, "publish_layer",
-                        lambda s, sc=None, **k: calls.append(("layer", sc)) or (tmp_path / "1960.pmtiles", "REPORT", True))
+                        lambda s, sc=None, **k: calls.append(("layer", sc)) or (tmp_path / "1964.pmtiles", "REPORT", True))
     monkeypatch.setattr(manifest, "write", lambda s, sc, tr=None: calls.append(("manifest", tr)))
     monkeypatch.setattr(reviewpage, "write", lambda s: calls.append(("review", s)))
-    server._rebuild_series("1960")
-    assert calls == [("layer", sentinel), ("manifest", "REPORT"), ("review", "1960")]
+    server._rebuild_series("1964")
+    assert calls == [("layer", sentinel), ("manifest", "REPORT"), ("review", "1964")]
     calls.clear()
     server._rebuild_series("1948")                  # placed by the stitch: its layers are the build's
     assert calls == []
