@@ -91,12 +91,12 @@ the maps: run `sfzmaps parks --maps` and build again. Each series' `stats.json` 
 in effect (`parks: {count, acres}`).
 
 `inputs/sheet_anchors.csv`: two hand-read street corners (anchors) per placed atlas sheet of 1921,
-1929, 1935 and 1948; 1960's anchors have their pixel positions read by eye on the scan. Per anchor: the two street names as printed and read on the scan, the finder's
-crossing there in page px of the scan as scanned (`data/streets/<series>/<sheet>.npz`, exact), and
+1929, 1935 and 1948. In 1960's the pixel positions are read by eye on the scan, not taken from the finder. Per anchor: the two street names as printed and read on the scan, the finder's
+crossing there (1960: the position read by eye) in page px of the scan as scanned (`data/streets/<series>/<sheet>.npz`, exact), and
 today's position of that intersection in EPSG:2227 ft (`ground_source`: the DataSF street centre
 lines in `data/ref/streets.parquet`, the node where exactly those two streets meet). Made by an
 assistant by eye from crops of the scans (`read_by`); to be checked by the owner. Every placed
-sheet of the four series has its two (Section 10's: Evans Ave at Newhall St, Griffith St at
+sheet of every series placed by the stitch has its two (Section 10's: Evans Ave at Newhall St, Griffith St at
 Thomas Ave). The placement uses them for one thing only: how far each anchored sheet's frame,
 laid on its box, falls from where its two anchors put it, pooled over the series' anchored
 sheets, is the spread round each sheet's start inside which the street-crossing matching looks
