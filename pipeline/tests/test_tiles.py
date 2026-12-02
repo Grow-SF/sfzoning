@@ -60,9 +60,32 @@ def test_set_metadata_center(tmp_path):
 
 def test_default_max_zoom_is_18():
     import inspect
-    from sfzmaps import cli
+    from sfzmaps import stitch
     assert inspect.signature(tiles.make_pmtiles).parameters["max_zoom"].default == 18
-    assert cli._publish.__defaults__ == (11, 18)
+    assert (stitch.MIN_ZOOM, stitch.MAX_ZOOM) == (11, 18)
+
+
+def test_publishing_without_a_zoom_uses_the_stitch_zoom_constants(monkeypatch):
+    # the constants are given other values here, so the zooms the layer gets can only have come from them
+    import types
+    from sfzmaps import cli, manifest, reviewpage, stitch
+    seen = []
+    report = types.SimpleNamespace(bytes_total=0, bytes_by_zoom={})
+
+    def layer(series, scores=None, paper=False, min_zoom=None, max_zoom=None, force=False):
+        seen.append((min_zoom, max_zoom))
+        return "out.pmtiles", report, True
+    monkeypatch.setattr(stitch, "MIN_ZOOM", 3)
+    monkeypatch.setattr(stitch, "MAX_ZOOM", 5)
+    monkeypatch.setattr(stitch, "load_scores", lambda series: {})
+    monkeypatch.setattr(stitch, "publish_layer", layer)
+    monkeypatch.setattr(manifest, "write", lambda series, scores, rep: "manifest.json")
+    monkeypatch.setattr(reviewpage, "write", lambda series: "review.html")
+    cli._publish("1948", paper=True)
+    assert seen == [(3, 5), (3, 5)]                       # the ink layer and the paper layer
+    seen.clear()
+    cli._publish("1948", 12, 14)
+    assert seen == [(12, 14)]                             # a zoom given is kept
 
 
 def _fake_tools(monkeypatch, fail_convert):

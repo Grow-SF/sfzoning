@@ -169,13 +169,14 @@ def _mosaic(tiles: list[tuple[Image.Image, Sequence[str]]], side: int, columns: 
     return path
 
 
-def series_mosaics(out: Path = OUT) -> list[Path]:
+def series_mosaics(out: Path = OUT, only: set[str] | None = None) -> list[Path]:
     """One mosaic per series under `out/look/` of every map page that has outputs (see the module); each page's own
-    picture is saved beside it."""
+    picture is saved beside it.  `only`: these series alone (the others' pictures are left as they are)."""
     scored = _scored(out)
     by_series: dict[str, list[SheetId]] = {}
     for sid in data.map_pages(data.PAGE_KINDS, data.WORK):
-        by_series.setdefault(sid[0], []).append(sid)
+        if only is None or sid[0] in only:
+            by_series.setdefault(sid[0], []).append(sid)
     paths = []
     for series, sids in sorted(by_series.items()):
         tiles = []

@@ -189,10 +189,18 @@ def test_warp_rejects_an_unknown_series():
     assert "NOPE" in res.output and "1921" in res.output
 
 
+def _unswitched(n: int) -> list[str]:
+    """the first `n` series (in SERIES order) the per-sheet warp still places: not switched to the new placement"""
+    from sfzmaps.districts.series import SERIES
+    from sfzmaps.place.switch import SWITCHED
+    return [s for s in SERIES if s not in SWITCHED][:n]
+
+
 def test_the_warp_fits_in_a_shared_turn_on_its_device(monkeypatch):
     import contextlib
 
     from sfzmaps import gpu
+    a, b = _unswitched(2)
     held, seen = [], []
 
     @contextlib.contextmanager
@@ -205,31 +213,32 @@ def test_the_warp_fits_in_a_shared_turn_on_its_device(monkeypatch):
     monkeypatch.setattr(build, "require_toolchain", lambda system_tools: None)
     monkeypatch.setattr(run, "correct_series", lambda series, jobs, force: seen.append((series, held[-1])) or {})
     monkeypatch.setenv("SFZMAPS_WARP_DEVICE", "mps")      # only named: the recorded turn locks nothing
-    assert CliRunner().invoke(cli.app, ["warp", "1921", "1948"]).exit_code == 0
+    assert CliRunner().invoke(cli.app, ["warp", a, b]).exit_code == 0
     # one shared turn (other warps may fit beside it, a detector may not) around every series' fits
-    assert held == [(False, "mps"), None] and seen == [("1921", (False, "mps")), ("1948", (False, "mps"))]
+    assert held == [(False, "mps"), None] and seen == [(a, (False, "mps")), (b, (False, "mps"))]
 
 
 def test_warp_checks_that_its_tools_come_from_pixi(monkeypatch):
     monkeypatch.delenv("SFZMAPS_SYSTEM_TOOLS", raising=False)
+    a = _unswitched(1)[0]
     checked, corrected = [], []
     monkeypatch.setattr(build, "require_toolchain", checked.append)
     monkeypatch.setattr(run, "correct_series", lambda series, jobs, force: corrected.append(series) or {})
     runner = CliRunner()
-    assert runner.invoke(cli.app, ["warp", "1921"]).exit_code == 0
-    assert runner.invoke(cli.app, ["warp", "1921", "--system-tools"]).exit_code == 0
+    assert runner.invoke(cli.app, ["warp", a]).exit_code == 0
+    assert runner.invoke(cli.app, ["warp", a, "--system-tools"]).exit_code == 0
     # how `sfzmaps build --system-tools` passes it on to the warp stages
     assert build.SYSTEM_TOOLS_ENV == cli.SYSTEM_TOOLS_ENV
-    assert runner.invoke(cli.app, ["warp", "1921"], env={build.SYSTEM_TOOLS_ENV: "1"}).exit_code == 0
-    assert runner.invoke(cli.app, ["warp", "1921"], env={build.SYSTEM_TOOLS_ENV: "0"}).exit_code == 0
+    assert runner.invoke(cli.app, ["warp", a], env={build.SYSTEM_TOOLS_ENV: "1"}).exit_code == 0
+    assert runner.invoke(cli.app, ["warp", a], env={build.SYSTEM_TOOLS_ENV: "0"}).exit_code == 0
     assert checked == [False, True, True, False]
-    assert corrected == ["1921"] * 4
+    assert corrected == [a] * 4
 
     def refuse(system_tools):
         raise SystemExit("these tools aren't from the pixi environment")
     monkeypatch.setattr(build, "require_toolchain", refuse)
-    assert runner.invoke(cli.app, ["warp", "1921"]).exit_code != 0
-    assert corrected == ["1921"] * 4
+    assert runner.invoke(cli.app, ["warp", a]).exit_code != 0
+    assert corrected == [a] * 4
 
 
 def test_the_code_the_warp_runs_is_pinned():

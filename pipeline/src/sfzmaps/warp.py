@@ -373,14 +373,20 @@ def _write_footprint(path: Path, geom, properties: dict | None = None) -> None:
 
 
 def warp_sheet(png: Path, t: SheetTransform, mask_boxes: list[Box], out: Path,
-               paper: bool = False, resample: Callable[[np.ndarray], np.ndarray] | None = None) -> Path:
+               paper: bool = False, resample: Callable[[np.ndarray], np.ndarray] | None = None,
+               pad: int = 0) -> Path:
     """Write the transparent-paper RGBA GeoTIFF for `png` to `out` (atomically).  With
     `paper`, the scan as it looks on paper instead (make_rgba), resampled cubic so 1-bit
     linework is smoothed rather than stair-stepped; mask boxes are filled with paper rather
     than cut out, and the footprint (`<out stem>.footprint.geojson`) is the inked content
     (paper_content), which stitch draws on top of every sheet's blank paper.  `resample`, when given, takes
     the RGBA from make_rgba and returns the RGBA to warp (the sheet warp resamples the scan by its correction); the
-    footprint is still traced on the page as it is, which is the frame the placement's to_world expects."""
+    footprint is still traced on the page as it is, which is the frame the placement's to_world expects.
+
+    `pad`: the warped canvas is the page grown by `pad` px on every side, the RGBA padded transparent before
+    `resample` (so a resampling that moves paper past the page edge keeps it) and the control points laid over the
+    canvas (`t.dense_grid` with the pad: page px from -pad, at canvas px page px + pad).  The resolution and the
+    footprint are the page's, as with no pad; 0 is the page alone."""
     png, out = Path(png), Path(out)
     if shutil.which("gdalwarp") is None:
         raise RuntimeError("gdalwarp not found on PATH; run inside `pixi shell` (pixi.toml pins GDAL)")
@@ -400,17 +406,19 @@ def warp_sheet(png: Path, t: SheetTransform, mask_boxes: list[Box], out: Path,
         excl = inset_exclusion(img, mask_boxes)
     rgba = make_rgba(img, mask_boxes, excl, paper=paper)
     content_alpha = rgba[..., 3]       # the footprint is traced on the page's own frame, whatever is warped
+    if pad:
+        rgba = np.pad(rgba, ((pad, pad), (pad, pad), (0, 0)))     # transparent
     if resample is not None:
         rgba = resample(rgba)
-    gcps = [GroundControlPoint(row=g.py + 0.5, col=g.px + 0.5, x=g.wx, y=g.wy)
-            for g in t.dense_grid((h, w), GRID_STEP)]
+    gcps = [GroundControlPoint(row=g.py + pad + 0.5, col=g.px + pad + 0.5, x=g.wx, y=g.wy)
+            for g in t.dense_grid((h, w), GRID_STEP, pad)]
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="sfzwarp_") as td:
         src = Path(td) / "gcp.tif"
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", rasterio.errors.NotGeoreferencedWarning)
             ds = rasterio.open(
-                src, "w", driver="GTiff", width=w, height=h, count=4, dtype="uint8",
+                src, "w", driver="GTiff", width=w + 2 * pad, height=h + 2 * pad, count=4, dtype="uint8",
                 tiled=True, blockxsize=256, blockysize=256, compress="deflate",
                 BIGTIFF="IF_SAFER")
         with ds:

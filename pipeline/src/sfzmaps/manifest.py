@@ -1,15 +1,20 @@
-"""manifest.json for one series: the site and review page read it (sheet status, credit, tiles)."""
+"""manifest.json for one series: the site and review page read it (sheet status, credit, tiles).
+
+A sheet's bounds are those of its placed warped.tif (`place.switch.sheet_folder`: data/warp for a series placed by the
+stitch, data/work for every other), null where it has none (a duplicate scan of a switched series has no data/warp
+folder); its score.json stays data/work's.  It holds no clock time: the same inputs write the same bytes (it is a
+declared output of the publish stage)."""
 from __future__ import annotations
 
 import json
 import math
-from datetime import datetime, timezone
 from pathlib import Path
 
 import rasterio
 from rasterio.warp import transform_bounds
 
 from sfzmaps import config, inputs
+from sfzmaps.place import switch
 from sfzmaps.score import SheetScore
 
 
@@ -58,7 +63,7 @@ def write(series: str, scores: dict[str, SheetScore], tile_report=None) -> Path:
             "pass_p95_limit_ft": _num(sc.pass_p95_limit_ft),
             "reason": sc.reason,
             "answer_key_fallback": bool(extra.get("answer_key_fallback", False)),
-            "bounds_wgs84": bounds_wgs84(d / "warped.tif"),
+            "bounds_wgs84": bounds_wgs84(switch.sheet_folder(series, sid) / "warped.tif"),
         })
     out = config.OUT_DIR / series / "manifest.json"
     if tile_report is None:   # a rewrite without a tile build keeps the last tile report
@@ -68,7 +73,6 @@ def write(series: str, scores: dict[str, SheetScore], tile_report=None) -> Path:
                 "bytes_by_zoom": {str(z): b for z, b in sorted(tile_report.bytes_by_zoom.items())}}
     data = {
         "series": series,
-        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "credit": config.RUMSEY_CREDIT if series == "1948" else None,
         "pmtiles": f"{series}.pmtiles",
         "tile_report": prev,

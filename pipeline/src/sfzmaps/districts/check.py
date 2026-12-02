@@ -311,7 +311,9 @@ def city_map(series: str, panels: dict[str, str | Path], out: Path | str, ft_per
     fps = []
     for sid in sampling.sheet_order(series):
         try:
-            fp = stitch.footprint(series, sid)
+            # data/work, the old placement: the district readings drawn here were made through it (not moved in
+            # this phase)
+            fp = stitch.footprint(series, sid, root=config.WORK_DIR)
         except Exception:  # noqa: BLE001 - a sheet without a footprint is just not outlined
             continue
         fps += [px(q.exterior.coords) for q in getattr(fp, "geoms", [fp]) if q.geom_type == "Polygon"]

@@ -6,6 +6,14 @@ import rasterio
 from rasterio.transform import from_origin
 
 from sfzmaps import config, stitch
+from sfzmaps.place import switch
+
+
+@pytest.fixture(autouse=True)
+def placed_per_sheet(monkeypatch):
+    """These tests are the tile layer of a series placed by the per-sheet warp (its sheets in data/work), with 1929 and
+    1948 standing for one; a switched series' layer (data/warp) is test_place_switch's."""
+    monkeypatch.setattr(switch, "SWITCHED", frozenset())
 
 
 def _tif(path, x0, value):
@@ -72,9 +80,13 @@ def test_vrt_skips_sheets_without_warp(work):
     assert names == ["a"]
 
 
-def test_vrt_no_sheets_raises(work):
+def test_vrt_no_sheets_raises(work, monkeypatch):
     with pytest.raises(RuntimeError):
         stitch.build_vrt("1960")
+    monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921"}))       # placed by the stitch: its stage is named
+    monkeypatch.setattr(config, "DATA_DIR", work)
+    with pytest.raises(RuntimeError, match="no warped sheets for series 1921; run `sfzmaps build warp-1921`"):
+        stitch.build_vrt("1921")
 
 
 def _px(vrt, x, y=2_100_000 - 10):
@@ -157,8 +169,8 @@ def test_zoning_layer_leaves_out_height_su_and_sign_sheets(work):
         _page(w / sid, num)
     names = sorted(_sid(s) for s in _sources(stitch.build_vrt("1972")))
     assert names == ["unread", "z1", "z5a"]
-    assert stitch.draw_order("1972", stitch.load_scores("1972"))  # districts still see every sheet
-    assert len(stitch.draw_order("1972", stitch.load_scores("1972"))) == len(nums)
+    from sfzmaps.districts import sampling
+    assert len(sampling.sheet_order("1972")) == len(nums)   # districts still see every sheet
 
 
 def test_height_series_keeps_its_height_sheets(work):
@@ -207,11 +219,13 @@ def test_an_unchanged_layer_is_not_re_tiled(layer):
 def test_a_changed_sheet_re_tiles_but_a_touched_one_does_not(layer):
     import os
     stitch, scores, built, w = layer
-    stitch.publish_layer("1948", scores)
+    stamp = stitch.stamp_path(stitch.publish_layer("1948", scores)[0])
+    first = stamp.read_bytes()
     os.utime(w / "a" / "warped.tif", ns=(1, 1))                # same bytes, new mtime
     assert stitch.publish_layer("1948", scores)[2] is False
+    assert stitch.publish_layer("1948", scores, force=True)[2] and stamp.read_bytes() == first     # no file times
     (w / "a" / "warped.tif").write_bytes(b"a, re-warped")
-    assert stitch.publish_layer("1948", scores)[2] is True and len(built) == 2
+    assert stitch.publish_layer("1948", scores)[2] is True and len(built) == 3
 
 
 def test_order_params_force_and_paper_each_rebuild(layer):
@@ -224,7 +238,7 @@ def test_order_params_force_and_paper_each_rebuild(layer):
     (w / "c" / "warped.tif").write_bytes(b"c")
     more = {**scores, "c": SheetScore.empty("no_score")}
     assert stitch.publish_layer("1948", more, max_zoom=17)[2] is True         # a new sheet
-    fp, _ = stitch.layer_inputs("1948", more, False, {})
+    fp = stitch.layer_inputs("1948", more, False, {})
     assert set(fp["code"]) == {"stitch.py", "tiles.py"}
 
 

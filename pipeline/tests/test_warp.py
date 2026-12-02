@@ -1,16 +1,32 @@
+import math
+import os
+import shutil
+import subprocess
+import tempfile
+import warnings
+from pathlib import Path
+
 import cv2
 import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
+from rasterio.control import GroundControlPoint
+from rasterio.enums import ColorInterp
 from shapely.geometry import box
 
-from sfzmaps import warp
+from sfzmaps import config, warp
 from sfzmaps.reading import Box
-from sfzmaps.transform import GCP, SheetTransform
+from sfzmaps.sheetwarp import apply
+from sfzmaps.transform import GCP, Correction, SheetTransform
 from synthetic import make_sheet
 
 PX_PER_FT = 0.55
+MASK_BOX = Box(x0=0, y0=0, x1=300, y1=250)
+# How far a placement can push a page's paper past its edge: the stitch moves Bayview 325427's south-east corner
+# 221 ft from its stiff start, at that sheet's 5.386 ft/px
+# (data/place/warp-from-fingerprint/starts_1921.json): 41.03 px.
+PUSH_PX = 221.0 / 5.386
 
 
 def _blocks():
@@ -42,10 +58,9 @@ def warped(tmp_path_factory):
     t = SheetTransform([GCP(*p, *q, "auto") for p, q in zip(P, W)], smoothing=1.0).fit()
     png = d / "page.png"
     cv2.imwrite(str(png), sheet.img)
-    box_ = Box(x0=0, y0=0, x1=300, y1=250)
-    sheet.img[0:250, 0:300] = 0  # ink under the mask box to prove masking, not paper
+    sheet.img[MASK_BOX.y0:MASK_BOX.y1, MASK_BOX.x0:MASK_BOX.x1] = 0  # ink under the mask box to prove masking, not paper
     cv2.imwrite(str(png), sheet.img)
-    out = warp.warp_sheet(png, t, [box_], d / "out.tif")
+    out = warp.warp_sheet(png, t, [MASK_BOX], d / "out.tif")
     return sheet, t, out
 
 
@@ -399,3 +414,159 @@ def test_erase_border_rules_double_frame_inner_line():
     out = warp.erase_border_rules(img)
     assert out[180:186, 400:1400].min() == 255
     assert out[1400:1406, 450:650].max() == 0
+
+
+@pytest.mark.parametrize("paper", [False, True])
+@pytest.mark.parametrize("resample", [None, lambda rgba: np.roll(rgba, 25, axis=1)], ids=["as scanned", "resampled"])
+def test_no_pad_is_todays_warp_byte_for_byte(warped, tmp_path, paper, resample):
+    sheet, t, out = warped
+    png = out.parent / "page.png"
+    now = warp.warp_sheet(png, t, [MASK_BOX], tmp_path / "now.tif", paper=paper, resample=resample, pad=0)
+    before = _frozen_warp_sheet(png, t, [MASK_BOX], tmp_path / "before.tif", paper=paper, resample=resample)
+    assert now.read_bytes() == before.read_bytes()
+    assert (tmp_path / "now.footprint.geojson").read_bytes() == (tmp_path / "before.footprint.geojson").read_bytes()
+
+
+def push_correction(shape, reach):
+    """a correction moving the whole page PUSH_PX px to the right (u = -PUSH_PX everywhere: page px p takes the scan
+    at p - PUSH_PX), its nodes reaching `reach` px past the page on every side"""
+    h, w = shape
+    grid = np.zeros((2, 2, 2))
+    grid[0] = -PUSH_PX
+    return Correction(grid=grid, spacing=float(max(h, w) - 1 + 2 * reach), origin=np.array([-reach, -reach], float))
+
+
+def cut_through_the_last_blocks(img, world_to_px):
+    """the page cut through the middle of its right-hand column of blocks, so that its last column is ink: (the cut
+    page, its last column, the rows where that column's ink has ink above and below it too)"""
+    x_last = int(round(world_to_px(np.asarray(_blocks().geometry[14].centroid.coords))[0, 0]))
+    page = img[:, :x_last + 1]
+    ink = page[:, -2:] < 128
+    rows = np.flatnonzero(ink[:-2].all(1) & ink[1:-1].all(1) & ink[2:].all(1)) + 1
+    assert len(rows) > 100
+    return page, x_last, rows
+
+
+def alpha_at(tif, world):
+    """the warped raster's alpha at each world point (n, 2); 0 off the raster"""
+    with rasterio.open(tif) as ds:
+        r, c = rasterio.transform.rowcol(ds.transform, world[:, 0], world[:, 1])
+        r, c = np.asarray(r), np.asarray(c)
+        inside = (r >= 0) & (r < ds.height) & (c >= 0) & (c < ds.width)
+        a = np.zeros(len(r), np.uint8)
+        a[inside] = ds.read(4)[r[inside], c[inside]]
+    return a
+
+
+def test_a_pad_keeps_paper_the_correction_pushes_past_the_page_edge(warped, tmp_path):
+    sheet, t, out = warped
+    page, x_last, rows = cut_through_the_last_blocks(cv2.imread(str(out.parent / "page.png"), cv2.IMREAD_UNCHANGED),
+                                                     sheet.world_to_px)
+    png = tmp_path / "cut.png"
+    cv2.imwrite(str(png), page)
+    pushed = t.to_world(np.c_[np.full(len(rows), x_last + PUSH_PX), rows])           # where the push puts them
+    pad = math.ceil(PUSH_PX)
+    correction = push_correction(page.shape, pad)
+
+    def warped_alpha(p):
+        return alpha_at(warp.warp_sheet(png, t, [MASK_BOX], tmp_path / f"pad{p}.tif",
+                                        resample=apply._resampled_by(correction, cv2.INTER_LINEAR, p), pad=p), pushed)
+
+    kept = warped_alpha(pad)
+    assert (kept > 0).all() and np.median(kept) == 255   # the last ink column, pushed past the page edge, is kept
+    assert (warped_alpha(0) == 0).all()     # with no pad it is lost (the design's finding 3)
+
+
+@pytest.mark.parametrize("pad", [0, math.ceil(PUSH_PX)])
+def test_with_a_pad_the_dense_grid_runs_from_minus_pad_to_the_last_px_plus_pad(warped, pad):
+    sheet, t, out = warped
+    h, w = sheet.img.shape
+    grid = t.dense_grid((h, w), warp.GRID_STEP, pad)
+    xs, ys = sorted({g.px for g in grid}), sorted({g.py for g in grid})
+    assert xs[0] == ys[0] == -pad and xs[-1] == w - 1 + pad and ys[-1] == h - 1 + pad
+    assert set(np.diff(xs[:-1])) == set(np.diff(ys[:-1])) == {warp.GRID_STEP}
+    P = np.array([[g.px, g.py] for g in grid])
+    assert np.array_equal(np.array([[g.wx, g.wy] for g in grid]), t.to_world(P))
+
+
+def test_no_pad_is_todays_dense_grid(warped):
+    sheet, t, out = warped
+    shape = sheet.img.shape
+    assert t.dense_grid(shape, warp.GRID_STEP, 0) == _frozen_dense_grid(t, shape, warp.GRID_STEP)
+    assert t.dense_grid(shape) == _frozen_dense_grid(t, shape)
+
+
+# A verbatim copy of `sfzmaps.transform.SheetTransform.dense_grid` as committed at 1f27533 (before the pad argument),
+# only made a function of the placement: the grid with no pad is compared with the code as it was.  Do not edit.
+def _frozen_dense_grid(self, shape: tuple[int, int], step: int = 150) -> list[GCP]:
+    """Auto GCPs on a regular pixel grid over (h, w), including the last row/column."""
+    h, w = shape
+    xs = sorted(set(range(0, w, step)) | {w - 1})
+    ys = sorted(set(range(0, h, step)) | {h - 1})
+    P = np.array([[x, y] for y in ys for x in xs], float)
+    W = self.to_world(P)
+    return [GCP(float(p[0]), float(p[1]), float(q[0]), float(q[1]), "auto")
+            for p, q in zip(P, W)]
+
+
+# A verbatim copy of `sfzmaps.warp.warp_sheet` as committed at 1f27533 (before the pad argument), only renamed and its
+# module's own names qualified with `warp.`: a warp with no pad is compared with the code as it was, not with
+# itself.  Do not edit.
+def _frozen_warp_sheet(png: Path, t: SheetTransform, mask_boxes: list[Box], out: Path,
+                       paper: bool = False, resample=None) -> Path:
+    png, out = Path(png), Path(out)
+    if shutil.which("gdalwarp") is None:
+        raise RuntimeError("gdalwarp not found on PATH; run inside `pixi shell` (pixi.toml pins GDAL)")
+    img = cv2.imread(str(png), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        raise RuntimeError(f"cannot read {png}")
+    if img.ndim == 3 and img.shape[2] == 4:
+        img = img[..., :3]
+    if img.dtype != np.uint8:  # e.g. 16-bit PNG
+        img = cv2.normalize(img, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    h, w = img.shape[:2]
+    res = warp.median_scale_ft_per_px(t, (h, w))
+    if paper:   # the neatline is found on the page as printed, before its rule is erased
+        excl = warp.inset_exclusion(img, [], inset=warp.PAPER_EDGE_INSET_PX)
+        img = warp.erase_border_rules(img)
+    else:
+        excl = warp.inset_exclusion(img, mask_boxes)
+    rgba = warp.make_rgba(img, mask_boxes, excl, paper=paper)
+    content_alpha = rgba[..., 3]       # the footprint is traced on the page's own frame, whatever is warped
+    if resample is not None:
+        rgba = resample(rgba)
+    gcps = [GroundControlPoint(row=g.py + 0.5, col=g.px + 0.5, x=g.wx, y=g.wy)
+            for g in t.dense_grid((h, w), warp.GRID_STEP)]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="sfzwarp_") as td:
+        src = Path(td) / "gcp.tif"
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", rasterio.errors.NotGeoreferencedWarning)
+            ds = rasterio.open(
+                src, "w", driver="GTiff", width=w, height=h, count=4, dtype="uint8",
+                tiled=True, blockxsize=256, blockysize=256, compress="deflate",
+                BIGTIFF="IF_SAFER")
+        with ds:
+            ds.write(np.moveaxis(rgba, 2, 0))
+            ds.colorinterp = [ColorInterp.red, ColorInterp.green, ColorInterp.blue, ColorInterp.alpha]
+            ds.gcps = (gcps, rasterio.crs.CRS.from_string(config.WORK_CRS))
+        fd, tmp_name = tempfile.mkstemp(suffix=".tif", prefix=out.stem + ".", dir=out.parent)
+        os.close(fd)
+        try:
+            subprocess.run(
+                ["gdalwarp", "-overwrite", "-tps", "-r", "cubic" if paper else "bilinear", "-t_srs", config.WORK_CRS,
+                 "-tr", repr(res), repr(res), "-srcalpha", "-dstalpha", "-multi",
+                 "-wo", "NUM_THREADS=ALL_CPUS", "-co", "COMPRESS=DEFLATE", "-co", "TILED=YES",
+                 "-co", "BIGTIFF=IF_SAFER", "-q", str(src), tmp_name],
+                check=True, capture_output=True, text=True)
+            content = warp.paper_content(img, mask_boxes, excl) if paper else content_alpha
+            warp._write_footprint(out.with_name(out.stem + ".footprint.geojson"),
+                                  warp.footprint_polygons(excl, content, t),
+                                  {"paper_rgb": list(warp.paper_colour(img, ~excl)), "res_ft": res} if paper else None)
+            os.replace(tmp_name, out)
+        except subprocess.CalledProcessError as e:
+            raise RuntimeError(f"gdalwarp failed: {e.stderr}") from e
+        finally:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+    return out

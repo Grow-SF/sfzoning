@@ -161,6 +161,17 @@ def test_accept_below_threshold_requires_note(env):
     assert good.status_code == 200
 
 
+def test_save_refuses_a_series_placed_by_the_stitch(env, monkeypatch):
+    from sfzmaps.place import switch
+    demo, c, rebuilt = env
+    monkeypatch.setattr(switch, "SWITCHED", frozenset({demo.series}))
+    r = c.post(url(demo, "/save"), json={"gcps": _gcps(demo.true_gcps), "change_areas": None,
+                                         "status": "edited", "note": ""})
+    assert r.status_code == 400
+    assert r.json()["detail"] == f"{demo.series} is placed by the stitch; the editor does not edit it"
+    assert not inputs.review_path(demo.series, demo.sheet_id).exists() and rebuilt == []
+
+
 def test_save_rejects_bad_status(env):
     demo, c, _ = env
     r = c.post(url(demo, "/save"), json={"gcps": _gcps(demo.true_gcps), "change_areas": None,
@@ -198,7 +209,7 @@ def test_rebuild_series_failing_steps_do_not_raise(monkeypatch, tmp_path, caplog
     monkeypatch.setattr(manifest, "write", lambda s, sc, tr=None: seen.append(tr))
     monkeypatch.setattr(reviewpage, "write", lambda s: (_ for _ in ()).throw(RuntimeError("no blocks")))
     with caplog.at_level("WARNING"):
-        server._rebuild_series("1948")  # must not raise
+        server._rebuild_series("1960")  # must not raise
     assert "skipping" in caplog.text
     assert seen == [None]  # manifest still rewritten, no tile report (previous one is kept)
 
@@ -211,11 +222,14 @@ def test_rebuild_series_calls_task14_functions_in_order(monkeypatch, tmp_path):
     sentinel = {"s1": object()}
     monkeypatch.setattr(stitch, "load_scores", lambda s: sentinel)
     monkeypatch.setattr(stitch, "publish_layer",
-                        lambda s, sc=None, **k: calls.append(("layer", sc)) or (tmp_path / "1948.pmtiles", "REPORT", True))
+                        lambda s, sc=None, **k: calls.append(("layer", sc)) or (tmp_path / "1960.pmtiles", "REPORT", True))
     monkeypatch.setattr(manifest, "write", lambda s, sc, tr=None: calls.append(("manifest", tr)))
     monkeypatch.setattr(reviewpage, "write", lambda s: calls.append(("review", s)))
-    server._rebuild_series("1948")
-    assert calls == [("layer", sentinel), ("manifest", "REPORT"), ("review", "1948")]
+    server._rebuild_series("1960")
+    assert calls == [("layer", sentinel), ("manifest", "REPORT"), ("review", "1960")]
+    calls.clear()
+    server._rebuild_series("1948")                  # placed by the stitch: its layers are the build's
+    assert calls == []
 
 
 def test_rebuilds_are_serialized_and_coalesced(monkeypatch):
