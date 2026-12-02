@@ -1,3 +1,5 @@
+# The original run used a local scratch folder; its path is replaced below by the placeholder
+# "/path/to/the-rnd-scratch-folder", which `python -m saved_reads run --scratch DIR` swaps for DIR.
 """Experiment: ask the vision model where each printed code points (leader, arrow, bracket).
 
 usage: leaders.py test [effort]          the known cases, printed with the expected answer
@@ -16,7 +18,7 @@ from pydantic import BaseModel
 from sfzmaps import config, llm
 from sfzmaps.districts import labels as L
 
-S = Path("/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/eb18d2fc-e22a-48a6-afbc-57c31cd3e134/scratchpad")
+S = Path("/path/to/the-rnd-scratch-folder")
 SERIES = "2000-digital-zoning"
 HALF = 160          # crop half-size, page px (4 ft/px: ~1,300 ft across)
 UP = 2              # upscale for legibility

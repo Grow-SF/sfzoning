@@ -1,3 +1,5 @@
+# The original run used a local scratch folder; its path is replaced below by the placeholder
+# "/path/to/the-rnd-scratch-folder", which `python -m saved_reads run --scratch DIR` swaps for DIR.
 """Blind re-read of each code from a full-resolution, enlarged crop (the label pass reads the
 2000 sheets at half scale).  The model is NOT told what was read; it picks from the map's codes
 or says none.  Scored against the code-check answers (truth2/reads).
@@ -16,7 +18,7 @@ from pydantic import BaseModel
 
 from sfzmaps import config, llm
 
-SP = Path("/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/eb18d2fc-e22a-48a6-afbc-57c31cd3e134/scratchpad")
+SP = Path("/path/to/the-rnd-scratch-folder")
 HALF, UP = 90, 4
 CODES = ["P", "RH-1", "RH-1(D)", "RH-1(S)", "RH-2", "RH-3", "RM-1", "RM-2", "RM-3", "RM-4", "RC-1", "RC-2",
          "RC-3", "RC-4", "NC-1", "NC-2", "NC-3", "NC-S", "NCD", "M-1", "M-2", "C-1", "C-2", "C-M", "C-3-G",
