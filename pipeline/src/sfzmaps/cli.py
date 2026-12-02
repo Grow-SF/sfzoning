@@ -1193,9 +1193,10 @@ def place_look(
     root: Path = typer.Option(None, "--root", help="The folder holding warp/<series>/ and stitch/<series>/ (default: "
                                                    "the data folder)."),
     out: Path = typer.Option(None, "--out", help="Where the pictures go (default: "
-                                                 "data/place/stitch-pipeline/look/<label>, the label being "
+                                                 "data/place/stitch-pipeline/look/<label>/<series>, the label being "
                                                  "stage-built for the data folder, else the root folder's name; "
-                                                 "with --before, data/place/stitch-pipeline/look/published-<layer>)."),
+                                                 "with --before, "
+                                                 "data/place/stitch-pipeline/look/published-<layer>/<series>)."),
     before: Path = typer.Option(None, "--before", help="A published layer's .pmtiles (paper or ink): pictures of it "
                                                        "at each --place instead of the placed series."),
     after: Path = typer.Option(None, "--after", help="The same layer built from the new placement, drawn beside "
@@ -1209,7 +1210,9 @@ def place_look(
     and what to look at.  With --before (and --after): at each --place, the published layer as the site serves it,
     today's beside the new placement's on the same ground and zoom, outlines a quarter of the root's measured street
     (stitch/<series>/whole/fit.json), an orange ring where the two differ most visibly (<place>.jpg; <place>-today.jpg
-    without --after).  Prints each picture's path.  $0."""
+    without --after).  Without --out, each series' pictures go to their own folder
+    (data/place/stitch-pipeline/look/<label>/<series>/, or .../look/published-<layer>/<series>/ with --before).
+    Prints each picture's path.  $0."""
     from sfzmaps.place import look
 
     root = Path(root) if root is not None else config.DATA_DIR
@@ -1229,10 +1232,11 @@ def place_look(
                                  "--root a placement folder)")
             street_ft = float(json.loads(fit.read_text())["street_ft"])
             out = Path(out) if out is not None else (config.DATA_DIR / "place" / "stitch-pipeline" / "look"
-                                                     / f"published-{look.tile_layer(before)}")
+                                                     / f"published-{look.tile_layer(before)}" / series)
             written = look.published_pictures(series, before, after, places, street_ft, out)
         else:
-            out = Path(out) if out is not None else config.DATA_DIR / "place" / "stitch-pipeline" / "look" / label
+            out = Path(out) if out is not None else (config.DATA_DIR / "place" / "stitch-pipeline" / "look" / label
+                                                     / series)
             written = look.series_pictures(series, root, out, label=label)
     except (ValueError, FileNotFoundError) as e:
         typer.echo(str(e), err=True)
