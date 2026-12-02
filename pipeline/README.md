@@ -91,7 +91,7 @@ the maps: run `sfzmaps parks --maps` and build again. Each series' `stats.json` 
 in effect (`parks: {count, acres}`).
 
 `inputs/sheet_anchors.csv`: two hand-read street corners (anchors) per placed atlas sheet of 1921,
-1929, 1935 and 1948. Per anchor: the two street names as printed and read on the scan, the finder's
+1929, 1935 and 1948; 1960's anchors have their pixel positions read by eye on the scan. Per anchor: the two street names as printed and read on the scan, the finder's
 crossing there in page px of the scan as scanned (`data/streets/<series>/<sheet>.npz`, exact), and
 today's position of that intersection in EPSG:2227 ft (`ground_source`: the DataSF street centre
 lines in `data/ref/streets.parquet`, the node where exactly those two streets meet). Made by an
@@ -114,6 +114,8 @@ frame, which on Sections 4 and 14 holds the legend and ocean panel the 1935 fram
 out, and 1948's sheets 2, 3, 5A and 6A print more ground per frame (`section_2_1948`,
 `section_3_1948`, `section_4_1948`, `section_5a_1948`, `section_6a_1948`, `section_14_1948`).
 `covers` says in words what each box reaches and which printed streets it was read from.
+`zoning_sheet_1` ... `zoning_sheet_13` are the boxes of the 13-sheet zoning map, fitted on the 1960
+sheets: each box is the sheet's kept frame carried onto today's map by a fit to printed streets.
 
 `inputs/print_turns.csv` (`district,series,print_turn,read_on,read_by`): the turn, in degrees
 counter-clockwise, of a district row's ground on the scan of the sheet the row was read on
@@ -121,7 +123,8 @@ counter-clockwise, of a district row's ground on the scan of the sheet the row w
 and 2 about +9 and +8, Section 8 -45.9 (printed on the diagonal), the others -1.4 to +3.9 (about
 1.2 of that is grid north against true north). A row with an empty `series`
 holds for every series; a row naming a series holds for that series' sheets instead (1921 prints
-Sections 1 and 2 at +6.9 and +9.0). A sheet's turn on its scan is its `way_up`
+Sections 1 and 2 at +6.9 and +9.0). The `zoning_sheet_*` rows have a blank series, so a later series
+on the same 13-sheet grid uses them unless it has rows of its own. A sheet's turn on its scan is its `way_up`
 (`inputs/page_kinds.csv`) plus this. The sheet's size is not an input: the sheets of a series
 share a few sizes, measured on the sheets when the series is placed
 (`place.rough.size_groups`). A placed sheet with no way up, no district box, no print turn or no
@@ -140,7 +143,7 @@ whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, 
   special-use series, heights read before zoning), `today`, and `shared`, the merged
   archive the site reads. `pipeline/dvc.yaml` is generated from `sfzmaps.build`
   (`sfzmaps build --write-dvc-yaml`); a test keeps them equal.
-- **The placement's stages.** A series in `place.switch.SWITCHED` (1921, 1929, 1935 and 1948) is placed by the
+- **The placement's stages.** A series in `place.switch.SWITCHED` (1921, 1929, 1935, 1948 and 1960) is placed by the
   stitch, not by the per-sheet warp. Its `warp-<series>` stage runs `sfzmaps place series <series>` instead of
   `sfzmaps warp`, into `data/warp/<series>/` and `data/stitch/<series>/`, and `sfzmaps warp` leaves it out (and
   refuses it by name). Every switched series' stitched whole is warped at the resolution of 1921's whole by that
