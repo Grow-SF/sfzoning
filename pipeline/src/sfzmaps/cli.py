@@ -13,6 +13,11 @@ app = typer.Typer(no_args_is_help=True, help="Georeference historic SF zoning ma
 solver_app = typer.Typer(no_args_is_help=True,
                          help="The 2000 solver: make its inputs (each a `sfzmaps build` stage) and solve.")
 app.add_typer(solver_app, name="solver")
+place_app = typer.Typer(no_args_is_help=True,
+                        help="One placement process for every map (issue #69): the stages that place a series by the "
+                             "stitch (streets, reference, series: data/streets, data/placeref, data/warp, data/stitch) "
+                             "and the pictures to judge them by (look: data/place/).")
+app.add_typer(place_app, name="place")
 find_app = typer.Typer(no_args_is_help=True, help="The street-and-block finder: one model that finds streets and "
                                                   "block edges on a scanned map.")
 app.add_typer(find_app, name="find")
@@ -212,6 +217,9 @@ def run(
     until: str = typer.Option(None, "--until", help="Stop after this stage."),
     force_auto: bool = typer.Option(False, "--force-auto", help="Ignore review.json for this run."),
     force: bool = typer.Option(False, "--force", help="Rerun every stage (config changes do not trigger reruns)."),
+    no_publish: bool = typer.Option(False, "--no-publish", help="Leave the series' tiles, manifest and review page "
+                                    "as they are (a series placed by the stitch is published by `sfzmaps tiles "
+                                    "--with-paper`, stage publish-<series>)."),
 ) -> None:
     """Run the pipeline per sheet (skips fresh stages; human reviews are kept)."""
     import logging
@@ -223,6 +231,10 @@ def run(
         raise typer.BadParameter("pass --year Y or --all")
     if until is not None and until not in runner.STAGES:
         raise typer.BadParameter(f"--until must be one of {', '.join(runner.STAGES)}")
+    publish = sheet is None and until is None and not no_publish   # a partial run must not republish the series
+    if year and not all_ and publish and _published_by_its_stage(year):
+        raise typer.BadParameter(f"{_published_by_its_stage(year)}; pass --no-publish to run its sheets",
+                                 param_hint="--year")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     ref = datasf.load_reference()
     allp = pages.discover()
@@ -234,7 +246,9 @@ def run(
         try:
             runner.run_series(s, sheet=sheet, until=until, force_auto=force_auto, force=force,
                               ref=ref, pages_list=allp)
-            if sheet is None and until is None:  # a partial run must not republish the series
+            if publish and _published_by_its_stage(s):
+                typer.echo(f"{s}: not published ({_published_by_its_stage(s)})")
+            elif publish:
                 _publish(s)
         except llm.FATAL as e:  # quota / auth: every later call fails too; stop the run
             _resume_hint(e, "run", todo[k:], all_)
@@ -260,33 +274,53 @@ def _resume_hint(e: Exception, command: str, remaining: list[str], all_: bool) -
                "cached and not paid for twice)", err=True)
 
 
-def _publish(series: str, min_zoom: int = 11, max_zoom: int = 18) -> None:
-    """Stitch -> tiles -> manifest for one series (scores read from each sheet's score.json;
-    an unchanged layer is not re-tiled: stitch.publish_layer)."""
-    from sfzmaps import manifest, reviewpage, stitch, tiles
+def _publish(series: str, min_zoom: int | None = None, max_zoom: int | None = None, paper: bool = False,
+             review_required: bool = False) -> None:
+    """A series' layers, manifest and review page (`reviewpage.publish_series`, where the order and the zooms are),
+    reported; with `paper`, the paper layer too; with `review_required`, a failing review page fails the publish."""
+    from sfzmaps import reviewpage
 
-    scores = stitch.load_scores(series)
-    out, report, rebuilt = stitch.publish_layer(series, scores, min_zoom=min_zoom, max_zoom=max_zoom)
-    path = manifest.write(series, scores, report)
+    got = reviewpage.publish_series(series, paper=paper, min_zoom=min_zoom, max_zoom=max_zoom,
+                                    review_required=review_required)
+    out, report, rebuilt = got.ink
     typer.echo(f"{series}: {out} ({report.bytes_total / 1e6:.1f} MB of tiles"
-               f"{'' if rebuilt else ', unchanged: not re-tiled'}); manifest {path}")
+               f"{'' if rebuilt else ', unchanged: not re-tiled'}); manifest {got.manifest}")
     for z, b in sorted(report.bytes_by_zoom.items()):
         typer.echo(f"  z{z}: {b / 1e6:.2f} MB")
-    try:
-        typer.echo(f"{series}: review page {reviewpage.write(series)}")
-    except Exception as e:  # noqa: BLE001 - the review page is optional (needs GDAL/parcels)
-        typer.echo(f"{series}: review page skipped ({type(e).__name__}: {e})", err=True)
+    if got.review is not None:
+        typer.echo(f"{series}: review page {got.review}")
+    else:
+        typer.echo(f"{series}: review page skipped ({got.review_skipped})", err=True)
+    if got.paper is not None:
+        out, report, rebuilt = got.paper
+        typer.echo(f"{series}: {out} ({report.bytes_total / 1e6:.1f} MB"
+                   f"{'' if rebuilt else ', unchanged: not re-tiled'})")
+
+
+def _published_by_its_stage(series: str) -> str | None:
+    """Why `series`' tiles are not published here: a series placed by the stitch (place.switch.SWITCHED) is published
+    by its stage, from data/warp; None for any other series."""
+    from sfzmaps.place import switch
+
+    if series not in switch.SWITCHED:
+        return None
+    return (f"{series} is placed by the stitch and published by its stage: run `sfzmaps build publish-{series}` "
+            f"(`sfzmaps tiles --year {series} --with-paper`)")
 
 
 @app.command()
 def tiles(
     year: str = typer.Option(..., "--year", help="Series, e.g. 1948."),
-    min_zoom: int = typer.Option(11, "--min-zoom"),
-    max_zoom: int = typer.Option(18, "--max-zoom"),
+    min_zoom: int = typer.Option(None, "--min-zoom", help="Default: stitch.MIN_ZOOM."),
+    max_zoom: int = typer.Option(None, "--max-zoom", help="Default: stitch.MAX_ZOOM."),
+    with_paper: bool = typer.Option(False, "--with-paper", help="Also the paper layer (<series>-paper.pmtiles) from "
+                                    "the placed sheets as they are, never re-warping one (stage publish-<series>)."),
 ) -> None:
     """(Re)build the stitched VRT, PMTiles and manifest for one series from existing warps."""
     try:
-        _publish(year, min_zoom, max_zoom)
+        # --with-paper is the stage's form (publish-<S>): its review page is a declared output, so it must not fail
+        # quietly
+        _publish(year, min_zoom, max_zoom, with_paper, with_paper)
     except Exception as e:  # noqa: BLE001 - gdal/pmtiles subprocess errors, missing tools, ...
         typer.echo(f"error: {type(e).__name__}: {e}", err=True)
         raise typer.Exit(1)
@@ -296,19 +330,28 @@ def tiles(
 def paper(
     year: str = typer.Option(None, "--year", help="Series, e.g. 1948."),
     all_: bool = typer.Option(False, "--all", help="Every series with warped sheets."),
-    min_zoom: int = typer.Option(11, "--min-zoom"),
-    max_zoom: int = typer.Option(18, "--max-zoom"),
+    min_zoom: int = typer.Option(None, "--min-zoom", help="Default: stitch.MIN_ZOOM."),
+    max_zoom: int = typer.Option(None, "--max-zoom", help="Default: stitch.MAX_ZOOM."),
     force: bool = typer.Option(False, "--force", help="Re-warp sheets even when fresh."),
 ) -> None:
     """Warp every placed sheet as it looks on paper (opaque, untouched RGB) and publish
-    out/<series>/<series>-paper.pmtiles, the layer the site shows as "the map as drawn"."""
+    out/<series>/<series>-paper.pmtiles, the layer the site shows as "the map as drawn".  A series placed by the
+    stitch (place.switch.SWITCHED) is refused by name and left out of --all: its paper sheets come from `sfzmaps
+    place series` and its layer from stage publish-<series>."""
     from sfzmaps import fresh, reading, runner, stitch, tiles as tiles_mod, warp
     from sfzmaps.transform import SheetTransform
 
     if not year and not all_:
         raise typer.BadParameter("pass --year or --all")
+    if year and not all_ and _published_by_its_stage(year):
+        raise typer.BadParameter(_published_by_its_stage(year), param_hint="--year")
+    min_zoom = stitch.MIN_ZOOM if min_zoom is None else min_zoom
+    max_zoom = stitch.MAX_ZOOM if max_zoom is None else max_zoom
     series_list = sorted(p.name for p in config.WORK_DIR.iterdir() if p.is_dir()) if all_ else [year]
     for series in series_list:
+        if _published_by_its_stage(series):
+            typer.echo(f"{series}: left out ({_published_by_its_stage(series)})")
+            continue
         n = 0
         for d in sorted(p for p in (config.WORK_DIR / series).iterdir() if p.is_dir()):
             tj, png, pj = d / "transform.json", d / "page.png", d / "page.json"
@@ -363,6 +406,9 @@ def districts(
     map_series: str = typer.Option(None, "--map", help="Draw this series' city map, one panel per "
                                                        "--against dir and one for the current "
                                                        "reads, to data/check/<series>.png."),
+    no_review_page: bool = typer.Option(False, "--no-review-page", help="Leave the series' review page (and its "
+                                        "changes overlay) as it is: a series placed by the stitch has it from "
+                                        "`sfzmaps tiles --with-paper`, stage publish-<series>."),
 ) -> None:
     """Read zoning districts per parcel, join the rules, publish out/<series>/districts/. A series
     whose read and outputs are current (nothing they're made from changed) is skipped."""
@@ -435,7 +481,7 @@ def districts(
             else:
                 typer.echo(f"{s}: {d}")
             page = s if s == "today" or SERIES[s].role != "height" else assemble.zoning_series_of(s)
-            if page != "today" and not sheet:
+            if page != "today" and not sheet and not no_review_page:
                 try:
                     typer.echo(f"{page}: review page {reviewpage.write(page)}")
                 except Exception as e:  # noqa: BLE001 - the review page is optional
@@ -579,9 +625,11 @@ def crossref(
                     seed_p.write_bytes(old_seed)
                 say(f"{series}/{sid}: not better via {rs}/{rid} ({n} matches): "
                                f"{was} vs {now}")
-        if kept and publish and not sheet:
+        if kept and publish and not sheet and _published_by_its_stage(series):
+            say(f"{series}: not published ({_published_by_its_stage(series)})")
+        elif kept and publish and not sheet:
             _publish(series)
-            paper(year=series, all_=False, min_zoom=11, max_zoom=18, force=False)
+            paper(year=series, all_=False, min_zoom=None, max_zoom=None, force=False)
     kept_n = sum(" KEPT " in x for x in summary)
     typer.echo(f"done: {kept_n} kept of {len(summary)} flagged sheets tried" if summary else "nothing flagged")
 
@@ -823,12 +871,14 @@ def warp(
 ) -> None:
     """Correct every placed sheet's placement and warp it, into data/warp/<series>/<sheet>/ (skips a sheet whose
     inputs haven't changed). Run inside `pixi shell` so gdalwarp is the pinned one. On the Mac's GPU the fits take a
-    shared turn (`sfzmaps.gpu`): they wait while a text detector has the GPU."""
+    shared turn (`sfzmaps.gpu`): they wait while a text detector has the GPU. A series placed by the stitch
+    (`place.switch.SWITCHED`) is never warped here: left out of every series, and refused when named."""
     import logging
 
     from sfzmaps import build as build_mod
     from sfzmaps import gpu
     from sfzmaps.districts.series import SERIES
+    from sfzmaps.place import switch
     from sfzmaps.sheetwarp import run as sheetwarp
     from sfzmaps.sheetwarp.device import fit_device
     from sfzmaps.sheetwarp.sheet import placed_sheets
@@ -836,11 +886,18 @@ def warp(
     unknown = [s for s in series or [] if s not in SERIES]
     if unknown:
         raise typer.BadParameter(f"unknown series {', '.join(unknown)}; known: {', '.join(SERIES)}")
+    switched = [s for s in series or [] if s in switch.SWITCHED]
+    if switched:
+        raise typer.BadParameter("; ".join(f"{s} is placed by `sfzmaps place series`; run `sfzmaps build warp-{s}`"
+                                           for s in switched))
     build_mod.require_toolchain(system_tools)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if not series:
+        for s in sorted(switch.SWITCHED):
+            typer.echo(f"{s}: left out (placed by `sfzmaps place series`; `sfzmaps build warp-{s}`)")
     failed = []
     with gpu.gpu_turn(False, fit_device()):
-        for s in series or [s for s in SERIES if placed_sheets(s)]:
+        for s in series or [s for s in SERIES if s not in switch.SWITCHED and placed_sheets(s)]:
             try:
                 sheetwarp.correct_series(s, jobs, force)
             except RuntimeError as e:
@@ -945,11 +1002,16 @@ def frame(
                                                     "heads; prints the table and draws the pictures."),
     predict_only: bool = typer.Option(False, "--predict-only", help="Decide every page with the saved model, then "
                                                                     "the pictures."),
+    series: list[str] = typer.Option(None, "--series", help="With --predict-only: decide only this series' pages "
+                                                            "(repeatable; stage `frame`). The model is still checked "
+                                                            "against every page and label."),
 ) -> None:
     """The frame finder (issue #71), $0.  Every mode fits the model first when it is stale (new labels, new pages),
     except `--predict-only`, which refuses.  No flag: decide every map page with the model, draw the pictures.  The
     layout features and heads run on the device in an exclusive GPU turn (`sfzmaps.gpu`); the shape decisions run on
-    cpu worker processes, after it.  A sheet labelled both for training and for testing is refused first."""
+    cpu worker processes, after it.  A sheet labelled both for training and for testing is refused first.
+    `--predict-only --series S ...` decides only those series' pages, extracting every one of their pages' features
+    again from the page as it is, with the recorded reducer, and writes no pages.json (build stage `frame`)."""
     import logging
 
     from sfzmaps import gpu
@@ -960,6 +1022,9 @@ def frame(
 
     if dev + test + predict_only > 1:
         raise typer.BadParameter("--dev, --test and --predict-only exclude each other")
+    if series and not predict_only:
+        raise typer.BadParameter("--series needs --predict-only (only a prediction can leave the other series out)")
+    given = device                      # the stage's own default decides when none is given (`fr.predict_stage`)
     device = device or default_device()
     if device not in ("cpu", "mps"):
         raise typer.BadParameter(f"--device must be cpu or mps, not {device!r}")
@@ -970,6 +1035,15 @@ def frame(
         raise typer.Exit(1)
     out = fd.OUT
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if series:                          # stage `frame`: what it decides is in frame.run (its tracked code)
+        try:
+            fr.predict_stage(series, given, out)
+        except (fr.DiskFull, fr.StaleFeatures, fr.NoMapPage) as e:
+            typer.echo(f"error: {e}", err=True)
+            raise typer.Exit(1)
+        look.series_mosaics(out, only=set(series))
+        look.closeups(out)
+        return
     shown, where = None, out
 
     def turn():
@@ -991,7 +1065,7 @@ def frame(
             shown, where = fr.format_split(fr.score_test(out)), out / fr.TEST_DIR
         else:
             fr.predict_all(device, out, turn=turn)
-    except (fr.DiskFull, fr.StaleFeatures) as e:
+    except (fr.DiskFull, fr.StaleFeatures, fr.NoMapPage) as e:
         typer.echo(f"error: {e}", err=True)
         raise typer.Exit(1)
     if shown is not None:
@@ -1034,6 +1108,141 @@ def doctor(
             raise typer.Exit(1)
     if bad:
         raise typer.Exit(1)
+
+
+@place_app.command("streets")
+def place_streets(
+    series: str = typer.Argument(..., help="The series, e.g. 1921."),
+    device: str = typer.Option(None, "--device", help="cpu or mps (default: mps where there is one)."),
+) -> None:
+    """Stage streets-<series>: read every map sheet of the series (duplicate scans left out) with the finder's
+    recorded run (data/find/runs/all-pieces, one exclusive GPU turn), then its street crossings, into
+    data/find/runs/all-pieces/sheets/<series>/ and data/streets/<series>/. One line per sheet; exit status 1, reading
+    nothing, on a refusal (a sheet with no page or no frame cut, no model).  $0."""
+    import logging
+
+    from sfzmaps.place import streets
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    try:
+        found = streets.streets_series(series, device=device)
+    except ValueError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from None
+    for sheet, n in found.items():
+        typer.echo(f"{series}/{sheet}: {n} crossings")
+
+
+@place_app.command("reference")
+def place_reference() -> None:
+    """Stage place-reference: today's street crossings (data/ref), the crossing allowances (2000 p08's crossings,
+    data/streets, against its data/warp placement) and the warp's stretch spread (data/warp/2000-digital-zoning), into
+    data/placeref/. Prints the allowances' extra and the stretch spread; exit status 1 on a refusal.  $0."""
+    import logging
+
+    from sfzmaps.place import placeref, reference
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    root = placeref.ROOT                # the stage's output folder, as the module decides it
+    try:
+        reference.write_reference()
+    except (ValueError, FileNotFoundError) as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from None
+    city, allow, stretch = placeref.load(root)
+    typer.echo(f"{len(city.xy)} crossings of today's map ({int((city.status == 'today').sum())} today); allowances "
+               f"from {', '.join(allow.training)}: extra {allow.extra:.4f}, vote tolerance {allow.tol:.2f} ft; "
+               f"stretch spread {stretch:.6f} -> {root}")
+
+
+@place_app.command("series")
+def place_series(
+    series: str = typer.Argument(..., help="The series, e.g. 1921."),
+    out: Path = typer.Option(None, "--out", help="Write warp/<series>/ and stitch/<series>/ under this folder "
+                                                 "(default: the data folder, data/warp and data/stitch)."),
+) -> None:
+    """Stage warp-<series> for a series placed by the stitch: its sheets' rough starts, ties, joint stitch and the one
+    warp of the stitched whole (one exclusive GPU turn), then each sheet's files in today's per-sheet format
+    (warp/<series>/<sheet>/) and the record (stitch/<series>/). One line per sheet; exit status 1, writing nothing, on
+    a refusal (named: a sheet whose crossings are missing or made from another frame cut, a missing district or
+    reference, a fit that cannot be used).  $0."""
+    import logging
+
+    from sfzmaps.place import stage, switch
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    kwargs = {"out_root": out} if out is not None else {}                                  # else the stage's own
+    kwargs["whole_from"] = switch.WHOLE_FT_SERIES          # the series whose whole's resolution every whole has
+    try:
+        got = stage.place_series(series, **kwargs)
+    except ValueError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from None
+    for sid, s in got["sheets"].items():
+        typer.echo(f"{sid}: pick {s['pick']} of {s['candidates']}; {s['ties']} ties"
+                   f"{' (untied: its rough start)' if s['untied'] else ''}; pad {s['pad_px']} px; grid "
+                   f"{s['grid_spacing_px']:.2f} px ({s['error_px']:.3f} px off at most); {s['seconds']:.0f} s")
+    stages = ", ".join(f"{r['steps']}" for r in got["whole_stages"])
+    typer.echo(f"{got['ties']} ties; untied: {', '.join(got['untied']) or 'none'}; the whole's warp settled in every "
+               f"stage (steps {stages})")
+    typer.echo("seconds: " + ", ".join(f"{k} {v:.0f}" for k, v in got["seconds"].items())
+               + f"; total {sum(got['seconds'].values()):.0f}")
+    typer.echo(f"-> {got['warp']}, {got['record']}")
+
+
+@place_app.command("look")
+def place_look(
+    series: str = typer.Argument(..., help="The series, e.g. 1921."),
+    root: Path = typer.Option(None, "--root", help="The folder holding warp/<series>/ and stitch/<series>/ (default: "
+                                                   "the data folder)."),
+    out: Path = typer.Option(None, "--out", help="Where the pictures go (default: "
+                                                 "data/place/stitch-pipeline/look/<label>/<series>, the label being "
+                                                 "stage-built for the data folder, else the root folder's name; "
+                                                 "with --before, "
+                                                 "data/place/stitch-pipeline/look/published-<layer>/<series>)."),
+    before: Path = typer.Option(None, "--before", help="A published layer's .pmtiles (paper or ink): pictures of it "
+                                                       "at each --place instead of the placed series."),
+    after: Path = typer.Option(None, "--after", help="The same layer built from the new placement, drawn beside "
+                                                     "--before."),
+    place: list[str] = typer.Option(None, "--place", help="With --before, a place to draw, NAME=GROUND, repeatable: "
+                                                          "GROUND is x0,y0,x1,y1 (EPSG:2227 ft) or inputs/districts.csv "
+                                                          "names joined by +, e.g. 'downtown=financial_district'."),
+) -> None:
+    """Pictures of a placed series for the eye: overview.jpg (every sheet) and <sheet>.jpg (each alone), each sheet's
+    warped paper on today's map with today's block outlines bright red and bold on top, under a title saying RESULT
+    and what to look at.  With --before (and --after): at each --place, the published layer as the site serves it,
+    today's beside the new placement's on the same ground and zoom, outlines a quarter of the root's measured street
+    (stitch/<series>/whole/fit.json), an orange ring where the two differ most visibly (<place>.jpg; <place>-today.jpg
+    without --after).  Without --out, each series' pictures go to their own folder
+    (data/place/stitch-pipeline/look/<label>/<series>/, or .../look/published-<layer>/<series>/ with --before).
+    Prints each picture's path.  $0."""
+    from sfzmaps.place import look
+
+    root = Path(root) if root is not None else config.DATA_DIR
+    label = "stage-built" if root.resolve() == config.DATA_DIR.resolve() else root.name
+    try:
+        if (after is not None or place) and before is None:
+            raise ValueError("--after and --place go with --before (the layer published today)")
+        if before is not None:
+            if not place:
+                raise ValueError("--before needs at least one --place NAME=GROUND")
+            if any("=" not in p for p in place):
+                raise ValueError(f"--place takes NAME=GROUND, not {next(p for p in place if '=' not in p)!r}")
+            places = [(n.strip(), look.ground_box(g.strip())) for n, g in (p.split("=", 1) for p in place)]
+            fit = root / "stitch" / series / "whole" / "fit.json"
+            if not fit.is_file():
+                raise ValueError(f"{fit}: no measured street for the outlines' width (run warp-{series}, or give "
+                                 "--root a placement folder)")
+            street_ft = float(json.loads(fit.read_text())["street_ft"])
+            out = Path(out) if out is not None else (config.DATA_DIR / "place" / "stitch-pipeline" / "look"
+                                                     / f"published-{look.tile_layer(before)}" / series)
+            written = look.published_pictures(series, before, after, places, street_ft, out)
+        else:
+            out = Path(out) if out is not None else (config.DATA_DIR / "place" / "stitch-pipeline" / "look" / label
+                                                     / series)
+            written = look.series_pictures(series, root, out, label=label)
+    except (ValueError, FileNotFoundError) as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from None
+    for p in written:
+        typer.echo(str(p))
 
 
 @solver_app.command("fetch-table")

@@ -8,7 +8,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from sfzmaps import stitch
+from sfzmaps import config, stitch
 
 MIN_COVER = 0.5
 
@@ -16,7 +16,8 @@ MIN_COVER = 0.5
 def sheet_order(series: str) -> list[str]:
     """Sheet ids with a warp, highest priority first (the VRT draw order, reversed: passed or
     reviewed sheets before needs_review, then lower held-out p50)."""
-    return stitch.draw_order(series, stitch.load_scores(series))[::-1]
+    # data/work, the old placement: the district readings were made through it and are not moved in this phase
+    return stitch.draw_order(series, stitch.load_scores(series), root=config.WORK_DIR)[::-1]
 
 
 def assign_sheets(parcels, series: str, sheets: list[str] | None = None):
@@ -32,7 +33,8 @@ def assign_sheets(parcels, series: str, sheets: list[str] | None = None):
         todo = [i for i, o in enumerate(out) if o is None]
         if not todo:
             break
-        fp = stitch.footprint(series, sid)
+        # data/work, the old placement: the district readings were made through it and are not moved in this phase
+        fp = stitch.footprint(series, sid, root=config.WORK_DIR)
         tree = STRtree([geoms[i] for i in todo])
         for j in tree.query(fp, predicate="intersects"):
             i = todo[j]

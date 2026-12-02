@@ -385,6 +385,98 @@ def test_a_new_page_after_the_fit_is_refused_not_refitted(fake_world):
     assert not (layout.features_dir(out) / "b" / "u9.npy").exists()
 
 
+def test_predict_series_reads_only_the_named_series_and_refuses_a_stale_model(fake_world):
+    labelled, out = fake_world
+    run.fit("cpu", out)
+    fdir = layout.features_dir(out)
+    reducer = (out / run.REDUCER_FILE).read_bytes()
+    b_feats = {f.name: f.read_bytes() for f in (fdir / "b").iterdir()}
+    for sid in (("a", "u0"), ("b", "u0")):                    # features missing on one page of each series
+        (fdir / sid[0] / f"{sid[1]}.npy").unlink()
+    turns = []
+
+    @contextlib.contextmanager
+    def turn():
+        turns.append("in")
+        yield
+    run.predict_series("cpu", ["b"], out, turn=turn)
+    b_pages = {sid for sid in set(UNLABELLED) | set(labelled) if sid[0] == "b"}
+    assert {(d.parent.name, d.name) for d in out.glob("b/*") if d.is_dir()} == b_pages
+    assert not (out / "a").exists() and not (out / run.PAGES_FILE).exists()
+    # every page of b extracted again: each file as the reducer's own extraction made it (today's output unchanged)
+    assert {f.name: f.read_bytes() for f in (fdir / "b").iterdir()} == b_feats
+    assert not (fdir / "a" / "u0.npy").exists()                            # another series' features: not touched
+    assert (out / run.REDUCER_FILE).read_bytes() == reducer and turns == ["in"]
+    got = {p: p.read_bytes() for sid in b_pages for p in run.sheet_dir(out, sid).iterdir()}
+    run.predict_all("cpu", out)                                            # the same cut as every page's prediction
+    assert {p: p.read_bytes() for p in got} == got
+    with pytest.raises(run.NoMapPage, match="zz"):
+        run.predict_series("cpu", ["b", "zz"], out)
+    (fdir / "b" / "u0.npy").unlink()
+    new = data.LABELS / "b" / "u0.json"                                    # a training label added: the model is stale
+    new.write_text((data.LABELS / "b" / "s0.json").read_text())
+    with pytest.raises(run.StaleFeatures, match="training sheets.*sfzmaps pull.*sfzmaps build --force frame-model"):
+        run.predict_series("cpu", ["b"], out)
+    assert not (fdir / "b" / "u0.npy").exists() and (out / run.REDUCER_FILE).read_bytes() == reducer
+
+
+def test_predict_series_cuts_a_changed_page_from_its_new_content(fake_world):
+    """The stage reads the pages' content (data/work): a page changed under the same name is extracted again and cut
+    from what it shows now, not from the features of what it showed before."""
+    labelled, out = fake_world
+    run.fit("cpu", out)
+    run.predict_series("cpu", ["b"], out)
+    f = layout.features_dir(out) / "b" / "u0.npy"
+    before = f.read_bytes()
+    lum = _unlabelled_lum(9)                    # new content, the same size (b/u0 was drawn as _unlabelled_lum(7))
+    _save(lum, data.page_path("b", "u0", data.WORK))
+    assert run.model_stale(out) is None                                    # the same page list: the model is current
+    run.predict_series("cpu", ["b"], out)
+    want = layout.Reducer.load(out / run.REDUCER_FILE).transform(
+        layout.raw_features(layout.load_backbone("cpu"), run._lum(("b", "u0")), "cpu"))
+    assert f.read_bytes() != before and np.array_equal(np.load(f), want)
+
+
+def test_predict_series_removes_what_a_page_that_left_the_series_left_behind(fake_world):
+    labelled, out = fake_world
+    run.fit("cpu", out)
+    run.predict_series("cpu", ["a", "b"], out)
+    fdir = layout.features_dir(out)
+    assert (out / "b" / "u0").is_dir() and (fdir / "b" / "u0.npy").exists()
+    rows = data.PAGE_KINDS.read_text().replace("b,u0,map,", "b,u0,cover,")  # b/u0 is no longer a map page
+    data.PAGE_KINDS.write_text(rows)
+    run.fit("cpu", out)                                                    # the deliberate refit the change needs
+    run.predict_series("cpu", ["b"], out)
+    assert not (out / "b" / "u0").exists() and not (fdir / "b" / "u0.npy").exists()
+    assert (out / "b" / "u1").is_dir() and (fdir / "b" / "u1.npy").exists()      # (a test sheet: still featured)
+    assert (out / "a" / "u0").is_dir()                                     # another series: never touched
+
+
+def test_model_files_are_every_file_the_model_is_loaded_and_checked_from(fake_world, tmp_path):
+    """The recorded model (stage frame-model) is these files: alone they make a current, loadable model, and without
+    any one of them it is not."""
+    import shutil
+    labelled, out = fake_world
+    run.fit("cpu", out)
+    d = out / run.MODEL_DIR
+    files = run.model_files(out)
+    assert files == [d / "model.json", d / run.DEV_LOGITS, d / "head-0.pt", d / "head-1.pt", out / run.REDUCER_FILE]
+    only = tmp_path / "only"
+    for f in files:
+        (only / f.relative_to(out)).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(f, only / f.relative_to(out))
+    assert run.model_stale(only) is None and len(run.load_model(only)[0]) == 2
+    for f in files:
+        gone = only / f.relative_to(out)
+        kept = gone.read_bytes()
+        gone.unlink()
+        if gone.name == "model.json":
+            assert run.model_files(only) == [only / run.MODEL_DIR / "model.json", only / run.MODEL_DIR / run.DEV_LOGITS,
+                                             only / run.REDUCER_FILE]
+        assert run.model_stale(only) is not None, f.name
+        gone.write_bytes(kept)
+
+
 def test_pages_rank_by_side_ink_then_dropped():
     rows = [{"series": "s", "sheet": str(i), "side_ink_left_total": a, "dropped_ink": b}
             for i, (a, b) in enumerate([(1.0, 5.0), (3.0, 0.0), (1.0, 9.0), (0.0, 7.0)])]

@@ -90,6 +90,43 @@ a `since` too, from the earlier of the two. The shared step fails when the file 
 the maps: run `sfzmaps parks --maps` and build again. Each series' `stats.json` counts the parks
 in effect (`parks: {count, acres}`).
 
+`inputs/sheet_anchors.csv`: two hand-read street corners (anchors) per placed atlas sheet of 1921,
+1929, 1935 and 1948. Per anchor: the two street names as printed and read on the scan, the finder's
+crossing there in page px of the scan as scanned (`data/streets/<series>/<sheet>.npz`, exact), and
+today's position of that intersection in EPSG:2227 ft (`ground_source`: the DataSF street centre
+lines in `data/ref/streets.parquet`, the node where exactly those two streets meet). Made by an
+assistant by eye from crops of the scans (`read_by`); to be checked by the owner. Every placed
+sheet of the four series has its two (Section 10's: Evans Ave at Newhall St, Griffith St at
+Thomas Ave). The placement uses them for one thing only: how far each anchored sheet's frame,
+laid on its box, falls from where its two anchors put it, pooled over the series' anchored
+sheets, is the spread round each sheet's start inside which the street-crossing matching looks
+(`place.rough.start_spread`). They place no sheet and set no size and no turn; a series with no
+anchored sheet is refused.
+
+`inputs/districts.csv` (`district,west,south,east,north,covers`): named boxes in degrees. A map
+sheet's `district` in `inputs/page_kinds.csv` names one or more (";" between them); the rough
+start lays the sheet's kept frame (its frame cut) on the box round them. The atlas sheets of
+1921, 1929, 1935 and 1948 name `section_1` ... `section_14`: the box round the ground that
+section's sheet's kept frame covers, read by eye on the 1935 sheets (the same plates as 1929)
+from printed streets laid on today's. Where one series' sheet keeps other ground, it has a row
+of its own, read on that sheet (its scale read too): the 1948 photographs keep the whole printed
+frame, which on Sections 4 and 14 holds the legend and ocean panel the 1935 frame cut leaves
+out, and 1948's sheets 2, 3, 5A and 6A print more ground per frame (`section_2_1948`,
+`section_3_1948`, `section_4_1948`, `section_5a_1948`, `section_6a_1948`, `section_14_1948`).
+`covers` says in words what each box reaches and which printed streets it was read from.
+
+`inputs/print_turns.csv` (`district,series,print_turn,read_on,read_by`): the turn, in degrees
+counter-clockwise, of a district row's ground on the scan of the sheet the row was read on
+(`read_on`), less that sheet's way up, so the frame's tilt on that scan is included: Sections 1
+and 2 about +9 and +8, Section 8 -45.9 (printed on the diagonal), the others -1.4 to +3.9 (about
+1.2 of that is grid north against true north). A row with an empty `series`
+holds for every series; a row naming a series holds for that series' sheets instead (1921 prints
+Sections 1 and 2 at +6.9 and +9.0). A sheet's turn on its scan is its `way_up`
+(`inputs/page_kinds.csv`) plus this. The sheet's size is not an input: the sheets of a series
+share a few sizes, measured on the sheets when the series is placed
+(`place.rough.size_groups`). A placed sheet with no way up, no district box, no print turn or no
+kept frame is refused, naming the file and column.
+
 ## Builds
 
 `uv run sfzmaps build` rebuilds exactly what is stale, up to `-j` stages at once (default 4),
@@ -103,6 +140,32 @@ whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, 
   special-use series, heights read before zoning), `today`, and `shared`, the merged
   archive the site reads. `pipeline/dvc.yaml` is generated from `sfzmaps.build`
   (`sfzmaps build --write-dvc-yaml`); a test keeps them equal.
+- **The placement's stages.** A series in `place.switch.SWITCHED` (1921, 1929, 1935 and 1948) is placed by the
+  stitch, not by the per-sheet warp. Its `warp-<series>` stage runs `sfzmaps place series <series>` instead of
+  `sfzmaps warp`, into `data/warp/<series>/` and `data/stitch/<series>/`, and `sfzmaps warp` leaves it out (and
+  refuses it by name). Every switched series' stitched whole is warped at the resolution of 1921's whole by that
+  whole's own rule (`place.switch.WHOLE_FT_SERIES`): at a scan's own resolution the whole of 1929, 1935 or 1948
+  needs more memory than the machine has. So each other switched series' `warp-<series>` also reads 1921's street
+  crossings and frame cuts.
+  Before it, for the switched series and the 2000 map (`switch.placed_series()`): `frame` cuts their pages with the
+  frame cutter's model (`sfzmaps frame --predict-only --series S ...`, into `data/frame/<series>/`);
+  `streets-<series>` reads each sheet with the street finder and finds its street crossings (`sfzmaps place streets
+  <series>`, into `data/find/runs/all-pieces/sheets/<series>/` and `data/streets/<series>/`); `place-reference`
+  measures today's crossings, the allowances and the stretch on the 2000 map (`sfzmaps place reference`, into
+  `data/placeref/`). `frame`, `streets-*` and the switched `warp-*` each take the GPU alone, and the last then uses
+  every core, so a build runs each of them with no other stage beside it. After `warp-<series>`, `publish-<series>`
+  publishes the series' ink and paper tiles, manifest and review page from that placement (`sfzmaps tiles --year
+  <series> --with-paper`, into `data/out/<series>/`; it never re-warps a sheet). The series' edition stage keeps
+  `data/work/<series>` (the old placement, which the district readers still read) and `data/out/<series>/districts/`:
+  it runs `sfzmaps run --no-publish` and `sfzmaps districts --no-review-page`, and no `sfzmaps paper`. By hand,
+  `sfzmaps run --year <series>` (without `--no-publish`) and `sfzmaps paper --year <series>` refuse a switched
+  series, naming its stage, and their `--all` leaves it unpublished. With `SWITCHED` empty, none of these stages
+  exist and the stage table is the old one.
+- **Recorded models.** `frame-model` (`data/frame/model/`, `data/frame/reducer.npz`) and `find-model`
+  (`data/find/runs/all-pieces/model.pt`) are frozen: a build never refits them, it only reads them. To change one,
+  refit it deliberately (`sfzmaps frame`, or `sfzmaps find train --run all-pieces`), then record it with `sfzmaps
+  build --force frame-model find-model`, which only checks that the files are there. A page added anywhere, or new
+  frame labels, make the model stale: `frame` then refuses, naming that refit.
 - **Stale** means a stage's code (`src/sfzmaps`, except the editor), its inputs
   (`inputs/<series>`), the scans, the reference data or its own outputs changed. Inside a
   stage, the pipeline's own checks decide what is recomputed: sheets whose placement is
@@ -316,7 +379,8 @@ their kind in `page.json`.
 The pipeline places each scanned sheet on the city. Small errors remain: a sheet's printed block lines can miss
 the real block lines by a few pixels. The sheet warp corrects each sheet's placement so its printed block lines land
 on the block lines of its year, then warps the sheet with that correction. It works on every placed sheet of a series.
-The published maps don't use the warped sheets yet.
+The published maps of the series placed by the stitch (see [Builds](#builds)) are tiled from `data/warp/`; the other
+series' published maps don't use the warped sheets yet.
 
 ### Running it
 
@@ -324,7 +388,8 @@ The published maps don't use the warped sheets yet.
 uv run sfzmaps warp [SERIES ...] [--jobs N] [--force] [--system-tools]
 ```
 
-With no series it does every series. A sheet is skipped when all its outputs are there and nothing it is made from
+With no series it does every series except those placed by the stitch (`place.switch.SWITCHED`, see
+[Builds](#builds)); naming one of those is refused. A sheet is skipped when all its outputs are there and nothing it is made from
 has changed since its last warp: the files in "What it reads", the code the warp runs, and the versions of the
 libraries that compute it (PyTorch, NumPy, SciPy, OpenCV, Shapely, scikit-image, and the GDAL of `gdalwarp`).
 `--force` redoes it. `uv run sfzmaps build` runs one `warp-<series>` stage per series when its inputs are stale, like

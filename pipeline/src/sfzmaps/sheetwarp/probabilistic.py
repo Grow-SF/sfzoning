@@ -5,20 +5,24 @@ Every block-side point (placed by today's placement) is explained by the print w
                every such line's centre pixels (`block_line_weights`: each weighted by how likely it is a block line),
                weight 1 - eps
   not printed  missing from the print or hidden under heavy ink: uniform over every distance a point can have, weight eps
-The placement's control points are evidence too: a 2-D Gaussian around each one's matched page pixel.  The correction is
+The placement's control points are evidence too: a 2-D Gaussian around each one's matched page pixel (a placement
+with none, such as a start from the reads and the print alone, is fitted on the points alone).  The correction is
 a smooth displacement field (a grid every 50 px, bilinear) that makes all of it together most probable, with a prior
 keeping each grid point's correction near zero where no printed line is near, a prior on how much the field may
 stretch and shear (the spread of today's own placement), and a steep penalty where it would fold the scan over.  The
 spread s starts at half a street width and halves each stage; after each stage eps and sigma (the printed lines' own
-spread) are re-estimated from the points; the last stage is at s = sigma.  A stage stops when its loss has settled
-(`StopWhenSettled`), after 800 steps at most.
+spread) are re-estimated from the points; the last stage is at s = sigma.  A caller may give its own `Schedule` of
+blurs instead (`ThinLineFloor`: halving down to the printed thin line's own width).  A stage stops when its loss has
+settled (`StopWhenSettled`), after 800 steps at most.
 Points with weights (street edges and later blocks) each count by their weight; only the block sides (kind 0)
 measure how well the print is fitted.
 The fit runs on `device.fit_device()`: the Mac's GPU when there is one, else the CPU."""
 import json
 import logging
+import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Protocol
 
 import numpy as np
 import shapely
@@ -53,6 +57,66 @@ class StopWhenSettled:
             return False
         before, self.loss_before = self.loss_before, float(loss)
         return steps >= SETTLE_MIN_STEPS and before - self.loss_before <= SETTLE_FALL * abs(self.loss_before)
+
+
+@dataclass
+class StageRecord:
+    """One stage of a fit as its schedule is told it: its number (from 0), its blur `s` (px), the optimiser steps it
+    took, and the eps and sigma (px) re-estimated from the points after it."""
+    stage: int
+    s: float
+    steps: int
+    eps: float
+    sigma: float
+
+
+class Schedule(Protocol):
+    """The blurs of a fit's stages, in place of today's (half a street width, halved, the last at sigma).  `start`
+    gives the first stage's blur and whether it is the last, from the street width and the first sigma (px); `after`
+    is told every stage once it has run, the last one too; `next` gives the next stage's blur and whether it is the
+    last, and is asked only after a stage that was not the last."""
+
+    def start(self, street_px: float, sigma: float) -> tuple[float, bool]: ...
+
+    def after(self, stage: StageRecord) -> None: ...
+
+    def next(self) -> tuple[float, bool]: ...
+
+
+@dataclass
+class ThinLineFloor:
+    """Halve the blur down to the page's own printed line (the approved stopping rule "c2").  The floor is the spread
+    of a point anywhere across a stroke of the thin line's width w (`thin_width_px`, the thin group's mean width from
+    `stroke_width_groups`, as `block_line_weights` measures it): w / sqrt(12).  The first blur is the larger of half
+    a street width and the first sigma; each next one is half the last; the stage whose blur would reach the floor
+    or below runs at the floor and is the last.  It never stops because the blur reached sigma.  `stages` keeps
+    every stage it was told.  A width that is not a positive number is refused: a NaN or negative floor is never
+    reached, and a floor of 0 only after about a thousand halvings."""
+    thin_width_px: float
+    stages: list[StageRecord] = field(default_factory=list)
+
+    def __post_init__(self):
+        if not (math.isfinite(self.thin_width_px) and self.thin_width_px > 0):
+            raise ValueError(f"ThinLineFloor: thin_width_px (the printed thin line's width) must be a positive number, "
+                             f"not {self.thin_width_px!r}")
+
+    @property
+    def floor_px(self) -> float:
+        return self.thin_width_px / math.sqrt(12.0)
+
+    def _at_most_the_floor(self, s: float) -> tuple[float, bool]:
+        if s <= self.floor_px:
+            return self.floor_px, True
+        return s, False
+
+    def start(self, street_px: float, sigma: float) -> tuple[float, bool]:
+        return self._at_most_the_floor(max(street_px / 2, sigma))
+
+    def after(self, stage: StageRecord) -> None:
+        self.stages.append(stage)
+
+    def next(self) -> tuple[float, bool]:
+        return self._at_most_the_floor(self.stages[-1].s / 2)
 
 
 @dataclass
@@ -150,27 +214,29 @@ def block_line_weights(sheet: Sheet, targets: Targets) -> np.ndarray:
 
 def observation_count(wt: np.ndarray | None, n_points: int, n_control_points: int) -> float:
     """How many observations the fit counts: the points by their weights (each 1 where there are none) and each
-    control point as one.  Summed in float64 by numpy: a float32 sum by torch on the CPU splits the work by the
+    control point as one (there may be none).  Summed in float64 by numpy: a float32 sum by torch on the CPU splits the work by the
     threads it has, so its last bits depend on them."""
     return (float(np.sum(wt, dtype=np.float64)) if wt is not None else float(n_points)) + n_control_points
 
 
 def probabilistic_correction(inputs: ProbabilisticInputs, targets: Targets, weights: np.ndarray,
-                             stop_when_settled: bool = True) -> Correction:
+                             stop_when_settled: bool = True, schedule: Schedule | None = None) -> Correction:
     """The displacement field that makes every point and control point together most probable (PyTorch, on
     `fit_device()`; the grid comes back as float32 on the CPU).  Everything the fit put on the device is given back
     before it returns (a worker fits sheet after sheet).  With `stop_when_settled` False every stage runs the full
-    ITERS steps (the street-edge fit needs that: its low-weight points pull slowly)."""
+    ITERS steps (the street-edge fit needs that: its low-weight points pull slowly).  With a `schedule` the
+    schedule gives every stage's blur and says which is the last; with none, today's (half a street width, halved,
+    the last at sigma) runs as it always has."""
     from sfzmaps.sheetwarp.device import fit_device, release_device_memory
 
     try:
-        return _fit_probabilistic(inputs, targets, weights, stop_when_settled)
+        return _fit_probabilistic(inputs, targets, weights, stop_when_settled, schedule)
     finally:
         release_device_memory(fit_device())
 
 
 def _fit_probabilistic(inputs: ProbabilisticInputs, targets: Targets, weights: np.ndarray,
-                       stop_when_settled: bool = True) -> Correction:
+                       stop_when_settled: bool = True, schedule: Schedule | None = None) -> Correction:
     import torch
 
     from sfzmaps.sheetwarp.device import MapSampler, PointField, blur, fit_device
@@ -195,7 +261,8 @@ def _fit_probabilistic(inputs: ProbabilisticInputs, targets: Targets, weights: n
     SP = GRID_SPACING
     gh, gw = int(np.ceil((h - 1) / SP)) + 1, int(np.ceil((w - 1) / SP)) + 1
     field_at_points = PointField(Pp, (gh, gw), SP, device)
-    field_at_control_points = PointField(GB_, (gh, gw), SP, device)
+    # no control points (a placement that has none): their term, and their EM, are left out
+    field_at_control_points = PointField(GB_, (gh, gw), SP, device) if NG else None
     on_maps = MapSampler(PB, h, w, device)     # each point's value on the density map of its direction
 
     def jdet(G):
@@ -252,8 +319,11 @@ def _fit_probabilistic(inputs: ProbabilisticInputs, targets: Targets, weights: n
             sig = max(float(np.sqrt((q * r * r).sum() / max(2 * q.sum(), 1e-9))), SIGMA_FLOOR_PX)
         return eps, max(sig, 0.25)
 
-    geps, gsig = em2(np.linalg.norm(GB_ - GX_, axis=1), 0.05, 2.0)
-    log.info("control points %d: today eps %.3f, sigma %.2f px", NG, geps, gsig)
+    if NG:
+        geps, gsig = em2(np.linalg.norm(GB_ - GX_, axis=1), 0.05, 2.0)
+        log.info("control points %d: today eps %.3f, sigma %.2f px", NG, geps, gsig)
+    else:
+        log.info("no control points: the points alone")
     log.info("points %d; street width %.1f px; grid %d px; start (today): eps %.2f, sigma %.2f px; within 1/2/4 px "
              "%.1f%% %.1f%% %.1f%%", N, SW, SP, eps, sig, *(100 * a for a in share(Pp)))
     TAU_J = float(inputs.tau_j)         # how much today's placement stretches and shears across the sheet
@@ -265,9 +335,12 @@ def _fit_probabilistic(inputs: ProbabilisticInputs, targets: Targets, weights: n
     def loss(G, maps, s):
         v = on_maps.sample(maps, Pt + field_at_points.field(G))
         nll = -torch.log((1 - eps) * torch.clamp(v, min=0) + eps / DMAX)
-        rg = torch.sum((GBt + field_at_control_points.field(G) - GXt) ** 2, dim=1)
-        nllg = -torch.log((1 - geps) * torch.exp(-rg / (2 * gsig * gsig)) / (2 * np.pi * gsig * gsig) + geps / AREA)
-        data = (torch.sum(nll * WPT) + torch.sum(nllg)) / NOBS * 2 * s * s
+        if NG:
+            rg = torch.sum((GBt + field_at_control_points.field(G) - GXt) ** 2, dim=1)
+            nllg = -torch.log((1 - geps) * torch.exp(-rg / (2 * gsig * gsig)) / (2 * np.pi * gsig * gsig) + geps / AREA)
+            data = (torch.sum(nll * WPT) + torch.sum(nllg)) / NOBS * 2 * s * s
+        else:
+            data = torch.sum(nll * WPT) / NOBS * 2 * s * s
         prior = torch.sum(G ** 2) / (2 * TAU * TAU) / NOBS * 2 * s * s
         fold = torch.sum(torch.relu(-jdet(G)) ** 2) * 1e6
         ux_x = (G[0, 0, :, 1:] - G[0, 0, :, :-1]) / SP
@@ -279,12 +352,16 @@ def _fit_probabilistic(inputs: ProbabilisticInputs, targets: Targets, weights: n
 
     log.info("fitting on %s", device)
     t0 = time.time()
-    s = SW / 2          # the two printed edges of a street (one street width apart) stay two ridges, not one
+    if schedule is None:
+        s = SW / 2          # the two printed edges of a street (one street width apart) stay two ridges, not one
+    else:
+        s, last = schedule.start(SW, sig)
     stage = 0
     while True:
-        last = s <= sig
-        if last:
-            s = sig
+        if schedule is None:
+            last = s <= sig
+            if last:
+                s = sig
         maps = blur(weights_on_device, s, device)       # summed 2-D Gaussians: along a line, N(d; 0, s)
         opt = torch.optim.Adam([G], lr=0.25)
         stop = StopWhenSettled()
@@ -302,16 +379,21 @@ def _fit_probabilistic(inputs: ProbabilisticInputs, targets: Targets, weights: n
             u = field_at_points.field(G).cpu().numpy()
             umax = float(torch.linalg.norm(G[0], dim=0).max())
             dmin = float(jdet(G).min())
-            ug = field_at_control_points.field(G).cpu().numpy()
+            ug = field_at_control_points.field(G).cpu().numpy() if NG else np.zeros((0, 2), np.float32)
         eps, sig = estimate(nearest_d((Pp + u)[BASE], BASE), eps, sig)
         a1, a2, a4 = share(Pp + u)
         log.info("  stage %d: s %.2f px; steps %d; within 1/2/4 px %.1f%% %.1f%% %.1f%%; eps %.2f, sigma %.2f px; "
                  "control points off p99 %.1f px; moved p50 %.1f p90 %.1f px, biggest correction %.1f px; smallest "
                  "cell determinant %.2f; %.0fs", stage, s, steps, 100 * a1, 100 * a2, 100 * a4, eps, sig,
-                 np.percentile(np.linalg.norm(GB_ + ug - GX_, axis=1), 99), np.median(np.linalg.norm(u, axis=1)),
+                 np.percentile(np.linalg.norm(GB_ + ug - GX_, axis=1), 99) if NG else float("nan"), np.median(np.linalg.norm(u, axis=1)),
                  np.percentile(np.linalg.norm(u, axis=1), 90), umax, dmin, time.time() - t0)
+        if schedule is not None:
+            schedule.after(StageRecord(stage, float(s), steps, float(eps), float(sig)))
         stage += 1
         if last:
             break
-        s = s / 2
+        if schedule is None:
+            s = s / 2
+        else:
+            s, last = schedule.next()
     return Correction(grid=G.detach().cpu().numpy()[0], spacing=SP, origin=np.array([x0, y0]))

@@ -349,11 +349,12 @@ class SheetTransform:
         W = np.array([[g.wx, g.wy] for g in gs], float)
         return np.linalg.norm(self.to_world(P) - W, axis=1)
 
-    def dense_grid(self, shape: tuple[int, int], step: int = 150) -> list[GCP]:
-        """Auto GCPs on a regular pixel grid over (h, w), including the last row/column."""
+    def dense_grid(self, shape: tuple[int, int], step: int = 150, pad: int = 0) -> list[GCP]:
+        """Auto GCPs on a regular pixel grid over (h, w), including the last row/column.  With `pad`, over the page
+        grown by `pad` px on every side: page px from -pad to the last px plus pad, every `step` px from -pad."""
         h, w = shape
-        xs = sorted(set(range(0, w, step)) | {w - 1})
-        ys = sorted(set(range(0, h, step)) | {h - 1})
+        xs = sorted(set(range(-pad, w + pad, step)) | {w + pad - 1})
+        ys = sorted(set(range(-pad, h + pad, step)) | {h + pad - 1})
         P = np.array([[x, y] for y in ys for x in xs], float)
         W = self.to_world(P)
         return [GCP(float(p[0]), float(p[1]), float(q[0]), float(q[1]), "auto")

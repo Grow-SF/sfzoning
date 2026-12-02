@@ -4,9 +4,12 @@ from __future__ import annotations
 import functools
 import http.server
 import json
+import os
 import re
 import shutil
 import subprocess
+import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from sfzmaps import config
@@ -80,17 +83,18 @@ def ensure_blocks() -> Path | None:
 
     blocks = datasf.build_blocks(gpd.read_parquet(src))
     out.parent.mkdir(parents=True, exist_ok=True)
-    gj = out.with_suffix(".geojson")
-    blocks[["block_num", "geometry"]].to_crs("EPSG:4326").to_file(gj, driver="GeoJSON")
-    tmp = out.with_name("blocks.tmp.pmtiles")
-    tmp.unlink(missing_ok=True)
+    # the temporaries in a folder of this process's own beside the result (the publish stages run side by side),
+    # under the names they always had, and the result moved into place in one rename
+    work = Path(tempfile.mkdtemp(prefix=".blocks-", dir=out.parent))
     try:
+        gj = work / "blocks.geojson"
+        blocks[["block_num", "geometry"]].to_crs("EPSG:4326").to_file(gj, driver="GeoJSON")
+        tmp = work / "blocks.tmp.pmtiles"
         subprocess.run(["ogr2ogr", "-f", "PMTiles", str(tmp), str(gj), "-nln", "blocks",
                         "-dsco", "MINZOOM=12", "-dsco", "MAXZOOM=17"], check=True)
-        tmp.replace(out)
+        os.replace(tmp, out)
     finally:
-        gj.unlink(missing_ok=True)
-        tmp.unlink(missing_ok=True)
+        shutil.rmtree(work, ignore_errors=True)
     return out
 
 
@@ -124,6 +128,49 @@ def write(series: str) -> Path:
     out = config.OUT_DIR / series / "review.html"
     out.write_text(html)
     return out
+
+
+@dataclass
+class Published:
+    """What `publish_series` wrote: each layer's (pmtiles path, TileReport, re-tiled), the manifest, and the review
+    page or why it was skipped."""
+    ink: tuple
+    manifest: Path
+    review: Path | None
+    review_skipped: str | None
+    paper: tuple | None
+
+
+def publish_series(series: str, *, paper: bool = False, min_zoom: int | None = None,
+                   max_zoom: int | None = None, review_required: bool = False) -> Published:
+    """A series' published files, in this order: its ink layer (`stitch.publish_layer`), the manifest from the sheets'
+    scores and the tile report (`manifest.write`), the review page and its changes overlay (`write`, which reads that
+    manifest; it needs GDAL and the parcels, so by default a failure is reported, not raised), then with `paper` the
+    paper layer alone (`stitch.publish_layer(paper=True)`, never re-warping a sheet).  Zooms default to
+    `stitch.MIN_ZOOM` and `stitch.MAX_ZOOM`.  review_required: a failing review page raises (stage `publish-<S>`,
+    whose declared outs include review.html and changes.wgs84.geojson: a build must not record an old or half-written
+    page as fresh).
+
+    The CLI's `run`, `tiles` and `crossref` publish through it (stage `publish-<S>` is `tiles --with-paper`).  It lives
+    here, not in stitch.py, because this module is tracked by the stages that publish (every old-style stage's code;
+    `publish-<S>`'s import closure) and by no other stage: in stitch.py the review page's import would put this module
+    into the solver-publish stages' code."""
+    from sfzmaps import manifest, stitch
+
+    lo = stitch.MIN_ZOOM if min_zoom is None else min_zoom
+    hi = stitch.MAX_ZOOM if max_zoom is None else max_zoom
+    scores = stitch.load_scores(series)
+    ink = stitch.publish_layer(series, scores, min_zoom=lo, max_zoom=hi)
+    path = manifest.write(series, scores, ink[1])
+    review, skipped = None, None
+    try:
+        review = write(series)
+    except Exception as e:  # noqa: BLE001 - the review page is optional (needs GDAL/parcels) unless required
+        if review_required:
+            raise
+        skipped = f"{type(e).__name__}: {e}"
+    on_paper = stitch.publish_layer(series, paper=True, min_zoom=lo, max_zoom=hi) if paper else None
+    return Published(ink, path, review, skipped, on_paper)
 
 
 def is_stale(series: str) -> bool:

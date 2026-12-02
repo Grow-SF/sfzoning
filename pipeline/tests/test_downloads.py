@@ -4,6 +4,14 @@ import pytest
 
 from sfzmaps import config, downloads
 from sfzmaps.downloads.readme import readme
+from sfzmaps.place import switch
+
+
+@pytest.fixture(autouse=True)
+def placed_per_sheet(monkeypatch):
+    """These tests are the downloads of a series placed by the per-sheet warp (its sheets in data/work), with 1948
+    standing for one; a switched series' downloads (data/warp) are tested at the end, with the switch set there."""
+    monkeypatch.setattr(switch, "SWITCHED", frozenset())
 
 
 def _touch(p, data=b"x"):
@@ -806,3 +814,96 @@ def test_rumsey_credit_feeds_the_text_fingerprint_only(tmp_data, monkeypatch):
     d, f = downloads.data_fingerprint(city, "1"), downloads.fingerprint(city, "1")
     monkeypatch.setattr(config, "RUMSEY_CREDIT", config.RUMSEY_CREDIT + " (changed)")
     assert downloads.data_fingerprint(city, "1") == d and downloads.fingerprint(city, "1") != f
+
+
+# --- a series placed by the stitch (place.switch.SWITCHED): its downloads follow its placement ------------------
+# 1921 switched: its old placement in work/1921/{a,b,dup} (dup a duplicate scan, with no data/warp folder), the
+# stitch's in warp/1921/{a,b}; beside them 1948 (unswitched) and a decoy warp/1948 (the per-sheet warp's own folder,
+# never what 1948's downloads are made of).  The bytes only tell the files apart.
+
+@pytest.fixture
+def switched(tmp_data, monkeypatch):
+    from sfzmaps.place import switch
+    monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921"}))
+    for sid in ("a", "b", "dup"):
+        _touch(tmp_data / "work/1921" / sid / "warped_paper.tif", f"old {sid}".encode())
+        _touch(tmp_data / "work/1921" / sid / "warped_paper.footprint.geojson", f"old fp {sid}".encode())
+    for sid in ("a", "b"):
+        _touch(tmp_data / "warp/1921" / sid / "warped_paper.tif", f"new {sid}".encode())
+        _touch(tmp_data / "warp/1921" / sid / "warped_paper.footprint.geojson", f"new fp {sid}".encode())
+    _touch(tmp_data / "warp/1948/1/warped_paper.tif", b"decoy")
+    _touch(tmp_data / "warp/1948/1/warped_paper.footprint.geojson", b"decoy fp")
+    return tmp_data
+
+
+def _citywide(series):
+    return {i.key: i for i in downloads.catalog()}[f"{series}/citywide.cog"]
+
+
+def test_a_switched_series_downloads_come_from_its_placement_without_its_duplicates(switched):
+    from sfzmaps import stitch
+    from sfzmaps.downloads import sheets
+    w = switched / "warp/1921"
+    assert downloads.citywide_sources("1921") == [w / "a/warped_paper.tif", w / "a/warped_paper.footprint.geojson",
+                                                  w / "b/warped_paper.tif", w / "b/warped_paper.footprint.geojson",
+                                                  Path(stitch.__file__)]
+    es = sheets.sheet_entries("1921")
+    assert [(e["sheet"], e["root"], e["sha256"]) for e in es] == [
+        (s, "warp", hashlib.sha256(f"new {s}".encode()).hexdigest()) for s in ("a", "b")]
+    # the citywide image is stale when the new placement changes, and not when the old placement is re-warped
+    before = downloads.data_fingerprint(_citywide("1921"), "1")
+    _touch(switched / "work/1921/a/warped_paper.tif", b"old a, re-warped")
+    assert downloads.data_fingerprint(_citywide("1921"), "1") == before
+    _touch(w / "a/warped_paper.tif", b"new a, placed again")
+    assert downloads.data_fingerprint(_citywide("1921"), "1") != before
+    # an index entry of the old placement (no root), even with the new file's size and time, is never reused
+    st = (w / "a/warped_paper.tif").stat()
+    old = [{"sheet": "a", "name": "1921-sheet-a.tif", "md5": "0" * 32, "bytes": st.st_size, "sha256": "0" * 64,
+            "mtime_ns": st.st_mtime_ns}]
+    a = sheets.sheet_entries("1921", old)[0]
+    assert a["sha256"] == hashlib.sha256(b"new a, placed again").hexdigest() and a["md5"] != "0" * 32
+    assert sheets.sheet_entries("1921", [a])[0] == a
+
+
+def _frozen_citywide_sources(series):
+    """downloads.citywide_sources before the switch (35714d1), frozen."""
+    from sfzmaps import stitch
+    tifs = sorted((config.WORK_DIR / series).glob("*/warped_paper.tif"))
+    out = []
+    for t in tifs:
+        fp = t.with_name("warped_paper.footprint.geojson")
+        out += [t, fp] if fp.exists() else [t]
+    return out + [Path(stitch.__file__)] if tifs else []
+
+
+def _frozen_sheet_entries(series, known=None):
+    """downloads.sheets.sheet_entries before the switch (35714d1), frozen."""
+    from sfzmaps import stitch
+    from sfzmaps.downloads.sheets import _md5, _natural
+    entries = []
+    old = {e["sheet"]: e for e in known or []}
+    for tif in (config.WORK_DIR / series).glob("*/warped_paper.tif"):
+        st = tif.stat()
+        sheet = tif.parent.name
+        k = old.get(sheet)
+        if k and k.get("bytes") == st.st_size and k.get("mtime_ns") == st.st_mtime_ns:
+            md5, sha = k["md5"], k["sha256"]
+        else:
+            md5, sha = _md5(tif), stitch._sha256(tif)
+        entries.append({"sheet": sheet, "name": f"{series}-sheet-{sheet}.tif", "md5": md5,
+                        "bytes": st.st_size, "sha256": sha, "mtime_ns": st.st_mtime_ns})
+    return sorted(entries, key=lambda e: _natural(e["sheet"]))
+
+
+def test_an_unswitched_series_downloads_are_made_of_what_they_were_before(switched):
+    from sfzmaps.downloads import sheets
+    for sid, data in (("10", b"ten"), ("2", b"two"), ("5a", b"five a")):
+        _touch(switched / "work/1948" / sid / "warped_paper.tif", data)
+    _touch(switched / "work/1948/2/warped_paper.footprint.geojson", b"fp two")      # 10 and 5a without one
+    assert downloads.citywide_sources("1948") == _frozen_citywide_sources("1948")
+    assert _citywide("1948").sources == _frozen_citywide_sources("1948")
+    first = _frozen_sheet_entries("1948")
+    assert sheets.sheet_entries("1948") == first
+    stale = [{**e, "md5": "x"} for e in first]                    # a known index: reused as before
+    assert sheets.sheet_entries("1948", stale) == _frozen_sheet_entries("1948", stale)
+    assert not any((switched / "warp") in p.parents for p in downloads.citywide_sources("1948"))

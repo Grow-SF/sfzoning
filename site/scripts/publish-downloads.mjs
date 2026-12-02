@@ -19,8 +19,9 @@
 //
 // --release-only makes a release from the committed manifest alone, with no index.json and no data
 // uploads: names from lib/downloads.json, dated like the backfill (the manifest's own date on an
-// empty record). Sheets are read from work/<series>/<sheet>/warped_paper.tif when present (DVC),
-// everything else from the store. With --dry-run it prints the release and uploads/fetches nothing. --dry-run prints the release and its zips; --local makes none.
+// empty record). Sheets are read from <root>/<series>/<sheet>/warped_paper.tif when present (DVC),
+// everything else from the store. A sheet's root is work/, or warp/ for a series placed by the
+// stitch (its index entry and manifest item say "root": "warp"; see sheetRoot). With --dry-run it prints the release and uploads/fetches nothing. --dry-run prints the release and its zips; --local makes none.
 //
 //   node --env-file=.env.local scripts/publish-downloads.mjs                # needs BLOB_READ_WRITE_TOKEN
 //   ... scripts/publish-downloads.mjs --dry-run                             # lists, prints the plan, uploads nothing
@@ -34,12 +35,12 @@
 //   (cd site && node scripts/publish-downloads.mjs --local http://127.0.0.1:8787)
 //
 // Every file and sheet entry of that manifest carries "local": its path under <base>/downloads/ (or
-// <base>/work/<series>/<sheet>/warped_paper.tif for a sheet). It has "local": true at the top; a real
+// <base>/<root>/<series>/<sheet>/warped_paper.tif for a sheet). It has "local": true at the top; a real
 // publish refuses it, so restore it first: git checkout lib/downloads.json
 //
 // Layout: every file goes to downloads/<series>/<versioned name> (see lib/downloadNames.mjs), with a
 // <name>.sha256 beside it. A sheet whose DVC object (dvc/files/md5/..) is on the store gets a
-// server-side copy under its versioned name; any other sheet is uploaded from work/. What is on the
+// server-side copy under its versioned name; any other sheet is uploaded from its root. What is on the
 // store comes from one listing pass (1,000 names per request), never a request per file. Rerunning
 // after a failure uploads only what the listing doesn't show; a name listed at the wrong size stops
 // the run (nothing is overwritten or deleted, so fix it by hand). The files are written only after
@@ -60,6 +61,9 @@ import { BASE, ONE_YEAR, checkPipelineData } from "./publish-tiles.mjs";
 const SITE = fileURLToPath(new URL("..", import.meta.url));
 const DOWNLOADS = path.resolve(process.env.DOWNLOADS_DIR || path.join(SITE, "../pipeline/data/downloads"));
 const WORK = path.resolve(process.env.WORK_DIR || path.join(DOWNLOADS, "../work"));
+const WARP = path.resolve(process.env.WARP_DIR || path.join(DOWNLOADS, "../warp"));
+/** The folder each `root` of a local file names. */
+export const ROOTS = { downloads: DOWNLOADS, work: WORK, warp: WARP };
 const MANIFEST = path.join(SITE, "lib/downloads.json");
 const HISTORY = path.join(SITE, "lib/download-versions.json");
 const NUMBERS = path.join(SITE, "lib/sheet-numbers.json");
@@ -85,6 +89,24 @@ export function sameSidecars(old = {}, next = {}) {
 
 const dvcPath = (md5) => `dvc/files/md5/${md5.slice(0, 2)}/${md5.slice(2)}`;
 
+const SHEET_ROOTS = ["work", "warp"];
+
+/**
+ * Which data folder holds a sheet's warped_paper.tif, from its index entry or manifest item:
+ * "work" (data/work) when it says nothing, as every entry did before the placement switch; "warp"
+ * (data/warp) for a series the pipeline places by the stitch. Anything else throws, naming it.
+ */
+export function sheetRoot(series, s) {
+  const root = s.root ?? "work";
+  if (!SHEET_ROOTS.includes(root)) {
+    throw new Error(`${series}/${s.sheet}: unknown sheet root ${JSON.stringify(root)} (expected "work" or "warp")`);
+  }
+  return root;
+}
+
+/** A sheet's file under its root. */
+const sheetRel = (series, s) => `${series}/${s.sheet}/warped_paper.tif`;
+
 /**
  * What to publish. Pure: no I/O.
  *
@@ -103,14 +125,17 @@ const dvcPath = (md5) => `dvc/files/md5/${md5.slice(0, 2)}/${md5.slice(2)}`;
  * With `local`, nothing is uploaded: entries carry the path under the base they can be read from.
  *
  * `locals` maps every current versioned name (files, sidecars and sheets, kept or new) to where its
- * bytes are on disk: { root: "downloads" | "work", rel }. The release zips are built from it.
+ * bytes are on disk: { root: "downloads" | "work" | "warp", rel }. The release zips are built from it.
+ *
+ * A sheet entry's `root` (see sheetRoot) says where its file is; a manifest item carries it only
+ * when it is not "work", so every item of a series under work/ is exactly as before.
  */
 export function plan(index, manifest, history, numbers, listing, today, { local = false } = {}) {
   const uploads = [];
   const copies = [];
   const newVersions = [];
   /** Versioned name -> where its bytes are on disk, for the release zips.
-   * @type {Record<string, { root: "downloads" | "work"; rel: string }>} */
+   * @type {Record<string, { root: "downloads" | "work" | "warp"; rel: string }>} */
   const locals = {};
   const known = new Set((history?.versions ?? []).map((v) => v.name));
 
@@ -215,24 +240,30 @@ export function plan(index, manifest, history, numbers, listing, today, { local 
     if (entries.length || numbers[series]) nextNumbers[series] = nums;
     const items = entries.map((s) => {
       const old = before.get(s.sheet);
-      const at = { root: "work", rel: `${series}/${s.sheet}/warped_paper.tif` };
+      const root = sheetRoot(series, s);
+      const where = root === "work" ? {} : { root };
+      const at = { root, rel: sheetRel(series, s) };
       if (isVersioned(series, old) && old.md5 === s.md5) {
         locals[old.name] = at;
         version({ series, layer: `sheet-${old.number}`, fmt: "cog", name: old.name, date: old.updated, bytes: old.bytes, sha256: old.sha256 });
-        return old;
+        if ((old.root ?? "work") === root) return old;
+        // The same bytes now under another root: the published file stays, the item says where it is now.
+        const moved = { ...old, ...where };
+        if (root === "work") delete moved.root;
+        return moved;
       }
       const updated = old && old.md5 === s.md5 ? old.updated : today;
       const layer = `sheet-${nums[s.sheet]}`;
       const name = versionedName({ series, layer, date: updated, sha256: s.sha256, ext: "tif" });
-      const item = { sheet: s.sheet, number: nums[s.sheet], name, bytes: s.bytes, md5: s.md5, sha256: s.sha256, updated };
+      const item = { sheet: s.sheet, number: nums[s.sheet], name, bytes: s.bytes, md5: s.md5, sha256: s.sha256, updated, ...where };
       locals[name] = at;
-      if (local) item.local = `work/${series}/${s.sheet}/warped_paper.tif`;
+      if (local) item.local = `${root}/${at.rel}`;
       else {
         const to = blobPath(series, name);
         if (!checkListed(to, s.bytes)) {
           const dvc = dvcPath(s.md5);
           if (listing.has(dvc)) copies.push({ from: dvc, to, bytes: s.bytes });
-          else uploads.push({ to, local: `${series}/${s.sheet}/warped_paper.tif`, root: "work", bytes: s.bytes, sha256: s.sha256 });
+          else uploads.push({ to, local: at.rel, root, bytes: s.bytes, sha256: s.sha256 });
         }
         checksum(series, name, s.sha256);
       }
@@ -274,7 +305,11 @@ async function listSizes(list, prefix, sizes, counter) {
   } while (cursor);
 }
 
-const localPath = (u) => path.join(u.root === "work" ? WORK : DOWNLOADS, u.local);
+/** Where a local file is on disk: `u.local` under the folder its `root` names (see ROOTS); an unknown root throws. */
+export function localPath(u, roots = ROOTS) {
+  if (!Object.hasOwn(roots, u.root)) throw new Error(`${u.local}: unknown root ${JSON.stringify(u.root)} (expected one of ${Object.keys(roots).join(", ")})`);
+  return path.join(roots[u.root], u.local);
+}
 const requestsFor = (bytes) => (bytes > MULTIPART_MIN ? 2 + Math.ceil(bytes / PART_BYTES) : 1);
 
 /** Cut a readable stream into Buffers of exactly `size` bytes; only the last may be shorter, and none is empty. */
@@ -574,11 +609,11 @@ export function releaseOnlyStep(record, manifest, today) {
   return releaseStep(record, manifest, 0, today, manifest.generated);
 }
 
-/** Local copies a --release-only run can use: each sheet's warped_paper.tif under work/ (from DVC). */
+/** Local copies a --release-only run can use: each sheet's warped_paper.tif under its root, work/ or warp/ (from DVC). */
 export function releaseOnlyLocals(manifest) {
   const locals = {};
   for (const [series, s] of Object.entries(manifest.sheets ?? {})) {
-    for (const i of s.items ?? []) locals[i.name] = { root: "work", rel: `${series}/${i.sheet}/warped_paper.tif` };
+    for (const i of s.items ?? []) locals[i.name] = { root: sheetRoot(series, i), rel: sheetRel(series, i) };
   }
   return locals;
 }

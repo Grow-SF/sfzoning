@@ -54,6 +54,7 @@ from pydantic import BaseModel
 from sfzmaps import config, fresh, inputs, runner
 from sfzmaps import refine as refine_mod
 from sfzmaps import score as score_mod
+from sfzmaps.place import switch
 from sfzmaps.transform import GCP, SheetTransform
 
 log = logging.getLogger(__name__)
@@ -124,7 +125,10 @@ def _rebuild_series(series: str) -> None:
     """Rebuild the series' VRT, PMTiles and manifest (Task 14 code, same steps as
     `sfzmaps tiles`). A failing step is logged and skipped so a save never fails because of
     the rebuild; the manifest is still rewritten, keeping the previous tile_report when the
-    tile build did not run."""
+    tile build did not run. A series placed by the stitch (`place.switch.SWITCHED`) is left alone: its
+    layers are the build's (`publish-<series>`)."""
+    if series in switch.SWITCHED:
+        return
     from sfzmaps import manifest, reviewpage, stitch, tiles
 
     def step(label: str, fn):
@@ -709,6 +713,8 @@ def _promote_autofill(d: Path, want: bool | str) -> dict:
 
 @app.post("/api/sheet/{series}/{sheet_id}/save")
 def save(series: str, sheet_id: str, body: SaveBody, background: BackgroundTasks) -> JSONResponse:
+    if series in switch.SWITCHED:
+        raise HTTPException(400, f"{series} is placed by the stitch; the editor does not edit it")
     d = _sheet_dir(series, sheet_id)
     t = _transform_of(body.gcps)
     sc = _score_new(d, t, body.change_areas, autofill=body.autofill)

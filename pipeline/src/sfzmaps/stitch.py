@@ -8,6 +8,13 @@ then lower holdout_p50_ft on top).  A sheet that overlaps a higher-priority one 
 with `gdalwarp -cutline` onto its own pixel grid (nearest neighbour, so no resampling) into
 OUT_DIR/<series>/cut/<sheet>.tif; the others are used as they are.  The VRT lists the
 resulting rasters in draw order, so it also stays correct if a cutline is imperfect.
+
+Where a series' placed sheets are: `place.switch.placement_root(series)`, data/warp for a series placed by the stitch
+(`switch.SWITCHED`) and data/work for every other.  The layer (`build_vrt`, `cut_sources`, `paper_backing`,
+`layer_inputs`, and so `publish_layer`) reads their rasters and footprints there.  The sheets' scores and page records
+stay data/work's (`load_scores`, `layer_sheets`).  `draw_order` and `footprint` take the placement as a required `root`:
+the layer passes `switch.placement_root(series)`, and the district readers (`districts.sampling`, `districts.check`)
+pass data/work, the old placement their readings were made through (design §8, Question 1 (a)).
 """
 from __future__ import annotations
 
@@ -20,6 +27,7 @@ import subprocess
 from pathlib import Path
 
 from sfzmaps import config, inputs, manifest
+from sfzmaps.place import switch
 from sfzmaps.score import SheetScore
 
 
@@ -45,6 +53,11 @@ PAPER_OVERLAP_FT = 25.0
 # this many source px (each sheet's border band, warp.NEATLINE_INSET_PX, is cut on both sides
 # of a shared neatline).  It is underneath, so it never covers a sheet's ink.
 PAPER_BACKING_GAP_PX = 70
+# The zoom levels a published layer is tiled at (display: which zoom levels the site is served; they set the tiles'
+# bytes, never a sheet's placement).  The defaults of `publish_layer`, `reviewpage.publish_series` and the CLI's
+# `tiles`, `paper` and `run` (their values as they were typed there before they were named here).
+MIN_ZOOM = 11
+MAX_ZOOM = 18
 
 
 def raster_name(paper: bool) -> str:
@@ -52,24 +65,27 @@ def raster_name(paper: bool) -> str:
     return "warped_paper.tif" if paper else "warped.tif"
 
 
-def draw_order(series: str, scores: dict[str, SheetScore], paper: bool = False) -> list[str]:
+def draw_order(series: str, scores: dict[str, SheetScore], paper: bool = False, *, root: Path) -> list[str]:
     """Sheet ids with a warped.tif, bottom first: needs_review under passing/reviewed sheets,
-    and within a class the larger holdout_p50_ft first (so the best ends up on top)."""
+    and within a class the larger holdout_p50_ft first (so the best ends up on top).  root: the
+    folder holding <series>/<sheet>/ whose rasters are looked for (the placement read: the
+    layer's `switch.placement_root(series)`, or data/work for the district readers)."""
     def key(sid: str):
         sc = scores[sid]
         top = manifest.status_of(series, sid, sc) != "needs_review"
         p50 = sc.holdout_p50_ft
         return (top, -(p50 if math.isfinite(p50) else math.inf), sid)
 
-    have = [s for s in scores if (config.WORK_DIR / series / s / raster_name(paper)).exists()]
+    have = [s for s in scores if (root / series / s / raster_name(paper)).exists()]
     return sorted(have, key=key)
 
 
-def footprint(series: str, sheet_id: str, paper: bool = False):
-    """Shapely footprint (EPSG:2227) of a sheet's warped.tif (or warped_paper.tif)."""
+def footprint(series: str, sheet_id: str, paper: bool = False, *, root: Path):
+    """Shapely footprint (EPSG:2227) of a sheet's warped.tif (or warped_paper.tif) in
+    root/<series>/<sheet> (the placement read, as for `draw_order`)."""
     from shapely.geometry import box, shape
 
-    d = config.WORK_DIR / series / sheet_id
+    d = root / series / sheet_id
     fp = d / raster_name(paper).replace(".tif", ".footprint.geojson")
     try:
         feats = json.loads(fp.read_text())["features"]
@@ -103,7 +119,7 @@ def _cut(series: str, sheet_id: str, geom, out: Path, paper: bool = False) -> No
     import geopandas as gpd
     import rasterio
 
-    src = config.WORK_DIR / series / sheet_id / raster_name(paper)
+    src = switch.sheet_folder(series, sheet_id) / raster_name(paper)
     cl = out.with_suffix(".cutline.geojson")
     gpd.GeoDataFrame(geometry=[geom], crs=config.WORK_CRS).to_file(cl, driver="GeoJSON")
     with rasterio.open(src) as ds:
@@ -123,11 +139,11 @@ def cut_sources(series: str, order: list[str], paper: bool = False) -> list[Path
 
     cutdir = config.OUT_DIR / series / ("cut-paper" if paper else "cut")
     shutil.rmtree(cutdir, ignore_errors=True)
-    fps = {s: footprint(series, s, paper) for s in order}
+    fps = {s: footprint(series, s, paper, root=switch.placement_root(series)) for s in order}
     out = []
     for i, sid in enumerate(order):
         above = unary_union([fps[o] for o in order[i + 1:]]) if i + 1 < len(order) else None
-        src = config.WORK_DIR / series / sid / raster_name(paper)
+        src = switch.sheet_folder(series, sid) / raster_name(paper)
         if not paper and (above is None or not fps[sid].intersects(above)):
             out.append(src)
             continue
@@ -156,9 +172,9 @@ def paper_backing(series: str, order: list[str]) -> Path | None:
 
     fps, colours, res = [], [], []
     for sid in order:
-        fps.append(footprint(series, sid, True))
+        fps.append(footprint(series, sid, True, root=switch.placement_root(series)))
         try:
-            props = json.loads((config.WORK_DIR / series / sid / "warped_paper.footprint.geojson").read_text())["features"][0]["properties"]
+            props = json.loads((switch.sheet_folder(series, sid) / "warped_paper.footprint.geojson").read_text())["features"][0]["properties"]
             colours.append(props["paper_rgb"])
             res.append(float(props["res_ft"]))
         except (OSError, ValueError, KeyError, IndexError):
@@ -214,9 +230,10 @@ def layer_sheets(series: str, order: list[str]) -> list[str]:
 
 def build_vrt(series: str, scores: dict[str, SheetScore] | None = None, paper: bool = False) -> Path:
     scores = load_scores(series) if scores is None else scores
-    order = layer_sheets(series, draw_order(series, scores, paper))
+    order = layer_sheets(series, draw_order(series, scores, paper, root=switch.placement_root(series)))
     if not order:
-        raise RuntimeError(f"no warped sheets for series {series}; run `sfzmaps run --year {series}`")
+        run = f"sfzmaps build warp-{series}" if series in switch.SWITCHED else f"sfzmaps run --year {series}"
+        raise RuntimeError(f"no warped sheets for series {series}; run `{run}`")
     out = config.OUT_DIR / series / (f"{series}-paper.vrt" if paper else f"{series}.vrt")
     out.parent.mkdir(parents=True, exist_ok=True)
     lst = out.with_suffix(".txt")
@@ -226,7 +243,7 @@ def build_vrt(series: str, scores: dict[str, SheetScore] | None = None, paper: b
         # whole paper (blank map is real map), then every sheet's inked content in priority
         # order, so blank paper never hides a neighbour's ink
         backing = paper_backing(series, order)
-        whole = [config.WORK_DIR / series / s / raster_name(True) for s in order]
+        whole = [switch.sheet_folder(series, s) / raster_name(True) for s in order]
         srcs = ([backing] if backing else []) + whole + srcs
     lst.write_text("\n".join(str(p) for p in srcs) + "\n")
     # The RGBA alpha band is honored as the mask; the last listed source wins in overlaps.
@@ -258,37 +275,28 @@ def stamp_path(out: Path) -> Path:
     return out.with_name(out.name.removesuffix(".pmtiles") + ".inputs.json")
 
 
-def layer_inputs(series: str, scores: dict[str, SheetScore], paper: bool, params: dict,
-                 known: dict | None = None) -> tuple[dict, dict]:
-    """(fingerprint, hash cache) of a layer's inputs. known: the previous build's hash cache
-    {relpath: [size, mtime_ns, sha]}, reused for files whose size and mtime are unchanged."""
+def layer_inputs(series: str, scores: dict[str, SheetScore], paper: bool, params: dict) -> dict:
+    """The fingerprint of a layer's inputs, every file hashed by its content (no file times: the stamp is a declared
+    output of the publish stage, so it holds what its inputs are, never when they were written). A file's relpath is
+    relative to data/work for a series placed there, and to data/ for a switched one (`warp/<series>/<sheet>/...`)."""
     from sfzmaps import tiles
 
-    known = known or {}
-    cache: dict[str, list] = {}
-
-    def sha(p: Path) -> str:
-        st = p.stat()
-        rel = p.relative_to(config.WORK_DIR).as_posix()
-        k = known.get(rel)
-        h = k[2] if k and k[0] == st.st_size and k[1] == st.st_mtime_ns else _sha256(p)
-        cache[rel] = [st.st_size, st.st_mtime_ns, h]
-        return h
-
-    order = layer_sheets(series, draw_order(series, scores, paper))
+    root = switch.placement_root(series)
+    keyed_to = config.DATA_DIR if series in switch.SWITCHED else config.WORK_DIR
+    order = layer_sheets(series, draw_order(series, scores, paper, root=root))
     files = {}
     for sid in order:
-        d = config.WORK_DIR / series / sid
+        d = switch.sheet_folder(series, sid)
         raster = d / raster_name(paper)
         for p in (raster, raster.with_name(raster.name.replace(".tif", ".footprint.geojson"))):
             if p.exists():
-                files[p.relative_to(config.WORK_DIR).as_posix()] = sha(p)
+                files[p.relative_to(keyed_to).as_posix()] = _sha256(p)
     code = {Path(f).name: _sha256(Path(f)) for f in (__file__, tiles.__file__)}
-    return {"order": order, "files": files, "code": code, "params": params}, cache
+    return {"order": order, "files": files, "code": code, "params": params}
 
 
 def publish_layer(series: str, scores: dict[str, SheetScore] | None = None, *, paper: bool = False,
-                  min_zoom: int = 11, max_zoom: int = 18, force: bool = False):
+                  min_zoom: int = MIN_ZOOM, max_zoom: int = MAX_ZOOM, force: bool = False):
     """Stitch and tile one series' layer (out/<series>/<series>[-paper].pmtiles) unless its
     inputs are unchanged since the last build. Returns (pmtiles path, TileReport, rebuilt)."""
     from sfzmaps import tiles
@@ -301,12 +309,13 @@ def publish_layer(series: str, scores: dict[str, SheetScore] | None = None, *, p
               "attribution": config.RUMSEY_CREDIT if series == "1948" else None}
     stamp = stamp_path(out)
     try:
-        prev = json.loads(stamp.read_text())
+        prev = json.loads(stamp.read_text())       # an older stamp's `hash_cache` (file times) is not read
     except (OSError, ValueError):
         prev = {}
-    fp, cache = layer_inputs(series, scores, paper, params, prev.get("hash_cache"))
+    fp = layer_inputs(series, scores, paper, params)
     if not fp["order"]:
-        raise RuntimeError(f"no warped sheets for series {series}; run `sfzmaps run --year {series}`")
+        run = f"sfzmaps build warp-{series}" if series in switch.SWITCHED else f"sfzmaps run --year {series}"
+        raise RuntimeError(f"no warped sheets for series {series}; run `{run}`")
     if not force and out.exists() and prev.get("inputs") == fp and "report" in prev:
         r = prev["report"]
         return out, tiles.TileReport(r["bytes_total"], {int(z): b for z, b in r["bytes_by_zoom"].items()}), False
@@ -315,7 +324,7 @@ def publish_layer(series: str, scores: dict[str, SheetScore] | None = None, *, p
     report = tiles.make_pmtiles(vrt, out, min_zoom=min_zoom, max_zoom=max_zoom, quality=params["quality"],
                                 name=params["name"], attribution=params["attribution"])
     tmp = stamp.with_name(stamp.name + ".tmp")
-    tmp.write_text(json.dumps({"inputs": fp, "hash_cache": cache,
+    tmp.write_text(json.dumps({"inputs": fp,
                                "report": {"bytes_total": report.bytes_total,
                                           "bytes_by_zoom": {str(z): b for z, b in report.bytes_by_zoom.items()}}},
                               indent=1, sort_keys=True))

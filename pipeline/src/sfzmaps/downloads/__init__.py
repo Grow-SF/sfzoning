@@ -16,6 +16,7 @@ from typing import Literal
 
 from sfzmaps import config, stitch
 from sfzmaps.districts.series import SERIES
+from sfzmaps.place import switch
 
 DOWNLOADS_DIR = config.DATA_DIR / "downloads"
 # Bump by hand only to force a refresh the code below doesn't show (say, a GDAL option that
@@ -59,8 +60,10 @@ def latest_name(series: str, layer: str, fmt: str) -> str:
 
 
 def citywide_sources(series: str) -> list[Path]:
-    """Every placed sheet's warped_paper.tif and footprint, plus the stitching code."""
-    tifs = sorted((config.WORK_DIR / series).glob("*/warped_paper.tif"))
+    """Every placed sheet's warped_paper.tif and footprint, plus the stitching code: the sheets the image is made of,
+    where the paper layer reads them (`switch.placement_root`: data/warp for a series placed by the stitch, whose
+    duplicate scans have no folder there, and data/work for every other)."""
+    tifs = sorted((switch.placement_root(series) / series).glob("*/warped_paper.tif"))
     out: list[Path] = []
     for t in tifs:
         fp = t.with_name("warped_paper.footprint.geojson")

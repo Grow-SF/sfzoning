@@ -115,6 +115,10 @@ class StaleFeatures(RuntimeError):
     """The model is stale (`model_stale`): its features, reducer or training sheets are not the current ones."""
 
 
+class NoMapPage(ValueError):
+    """A series named for `predict_series` has no map page."""
+
+
 def sheet_dir(out: Path, sid: SheetId) -> Path:
     return out / sid[0] / sid[1]
 
@@ -618,6 +622,17 @@ def load_model(out: Path) -> tuple[list, dict]:
     return heads, meta
 
 
+def model_files(out: Path = OUT) -> list[Path]:
+    """Every file `load_model` and `model_stale` read under `out`: `model/model.json`, `model/dev_logits.npz`, each
+    `model/head-<seed>.pt` of the seeds `model.json` names (none when it is missing or names none) and `reducer.npz`.
+    What the recorded model is (stage `frame-model`)."""
+    d = out / MODEL_DIR
+    seeds = []
+    if (d / "model.json").is_file():
+        seeds = json.loads((d / "model.json").read_text()).get("head_seeds", [])
+    return [d / "model.json", d / DEV_LOGITS, *(d / f"head-{s}.pt" for s in seeds), out / REDUCER_FILE]
+
+
 def load_dev_logits(out: Path = OUT) -> dict[SheetId, np.ndarray]:
     """Each training sheet's dev logits (`DEV_LOGITS`): float32 (seeds, classes, rows, cols), from the heads of the
     fold that held it out."""
@@ -772,3 +787,88 @@ def predict_all(device: str, out: Path = OUT,
     stats = pool_map(predict_page, jobs, PARAMS, out, label="page")
     rows = [{"series": s, "sheet": h, **v} for (s, h), v in zip(pages, stats)]
     _write_json(out / PAGES_FILE, rank_pages(rows))
+
+
+def _extract_again(sids: Sequence[SheetId], device: str, out: Path) -> None:
+    """Every one of `sids` extracted on `device` from its page as it is now, with the recorded reducer (`reducer.npz`,
+    never refitted: only `fit` fits one), as `layout.extract_all`'s second pass writes it: a page whose content
+    changed under the same name gets the features of its new content.  An unchanged page's file comes out the same."""
+    fdir = layout.features_dir(out)
+    reducer = layout.Reducer.load(out / REDUCER_FILE)
+    backbone = layout.load_backbone(device)
+    for sid in sids:
+        target = fdir / sid[0] / f"{sid[1]}.npy"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        np.save(target, reducer.transform(layout.raw_features(backbone, _lum(sid), device)))
+    log.info("features of %d page(s) extracted with the recorded reducer", len(sids))
+
+
+def _remove_left_out(out: Path, series: Sequence[str], pages: Sequence[SheetId], featured: Sequence[SheetId]) -> None:
+    """In each of `series`' folders of the stage's outputs, remove what belongs to a sheet that has left it: under
+    `out/<series>/` the outputs of a page no longer one of its map pages (`pages`), under the features' folder the
+    file of a page no longer one the reducer was fitted over (`featured`).  Another series' folders are never
+    touched."""
+    for s in series:
+        keep = {h for t, h in pages if t == s}
+        for d in sorted((out / s).iterdir()) if (out / s).is_dir() else []:
+            if d.name not in keep:
+                if d.is_dir():
+                    shutil.rmtree(d)
+                else:
+                    d.unlink()
+                log.info("%s: removed %s (no longer a map page of the series)", s, d)
+        keep = {h for t, h in featured if t == s}
+        fdir = layout.features_dir(out) / s
+        for f in sorted(fdir.iterdir()) if fdir.is_dir() else []:
+            if f.name.removesuffix(".npy") not in keep:
+                f.unlink()
+                log.info("%s: removed %s (no longer a page of the model's)", s, f)
+
+
+STALE_FOR_THE_STAGE = ("pull the shipped data (`sfzmaps pull`) or refit the model (`sfzmaps frame`), then record it "
+                       "(`sfzmaps build --force frame-model`)")
+
+
+def predict_series(device: str, series: Sequence[str], out: Path = OUT,
+                   turn: Callable[[], contextlib.AbstractContextManager] = contextlib.nullcontext) -> None:
+    """`predict_all` for the map pages of `series` only (stage `frame`): the model is still checked against every
+    page and label (`model_stale`), and a stale one is refused (`StaleFeatures`, naming `STALE_FOR_THE_STAGE`) before
+    anything is extracted; then these pages' feature files are extracted again from the pages as they are, on
+    `device` inside `turn()`, with the recorded reducer (never refitted), and only these pages are decided and
+    written.  What a sheet that left one of these series had in their folders is removed (`_remove_left_out`).  No
+    `PAGES_FILE` (it ranks every page).  Refuses (`DiskFull`) with less than `MIN_FREE_GB` free, and (`NoMapPage`) a
+    series with no map page."""
+    check_disk(out)
+    reason = model_stale(out)
+    if reason is not None:
+        raise StaleFeatures(f"{reason}: {STALE_FOR_THE_STAGE}")
+    every = data.map_pages(data.PAGE_KINDS, data.WORK)
+    none = [s for s in series if not any(sid[0] == s for sid in every)]
+    if none:
+        raise NoMapPage(f"no map page of {', '.join(none)} under {data.WORK} (by {data.PAGE_KINDS}); nothing "
+                         "predicted")
+    pages = [sid for sid in every if sid[0] in set(series)]
+    heads, meta = load_model(out)
+    torch.set_num_threads(THREADS)
+    train, test = _sheet_lists()
+    _remove_left_out(out, series, pages, feature_pages(train + test))
+    with turn():
+        _extract_again(pages, device, out)
+    bounds = _bounds(meta["bounds"])
+    counts = data.map_counts(data.PAGE_KINDS)
+    jobs = [PageJob(sid=sid, page=data.page_path(*sid, work=data.WORK),
+                    zs=tuple(layout.head_logits(h, load_features(out, sid)) for h in heads),
+                    temperature=float(meta["temperature"]), maps=counts[sid], bounds=bounds,
+                    chances=learned.Chances.from_json(meta["chances"])) for sid in pages]
+    pool_map(predict_page, jobs, PARAMS, out, label="page")
+
+
+def predict_stage(series: Sequence[str], device: str | None = None, out: Path = OUT) -> None:
+    """Stage `frame` (`sfzmaps frame --predict-only --series S ...`): what the stage decides, here so that the
+    stage's code (this module's import closure) holds it: the device (`device`, else the Mac's GPU where there is one,
+    else the CPU), the labels' split checked (`data.check_split`), then `predict_series` in one exclusive GPU turn."""
+    from sfzmaps import gpu
+
+    device = device or ("mps" if torch.backends.mps.is_available() else "cpu")
+    data.check_split(data.labelled_sheets(data.LABELS), data.test_sheets(data.TEST_LABELS))
+    predict_series(device, series, out, turn=lambda: gpu.gpu_turn(True, device))
