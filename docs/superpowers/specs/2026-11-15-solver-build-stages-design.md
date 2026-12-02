@@ -135,7 +135,7 @@ inputs/2000-digital-zoning/label_fixes.csv ─► solver-solve
 
 ### Merged page (plan C)
 
-- **What it is:** a port of `zmerge.py` (`bubble-rnd/snapshot-w3:pipeline/scripts/bubble-rnd/k8/`), reading the
+- **What it is:** a port of `zmerge.py` (R&D, on a branch that was not pushed), reading the
   warp's corrected sheets. It is a union of ink, as J7's `raw.png` was. The probabilistic merge in
   `sheet-merge-design.md` is not built. **(my call: the plan chose the union, and J7 ran on it.)**
 - **Grid:** EPSG:2227 feet, 4 ft/px, 11,900 × 9,825 px, top-left corner (5979300, 2124100), north up (row = (2124100 −

@@ -41,7 +41,7 @@ Builds on `docs/superpowers/plans/2026-11-16-text-reader-labels-and-publish.md`:
 ## Steps
 
 - **S1. Save the research:**
-  - all code committed on `solver`;
+  - all code committed on the working branch;
   - the branch pointer `text-reader-research` pushed to origin;
   - the write-up committed.
 - **S2. The solve on the saved reads:**

@@ -41,7 +41,7 @@ E2E command, from `site/`: `NEXT_PUBLIC_TILES_BASE_URL=https://zwgxwpoxqzfauqfg.
 **Interfaces:**
 - Produces: `loadSharedDistricts(): Promise<SharedDistricts | null>`, memoized. `useDistrictAvailability()` answers from it.
 
-An untested draft of this task is at `/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/eb18d2fc-e22a-48a6-afbc-57c31cd3e134/scratchpad/one-map-draft.patch`. Read it for guidance; verify everything it does. Apply nothing blindly.
+An untested draft of this task was kept as a patch in a scratch folder outside the repository. Read it for guidance; verify everything it does. Apply nothing blindly.
 
 - [ ] **Step 1: Change the e2e tests first**
 
@@ -125,7 +125,7 @@ Run: `npx tsc --noEmit && npm run lint && npm test`, then the e2e command. Expec
 
 ### Task 4: Measure, look, and open the PR (controller)
 
-- [ ] **Step 1: Re-run the filmstrip** with `scratchpad/film.cjs` on fast and 4G, and compare with the spec's numbers: finished at 1.40-1.47s and 1.44-2.73s. Look at the contact sheets for blank blocks.
+- [ ] **Step 1: Re-run the filmstrip** with the filmstrip script (a scratch script, not in the repository) on fast and 4G, and compare with the spec's numbers: finished at 1.40-1.47s and 1.44-2.73s. Look at the contact sheets for blank blocks.
 - [ ] **Step 2: Measure memory** with both maps loaded, and record it against the expected "up to about twice 49MB".
 - [ ] **Step 3: Check story text** against what's on screen at each step (AGENTS.md).
 - [ ] **Step 4: Run pipeline tests, full site checks and e2e, then a whole-branch review.**

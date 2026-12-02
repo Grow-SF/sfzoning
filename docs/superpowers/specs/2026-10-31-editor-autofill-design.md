@@ -15,7 +15,7 @@ points... why don't YOU add points".
 On 2026-10-31 this was done by hand for 1960 sheet 5: the owner's 12 points
 became the starting transform of the automatic refine. That gave 1,568
 matches, median 2.8 ft, p95 6.5 ft, a pass. The one-off script is
-`seed_from_review.py` (scratchpad, not in the repo). This feature puts that
+`seed_from_review.py` (a scratch script, not in the repository). This feature puts that
 step in the editor as a button.
 
 ## Goal

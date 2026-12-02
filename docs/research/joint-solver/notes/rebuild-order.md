@@ -104,7 +104,7 @@ Keep, or re-measure on the new page?
 - **Pass 1 (L1, stroke + line + nearest-closing evidence): 11,800 wrong** (NW 1,255, NE 4,552, SW 4,123, SE 1,870).
   - Odds held out per quarter: nw .054, ne .084, sw .046, se .054.
   - Broke 7,835 vs v21: RH-1 -> RM-1 1,791 and RH-1 -> RH-2 1,164 in the Sunset.
-  - Traced (ztracelots, zwallpic wall_L1_rm1.png): a 32-lot RM-1 district by the zoo is not closed.
+  - Traced (ztracelots, zwallpic): a 32-lot RM-1 district by the zoo is not closed.
     - Its west line runs across the beach and the Great Highway with no ink.
     - The old chain closed it with gapfix closings (shortest way over street ground and lot lines to another heavy line).
     - The RM-1 label's push took 1,544 RH-1 lots in the cut.
@@ -125,8 +125,7 @@ Keep, or re-measure on the new page?
   - Rebuilt as zclose2_old / zstrokeev4_old.
 
 ## Gaps shown to the owner (2026-11-12), and a bug they exposed
-- N1's three largest incidents each leaked through a stretch of table line with no wall (zgapfind.py, zgappic.py;
-  pics/gaps/gap1-3.png):
+- N1's three largest incidents each leaked through a stretch of table line with no wall (zgapfind.py, zgappic.py):
   1. 1,202 lots RH-1 -> RH-2 (blocks 7103/7094): 220 ft at -122.4506, 37.7226; a heavy 25-32 ft line printed along it.
   2. 449 lots RH-1 -> RH-2 (blocks 7069/7092): 692 ft along a heavy street line at -122.4641, 37.7140.
   3. 258 lots RH-2 -> NC-2 (blocks 5882/6050): one 152-ft border at -122.4060, 37.7321, fully inked, 33 ft line.
@@ -243,7 +242,7 @@ Keep, or re-measure on the new page?
 - Proposed (owner to confirm): 1. place each label in the district it names (its lot vs the lots just across the
   nearest lines), learned from the table; 2. a label that still does not fit should not flood its area.
 
-## Step 1 of the cutoff clean-up (branch bubble-rnd/raw-profile), 2026-11-12
+## Step 1 of the cutoff clean-up (an R&D branch that was not pushed), 2026-11-12
 - zprofile.py: each border sees every nearby stroke (distance to the nearest stroke at each width level 0/6/12/18/24/32 ft,
   with letter share and length); NOWALL=1 in zloop_odds.py drops the whole-wall stage.
 - Held-out log-loss nw / ne / sw / se:

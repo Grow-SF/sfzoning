@@ -1,6 +1,7 @@
 """Spike S1: the 2000 solver's six measures as the current readings are degraded at known misread and miss rates.
 
-A measurement, not shipped code (brief: .superpowers/sdd/2026-11-16-search-move-and-reader-spikes/task-S01-brief.md;
+A measurement, not shipped code (brief: S1 of Task S-C in
+docs/superpowers/plans/2026-11-16-search-move-and-reader-spikes.md;
 the degrading and the solves: reader_spike.py).
 
     uv run python scripts/spikes/s1_degraded.py solve     # every point of the grid, four quarters each

@@ -1,6 +1,7 @@
 """Spike S2, step 1: the crops a CTC reader learns from and is scored on (survey section 4.6, step 1).
 
-A measurement, not shipped code (brief: .superpowers/sdd/2026-11-16-search-move-and-reader-spikes/task-S2-brief.md).
+A measurement, not shipped code (brief: S2 of Task S-C in
+docs/superpowers/plans/2026-11-16-search-move-and-reader-spikes.md).
 
     uv run python scripts/spikes/s2_ctc/crops.py          # writes data/solver/experiments/spike-s2/crops.npz + .pkl
 

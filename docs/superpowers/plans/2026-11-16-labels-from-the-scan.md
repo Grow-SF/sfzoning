@@ -1,7 +1,8 @@
 # The Map's Labels From the Scan Alone: Implementation Plan
 
 > **SUPERSEDED (2026-11-16 ~12:30).** Written before the red team
-> (`.superpowers/sdd/2026-11-16-labels-from-the-scan/redteam.md`) and the library survey (`survey.md`). Next:
+> and the library survey (verbatim task records, removed from the tree on 2026-12-01; in git history at 02f89d0 as
+> `docs/research/joint-solver/notes/2026-11-18-text-reader-records/2026-11-16-labels-from-the-scan/redteam.md` and `survey.md`). Next:
 > `docs/superpowers/plans/2026-11-16-search-move-and-reader-spikes.md`. The reader rebuild gets a revised spec and
 > plan after its spikes.
 

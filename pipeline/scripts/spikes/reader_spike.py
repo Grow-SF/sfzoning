@@ -1,6 +1,7 @@
 """Shared pieces of spikes S0 and S1: how much the 2000 solver's map depends on its label reader.
 
-A measurement, not shipped code (brief: .superpowers/sdd/2026-11-16-search-move-and-reader-spikes/task-S01-brief.md).
+A measurement, not shipped code (brief: S0 and S1 of Task S-C in
+docs/superpowers/plans/2026-11-16-search-move-and-reader-spikes.md).
 
     uv run python scripts/spikes/reader_spike.py solve RUN Q     # one quarter's solve (a worker; see `run_jobs`)
     uv run python scripts/spikes/reader_spike.py check           # the plumbing checks (no solve)
@@ -65,7 +66,7 @@ from sfzmaps.solver.trust import READS, load_prints  # noqa: E402
 QUARTERS = paths.QUARTERS
 S0_DIR = runs.EXPERIMENTS_DIR / "spike-s0"
 S1_DIR = runs.EXPERIMENTS_DIR / "spike-s1"
-INPUTS = S0_DIR / "inputs"          # the code reader's records, copied from the scratchpad (df61853's reader)
+INPUTS = S0_DIR / "inputs"          # the code reader's records, copied from its local run folder (df61853's reader)
 RECORDS = ("full_fix1held.records", "full_fix1rest.records")
 PRIOR = "prior3.json"               # the prior the records were scored with (full_fix1.sh)
 MAX_PROCS = 8                       # quarter solves at once (one thread each)

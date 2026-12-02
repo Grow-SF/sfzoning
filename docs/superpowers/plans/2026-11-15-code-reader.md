@@ -41,8 +41,7 @@ check"; it is the authority).
 - **Process:** tests on CPU (`cd pipeline && uv run pytest -q`). Commits end with a `Co-Authored-By:` line naming
   the model you are, then `Claude-Session: https://claude.ai/code/session_01UjTgrnx2j4PhzZErrad25Q`. Stage only your
   own files.
-- **Recon to reuse (scratch, read-only):**
-  `/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/eb18d2fc-e22a-48a6-afbc-57c31cd3e134/scratchpad/codereader/`.
+- **Recon to reuse (read-only):** the `codereader/` folder in a scratch folder outside the repository.
   It has the join of the answers to prints (`join.py`, `cases.pkl`), every reader's accuracy (`score.py`), the
   confusions, and `misread_labels.png`. The code goes into the package; the scripts stay scratch.
 

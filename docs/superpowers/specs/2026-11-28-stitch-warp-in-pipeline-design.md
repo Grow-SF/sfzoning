@@ -1,7 +1,7 @@
 # Stitch, then warp once: the placement as pipeline stages (design, 2026-11-28)
 
 This design turns the spike folders into `sfzmaps` stages. Paths are relative to `pipeline/` unless they start with
-`docs/` or `.superpowers/`; `spike:` means `pipeline/scripts/spikes/`. Revised the same day with a builder check's
+`docs/`; `spike:` means `pipeline/scripts/spikes/`. Revised the same day with a builder check's
 findings and the coordinator's rulings.
 
 ## As built (2026-12-01)
@@ -167,7 +167,7 @@ Anti-goals:
 - **The pull request** holds only work performed and used. Experiments go to `placement-experiments-archive`.
 
 ### 4. Facts the design rests on, and corrections to the integration map
-These were checked in the code, against `data/place/pipeline-integration/recon.md`.
+These were checked in the code, against the integration recon (a working note, not in git).
 
 **The finder's training and the 1921 placement.** For 1921 the dependency on `data/warp/1921` is not through lot
 labels: `inputs/find/label_sources.csv` gives 1921 no `lots`.
@@ -421,7 +421,7 @@ Cycles, and how each is broken:
 
 ### 10. Item 2: memory
 - **The rule.** Bytes held at once = 18 x h x w x (2 + 5 x 4) (`whole.py:51-53, 155-164`). That is 28.85 GiB for
-  1921's crop, and 28.9 GB was measured (`data/place/stitch-first/whole/run_c2.log`). The host arrays (the CPU
+  1921's crop, and 28.9 GB was measured (in a run's log). The host arrays (the CPU
   weights, the distance maps, the page, keep and the merge buffer) are added by their shapes. The total is compared
   with `hw.memsize` (memory is unified).
 - **The check runs before `targets.fit_targets` allocates.** It refuses with a message like "warp-1929: the stitched
@@ -453,7 +453,7 @@ Cycles, and how each is broken:
 - A tied but rank-deficient sheet is still refused by name, until Phase 5 (§16).
 
 ### 13. Item 4: hand-picked numbers on the stage path
-Sources: the audit's rows (`data/place/street-fingerprint/plan-scratch/typed-numbers-audit.md`) and W1-W31
+Sources: the typed-numbers audit's rows (a working file, not in git) and W1-W31
 (`docs/superpowers/specs/2026-11-28-one-step-placement-design.md` §6.1).
 - A replacement in the warp enters as an argument used by the new stage only, with today's value as the default.
 - Each replacement is shown on 1921 and checked on 2000 and the training sheets.
@@ -503,14 +503,14 @@ Work is not done until every row is replaced, or justified next to the number in
     without his word.
 
 ### 15. Item 5: Bayview (325427), cause first
-What is known (`.superpowers/sdd/2026-11-28-stitch-first-spike/task-4-review.md`):
+What is known (from the stitch-first spike's Task 4 review, a working file outside the repository):
 - All 152 of its ties are in the western 30-49% of the page. Its south-east is 2.6-3.9 bend lengths from any tie.
 - Against its stiff start, the stitch turns it +0.199 degrees, scales it -0.70%, and moves it 128 ft at its ties and
   221 ft at the south-east corner. The far side lands 150-260 ft off, beyond the warp's first blur (44 ft).
 - Warped alone from its stiff start, it is right.
 - 204401, 156908 and 333266 reach as far from their ties and are fine. Why this sheet: not established.
 
-Read `spike:spread-from-keypoints-2026-11-28/` and `data/place/spread/` first: they already tried both of the
+Read `spike:spread-from-keypoints-2026-11-28/` and its outputs (`data/place/spread/`, not in git) first: they already tried both of the
 owner's ideas, after the warp. That work is not adopted, because it is a second machinery, but its per-block
 measurements are evidence for T6.
 
