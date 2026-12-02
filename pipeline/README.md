@@ -670,9 +670,12 @@ writes `data/solver/text-scores/scores.json`, per map and over all, on the ink p
 loss of text against other ink; the share of text ink called text (a chance of 0.5 or more); Terra's words found by
 kind (the mean chance over a word's ink at least 0.5); the share of the ink outside every box called text; and the
 share of the ink on long straight lines called text (strokes at least 200 ft long and at most 48 ft wide, in each
-sheet's own feet: a stand-in for district-line ink called text, which needs the zoning table). It reads the model and,
-of each test sheet, `page.png`, `district_labels.json`, `transform.json` and `correction.npz` (for the sheet's
-scale), file by file. Nothing in it is a time: the same chances give the same bytes.
+sheet's own feet: a stand-in for district-line ink called text, which needs the zoning table). Only the test sheets
+that have a placement are scored (`place.placed`: of a series placed by the stitch, its zoning pages less duplicates;
+every page of another series), since the scores need the sheet's scale; `pages` in `scores.json` says, per map, how
+many pages were scored (`scored`) and how many were left out for having none (`no_placement`). It reads the model and,
+of each test sheet, `page.png` and `district_labels.json`, and of each placed one `transform.json` and
+`correction.npz` (for the sheet's scale), file by file. Nothing in it is a time: the same chances give the same bytes.
 
 **The code reader's detectors** (`sfzmaps solver text-reader [--device cpu|mps]`, stage `solver-text-reader`, after
 `solver-lots`, `solver-prints` and the training maps' warps; `solver/textnet/reader_stage.py`) are four more
@@ -682,7 +685,10 @@ stage's recipe (`stage.DEFAULT_RECIPE`, seed 0) on all 87 training sheets with i
 the solve's split), and the answered blocks held out of all four (every block the owner's code-check answers reach,
 `codereader.labels.held_out_blocks`; a px is in one when the nearest lot, `lots.npz` `grown`, of the grid px holding its
 map point is). Both are held out by map area on every training map at once, through each px's map point, as a trial
-holds the validation area out (`data.SheetData.held`). Around each of Sol's points the unknown disc reaches the longest
+holds the validation area out (`data.SheetData.held`). A training page with no placement (`place.placed`: of a series
+placed by the stitch, a page not typed zoning, such as 1964's and 1968's height and special-use pages) is trained on
+whole by all four, nothing held out, and all its code words are measured for the radius below; `held.json` lists those
+pages (`no_placement`). Around each of Sol's points the unknown disc reaches the longest
 printed code word, not 30 px, so a point label's whole word is taught neither way: the longest of the training maps'
 Terra words of kind "zoning code" whose centre is in no answered block, in page px, rounded up, one radius for every
 map. Then every 2000 sheet is scored, each px by the detector whose held-out quarter holds it (`predict.outputs`). It
@@ -692,8 +698,8 @@ writes `data/solver/text-reader/`: `models/<q>.pt`; per sheet `<sheet>/chance.pn
 (the quarters, the answered blocks, the radius and the word that set it, the recipe and the seed); and `scores.json`
 (each detector on its own quarter of the 2000 sheets: words found by kind and the ink px's scores, as
 `textnet.scores` counts them, the long lines aside). The four trainings and the scoring run in one exclusive turn on
-the GPU. Its reads are each training sheet's page, Sol's points and placement (`transform.json`, `correction.npz`),
-Terra's boxes and the other passes, and for the answered blocks the prints (`prints.parquet`, `terra_boxes.json`), the
+the GPU. Its reads are each training sheet's page, Sol's points and, when it has one, its placement (`transform.json`,
+`correction.npz`), Terra's boxes and the other passes, and for the answered blocks the prints (`prints.parquet`, `terra_boxes.json`), the
 lots (`lots.npz`, `table.parquet`) and the code-check cases and answers. The same inputs give the same bytes (the
 `.npz` files are written with a fixed date).
 

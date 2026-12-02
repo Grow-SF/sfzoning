@@ -2,7 +2,9 @@
 stage `solver-text-scores`, after `solver-text`): every sheet Terra read of the test maps (`paths.TEXT_TEST_SERIES`,
 whole drawings the detector never trained on) scored with the stage's model (`paths.TEXT_MODEL`) in one
 exclusive turn on the Mac's GPU, then the one measure (`scores.score_sheets`) on every px of them ("whole").  The
-sheets are read with their placements: the long lines are measured in each sheet's own feet.
+sheets are read with their placements: the long lines are measured in each sheet's own feet.  So only the pages that
+have a placement are scored (`place.placed`: of a series placed by the stitch, its zoning pages); the scores say, map by
+map, how many pages were scored and how many were left out for having none (`pages`: `scored`, `no_placement`).
 
 Writes data/solver/text-scores/scores.json (`paths.TEXT_SCORES_DIR`), nothing else: built in a fresh folder beside it
 and renamed into its place (`runs.replace_folder`).  It holds no time, so the same chances give the same bytes.
@@ -12,6 +14,7 @@ import logging
 import time
 
 from sfzmaps import gpu
+from sfzmaps.place import placed
 from sfzmaps.solver import paths, runs
 from sfzmaps.solver.textnet import data, predict, scores, train
 
@@ -30,8 +33,13 @@ def build_scores(device: str | None = None) -> dict:
                                 "solver-text)")
     seconds = {}
     t0 = time.perf_counter()
-    sheets = data.load_sheets(paths.TEXT_TEST_SERIES, hold_out_validation=False)
+    read = data.load_sheets(paths.TEXT_TEST_SERIES, hold_out_validation=False, placed_sheets=placed.placed_sheets)
+    sheets = [sd for sd in read if sd.placed]
+    pages = {s: {"scored": sum(sd.series == s for sd in sheets),
+                 "no_placement": sum(sd.series == s and not sd.placed for sd in read)} for s in paths.TEXT_TEST_SERIES}
+    del read
     seconds["load"] = time.perf_counter() - t0
+    log.info("pages scored, and left out for having no placement: %s", pages)
     chances = {}
     with gpu.gpu_turn(True, device):
         t0 = time.perf_counter()
@@ -42,7 +50,7 @@ def build_scores(device: str | None = None) -> dict:
             log.info("%s %s scored", sd.series, sd.sheet)
         seconds["predict"] = time.perf_counter() - t0
     t0 = time.perf_counter()
-    got = scores.score_sheets(chances, "whole", sheets)
+    got = {**scores.score_sheets(chances, "whole", sheets), "pages": pages}
     seconds["score"] = time.perf_counter() - t0
     part = runs.fresh_folder(paths.TEXT_SCORES_DIR)
     (part / SCORES_FILE).write_text(json.dumps(got, indent=1) + "\n")

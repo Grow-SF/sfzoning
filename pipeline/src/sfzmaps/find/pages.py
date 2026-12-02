@@ -15,6 +15,7 @@ import pandas as pd
 from PIL import Image
 
 from sfzmaps import config
+from sfzmaps import pages as page_registry
 from sfzmaps.frame import data as frame_data
 
 SheetId = tuple[str, str]  # (series, sheet)
@@ -27,15 +28,31 @@ LOTS = ("year", "table", "")       # a series' lots: those of its year, the Apri
 CUT = "outside.png"
 
 
-def duplicate_scans(series: str) -> dict[str, str]:
+def duplicate_scans(series: str, inputs: Path | None = None) -> dict[str, str]:
     """The series' scans that repeat a section another scan shows better, each with the scan kept in its place: the
-    owner's list, inputs/<series>/duplicate_scans.csv (sheet, kept, reason); none when there is no file.  A duplicate
-    is never read: one scan per section."""
-    f = config.INPUTS_DIR / series / "duplicate_scans.csv"
+    owner's list, inputs/<series>/duplicate_scans.csv (of `inputs`, by default config.INPUTS_DIR: sheet, kept,
+    reason); none when there is no file.  A duplicate is never read: one scan per section."""
+    f = (config.INPUTS_DIR if inputs is None else inputs) / series / "duplicate_scans.csv"
     if not f.is_file():
         return {}
     rows = pd.read_csv(f, dtype=str)
     return dict(zip(rows["sheet"], rows["kept"]))
+
+
+def series_sheets(series: str, inputs: Path | None = None) -> list[str]:
+    """The series' sheets the placement works on: its `map` pages whose `map_type` is `zoning`
+    (`sfzmaps.pages.map_types`, which refuses a blank or unknown type by series and page), less its duplicate scans
+    (inputs/<series>/duplicate_scans.csv, left out: a duplicate is never read or placed), sorted; both tables of
+    `inputs` (by default config.INPUTS_DIR).  Pages of another type (height, special use, sign districts, other) are
+    not read and not placed.  `ValueError` when the series has no zoning page.  The same list for the streets stage
+    and the placement (`place.stage`), and the pages of a series placed by the stitch that have a placement
+    (`place.placed`)."""
+    dup = duplicate_scans(series, inputs)
+    sheets = sorted(s for s, t in page_registry.map_types(series, inputs).items() if t == "zoning" and s not in dup)
+    if not sheets:
+        raise ValueError(f"{series}: no zoning map page (`map_type` in inputs/page_kinds.csv, less its duplicate "
+                         "scans); nothing read or placed")
+    return sheets
 
 
 def sheets(series: str | None = None) -> list[SheetId]:

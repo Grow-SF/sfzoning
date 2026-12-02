@@ -13,6 +13,8 @@ on every training map at once (the 2000 drawing's three scans are one drawing, a
                      blocks of the answered labels' lots and of the lots under the answered cases' own points), as
                      the grid px whose nearest lot (lots.npz `grown`, as a label's lot is found) is in one of them
                      (`block_area`)
+A training page with no placement (`place.placed`: of a series placed by the stitch, a page not typed zoning) is read
+whole without one and holds neither out (`data.hold_out`): each detector trains on all of it.
 
 The unknown radius (`measure_radius`): around each of Sol's label points the whole word a label may print is taught
 neither as text nor as not-text (`data.SheetData.point_radius`).  The point may sit anywhere on its word, and the word
@@ -27,7 +29,8 @@ Writes data/solver/text-reader/ (`paths.READER_TEXT_DIR`):
                          and `p` the four kinds' probabilities (float16, (4, h, w))
   <sheet>/direction.npz  `direction`: the reading direction's cosine and sine (float16, (2, h, w), unit length)
   held.json              the quarters and their split, the answered blocks, the unknown radius with its measurement,
-                         the recipe and the seed
+                         the recipe and the seed, and the training pages with no placement (`no_placement`: series,
+                         sheet), which held nothing out
   scores.json            each quarter's detector on its own quarter of the 2000 sheets (`quarter_scores`)
 built in a fresh folder beside it and renamed into its place (`runs.replace_folder`).  Nothing in it is a time, and
 the .npz files are written with a fixed date (`save_npz`): the same inputs give the same bytes.
@@ -50,6 +53,7 @@ import pandas as pd
 import torch
 
 from sfzmaps import gpu
+from sfzmaps.place import placed
 from sfzmaps.solver import grid, paths, runs
 from sfzmaps.solver.codereader import labels
 from sfzmaps.solver.textnet import boxes, data, predict, scores, stage, train
@@ -97,7 +101,8 @@ def measure_radius(sheets: list[data.SheetData], areas=()) -> dict:
     """The unknown radius (see the module) from `sheets`, the words whose centre px (their rectangle's corners' mean,
     rounded, kept on the page) is in one of `areas` left out: `px` the radius; `longest` the word that sets it (its
     series, sheet, Terra's text, length in px and centre); `words` the code words measured and `left_out` those left
-    out; `quantiles` of the measured lengths (RADIUS_QUANTILES).  ValueError when no code word is measured."""
+    out; `quantiles` of the measured lengths (RADIUS_QUANTILES).  A page with no placement holds no area out
+    (`data.hold_out`), so all its words are measured.  ValueError when no code word is measured."""
     code = data.KINDS["zoning code"]
     found = []          # (length, sheet index, word index, centre)
     left_out = 0
@@ -105,7 +110,7 @@ def measure_radius(sheets: list[data.SheetData], areas=()) -> dict:
         for j in np.flatnonzero(sd.kinds == code):
             rect = sd.words[j].astype(float)
             x, y = np.clip(np.rint(rect.mean(axis=0)).astype(int), 0, [sd.width - 1, sd.height - 1])
-            if any(data.in_area(sd, a, int(y), int(x), 1, 1)[0, 0] for a in areas):
+            if sd.placed and any(data.in_area(sd, a, int(y), int(x), 1, 1)[0, 0] for a in areas):
                 left_out += 1
                 continue
             found.append((float(np.hypot(*(rect[1] - rect[0]))), i, int(j), (int(x), int(y))))
@@ -222,7 +227,7 @@ def build_reader_text(device: str | None = None, recipe: train.Recipe | None = N
     t0 = time.perf_counter()
     blocks = held_blocks()
     area = load_block_area(blocks)
-    sheets = data.load_sheets(paths.TEXT_TRAIN_SERIES, hold_out_validation=False)
+    sheets = data.load_sheets(paths.TEXT_TRAIN_SERIES, hold_out_validation=False, placed_sheets=placed.placed_sheets)
     radius = measure_radius(sheets, (area,))
     sheets = [dataclasses.replace(sd, point_radius=radius["px"]) for sd in sheets]
     by_name = {sd.sheet: sd for sd in sheets if sd.series == paths.SERIES}
@@ -264,7 +269,7 @@ def build_reader_text(device: str | None = None, recipe: train.Recipe | None = N
     seconds["score"] = time.perf_counter() - t0
     held = {"quarters": list(paths.QUARTERS), "split": list(grid.QUARTER_SPLIT), "blocks": blocks,
             "block_grid_px": int(area.mask.sum()), "unknown_radius": radius, "recipe": dataclasses.asdict(recipe),
-            "seed": seed}
+            "seed": seed, "no_placement": [[sd.series, sd.sheet] for sd in sheets if not sd.placed]}
     (part / HELD_FILE).write_text(json.dumps(held, indent=1) + "\n")
     (part / SCORES_FILE).write_text(json.dumps(got, indent=1) + "\n")
     runs.replace_folder(part, paths.READER_TEXT_DIR)

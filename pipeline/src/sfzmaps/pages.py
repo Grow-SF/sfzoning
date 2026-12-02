@@ -34,11 +34,12 @@ _COMBO = re.compile(r"^(.+)-and-(.+)$")
 MAP_TYPES = ("zoning", "height", "special_use", "sign", "other")
 
 
-def map_types(series: str) -> dict[str, str]:
-    """{sheet: map_type} of the series' `map` pages in inputs/page_kinds.csv, the one reading of what a map page shows
-    (the placement's sheets and the tile layer both use it).  ValueError, naming the series and the pages, when a
-    `map` page's `map_type` is blank or not one of MAP_TYPES."""
-    with open(config.INPUTS_DIR / "page_kinds.csv", newline="") as f:
+def map_types(series: str, inputs: Path | None = None) -> dict[str, str]:
+    """{sheet: map_type} of the series' `map` pages in inputs/page_kinds.csv (of `inputs`, by default
+    config.INPUTS_DIR), the one reading of what a map page shows (the placement's sheets and the tile layer both use
+    it).  ValueError, naming the series and the pages, when a `map` page's `map_type` is blank or not one of
+    MAP_TYPES."""
+    with open((config.INPUTS_DIR if inputs is None else inputs) / "page_kinds.csv", newline="") as f:
         found = {r["sheet"]: (r.get("map_type") or "").strip() for r in csv.DictReader(f)
                  if r["series"] == series and r["kind"] == "map"}
     unknown = sorted(s for s, t in found.items() if t not in MAP_TYPES)

@@ -36,8 +36,8 @@ from skimage.filters import threshold_otsu
 from skimage.morphology import skeletonize
 
 from sfzmaps import config
-from sfzmaps import pages as page_registry
 from sfzmaps.find import pages, read, wholesheet
+from sfzmaps.find.pages import series_sheets   # the stage's sheets; kept in `find.pages`, which `place.placed` reads
 from sfzmaps.frame import data as frame_data
 from sfzmaps.place import crossings
 from sfzmaps.place.crossings import Crossings
@@ -356,20 +356,6 @@ def street_crossings(street: np.ndarray) -> tuple[Crossings, dict]:
 
 
 # ---------------------------------------------------------------- the stage: streets-<series>
-
-def series_sheets(series: str) -> list[str]:
-    """The series' sheets the placement works on: its `map` pages whose `map_type` is `zoning`
-    (`sfzmaps.pages.map_types`, which refuses a blank or unknown type by series and page), less its duplicate scans
-    (inputs/<series>/duplicate_scans.csv, left out: a duplicate is never read or placed), sorted.  Pages of another
-    type (height, special use, sign districts, other) are not read and not placed.  `ValueError` when the series has
-    no zoning page.  The same list for the streets stage and the placement (`place.stage`)."""
-    dup = pages.duplicate_scans(series)
-    sheets = sorted(s for s, t in page_registry.map_types(series).items() if t == "zoning" and s not in dup)
-    if not sheets:
-        raise ValueError(f"{series}: no zoning map page (`map_type` in inputs/page_kinds.csv, less its duplicate "
-                         "scans); nothing read or placed")
-    return sheets
-
 
 def sha256(path: Path) -> str:
     """the file's sha256 (hex)"""
