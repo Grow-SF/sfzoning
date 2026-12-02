@@ -5,9 +5,9 @@ Step 3 of `docs/superpowers/specs/2026-11-24-finder-to-placement-design.md` (pla
 were run unchanged, once from today's traced blocks and once from the finder's blocks (model run `all-pieces`), each
 in a data folder of its own. Nothing else changed. $0: no label or page step ran; both took their saved answers.
 
-Every figure here comes from `pipeline/data/find/trial/all-pieces/` (`numbers.json`, `compare.json`,
-`blocks/<series>/<sheet>.json`, the arms' `work/` records and `logs/`), or from the two cause tests' scripts and logs
-named below. Pictures are local and not in git: `pipeline/data/find/trial/all-pieces/look/<series>/`.
+Every figure here was recorded when the trial ran on 2026-11-25 (or comes from the two cause tests' scripts named
+below). The pictures and result files of that run were not kept in git; the figures can be remade with the commands
+under "Reproducing".
 
 ## In short
 
@@ -89,12 +89,12 @@ rough fit on the same 106 label candidates with only the hint changed:
   the fit was 9.49 ft/px.
 
 So today's pass on this sheet rests on a hint that is off the true scale but happens to shut the false group out. The
-finder's blocks reach the failure only through the hint they give. The street widths (16.8 and 13.3 px) are in the
-warp logs; the hints in the arms' `rough.json`; the rough fits per hint are as the script printed them (recorded in
-the work log; the script kept no log file).
+finder's blocks reach the failure only through the hint they give. The street widths (16.8 and 13.3 px) and the hints were
+recorded when the trial ran; the rough fits per hint are as the script printed them (the script `rough_hint.py` prints them; it
+kept no log file).
 
 **A separate check from the right rough start** (`pipeline/scripts/spikes/finder-to-placement-2026-11-25/` (`make_root.py`, `mark_rough.py`, `proofs.py`, `snap.sh`);
-its own folder `pipeline/data/find/trial/rough-check/finder`). Refine, score and warp were run from the finder's
+run in a data folder of its own). Refine, score and warp were run from the finder's
 blocks with the traced arm's rough placement copied in. Proofs (`proofs.py`): the blocks file's sha equals the
 finder arm's; `rough.json` is byte-equal to the traced arm's; refine's record names both. Today's data was untouched
 (`snap.sh`, before and after). This is not the trial: the trial's rule is that only the blocks differ, and here the rough start was
@@ -111,7 +111,7 @@ like. On the other three sheets the rough transforms are identical between the a
 
 ## What the finder's blocks lose
 
-Counts from each sheet's blocks file. "Areas" are the connected pieces of ground the finder calls not street.
+Counts from the line `sfzmaps find blocks` prints for each sheet. "Areas" are the connected pieces of ground the finder calls not street.
 
 | Sheet | Finder areas | Cut at the rim | Cleaned away | Blocks kept | Areas holding 2+ of the year's blocks (blocks in them) |
 |---|---|---|---|---|---|
@@ -146,8 +146,8 @@ These count today's blocks: one point per block of the year's lots as today's pa
 today's placement. They are not blocks read off the scan. On 1921 they include land that was open then and blocks
 reshaped since. The owner, shown these counts: "You are dropping a lot of blocks, but maybe it's fine."
 
-**Section 12's joined areas.** 47 areas hold two or more of the year's blocks, 318 of the 861 on the page. By eye in
-`look/1921/20180102100525362__areas.small.png`: the largest joined area covers many rows of the diagonal grid beside
+**Section 12's joined areas.** 47 areas hold two or more of the year's blocks, 318 of the 861 on the page. By eye on Section 12, in the areas picture
+`sfzmaps find blocks` draws: the largest joined area covers many rows of the diagonal grid beside
 Mission Street, and most of the sheet's open land is red (cut at the rim), with the blocks standing in it. Today's
 traced blocks against the finder's areas: 224 alone in one area, 485 sharing 144 areas (tracing's own fragments count
 here too), 42 on street.
@@ -164,27 +164,26 @@ with each sheet's read.
 
 ## What the pictures show
 
-Eight pictures in `look/` (the places that coincide are written once): left placed from today's traced blocks,
+Eight pictures made by `sfzmaps find trial compare` (the places that coincide are written once): left placed from today's traced blocks,
 right from the finder's; the scan warped onto today's map, today's block lines (DataSF) in magenta on top.
 Each was compared by eye, not measured.
 
-- **Section 12** `__worst.png` (= centre; Mission Street, the Alemany diagonals) and `__busiest.png` (the hill
+- **Section 12**, the worst place (= centre; Mission Street, the Alemany diagonals) and the busiest (the hill
   streets round Diamond, Chenery and Bosworth): the two panels look the same. On the printed grid the lines sit on
   the streets on both sides; across open land both draw today's blocks over ground printed as open.
-- **`094142210`** `__worst.png` (worst = busiest = centre, downtown): the same on both sides; lines on the streets.
-- **2000 p08** `__worst.png` (Mission Bay), `__busiest.png` (Potrero Hill, 17th to 24th) and `__centre.png` (the
+- **`094142210`**, the worst place (worst = busiest = centre, downtown): the same on both sides; lines on the streets.
+- **2000 p08**, the worst place (Mission Bay), the busiest (Potrero Hill, 17th to 24th) and the centre (the
   Central Basin): the same on both sides. At Mission Bay today's blocks differ from the printed proposed-use areas,
   in both panels alike.
-- **`094348509`** `__worst.png` (St Francis Wood, Ocean Avenue) and `__busiest.png` (= centre), by eye: left, the
+- **`094348509`**, the worst place (St Francis Wood, Ocean Avenue) and the busiest (= centre), by eye: left, the
   lines sit on the printed streets. Right, the scan is turned and the printed streets cross the lines everywhere.
-  The right panel is smaller. The panels are at each warped scan's own resolution, and the arms' `warped.tif` px
+  The right panel is smaller. The panels are at each warped scan's own resolution, and the px of the arms' warped scans
   are 6.43 ft (finder) and 4.70 ft (traced).
 
-The debugging pictures shown to the owner before the trial, by eye: in
-`look/1921/20180102100525362__outlines.small.png` and `look/1921/20180102094348509__outlines.small.png` the finder's
-outlines lie on clean grids where tracing's are broken up on the hatching; in
-`look/1921/20180102094142210__outlines.small.png` they match tracing's downtown, and tracing has outlines on the Bay
-and the piers where the finder has none; the `__areas.small.png` pictures show the red areas named above.
+The debugging pictures `sfzmaps find blocks` draws, shown to the owner before the trial, by eye: in the outlines
+pictures for 1921 `100525362` and `094348509` the finder's outlines lie on clean grids where tracing's are broken up
+on the hatching; in the one for `094142210` they match tracing's downtown, and tracing has outlines on the Bay and
+the piers where the finder has none; the areas pictures show the red areas named above.
 
 ## What is worse, looked into
 
@@ -217,15 +216,24 @@ and the piers where the finder has none; the `__areas.small.png` pictures show t
 
 ```
 cd pipeline
-# the finder arm (data/find/trial/all-pieces/logs/finder/run.sh): four sheets in parallel, then the warp
+# the finder's stored reads of the four sheets (model run all-pieces)
+S="--sheet 1921/20180102100525362 --sheet 1921/20180102094348509 --sheet 1921/20180102094142210 --sheet 2000-digital-zoning/2000-digital-zoning-p08"
+uv run sfzmaps find read --run all-pieces $S
+# each arm's data root; then the finder's blocks go into the finder arm
+uv run sfzmaps find trial root --trial all-pieces --arm traced $S
+uv run sfzmaps find trial root --trial all-pieces --arm finder $S
+uv run sfzmaps find blocks --run all-pieces --trial all-pieces $S
+# each arm: four sheets in parallel, then the warp (traced arm: the same with .../traced)
 F=$PWD/data/find/trial/all-pieces/finder
 SFZMAPS_DATA_DIR=$F SFZMAPS_MAX_USD=0 pixi run uv run sfzmaps run --year 1921 --sheet 20180102100525362
 SFZMAPS_DATA_DIR=$F SFZMAPS_MAX_USD=0 pixi run uv run sfzmaps run --year 1921 --sheet 20180102094348509
 SFZMAPS_DATA_DIR=$F SFZMAPS_MAX_USD=0 pixi run uv run sfzmaps run --year 1921 --sheet 20180102094142210
 SFZMAPS_DATA_DIR=$F SFZMAPS_MAX_USD=0 pixi run uv run sfzmaps run --year 2000-digital-zoning --sheet 2000-digital-zoning-p08
 SFZMAPS_DATA_DIR=$F SFZMAPS_MAX_USD=0 pixi run uv run sfzmaps warp 1921 2000-digital-zoning
+# the figures and the pictures (with SFZMAPS_DATA_DIR unset)
+uv run sfzmaps find trial numbers --trial all-pieces --run all-pieces
 uv run sfzmaps find trial compare --trial all-pieces --run all-pieces
 ```
 
 Commits: the trial ran at 6656acf; the pictures were redrawn at 7839903 (`compare` run again, figures unchanged).
-The two cause tests are scratch scripts outside the repository (paths above). $0.
+The two cause tests are the scripts in `pipeline/scripts/spikes/finder-to-placement-2026-11-25/` (paths above). $0.
