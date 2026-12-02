@@ -1,0 +1,58 @@
+district,west,south,east,north,covers
+north_beach,-122.4170,37.7960,-122.4000,37.8100,"North Beach, Telegraph Hill, Fisherman's Wharf, the north waterfront"
+russian_hill,-122.4250,37.7950,-122.4100,37.8080,Russian Hill
+chinatown,-122.4110,37.7900,-122.4040,37.7980,Chinatown
+financial_district,-122.4060,37.7870,-122.3910,37.7990,"Financial District, the Embarcadero north of Market"
+nob_hill,-122.4220,37.7870,-122.4050,37.7960,Nob Hill
+tenderloin,-122.4200,37.7790,-122.4060,37.7880,"Tenderloin, Union Square"
+civic_center,-122.4250,37.7740,-122.4130,37.7830,Civic Center
+soma,-122.4180,37.7680,-122.3870,37.7920,"South of Market, South Beach, Rincon Hill"
+marina,-122.4480,37.7970,-122.4240,37.8090,"Marina, Cow Hollow, Fort Mason"
+pacific_heights,-122.4480,37.7850,-122.4220,37.7980,Pacific Heights
+western_addition,-122.4470,37.7720,-122.4210,37.7870,"Western Addition, Fillmore, Japantown, Alamo Square, Hayes Valley"
+presidio,-122.4860,37.7870,-122.4460,37.8120,The Presidio
+presidio_heights,-122.4600,37.7800,-122.4460,37.7910,"Presidio Heights, Laurel Heights, Lone Mountain"
+haight,-122.4540,37.7640,-122.4290,37.7750,"Haight-Ashbury, Lower Haight, Buena Vista, Cole Valley"
+inner_richmond,-122.4730,37.7720,-122.4580,37.7890,Inner Richmond
+outer_richmond,-122.5150,37.7710,-122.4730,37.7890,"Outer Richmond, Sea Cliff, Lands End"
+golden_gate_park,-122.5120,37.7640,-122.4530,37.7745,Golden Gate Park
+inner_sunset,-122.4780,37.7480,-122.4530,37.7660,Inner Sunset
+outer_sunset,-122.5110,37.7350,-122.4760,37.7660,"Outer Sunset, Parkside"
+twin_peaks,-122.4640,37.7400,-122.4400,37.7650,"Twin Peaks, Forest Hill, Clarendon Heights, Midtown Terrace"
+castro,-122.4460,37.7540,-122.4270,37.7700,"Castro, Eureka Valley, Duboce Triangle, Corona Heights"
+noe_valley,-122.4450,37.7410,-122.4230,37.7560,Noe Valley
+mission,-122.4270,37.7460,-122.4040,37.7720,The Mission
+bernal_heights,-122.4270,37.7310,-122.4030,37.7490,"Bernal Heights, Holly Park"
+potrero_hill,-122.4080,37.7500,-122.3930,37.7700,Potrero Hill
+mission_bay,-122.4030,37.7640,-122.3830,37.7790,"Mission Bay, Showplace Square"
+dogpatch,-122.3960,37.7480,-122.3790,37.7660,"Dogpatch, the Central Waterfront, Islais Creek"
+bayview,-122.4050,37.7180,-122.3750,37.7500,Bayview
+hunters_point,-122.3850,37.7150,-122.3550,37.7400,Hunters Point
+visitacion_valley,-122.4200,37.7080,-122.3880,37.7250,"Visitacion Valley, Little Hollywood, Candlestick"
+portola,-122.4200,37.7180,-122.3980,37.7350,"Portola, Silver Terrace, the north of McLaren Park"
+excelsior,-122.4450,37.7080,-122.4150,37.7320,"Excelsior, Outer Mission, Crocker-Amazon, Mission Terrace"
+glen_park,-122.4480,37.7280,-122.4250,37.7440,"Glen Park, Diamond Heights, Glen Canyon"
+sunnyside,-122.4620,37.7250,-122.4370,37.7360,"Sunnyside, Westwood Park, Balboa Park, City College"
+west_portal,-122.4760,37.7280,-122.4550,37.7460,"West Portal, St. Francis Wood, Mount Davidson, Miraloma Park"
+ingleside,-122.4760,37.7080,-122.4420,37.7300,"Ingleside, Ingleside Terraces, Oceanview, Merced Heights"
+lake_merced,-122.5110,37.7080,-122.4720,37.7360,"Lake Merced, Parkmerced, Stonestown, Lakeshore"
+section_1,-122.426910,37.774689,-122.386193,37.813884,"Section 1: the box round the ground its sheet's kept frame covers (the frame printed turned 9.4 degrees, so the box reaches past it at the corners): west Gough St; south Oak St; east the bay beyond the Ferry Building; north the bay beyond Fisherman's Wharf. Read on 1935 p01 from Van Ness Ave, Market St and Columbus Ave"
+section_2,-122.459389,37.766848,-122.418062,37.811068,"Section 2: the box round the ground its sheet's kept frame covers (frame turned 8.2 degrees): west Arguello Blvd / 2nd Ave; south Frederick St / 15th St; east Larkin St / Hyde St; north the bay off the Marina. Read on 1935 p02 from Fillmore St and Geary Blvd"
+section_3,-122.489085,37.771998,-122.452285,37.813578,"Section 3: the box round the ground its sheet's kept frame covers: west 29th Ave; south Golden Gate Park (Fulton St, JFK Dr); east Parker Ave / Spruce St; north the Golden Gate. Read on 1935 p03 from Geary Blvd and Arguello Blvd (turn from the printed north arrow)"
+section_4,-122.517850,37.761397,-122.481989,37.792804,"Section 4: the box round the ground its sheet's kept frame covers (the 1935 frame cut leaves out the ocean panel with the legend): west the ocean; south Judah St; east 23rd Ave; north Lands End. Read on 1935 p04 from Geary Blvd and 25th Ave"
+section_5,-122.512160,37.732536,-122.475453,37.773867,"Section 5: the box round the ground its sheet's kept frame covers: west the Great Highway; south Ocean Ave (Lake Merced); east 19th Ave; north Cabrillo St. Read on 1935 p05 from Lincoln Way and 25th Ave"
+section_6,-122.479082,37.734227,-122.442428,37.775011,"Section 6: the box round the ground its sheet's kept frame covers: west 21st / 22nd Ave; south Sloat Blvd / St. Francis Blvd; east Market St / O'Shaughnessy Blvd; north Fulton St / Cabrillo St. Read on 1935 p06 from Lincoln Way and 18th Ave"
+section_7,-122.445127,37.738177,-122.408308,37.775247,"Section 7: the box round the ground its sheet's kept frame covers: west Masonic Ave / Twin Peaks; south Cortland Ave / Jarboe Ave; east York St / Hampshire St (US 101); north Hayes St / Fell St. Read on 1935 p07 from Dolores St and 18th St"
+section_8,-122.423998,37.754578,-122.368347,37.798725,"Section 8: the box round the ground its sheet's kept frame covers (the frame printed on the diagonal, -45.5 degrees, so the box is much larger than the frame): west Guerrero St / Van Ness Ave; south 23rd St; east the bay; north Vallejo St / Green St. Read on 1935 p08 from Market St and Brannan St and the corner Market St at Spear St"
+section_9,-122.411908,37.728983,-122.373955,37.767901,"Section 9: the box round the ground its sheet's kept frame covers: west Harrison St / Alabama St; south Felton St (Silver Terrace); east the bay (India Basin); north 15th St / Alameda St. Read on 1935 p09 from Tennessee St and 22nd St"
+section_10,-122.390238,37.707761,-122.356189,37.748626,"Section 10: the box round the ground its sheet's kept frame covers: west Third St; south the county line (Candlestick); east the bay (Hunters Point); north Islais Creek (Marin St). Read on 1935 p10 from Hudson Ave, Davidson Ave, Keith St and Jennings St (re-read 2026-12-01: the west edge holds; the Third St at Newhall St corner of the first reading is dropped), turn from the printed north arrow"
+section_11,-122.418643,37.708715,-122.383885,37.745200,"Section 11: the box round the ground its sheet's kept frame covers: west Cambridge St / Elsie St; south Sunnydale Ave / Velasco Ave (the county line); east Mendell St / Hudson Ave (the Bayview); north Ripley St / Napoleon St. Read on 1935 p11 from Folsom St and Cortland Ave (turn from the printed north arrow)"
+section_12,-122.449115,37.707969,-122.413747,37.743541,"Section 12: the box round the ground its sheet's kept frame covers: west Foerster St (I-280); south Geneva Ave and the county line; east Folsom St / Gates St (Bernal Heights); north 29th St / Day St. Read on 1935 p12 from Monterey Blvd and Mission St (turn from Monterey Blvd only)"
+section_13,-122.475553,37.707186,-122.440902,37.743927,"Section 13: the box round the ground its sheet's kept frame covers: west 19th Ave; south the county line (I-280); east Congo St / Pope St; north Taraval St / Idora Ave. Read on 1935 p13 from Junipero Serra Blvd and Monterey Blvd"
+section_14,-122.509620,37.704151,-122.475451,37.738256,"Section 14: the box round the ground its sheet's kept frame covers (the 1935 frame cut leaves out the legend panel): west the ocean; south the county line (Lake Merced); east 19th Ave; north Vicente St / Wawona St. Read on 1935 p14 from Sloat Blvd and 23rd Ave (turn from the printed north arrow)"
+section_2_1948,-122.462877,37.765363,-122.414409,37.811680,"1948 sheet 2 (Section 2 as the 1948 atlas prints and photographs it: the whole printed frame, more ground per frame than the 1935 sheet): west 4th / 5th Ave (the Presidio); south 15th St / Lincoln Way; east Jones St / Taylor St; north the bay. Read on the 1948 sheet, its scale too, from Divisadero St, Fillmore St, Geary Blvd, Sutter St and Turk St"
+section_3_1948,-122.491325,37.771700,-122.449601,37.813378,"1948 sheet 3 (Section 3 as the 1948 atlas prints and photographs it: the whole printed frame, more ground per frame than the 1935 sheet): west 30th to 32nd Ave; south Golden Gate Park (JFK Dr, Fulton St); east Laurel St / Walnut St; north the Golden Gate. Read on the 1948 sheet, its scale too, from 19th, 12th and 8th Ave, Clement St, Geary Blvd and Balboa St"
+section_4_1948,-122.519005,37.761337,-122.481711,37.798601,"1948 sheet 4 (Section 4 as the 1948 atlas prints and photographs it: the whole printed frame with the ocean and legend panel north of Lands End that the 1935 frame cut leaves out): west the ocean; south Judah St; east 22nd / 23rd Ave; north the ocean off Lands End. Read on the 1948 sheet, its scale too, from Clement St, Anza St, Fulton St, 32nd Ave and 31st Ave"
+section_5a_1948,-122.515204,37.731943,-122.473050,37.774123,"1948 sheet 5A (Section 5 redrawn as 5A, as the 1948 atlas photographs it: the whole printed frame, more ground per frame than the 1935 sheet): west the ocean; south Ocean Ave / Eucalyptus Dr; east 15th / 16th Ave; north Cabrillo St. Read on the 1948 sheet, its scale too, from 40th, 35th and 31st Ave, Lawton St and Ulloa St"
+section_6a_1948,-122.480350,37.733607,-122.441022,37.775623,"1948 sheet 6A (Section 6 redrawn as 6A, as the 1948 atlas photographs it: the whole photograph is kept): west 22nd / 23rd Ave; south Mangels Ave / Monterey Blvd / Sloat Blvd; east Market St / Grand View Ave (Twin Peaks' east side); north Fulton St / Cabrillo St. Read on the 1948 sheet, its scale too, from 15th, 12th and 9th Ave, Irving St, Kirkham St and Taraval St"
+section_14_1948,-122.512030,37.697681,-122.471537,37.738836,"1948 sheet 14 (Section 14 as the 1948 atlas prints and photographs it: the whole printed frame with the legend panel and the San Mateo ground south of the county line that the 1935 frame cut leaves out): west the ocean; south San Mateo County (the golf courses south of Lake Merced); east Junipero Serra Blvd; north Vicente St. Read on the 1948 sheet, its scale too, from Wawona St, Holloway Ave, 43rd, 40th and 38th Ave"
