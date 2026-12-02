@@ -7256,8 +7256,8 @@ stages:
       size: 3560
     - path: src/sfzmaps/pages.py
       hash: md5
-      md5: 97e164736df49e627fb70c60332c5dc8
-      size: 16317
+      md5: 77e6ffd1b1f634895462fc8447d377c0
+      size: 16425
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 07318d4da145715c494b6d7e36a0ba98
@@ -7306,8 +7306,8 @@ stages:
       nfiles: 3
     - path: src/sfzmaps/stitch.py
       hash: md5
-      md5: dd21ccd6cba638c3b2a376953ada7848
-      size: 17252
+      md5: 0251b715b89216aae1ea12e2dcc4febd
+      size: 17249
     - path: src/sfzmaps/templates
       hash: md5
       md5: 8cee3948e96d72015b867b7efaff1210.dir
@@ -7332,7 +7332,7 @@ stages:
     outs:
     - path: data/warp/2000-digital-zoning
       hash: md5
-      md5: ff631a53f8e526884aff3a8bd3a09350.dir
+      md5: fe3ad7753be2ed35048befe20ca4045c.dir
       size: 88908988
       nfiles: 104
   warp-1996-2000-su:
@@ -31814,8 +31814,8 @@ stages:
       nfiles: 22
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: 7c271ff2bd6acf9eb80621516363e4f2
-      size: 132581
+      md5: f0ccac657bec42ddfdebd132b49028b7
+      size: 133569
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -32487,7 +32487,7 @@ stages:
       nfiles: 26
     - path: data/warp/2000-digital-zoning
       hash: md5
-      md5: ff631a53f8e526884aff3a8bd3a09350.dir
+      md5: fe3ad7753be2ed35048befe20ca4045c.dir
       size: 88908988
       nfiles: 104
     - path: data/work/2000-digital-zoning
