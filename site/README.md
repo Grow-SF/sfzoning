@@ -84,7 +84,8 @@ the store, and checked against its recorded sha256 either way.
 
 `--release-only` makes a release of what is already published, from the committed
 `lib/downloads.json` alone: no `index.json`, no data uploads. Sheets are read from
-`pipeline/data/work/` (DVC) when present, everything else from the store. It writes only
+`pipeline/data/work/` (DVC) when present, or `pipeline/data/warp/` for a series whose sheets say
+`"root": "warp"` (placed by the stitch), everything else from the store. It writes only
 `lib/download-releases.json`. Try it with `--dry-run` first: that prints the release and its zips
 and uploads nothing.
 

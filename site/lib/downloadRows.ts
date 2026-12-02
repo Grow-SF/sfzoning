@@ -31,6 +31,8 @@ export type ManifestFile = {
 };
 export type ManifestSheet = {
   sheet: string; number: string; name: string; bytes: number; md5: string; sha256: string; updated: string; local?: string;
+  /** The pipeline data folder its file is read from when published: absent means "work"; "warp" for a series placed by the stitch. */
+  root?: string;
 };
 export type Manifest = {
   files: Record<string, ManifestFile>;

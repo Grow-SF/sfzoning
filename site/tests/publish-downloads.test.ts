@@ -1,3 +1,5 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import * as script from "../scripts/publish-downloads.mjs";
 import { DATA_CREDIT, RUMSEY_CREDIT, RUMSEY_LICENSE } from "../lib/credits";
@@ -16,6 +18,7 @@ type Result = {
 };
 const plan = script.plan as unknown as (...a: unknown[]) => Result;
 
+const SITE = fileURLToPath(new URL("..", import.meta.url));
 const BASE = "https://b.example";
 const SHA = "3f9a2c1b" + "0".repeat(56);
 const SHA2 = "ce47cd18" + "1".repeat(56);
@@ -653,5 +656,91 @@ describe("--release-only planning", () => {
   });
   it("reads each sheet from its warped_paper.tif under work/", () => {
     expect(locals(manifest)).toEqual({ [m.sheets["1948"].items[0].name]: { root: "work", rel: "1948/10/warped_paper.tif" } });
+  });
+});
+
+describe("sheet roots: work/ (as before) or warp/ (a series placed by the stitch)", () => {
+  // The script as it was before a sheet could say "root" (HEAD 900cbcd), frozen: an entry without a
+  // root must resolve exactly as these did.
+  const OLD_DOWNLOADS = path.resolve(process.env.DOWNLOADS_DIR || path.join(SITE, "../pipeline/data/downloads"));
+  const OLD_WORK = path.resolve(process.env.WORK_DIR || path.join(OLD_DOWNLOADS, "../work"));
+  const oldLocalPath = (u: { root?: string; local?: string }) => path.join(u.root === "work" ? OLD_WORK : OLD_DOWNLOADS, u.local!);
+  const oldAt = (series: string, id: string) => ({ root: "work", rel: `${series}/${id}/warped_paper.tif` });
+  const oldUpload = (to: string, series: string, id: string, bytes: number, sha256: string) =>
+    ({ to, local: `${series}/${id}/warped_paper.tif`, root: "work", bytes, sha256 });
+  const oldLocalItem = (series: string, id: string) => `work/${series}/${id}/warped_paper.tif`;
+  const oldReleaseOnlyLocals = (manifest: Result) => {
+    const out: Record<string, { root: string; rel: string }> = {};
+    for (const [series, s] of Object.entries(manifest.sheets)) {
+      for (const i of s.items) out[i.name] = { root: "work", rel: `${series}/${i.sheet}/warped_paper.tif` };
+    }
+    return out;
+  };
+  const WARP = path.resolve(process.env.WARP_DIR || path.join(OLD_DOWNLOADS, "../warp"));
+
+  const localPath = script.localPath as (u: { root?: string; local?: string }) => string;
+  const releaseOnlyLocals = script.releaseOnlyLocals as (manifest: unknown) => Record<string, { root: string; rel: string }>;
+  const warpSheet = (id = "a", md5 = MD5, sha = SHA2) => ({ ...sheet(id, md5, sha), name: `1921-sheet-${id}.tif`, root: "warp" });
+  const name1921 = (date: string, sha = SHA2) => versionedName({ series: "1921", layer: "sheet-01", date, sha256: sha, ext: "tif" });
+
+  it("an entry without a root reads, uploads and records exactly what it did before", () => {
+    const r = run(idx({}, { "1948": [sheet()] }));
+    const name = r.sheets["1948"].items[0].name;
+    expect(r.uploads[0]).toEqual(oldUpload(blobPath("1948", name), "1948", "10", 5, SHA2));
+    expect(localPath(r.uploads[0])).toBe(oldLocalPath(r.uploads[0]));
+    expect(localPath(r.uploads[0])).toBe(path.join(OLD_WORK, "1948/10/warped_paper.tif"));
+    expect(r.locals[name]).toEqual(oldAt("1948", "10"));
+    expect(Object.keys(r.sheets["1948"].items[0]).sort()).toEqual(["bytes", "md5", "name", "number", "sha256", "sheet", "updated"]);
+    expect(releaseOnlyLocals({ sheets: r.sheets })).toEqual(oldReleaseOnlyLocals(r));
+    const loc = plan(idx({}, { "1948": [sheet()] }), empty, hist, {}, new Map(), "2026-11-18", { local: true });
+    expect(loc.sheets["1948"].items[0].local).toBe(oldLocalItem("1948", "10"));
+    // downloads/ files resolve as before too
+    const lotsUp = run(idx({ "1948/lots.gpkg": lots() })).uploads[0];
+    expect(localPath(lotsUp)).toBe(oldLocalPath(lotsUp));
+  });
+
+  it('an entry with root "warp" reads and uploads from data/warp, and its manifest item says so', () => {
+    const r = run(idx({}, { "1921": [warpSheet()] }));
+    const name = name1921("2026-11-18");
+    expect(r.uploads[0]).toEqual({ to: blobPath("1921", name), local: "1921/a/warped_paper.tif", root: "warp", bytes: 5, sha256: SHA2 });
+    expect(localPath(r.uploads[0])).toBe(path.join(WARP, "1921/a/warped_paper.tif"));
+    expect(r.locals[name]).toEqual({ root: "warp", rel: "1921/a/warped_paper.tif" });
+    expect(r.sheets["1921"].items[0]).toMatchObject({ name, root: "warp" });
+    expect(releaseOnlyLocals({ sheets: r.sheets })).toEqual({ [name]: { root: "warp", rel: "1921/a/warped_paper.tif" } });
+    const loc = plan(idx({}, { "1921": [warpSheet()] }), empty, hist, {}, new Map(), "2026-11-18", { local: true });
+    expect(loc.sheets["1921"].items[0].local).toBe("warp/1921/a/warped_paper.tif");
+    // a rerun keeps the item as it is
+    const again = run(idx({}, { "1921": [warpSheet()] }), { files: {}, sheets: r.sheets }, { versions: r.newVersions }, r.numbers, new Map([[blobPath("1921", name), 5]]));
+    expect(again.sheets["1921"].items[0]).toBe(r.sheets["1921"].items[0]);
+    expect(again.uploads).toEqual([]);
+  });
+
+  it("a release zip reads a warp sheet from data/warp", () => {
+    const name = name1921("2026-11-18");
+    const release = { id: "2026-11-18", date: "2026-11-18", names: [name], extras: [] };
+    const history = { versions: [{ series: "1921", layer: "sheet-01", fmt: "cog", name, date: "2026-11-18", bytes: 5, sha256: SHA2 }] };
+    const zips = (script.releaseZips as (r: unknown, h: unknown, o: unknown) => Record<string, { entries: { name: string; file?: string }[] }>)(
+      release, history,
+      { locals: { [name]: { root: "warp", rel: "1921/a/warped_paper.tif" } }, base: BASE, listing: new Map(), license: "L", exists: () => true, size: () => 5 },
+    );
+    expect(zips.all.entries.find((e) => e.name === name)!.file).toBe(path.join(WARP, "1921/a/warped_paper.tif"));
+  });
+
+  it("the same bytes moved between work/ and warp/ keep their published name; only the item's root changes", () => {
+    const first = run(idx({}, { "1921": [{ ...warpSheet(), root: undefined }] }));
+    const old = first.sheets["1921"].items[0];
+    const moved = run(idx({}, { "1921": [warpSheet()] }), { files: {}, sheets: first.sheets }, { versions: first.newVersions }, first.numbers);
+    expect(moved.sheets["1921"].items[0]).toEqual({ ...old, root: "warp" });
+    expect(moved.uploads).toEqual([]);
+    expect(moved.newVersions).toEqual([]);
+    const back = run(idx({}, { "1921": [{ ...warpSheet(), root: undefined }] }), { files: {}, sheets: moved.sheets }, { versions: first.newVersions }, first.numbers);
+    expect(back.sheets["1921"].items[0]).toEqual(old);
+  });
+
+  it("an unknown root is refused by name", () => {
+    expect(() => run(idx({}, { "1921": [{ ...warpSheet(), root: "downloads" }] }))).toThrow(/1921\/a: unknown sheet root "downloads"/);
+    const items = [{ sheet: "a", number: "01", name: name1921("2026-11-18"), bytes: 5, md5: MD5, sha256: SHA2, updated: "2026-11-18", root: "wrap" }];
+    expect(() => releaseOnlyLocals({ sheets: { "1921": { updated: "2026-11-18", readme: "", items } } })).toThrow(/unknown sheet root "wrap"/);
+    expect(() => localPath({ root: "wrap", local: "1921/a/warped_paper.tif" })).toThrow(/unknown root "wrap"/);
   });
 });
