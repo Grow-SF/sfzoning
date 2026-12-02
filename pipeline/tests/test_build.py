@@ -1085,15 +1085,16 @@ def test_publish_1921_reads_the_placement_and_the_sheets_records_and_writes_what
         "warp-1921", "publish-1921"]
 
 
-def test_a_switched_series_page_patches_are_read_by_its_publish_once_there(tmp_path, monkeypatch):
-    # a patched sheet number (inputs/<S>/pages/<sheet>.json, merged by inputs.page_dict) decides whether a sheet is in
-    # the layers (stitch.layer_sheets): read once the folder exists, as warp-<S> reads it; nothing when it does not
+def test_a_switched_series_publish_reads_the_page_types(tmp_path, monkeypatch):
+    # the page types (inputs/page_kinds.csv) decide whether a page is in the layers (stitch.layer_sheets), so its publish
+    # always reads them; the series' reviews only when the folder exists
     owner = {"1921": "edition-1921"}
     monkeypatch.setattr(config, "PIPELINE_DIR", tmp_path)
-    assert not any(r.startswith("inputs/") for r in build.publish_tiles_stage("1921", owner).reads)
-    (tmp_path / "inputs" / "1921" / "pages").mkdir(parents=True)
-    reads = build.publish_tiles_stage("1921", owner).reads
-    assert [r for r in reads if r.startswith("inputs/")] == ["inputs/1921/pages"]
+    assert [r for r in build.publish_tiles_stage("1921", owner).reads if r.startswith("inputs/")] == [
+        "inputs/page_kinds.csv"]
+    (tmp_path / "inputs" / "1921" / "reviews").mkdir(parents=True)
+    assert [r for r in build.publish_tiles_stage("1921", owner).reads if r.startswith("inputs/")] == [
+        "inputs/page_kinds.csv", "inputs/1921/reviews"]
 
 
 def test_with_nothing_switched_no_stage_publishes_and_the_edition_publishes_as_before(monkeypatch):

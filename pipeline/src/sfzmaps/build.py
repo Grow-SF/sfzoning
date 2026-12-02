@@ -391,16 +391,17 @@ def publish_tiles_stage(s: str, owner: dict[str, str]) -> Stage:
     its edition's or period's stage leaves to it (`_tile_files`).  After `warp-<S>` (the placement it tiles: nothing publishes the
     series before it) and the series' edition or period (the sheets' records it reads, and its districts, which the
     review page links when they are there).  It reads the placement's rasters and footprints (data/warp/<S>); of the
-    old pipeline's sheets (data/work/<S>) score.json (draw order, status), page.json (sheet numbers) and changes.geojson
-    (the review page's overlay); the sheets' reviews (`manifest.status_of`) and page patches (`inputs.page_dict`: a
-    patched sheet number decides whether a sheet is in the layers, `stitch.layer_sheets`); the series' districts
+    old pipeline's sheets (data/work/<S>) score.json (draw order, status) and changes.geojson
+    (the review page's overlay); the sheets' reviews (`manifest.status_of`) and the hand-made page types
+    (inputs/page_kinds.csv: a page typed other than zoning is not in a zoning edition's layers,
+    `stitch.layer_sheets`); the series' districts
     folder (the review page links `<S>-districts.pmtiles` when it is there: a file that may not exist, so the folder
     its edition writes); the parcels (the review page's blocks, `reviewpage.ensure_blocks`); the review page's
     template; and the pinned GDAL tools that cut and tile.  Its code: the tile layer, the manifest, the review page
     (with `reviewpage.publish_series`, the order of the writes and the zooms) and the tiling, their import closure."""
     return Stage(
         f"publish-{s}", (), (), (f"warp-{s}", owner[s], "refdata"), command=("tiles", "--year", s, "--with-paper"),
-        reads=(f"data/warp/{s}", f"data/work/{s}", *_present(f"inputs/{s}/reviews", f"inputs/{s}/pages"),
+        reads=(f"data/warp/{s}", f"data/work/{s}", "inputs/page_kinds.csv", *_present(f"inputs/{s}/reviews"),
                f"data/out/{s}/districts", "data/ref/parcels.parquet", "src/sfzmaps/templates/review.html",
                "../pixi.toml", "../pixi.lock"),
         writes=tuple(f"data/out/{s}/{f}" for f in _tile_files(s)),

@@ -74,6 +74,10 @@ def tmp_tree(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "OUT_DIR", data / "out")
     monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921"}))
     work, warp = data / "work", data / "warp"
+    config.INPUTS_DIR.mkdir(parents=True, exist_ok=True)
+    (config.INPUTS_DIR / "page_kinds.csv").write_text(
+        "series,sheet,kind,map_type\n" + "".join(f"{s},{p},map,zoning\n" for s, p in (
+            ("1921", "a"), ("1921", "b"), ("1921", "dup"), ("1948", "c"))))
     # data/work: the old placement; dup has the best score, so it would be on top were it drawn
     for sid, x0, p50 in (("a", X0, 4.0), ("b", X0 + 20, 3.0), ("dup", X0 + 10, 2.0)):
         _sheet(work / "1921" / sid, x0, 10, OLD_RGB, OLD_RES)

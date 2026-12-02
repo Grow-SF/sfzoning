@@ -22,7 +22,6 @@ finder's recorded run (RUN) in one exclusive GPU turn, then its crossings on the
 `data/streets/<series>/<sheet>.npz` with what they were made from (`place.crossings`). This module imports only the
 crossings' file format and the finder, never the stitch or the warp.
 """
-import csv
 import hashlib
 import logging
 import math
@@ -37,6 +36,7 @@ from skimage.filters import threshold_otsu
 from skimage.morphology import skeletonize
 
 from sfzmaps import config
+from sfzmaps import pages as page_registry
 from sfzmaps.find import pages, read, wholesheet
 from sfzmaps.frame import data as frame_data
 from sfzmaps.place import crossings
@@ -357,27 +357,14 @@ def street_crossings(street: np.ndarray) -> tuple[Crossings, dict]:
 
 # ---------------------------------------------------------------- the stage: streets-<series>
 
-# definition: what a `map` page of inputs/page_kinds.csv shows (its `map_type` column, filled by hand); only `zoning`
-# pages are read and placed
-MAP_TYPES = ("zoning", "height", "special_use", "sign", "other")
-
-
 def series_sheets(series: str) -> list[str]:
-    """The series' sheets the placement works on: its `map` pages in inputs/page_kinds.csv whose `map_type` is
-    `zoning`, less its duplicate scans (inputs/<series>/duplicate_scans.csv, left out: a duplicate is never read or
-    placed), sorted.  Pages of another type (height, special use, sign districts, other) are not read and not placed.
-    `ValueError`, naming the series and the page, when a `map` page's `map_type` is blank or not one of MAP_TYPES;
-    `ValueError` when the series has no zoning page.  The same list for the streets stage and the placement
-    (`place.stage`)."""
-    with open(config.INPUTS_DIR / "page_kinds.csv", newline="") as f:
-        maps = {r["sheet"]: (r.get("map_type") or "").strip() for r in csv.DictReader(f)
-                if r["series"] == series and r["kind"] == "map"}
-    unknown = sorted(s for s, t in maps.items() if t not in MAP_TYPES)
-    if unknown:
-        raise ValueError(f"{series}: map page(s) {', '.join(unknown)} have a blank or unknown `map_type` in "
-                         f"inputs/page_kinds.csv (one of {', '.join(MAP_TYPES)}); nothing read or placed")
+    """The series' sheets the placement works on: its `map` pages whose `map_type` is `zoning`
+    (`sfzmaps.pages.map_types`, which refuses a blank or unknown type by series and page), less its duplicate scans
+    (inputs/<series>/duplicate_scans.csv, left out: a duplicate is never read or placed), sorted.  Pages of another
+    type (height, special use, sign districts, other) are not read and not placed.  `ValueError` when the series has
+    no zoning page.  The same list for the streets stage and the placement (`place.stage`)."""
     dup = pages.duplicate_scans(series)
-    sheets = sorted(s for s, t in maps.items() if t == "zoning" and s not in dup)
+    sheets = sorted(s for s, t in page_registry.map_types(series).items() if t == "zoning" and s not in dup)
     if not sheets:
         raise ValueError(f"{series}: no zoning map page (`map_type` in inputs/page_kinds.csv, less its duplicate "
                          "scans); nothing read or placed")

@@ -9,6 +9,7 @@ features, homography inliers) is the one dropped; see crop_box. The crop origin 
 offset from the photo's pixels (the owner's answer key "2-and-3.jpg.just-2.points") to
 page.png's.
 """
+import csv
 import functools
 import logging
 import re
@@ -19,6 +20,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from sfzmaps import config
 from sfzmaps.config import RAW_DIR
 
 log = logging.getLogger(__name__)
@@ -26,6 +28,24 @@ log = logging.getLogger(__name__)
 NON_MAP_1948 = {"index", "setback", "planning-code"}
 PLUS_DIR = "1980 Plus"
 _COMBO = re.compile(r"^(.+)-and-(.+)$")
+
+
+# definition: what a `map` page of inputs/page_kinds.csv shows (its hand-made `map_type` column)
+MAP_TYPES = ("zoning", "height", "special_use", "sign", "other")
+
+
+def map_types(series: str) -> dict[str, str]:
+    """{sheet: map_type} of the series' `map` pages in inputs/page_kinds.csv, the one reading of what a map page shows
+    (the placement's sheets and the tile layer both use it).  ValueError, naming the series and the pages, when a
+    `map` page's `map_type` is blank or not one of MAP_TYPES."""
+    with open(config.INPUTS_DIR / "page_kinds.csv", newline="") as f:
+        found = {r["sheet"]: (r.get("map_type") or "").strip() for r in csv.DictReader(f)
+                 if r["series"] == series and r["kind"] == "map"}
+    unknown = sorted(s for s, t in found.items() if t not in MAP_TYPES)
+    if unknown:
+        raise ValueError(f"{series}: map page(s) {', '.join(unknown)} have a blank or unknown `map_type` in "
+                         f"inputs/page_kinds.csv (one of {', '.join(MAP_TYPES)})")
+    return found
 
 
 @dataclass(frozen=True)

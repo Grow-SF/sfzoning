@@ -33,16 +33,3 @@ def test_page_patch_replaces_top_level_fields(tmp_path):
 def test_page_without_patch_is_the_machine_page(tmp_path):
     pj = _page(tmp_path)
     assert reading.load_page(pj).kind == "map" and inputs.page_dict(pj)["sheet_number"] == "5"
-
-
-def test_zoning_layer_reads_the_patched_sheet_number(tmp_path, monkeypatch):
-    from sfzmaps import stitch
-    from sfzmaps.districts.series import SERIES
-    monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
-    pj = _page(tmp_path, "1980-1990-zoning", "a")
-    _page(tmp_path, "1980-1990-zoning", "b")
-    p = inputs.page_patch_path("1980-1990-zoning", "a")
-    p.parent.mkdir(parents=True)
-    p.write_text(json.dumps({"sheet_number": "13SH"}))       # a height sheet, by its patch
-    assert SERIES["1980-1990-zoning"].role == "use" and pj.exists()
-    assert stitch.layer_sheets("1980-1990-zoning", ["a", "b"]) == ["b"]

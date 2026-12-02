@@ -12,7 +12,8 @@ resulting rasters in draw order, so it also stays correct if a cutline is imperf
 Where a series' placed sheets are: `place.switch.placement_root(series)`, data/warp for a series placed by the stitch
 (`switch.SWITCHED`) and data/work for every other.  The layer (`build_vrt`, `cut_sources`, `paper_backing`,
 `layer_inputs`, and so `publish_layer`) reads their rasters and footprints there.  The sheets' scores and page records
-stay data/work's (`load_scores`, `layer_sheets`).  `draw_order` and `footprint` take the placement as a required `root`:
+stay data/work's (`load_scores`); which pages belong in a zoning edition's layer is the hand-made page type
+(`layer_sheets`).  `draw_order` and `footprint` take the placement as a required `root`:
 the layer passes `switch.placement_root(series)`, and the district readers (`districts.sampling`, `districts.check`)
 pass data/work, the old placement their readings were made through (design §8, Question 1 (a)).
 """
@@ -20,13 +21,12 @@ from __future__ import annotations
 
 import json
 import math
-import re
 import shutil
 import subprocess
 
 from pathlib import Path
 
-from sfzmaps import config, inputs, manifest
+from sfzmaps import config, manifest
 from sfzmaps.place import switch
 from sfzmaps.score import SheetScore
 
@@ -203,29 +203,19 @@ def paper_backing(series: str, order: list[str]) -> Path | None:
     return out
 
 
-# Sheets the 1964-1980 books bind beside the zoning sheets: height (1H, 13SH), special-use
-# (2SU, 1SUa) and sign-district (SSD) maps.  They are placed like any sheet, but a zoning
-# edition's map layers show only its zoning sheets.
-_NON_ZONING_SHEET = re.compile(r"\d*(H|SH|SU[a-z]?|SSD)")
-
-
 def layer_sheets(series: str, order: list[str]) -> list[str]:
-    """`order` without the non-zoning sheets when `series` is a zoning (use) edition; height
-    and other series keep every sheet.  An unread sheet number keeps the sheet."""
+    """`order` without the pages typed other than `zoning` (`pages.map_types`: the height, special-use and sign-district
+    pages the 1964-1980 books bind beside the zoning sheets) when `series` is a zoning (use) edition; height and other
+    series keep every sheet.  The same fact, from the same hand-made type, that picks the sheets the placement works on
+    (`place.streets.series_sheets`)."""
+    from sfzmaps import pages
     from sfzmaps.districts.series import SERIES
 
     info = SERIES.get(series)
     if info is None or info.role != "use":
         return order
-
-    def number(sid: str) -> str:
-        try:
-            n = inputs.page_dict(config.WORK_DIR / series / sid / "page.json").get("sheet_number")
-        except (OSError, ValueError):
-            return ""
-        return str(n or "").strip()
-
-    return [s for s in order if not _NON_ZONING_SHEET.fullmatch(number(s))]
+    types = pages.map_types(series)
+    return [s for s in order if types.get(s, "zoning") == "zoning"]
 
 
 def build_vrt(series: str, scores: dict[str, SheetScore] | None = None, paper: bool = False) -> Path:

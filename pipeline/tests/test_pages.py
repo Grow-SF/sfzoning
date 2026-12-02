@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from sfzmaps import pages
+from sfzmaps import config, pages
 
 
 def touch(p: Path) -> Path:
@@ -221,3 +221,23 @@ def test_crop_box_refuses_undecidable_photo(tmp_path):
     cv2.imwrite(str(a / "3.jpg"), _page_art(99))   # matches neither frame
     with pytest.raises(RuntimeError, match="cannot tell"):
         pages.crop_box({p.sheet_id: p for p in pages.discover(tmp_path)}["2"])
+
+
+def _kinds(tmp_path, monkeypatch, rows):
+    """a temporary inputs/page_kinds.csv with `rows` ((sheet, kind, map_type)) of series S, and a map page of T"""
+    monkeypatch.setattr(config, "INPUTS_DIR", tmp_path)
+    (tmp_path / "page_kinds.csv").write_text(
+        "series,sheet,kind,map_type\n" + "".join(f"S,{a},{b},{c}\n" for a, b, c in rows) + "T,t,map,height\n")
+
+
+def test_map_types_are_those_of_the_series_map_pages_only(tmp_path, monkeypatch):
+    _kinds(tmp_path, monkeypatch, [("p1", "map", "zoning"), ("p2", "map", "sign"), ("p0", "text", "")])
+    assert pages.map_types("S") == {"p1": "zoning", "p2": "sign"}
+
+
+@pytest.mark.parametrize("bad", ["", "zonning"])
+def test_a_map_page_with_a_blank_or_unknown_type_is_refused_by_series_and_page(tmp_path, monkeypatch, bad):
+    _kinds(tmp_path, monkeypatch, [("p1", "map", "zoning"), ("p9", "map", bad)])
+    with pytest.raises(ValueError) as e:
+        pages.map_types("S")
+    assert "S" in str(e.value) and "p9" in str(e.value)

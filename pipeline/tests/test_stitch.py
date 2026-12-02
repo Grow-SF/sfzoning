@@ -40,6 +40,7 @@ def _score(sheet_dir, passed, p50, reason=None):
 def work(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
     monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
+    _types(tmp_path, monkeypatch, "none", {})        # no typed page: a zoning edition's layer keeps every sheet
     return tmp_path
 
 
@@ -153,24 +154,27 @@ def test_black_ink_is_not_nodata(work):
         assert ds.read(4).min() == 255 and ds.read(1).max() == 0
 
 
-def _page(sheet_dir, number):
-    (sheet_dir / "page.json").write_text(json.dumps({"kind": "map", "sheet_number": number}))
+def _types(tmp_path, monkeypatch, series, types):
+    """a temporary inputs/page_kinds.csv typing the map pages of `series` ({sheet: map_type})"""
+    monkeypatch.setattr(config, "INPUTS_DIR", tmp_path / "inputs")
+    (tmp_path / "inputs").mkdir(exist_ok=True)
+    (tmp_path / "inputs" / "page_kinds.csv").write_text(
+        "series,sheet,kind,map_type\n" + "".join(f"{series},{s},map,{t}\n" for s, t in types.items()))
 
 
-def test_zoning_layer_leaves_out_height_su_and_sign_sheets(work):
-    # mixed books (1964-1980) bind 1..13 with 1H..13H, SH, SU and SSD sheets; only zoning
-    # sheets belong in a zoning edition's map layers
+def test_zoning_layer_keeps_only_the_pages_typed_zoning(work, tmp_path, monkeypatch):
+    # mixed books (1964-1980) bind height, special-use and sign-district pages beside the zoning sheets; only the
+    # pages typed `zoning` belong in a zoning edition's map layers
     w = config.WORK_DIR / "1972"
-    nums = {"z1": "1", "z5a": "5A", "unread": None, "h": "10H", "sh": "13SH", "su": "1SUa",
-            "su2": "2SU", "ssd": "SSD"}
-    for i, (sid, num) in enumerate(nums.items()):
+    types = {"z1": "zoning", "z5a": "zoning", "h": "height", "sh": "height", "su": "special_use", "ssd": "sign"}
+    _types(tmp_path, monkeypatch, "1972", types)
+    for i, sid in enumerate(types):
         _tif(w / sid / "warped.tif", 6_000_000 + 45 * i, 100)
         _score(w / sid, True, 3.0 + i)
-        _page(w / sid, num)
     names = sorted(_sid(s) for s in _sources(stitch.build_vrt("1972")))
-    assert names == ["unread", "z1", "z5a"]
+    assert names == ["z1", "z5a"]
     from sfzmaps.districts import sampling
-    assert len(sampling.sheet_order("1972")) == len(nums)   # districts still see every sheet
+    assert len(sampling.sheet_order("1972")) == len(types)   # districts still see every sheet
 
 
 def test_height_series_keeps_its_height_sheets(work):
@@ -178,7 +182,6 @@ def test_height_series_keeps_its_height_sheets(work):
     for i, (sid, num) in enumerate([("a", "1H"), ("b", "2H")]):
         _tif(w / sid / "warped.tif", 6_000_000 + 45 * i, 100)
         _score(w / sid, True, 3.0)
-        _page(w / sid, num)
     assert sorted(_sid(s) for s in _sources(stitch.build_vrt("1980-1990-height"))) == ["a", "b"]
 
 
@@ -190,6 +193,7 @@ def layer(tmp_path, monkeypatch):
     from sfzmaps.score import SheetScore
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
     monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
+    _types(tmp_path, monkeypatch, "1948", {"a": "zoning", "b": "zoning"})
     for sid in ("a", "b"):
         d = tmp_path / "work" / "1948" / sid
         d.mkdir(parents=True)
