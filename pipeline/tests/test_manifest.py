@@ -42,17 +42,17 @@ def _read(p):
 
 
 def test_manifest_marks_needs_review(work):
-    w = config.WORK_DIR / "1960"
+    w = config.WORK_DIR / "1964"
     _warp(w / "a")
     _warp(w / "b")
     (w / "c").mkdir()
     (w / "b" / "score.json").write_text(json.dumps({"answer_key_fallback": True}))
     scores = {"a": _score(True), "b": _score(False, float("nan"), float("nan"), "holdout_median"),
               "c": SheetScore.empty("skipped: index")}
-    first = manifest.write("1960", scores).read_bytes()
+    first = manifest.write("1964", scores).read_bytes()
     os.utime(w / "a" / "warped.tif", ns=(1, 1))                   # same bytes, another file time
-    m = _read(manifest.write("1960", scores))
-    assert (config.OUT_DIR / "1960" / "manifest.json").read_bytes() == first          # no clock or file time in it
+    m = _read(manifest.write("1964", scores))
+    assert (config.OUT_DIR / "1964" / "manifest.json").read_bytes() == first          # no clock or file time in it
     by = {s["sheet_id"]: s for s in m["sheets"]}
     assert by["a"]["status"] == "passed" and by["a"]["reason"] is None
     assert by["a"]["holdout_p50_ft"] == 3.0 and by["a"]["answer_key_fallback"] is False
@@ -62,17 +62,17 @@ def test_manifest_marks_needs_review(work):
     assert -123 < lon < -122 and 37 < lat < 38 and len(by["a"]["bounds_wgs84"]) == 4
     assert by["c"]["status"] == "needs_review" and by["c"]["bounds_wgs84"] is None
     assert by["c"]["reason"] == "skipped: index"
-    assert m["pmtiles"] == "1960.pmtiles" and m["tile_report"] is None and m["credit"] is None
-    assert m["series"] == "1960" and set(m) == {"series", "credit", "pmtiles", "tile_report", "sheets"}
+    assert m["pmtiles"] == "1964.pmtiles" and m["tile_report"] is None and m["credit"] is None
+    assert m["series"] == "1964" and set(m) == {"series", "credit", "pmtiles", "tile_report", "sheets"}
 
 
 def test_manifest_review_status_wins(work):
-    w = config.WORK_DIR / "1960"
+    w = config.WORK_DIR / "1964"
     for sid, st in [("a", "edited"), ("b", "accepted"), ("c", "needs_work")]:
         _warp(w / sid)
         _mk(inputs.review_path(w.name, sid)).write_text(json.dumps({"status": st}))
     scores = {k: _score(False, reason="holdout_median") for k in "abc"}
-    by = {s["sheet_id"]: s for s in _read(manifest.write("1960", scores))["sheets"]}
+    by = {s["sheet_id"]: s for s in _read(manifest.write("1964", scores))["sheets"]}
     assert (by["a"]["status"], by["b"]["status"], by["c"]["status"]) == ("edited", "accepted", "needs_review")
     assert by["a"]["reason"] == "holdout_median"
 
