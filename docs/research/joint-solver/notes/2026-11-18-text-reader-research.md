@@ -59,14 +59,14 @@ is no text dump.
 
 Three of the owner's decisions frame everything below:
 
-- **No LLM output at inference** (11-16, memory `deterministic-no-llm-answers`). Paid or free, saved or fresh: none
+- **No LLM output at inference** (11-16). Paid or free, saved or fresh: none
   of it enters the pipeline that makes a map. This later reached the saved reads too, once our reader could replace
   them.
-- **Terra and Sol are training labels and the scoring set only** (11-16 about 10:50, memory
-  `terra-outputs-as-training-data`). "For future maps I don't want to run paid calls. And I know it misses text."
+- **Terra and Sol are training labels and the scoring set only** (11-16 about 10:50).
+  "For future maps I don't want to run paid calls. And I know it misses text."
   So our detector must find text boxes without outside information, and Terra's reads score it.
 - **A somewhat worse reader than the LLM reads is acceptable** (11-16 about 11:15), and "it's okay to just be
-  better" (memory `ship-better-not-perfect`): the published map has many errors.
+  better": the published map has many errors.
 
 On 11-16 about 18:30 the owner held the 2000 publish until the solve's labels came from our own detector and reader.
 On 11-18 the owner reversed that for this release.
@@ -123,7 +123,8 @@ On 11-18 the owner reversed that for this release.
 ## 5. The headline table
 
 All 699 answered code labels, each quarter read by a detector and a reader that never saw it, seed 0. Intervals
-resample whole blocks. Sources: `pipeline/data/solver/experiments/wordread/detector/runs/<run>/vs_*.json`.
+resample whole blocks. Sources: each run's `vs_*.json`, which `scripts/wordread/run_detector.py` writes under
+`pipeline/data/solver/experiments/wordread/detector/runs/` (not in git).
 
 "Today" is the shipped stages: `solver-boxes` read by the text reader.
 
@@ -242,7 +243,7 @@ Results: `docs/research/joint-solver/notes/2026-11-16-search-move-and-reader-spi
   - Measure: the owner's answered labels with a Terra box (662), three seeds, against the template reader.
   - Result: top-1 0.956-0.973 and -log p 0.102-0.126, against 0.949 / 0.186. About 800 times faster (0.02 s against
     16 s a label), deterministic on CPU. docTR's pretrained reader stayed a little ahead.
-  - Verdict: adopted (the owner). Lesson: weigh a large cost gap plainly (memory `weigh-cost-in-near-ties`).
+  - Verdict: adopted (the owner). Lesson: weigh a large cost gap plainly.
 - **S0, the template reader as the only reading** (`scripts/spikes/s0_reader_only.py`, 02dd797, 7e62d73).
   - Measure: the solve with the template reader's posterior in place of the saved readings, label positions still
     from the saved reads; old search (final 7,100 wrong lots).
@@ -261,7 +262,7 @@ Results: `docs/research/joint-solver/notes/2026-11-16-search-move-and-reader-spi
 - **Idea.** Can the zoning-trained detector and reader read height labels?
 - **Result.** The detector and S3 boxes found 218 of 221 saved height labels; the reader read 2 (8% with a height
   grammar). It never saw "NN-X" or "OS", and read "OS" upside down as "SO". Outputs
-  `pipeline/data/solver/experiments/spike-heights/`.
+  by `scripts/spikes/heights_spike.py`, into `pipeline/data/solver/experiments/spike-heights/` (not in git).
 - **Verdict.** Not pursued; heights ship as published.
 
 #### The text reader's labels, T0-T3 (11-16 21:00 to 11-17 01:26)
@@ -284,8 +285,8 @@ Results: `docs/research/joint-solver/notes/2026-11-16-search-move-and-reader-spi
 
 - **Idea.** Test the T2 implementer's guess that the held-out detectors over-call line ink because of the
   328-pixel unknown disc, before retraining (the owner's "do the cheap test").
-- **Built.** `scripts/spikes/detector_overcall.py` (ba36061); results
-  `pipeline/data/solver/experiments/detector-overcall/results.md`; the root-cause note
+- **Built.** `scripts/spikes/detector_overcall.py` (ba36061); it writes its
+  results to `pipeline/data/solver/experiments/detector-overcall/` (not in git); the root-cause note
   `docs/research/joint-solver/notes/2026-11-16-text-target-root-cause.md` (dc32995); the literature note
   `2026-11-16-text-graphics-separation-literature.md`.
 - **Result.** Non-text line ink called text: 31% inside the discs for the held-out detectors, 0.1-0.3% for 30-pixel
@@ -501,8 +502,8 @@ Every item was to be screened on NE at two seeds and kept by a rule written befo
 ### 6.3 End to end, 11-17 evening
 
 After "you absolutely should have validated the ideas before spending 8 hours on them", the ruling was end to end
-first: new boxes into today's reader into the headline, before any more polish. Every run below is in
-`pipeline/data/solver/experiments/wordread/detector/runs/`.
+first: new boxes into today's reader into the headline, before any more polish. Every run below wrote to
+`pipeline/data/solver/experiments/wordread/detector/runs/` (not in git).
 
 #### crude-map
 
@@ -565,8 +566,7 @@ first: new boxes into today's reader into the headline, before any more polish. 
   kind), layer chips, upright readings that avoid each other, tap for details in a bottom sheet, a navigator through
   the wrong labels with their causes, versions as a segmented control. Numbers byte-identical. Published v4 at
   https://claude.ai/artifact/2xzg3uJiXy9xxN7botpGmf; learned-links later added as a fourth version.
-- **Verdict.** Done. **Lesson.** Every result needs its map page, and the page must work on a phone (memory
-  `show-each-step-on-page`).
+- **Verdict.** Done. **Lesson.** Every result needs its map page, and the page must work on a phone.
 
 #### Learned links and the boundary diagnostic
 
@@ -591,8 +591,8 @@ first: new boxes into today's reader into the headline, before any more polish. 
 ## 7. Why the best version still gets labels wrong: the five-way causes
 
 Each wrong label is put in one cause by Terra's words and their ink inside the box at the label's point
-(`scripts/wordread/label_causes.py`; a box "holds" a word when more than half its ink is inside). Results
-`pipeline/data/solver/experiments/wordread/causes/`; page https://claude.ai/artifact/SC6Ut8UjjpNSVHR6iBANLk.
+(`scripts/wordread/label_causes.py`; a box "holds" a word when more than half its ink is inside). It writes
+`pipeline/data/solver/experiments/wordread/causes/` (not in git); page https://claude.ai/artifact/SC6Ut8UjjpNSVHR6iBANLk.
 
 | Cause | Today | Map | Kind | Links |
 |---|---|---|---|---|
@@ -655,24 +655,20 @@ it could land on either side of the published map.
 
 ## 9. The owner's working rules this research taught
 
-Each rule is in memory or the decisions log; this list points to them and to the moment that taught it.
+Each rule was kept in working notes outside the repository; this list gives the moment that taught it.
 
-- **No hand-set cutoffs** (memory `probabilities-not-cutoffs`). Taught on 11-17 at 10:35 ("I KEEP TELLING YOU..."),
+- **No hand-set cutoffs.** Taught on 11-17 at 10:35 ("I KEEP TELLING YOU..."),
   again for the core size (11:10) and the tag split (18:35). The spec had reworded the rule as "thresholds are
   fitted or measured", which let measured cutoffs in; fixed in 26985e3.
-- **Validate end to end first** (memory `principled-loop`; also `test-the-cause-first`). Taught on 11-17 at 17:20
+- **Validate end to end first**, and test the cause first. Taught on 11-17 at 17:20
   ("you absolutely should have validated the ideas before spending 8 hours on them"), and on 11-16 at 23:20 ("Did
-  you reach for 'likely cause' without validating your hunch?"). Quality before reproducibility: 11-16 at 10:10
-  (decisions log).
-- **Show results on usable map pages** (memory `show-each-step-on-page`, `pictures-need-a-purpose`). Taught on 11-17 at
+  you reach for 'likely cause' without validating your hunch?"). Quality before reproducibility: 11-16 at 10:10.
+- **Show results on usable map pages**, and say what each picture is for. Taught on 11-17 at
   17:10, 22:45 and 22:50 ("Bro this is unusable"). Publish intermediate results as they land.
-- **No LLM at inference** (memory `deterministic-no-llm-answers`, `terra-outputs-as-training-data`). Set on 11-16;
-  set aside for this release on 11-18 (decisions log).
-- Also from this stretch: weigh a large cost gap plainly (`weigh-cost-in-near-ties`, S2); a blank answer is not a
-  choice (`blank-answer-is-not-a-choice`, T1 at 22:37); a correction of a proposal is not a go
-  (`wait-for-go-ahead`).
-
-The decisions log (`decisions-log` in memory) holds every turn in order.
+- **No LLM at inference**; Terra's outputs are training data only. Set on 11-16;
+  set aside for this release on 11-18.
+- Also from this stretch: weigh a large cost gap plainly (S2); a blank answer is not a
+  choice (T1 at 22:37); a correction of a proposal is not a go.
 
 ## 10. If we resume
 
@@ -731,21 +727,22 @@ named in its file name.
   scan (`2026-11-16-text-pipeline-from-the-scan-design.md`), search move and reader spikes, text reader labels and
   publish, text detector text vs line, map text fields way.
 
-### Results (not in git; under `pipeline/data/solver/experiments/`)
+### Results (not in git)
 
-| Path | What |
+The runs wrote their results under `pipeline/data/solver/experiments/`, which is not in git. The scripts that write
+them are in the repository:
+
+| Scripts | What they write |
 |---|---|
-| `wordread/detector/runs/` | Every detector run: `a-*-s0`, `a-ne-s1`, `af-ne-s0`, `aff-ne-s0`, `b-*`, `code-ne-s0` (models, chance, words), and the chains `crude-map-all-s0`, `crude-kind-map-all-s0`, `crude-links-all-s0`, `crude-aff-*` (boxes, reads, `vs_today.json` and paired comparisons) |
-| `wordread/detector/links/` | Learned links: models, pair counts, `boundaries.json` |
-| `wordread/causes/` | The five-way causes: `causes-<run>.json`, `labels-<run>.parquet`, crops |
-| `wordread/review/` | Review pages: `crude-kind/review.html` (four versions), `crude-map/`, `baseline/`, `preview-heads/`, `pack-prelim/`, `choose-prelim/`, `code-spotting/` |
-| `wordread/runs/` | Task 4's reader runs |
-| `wordread/packs/`, `wordread/choose*/`, `wordread/boxmodel/`, `wordread/scenes/`, `wordread/reader/` | Tasks 10, 9/11, 15, 13, 3 |
-| `wordread/pages/progress/` | The progress page's source (`progress.src.html`, `inline.py`, the built page), copied from the scratchpad |
-| `wordread/writeup/index.html` | This note as a phone-readable page |
-| `textlines/` | Text vs line: runs, baselines, panels, `sdd-records/` |
-| `spike-s0/`, `spike-s1/`, `spike-s2/`, `spike-s3/`, `spike-heights/`, `detector-overcall/` | The spikes |
-| `text-reader-plan/final-before/` | The solve before T1 (the saved-reads baseline, 4,543 wrong lots) |
+| `pipeline/scripts/wordread/run_detector.py`, `links.py` | Every detector run (`a-*-s0`, `a-ne-s1`, `af-ne-s0`, `aff-ne-s0`, `b-*`, `code-ne-s0`: models, chance, words), the chains `crude-map-all-s0`, `crude-kind-map-all-s0`, `crude-links-all-s0`, `crude-aff-*` (boxes, reads, `vs_today.json` and paired comparisons), and the learned links |
+| `pipeline/scripts/wordread/label_causes.py` | The five-way causes: `causes-<run>.json`, `labels-<run>.parquet`, crops |
+| `pipeline/scripts/wordread/review_page.py`, `preview_heads.py`, `spot_page.py` | Review pages (crude-kind in four versions, crude-map, baseline, preview heads, pack and choose prelims, code spotting) |
+| `pipeline/scripts/wordread/run_reader.py`, `build_pack.py`, `run_choose_pack.py`, `run_boxmodel.py`, `run_scenes.py` | The reader runs (Task 4), packs (Task 10), choose (Tasks 9/11), box model (Task 15), scenes (Task 13) and the reader folder (Task 3) |
+| `pipeline/scripts/textlines/` | Text vs line: runs, baselines, panels |
+| `pipeline/scripts/spikes/` | The spikes S0-S3, heights and the detector over-call |
+
+The progress page is among the published pages below; its source, this note as a phone-readable page and the solve
+before T1 (the saved-reads baseline, 4,543 wrong lots) were kept with the results.
 
 Stage outputs: `pipeline/data/solver/text/` (`solver-text`), `text-reader/` (the four held-out detectors),
 `boxes/`, `text-crops/`, `text-train/`, `text-read/` (the text reader).

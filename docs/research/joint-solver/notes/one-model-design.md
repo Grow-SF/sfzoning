@@ -128,7 +128,7 @@
   - Weight checked, not tuned: 0.4 / 0.5 / 0.6 on the trees give .0457 / .0456 / .0457.
 - Held out, all quarters: .0456 vs today's .0494; missed 2,652 vs 2,690; false 2,189 vs 2,501.
 - Case B (revised): per situation, the held-out chance given dark ink / no ink matches the real rate within a few
-  points (pics/onemodel_bysit.png).  Overall calibration is slightly over-sure at the low end (says 0.09%, real 0.21%).
+  points.  Overall calibration is slightly over-sure at the low end (says 0.09%, real 0.21%).
 - Gap 1 traced (zgap1.py): printed text sits on the district line.  The nearest ink is an 8-ft stroke with letter share
   0.63, and the two lots are tiny (2,071 / 3,054 sq ft), cut into pieces by text and line; separated at 3 of 16 levels.
   -> its own failure kind: needs a synthetic case (case C) before any fix.

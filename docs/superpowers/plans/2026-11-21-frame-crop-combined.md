@@ -84,7 +84,7 @@ are in fold 0's training set, so their pictures are in-sample and are labelled s
     `data/frame-arch-fold16/fold-0/folds/fold-0/seed-0/step-04000.pt` with `model.BUCKET = 256`, at T 2.086.
 
   W is the largest side-position error of (b) against the labels on the 6 held sheets × 1.5; report it.
-- [ ] **Step 3: Report** to `.superpowers/sdd/2026-11-20-frame-crop/combined-test-report.md`:
+- [ ] **Step 3: Report** (in the task's report, a working file outside the repository):
   - per held sheet and pooled: cost, frame_kept, map_cut, and the cost split into layout and edge (100 px from the
     label's outline), for (a), (b), (c) and the region network's per-pixel cut (381,666 pooled; layout 159,954);
   - a side-by-side picture of (a) | (b) | (c) for the 1948 pages;
@@ -228,8 +228,8 @@ def test_page_logits_shape_and_orientation(): ...               # (3, h, w); a l
 
 ### Task 4: The shape decision, frame (`frame/shape.py`, part 1)
 
-Port from `pipeline/scripts/spikes/issue71_shape.py` (the measured, working spike). Its report,
-`.superpowers/sdd/2026-11-20-frame-crop/spike-shape-report.md`, section "What I did differently from the brief",
+Port from `pipeline/scripts/spikes/issue71_shape.py` (the measured, working spike). Its report
+(a working file outside the repository), section "What I did differently from the brief",
 lists ten findings; each is a requirement here.
 
 **Files:**
@@ -330,7 +330,8 @@ def test_partly_framed_page_keeps_its_corners():
     With `maps > 1`, fall back to `decide.decide(p, lum, maps)` and say so in the log.
   - `on_paper(frame, notches, blocks, p, lum) -> tuple[Frame, list, list]`: the cut lies on paper (label rule 1;
     Task 1b: frame/legend ink left in 1.19% → 0.81%, map cut 0.136% → 0.139%). Port from
-    `scripts/spikes/issue71_on_paper.py`; its report is `.superpowers/sdd/2026-11-21-frame-crop-combined/on-paper-report.md`.
+    `scripts/spikes/issue71_on_paper.py`; its report was a working file outside the
+    repository.
     - Each line slides along its normal within one patch width (`max(page sides) / layout.LONG_PATCHES` px) of where
       the fit put it.
     - It takes the position minimising E(t) + `COST_FRAME` × (the ink in the first kept row), where E(t) is the

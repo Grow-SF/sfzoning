@@ -69,8 +69,8 @@ Held out by quarter and scored against the April 2000 table. The 33 data-error p
   - 1 label pulling a lot;
   - 1 that only counts as a hole once the data-error parcels are left out.
 - **Tried and not adopted:** reading walls along whole borders (an ink model per border point, and learned walls
-  coupled at junctions). It closed small gaps in the walls but did not improve the solve. That code stays on the local
-  R&D branch `bubble-rnd/wall-field`, not in this PR.
+  coupled at junctions). It closed small gaps in the walls but did not improve the solve. That code stays on a local
+  R&D branch that was not pushed, not in this PR.
 
 ## Where it needs manual checks
 
@@ -85,11 +85,12 @@ Held out by quarter and scored against the April 2000 table. The 33 data-error p
 
 - Not wired into `sfzmaps` or the published tiles.
 - **The inputs cannot be rebuilt from this branch.** The wall odds, label readings, sheet warp, merged page, lot
-  grid and scored lots were made by R&D scripts (local branches `bubble-rnd/snapshot-w3` and `zoning-lines-rnd`,
-  not pushed). The wall odds were fitted on per-sheet cleaned pages, and the scored lots come from an old R&D run.
+  grid and scored lots were made by R&D scripts (on branches that were not pushed). The wall odds were fitted on
+  per-sheet cleaned pages, and the scored lots come from an old R&D run.
   Making every input reproducible from the scans, the DataSF tables and the saved reads is in progress.
 - **The scores use a corrected table.** At 888 lots in 216 groups, LLM helpers judged that the map prints the
-  run's code, not the table's, and those lots count as the run's code (`k8/judge2/final2.csv`).
+  run's code, not the table's, and those lots count as the run's code
+  (`pipeline/inputs/zoning-2000/table-corrections.csv`).
 - The 101 hand-checked leader moves placement learns from are rows of `inputs/2000-digital-zoning/label_fixes.csv`
   that are not committed yet.
 - Extra package for these scripts only: `PyMaxflow` (GPL-3.0, which can be combined with AGPL-3.0).

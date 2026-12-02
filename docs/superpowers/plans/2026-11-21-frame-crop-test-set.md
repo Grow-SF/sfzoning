@@ -276,7 +276,7 @@ cannot be fixed in the fit.
   - two each from 1921, 1929, 1935 and 1948 that have a compass rose drawn over the map and a section badge;
   - two from the 1980–1990 special-use series with the small block that was missed on test sheet p05.
 
-  Drawn by agents with the brief `.superpowers/sdd/2026-11-21-frame-crop-combined/test-labels-brief.md`, pointed at
+  Drawn by agents with a written brief (a working file outside the repository), pointed at
   the training folder. The controller checks each against its scan.
 - [ ] **Step 3: Commit the labels.** Then `sfzmaps frame --dev` (budget: 18 minutes, the model is refitted). Report
   the per-box table before | after.
@@ -302,7 +302,7 @@ cannot be fixed in the fit.
 ### Task 7: Cleanup, review, pull request
 
 - [ ] **Step 1:** Delete dead code and the spikes of superseded designs. A whole-branch review covers:
-  - the deferred minors in the three ledgers under `.superpowers/sdd/`;
+  - the deferred minors in the three ledgers (working logs outside the repository);
   - the licence notices;
   - the fresh-clone check.
 - [ ] **Step 2:** Run the full suite; push; open the PR against `main` with the test table and the pictures. The owner

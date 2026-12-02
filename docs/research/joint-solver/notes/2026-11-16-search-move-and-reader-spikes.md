@@ -1,8 +1,8 @@
 # The compound search move, the max-flow swap and the reader spikes: results (2026-11-16)
 
 Plan: `docs/superpowers/plans/2026-11-16-search-move-and-reader-spikes.md`. Built by subagents, each task reviewed.
-All commits are local on `solver`, between 9358c9b and the head. The outputs are under
-`pipeline/data/solver/experiments/`.
+The commits, from 9358c9b on, were made on a branch that was not pushed. The runs wrote their outputs under
+`pipeline/data/solver/experiments/`, which is not in git.
 
 ## Built
 

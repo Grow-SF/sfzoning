@@ -18,8 +18,8 @@ downstream for the owner, who decides adoption.
 **Tech Stack:** Python 3, numpy, OpenCV, PyTorch (mps), pytest. No DVC change in this plan.
 
 **Spec:** `docs/superpowers/specs/2026-11-17-text-detector-text-vs-line-design.md`.
-- Spec red team: `pipeline/data/solver/experiments/redteam-text-vs-line/findings.md`.
-- Plan red team, folded in here: `.superpowers/sdd/redteam-text-vs-line-plan.md`.
+- Spec red team: `docs/research/joint-solver/notes/2026-11-18-text-reader-records/redteam-text-vs-line-design.md`.
+- Plan red team, folded in here: `docs/research/joint-solver/notes/2026-11-18-text-reader-records/redteam-text-vs-line-plan.md`.
 - Root cause: `docs/research/joint-solver/notes/2026-11-16-text-target-root-cause.md`.
 
 ## Global Constraints
@@ -29,7 +29,8 @@ downstream for the owner, who decides adoption.
     `pipeline/src`, `inputs`, `dvc.yaml`, `pyproject.toml` or `uv.lock`, makes a running `sfzmaps build` refuse to
     record (`src/sfzmaps/build.py:509,624,665,706-711`).
   - Before creating or editing any such file, and before any commit: `pgrep -fl 'sfzmaps (build|stage)'` must be
-    empty, and the T3 ledger (`.superpowers/sdd/2026-11-16-text-reader-labels-and-publish/progress.md`) must show
+    empty, and the T3 ledger (archived as
+    `docs/research/joint-solver/notes/2026-11-18-text-reader-records/2026-11-16-text-reader-labels-and-publish/progress.md`) must show
     T3's builds recorded.
 - **No stage's import closure changes.**
   - `textnet/data.py` and `train.py` gain no new imports. `linerules.py` imports nothing from `sfzmaps.solver` but

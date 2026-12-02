@@ -9,7 +9,7 @@ red team, fixes and the build, autonomously ("No questions"). Calls marked *(my 
 Pipeline data (~30 GB) lives in git-ignored `pipeline/data/`. Nothing records which version of
 it built what is live. On 2026-11-01 that let two things through:
 
-1. **A stale copy published.** A worktree (`.claude/worktrees/cache-maybe`) had its own copy of
+1. **A stale copy published.** Another worktree had its own copy of
    `data/out/`. It built the shared districts from 10-30 height reads, and 4,304 lots' 1980–1990
    lot cards went live with wrong heights (fixed by PR #19).
 2. **A missing input went unnoticed.** `data/overrides/` (the zoning corrections from PRs

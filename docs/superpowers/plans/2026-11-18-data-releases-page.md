@@ -17,8 +17,7 @@ publish script and served from Blob by redirect.
 `client-zip` (already a dependency; ZIP64 for the 6.6 GB zip), Vitest.
 
 **Spec:** `docs/superpowers/specs/2026-11-18-data-releases-page-design.md` (read it with this plan).
-Agreed look: `.superpowers/brainstorm/13322-1795048131/content/releases-v6.html` (git-ignored, this
-checkout only); match its layout, colours and behaviour.
+Agreed look: the brainstorm's mockup `releases-v6.html` (git-ignored, not in the repository); match its layout, colours and behaviour.
 
 ## Global Constraints
 
@@ -192,9 +191,9 @@ checkout only); match its layout, colours and behaviour.
 No new code beyond the guard tests; this is the backfill the spec calls for (release `2026-11-18`).
 
 - [ ] **Step 1: Set up pipeline data** in this worktree:
-  `pipeline/scripts/worktree-data.sh /Users/sbuss/workspace/sfzoning` — Expected: `pipeline/data/downloads/index.json`
+  `pipeline/scripts/worktree-data.sh <main checkout>` — Expected: `pipeline/data/downloads/index.json`
   and `pipeline/data/work/` exist; `pgrep -fl "sfzmaps build"` shows nothing running.
-- [ ] **Step 2: Dry run**: `cd site && node --env-file=/Users/sbuss/workspace/sfzoning/site/.env.local scripts/publish-downloads.mjs --dry-run`
+- [ ] **Step 2: Dry run**: `cd site && node --env-file=<main checkout>/site/.env.local scripts/publish-downloads.mjs --dry-run`
   — Expected: `new versions: 0`, `to upload: 0 file(s)`, release `2026-11-18`, four zips
   (all ≈ 6.6 GB, geojson ≈ 135 MB, gpkg ≈ 744 MB, shp ≈ 317 MB). Anything else (new versions, a
   different id): stop and report to the owner.

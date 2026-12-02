@@ -28,11 +28,11 @@ The owner's decisions (2026-11-14):
 | warp (plain and paper, GDAL) | 22 |
 | the rest | 6 |
 
-## What the spike measured (throwaway code: scratchpad `spike/`)
+## What the spike measured (throwaway code in a scratch folder, `spike/`)
 
 On 11 sheets (1948 ×2, 1921 ×2, 1929, 1935, 1960, 1964, 1968, 2000 p03, 2000 p09), with the fits copied from
-today's code (reproducing all 11 saved corrections bit for bit) as the baseline. Reference code: `/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/eb18d2fc-e22a-48a6-afbc-57c31cd3e134/scratchpad/spike/fits.py`
-(the fits on the GPU, the deterministic field and sampler, the stop rule), `/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/eb18d2fc-e22a-48a6-afbc-57c31cd3e134/scratchpad/spike/fast_prep.py` and `common.py` (the
+today's code (reproducing all 11 saved corrections bit for bit) as the baseline. Reference code, in that scratch folder: `spike/fits.py`
+(the fits on the GPU, the deterministic field and sampler, the stop rule), `spike/fast_prep.py` and `common.py` (the
 faster preparation), `exp5_cpu.py` (its equality checks). Throwaway, never copied into the repo as is.
 
 | | Today (CPU) | GPU, same steps | GPU, probabilistic stages stop when settled |

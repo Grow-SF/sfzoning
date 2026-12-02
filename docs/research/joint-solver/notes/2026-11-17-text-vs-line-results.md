@@ -184,7 +184,7 @@ change, not the label rule alone.
 
 ## The controller's eye notes (verbatim)
 
-The controller looked at `runs/compare-ne.png`: all six runs, r328 and old-ne.
+The controller looked at the NE side-by-side picture (`decide.py panel ne`): all six runs, r328 and old-ne.
 
 - **eye_ok = True for the variant's own panels.** Line ink through and under labels is grey (rm2b, rm2c, the block
   line through RH-2), and the letters stay red. But the variant shows NO visible difference from the control. The
@@ -199,7 +199,7 @@ The controller looked at `runs/compare-ne.png`: all six runs, r328 and old-ne.
 **Correction, stated plainly:**
 - The Task 5 report and the controller's Task 5 note said the big vertical "RM-2" in window rm2a was missed (grey)
   by the control.
-- That was wrong. It is red in `runs/control-ne-s0/panel.png` (the file is unchanged since its run) and in every
+- That was wrong. It is red in the control-ne-s0 run's own panel (unchanged since its run) and in every
   other run.
 - The Task 6 review's caution ("composites do not restore long letter strokes of real codes") therefore had no
   regression to explain in this window.
@@ -239,7 +239,8 @@ The controller looked at `runs/compare-ne.png`: all six runs, r328 and old-ne.
   - These losses are on code letters, the text the reader needs.
   - The pictures do not show them as whole missed words.
   - On SW: codes -0.018 [-0.035, -0.010], block numbers -0.010, street names -0.048 [-0.057, -0.039]. The street
-    names written inside curved road bands are grey in `runs/compare-sw.png` (window sw_dense), as they are for old-sw.
+    names written inside curved road bands are grey in the SW side-by-side picture (window sw_dense), as they are for
+    old-sw.
 
 ## Post hoc decomposition of control against old-ne (NE units; the trial baseline)
 
@@ -316,22 +317,17 @@ Reading:
 
 ## Pictures
 
-All paths are under `pipeline/data/solver/experiments/textlines/`.
-- Panels, one per run:
-  - `runs/control-ne-s{0,1,2}/panel.png`;
-  - `runs/composites-ne-s{0,1,2}/panel.png`;
-  - `runs/control-sw-s0/panel.png`.
+The scripts in `pipeline/scripts/textlines/` draw them into `pipeline/data/solver/experiments/textlines/`, which is
+not in git.
+- Panels, one per run (control-ne s0-s2, composites-ne s0-s2, control-sw s0): `variant.py`.
 
   Each panel shows the run, r328 and the old quarter model.
-- Side by side:
-  - `runs/compare-ne.png`: control s0-s2, composites s0-s2, r328 and old-ne;
-  - `runs/compare-sw.png`: control-sw-s0, r328 and old-sw.
-- Audits:
-  - `runs/<run>/audit.png`;
-  - `baselines/audit/{r328,old-ne}-ne.png`;
-  - `baselines/audit/{r328,old-sw}-sw.png`.
-- Baselines: `baselines/panel.png`, `baselines/audit/{r328,old-quarters}.png`.
-- Composites: `composites.png` (Task 6).
+- Side by side (`decide.py panel`):
+  - NE: control s0-s2, composites s0-s2, r328 and old-ne;
+  - SW: control-sw-s0, r328 and old-sw.
+- Audits: each run's by `variant.py`; the baselines' (r328, old-ne, old-sw) by `decide.py audit`.
+- Baselines: the panel and the audits of r328 and the old quarter models, by `baselines.py`.
+- Composites: `composites.py` (Task 6).
 
 ## What remains open
 

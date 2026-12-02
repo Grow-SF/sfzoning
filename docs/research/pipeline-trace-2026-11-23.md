@@ -1,6 +1,6 @@
 # The pipeline as the code runs it: scan to website (traced 2026-11-23)
 
-Traced from the code, not the README, at commit 28ff7cf of branch `worktree-issue-69` (main merged in at 22a23f1).
+Traced from the code, not the README, at commit 28ff7cf of a branch that was not pushed (main merged in at 22a23f1).
 Four read-only traces, each citing file and line. Paths are under `pipeline/src/sfzmaps/` unless they start with
 `site/` or `inputs/`. Lines marked **[unchecked]** came from a helper reader and were not double-checked. The pipeline
 was not run for this.

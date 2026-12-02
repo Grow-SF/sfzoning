@@ -29,7 +29,7 @@ they were wrong, not copied exactly.
 - The owner's direction of 2026-11-13: "ensure that everything in the map warper, the text detector, and the solver
   are fully reproducible from a fresh clone of the repo, and have *deterministic* outputs (small epsilon
   notwithstanding)"; "Some of the earlier approaches were wrong".
-- The decisions log (memory `decisions-log`).
+- The owner's earlier decisions (a log kept outside the repository).
 - This replaces `2026-11-13-solver-inputs-rebuild.md`, which aimed at exact rebuilds.
 
 ## Global Constraints
