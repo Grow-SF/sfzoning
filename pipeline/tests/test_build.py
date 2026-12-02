@@ -1060,10 +1060,10 @@ def test_publish_1921_reads_the_placement_and_the_sheets_records_and_writes_what
     p = t["publish-1921"]
     assert p.upstream == ("warp-1921", "edition-1921", "refdata") and not (p.frozen or p.alone or p.series)
     # the placement's rasters and footprints; the old pipeline's sheet records (score.json: the draw order and status;
-    # page.json: the sheet numbers; changes.geojson: the review page's overlay); the sheets' reviews (manifest's
-    # status; 1921 has no page patches); the districts folder (whether the review page links its pmtiles); the parcels
+    # changes.geojson: the review page's overlay); the page types (which pages a zoning edition's layers hold); the
+    # sheets' reviews (manifest's status); the districts folder (whether the review page links its pmtiles); the parcels
     # (the review page's blocks); the review page's template; the pinned GDAL tools
-    assert p.reads == ("data/warp/1921", "data/work/1921", "inputs/1921/reviews", "data/out/1921/districts",
+    assert p.reads == ("data/warp/1921", "data/work/1921", "inputs/page_kinds.csv", "inputs/1921/reviews", "data/out/1921/districts",
                        "data/ref/parcels.parquet", "src/sfzmaps/templates/review.html", "../pixi.toml", "../pixi.lock")
     # its code holds the order of the writes and the zooms (reviewpage.publish_series, stitch's MIN_ZOOM/MAX_ZOOM)
     assert "src/sfzmaps/reviewpage.py" in build.stage_deps(p) and "src/sfzmaps/stitch.py" in build.stage_deps(p)

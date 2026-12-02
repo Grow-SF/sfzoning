@@ -1684,6 +1684,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/linework.py
+      - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
       - src/sfzmaps/place/crossings.py
       - src/sfzmaps/place/streets.py
@@ -1745,6 +1746,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/linework.py
+      - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
       - src/sfzmaps/place/crossings.py
       - src/sfzmaps/place/streets.py
@@ -1806,6 +1808,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/linework.py
+      - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
       - src/sfzmaps/place/crossings.py
       - src/sfzmaps/place/streets.py
@@ -1867,6 +1870,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/linework.py
+      - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
       - src/sfzmaps/place/crossings.py
       - src/sfzmaps/place/streets.py
@@ -1927,6 +1931,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/linework.py
+      - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
       - src/sfzmaps/place/crossings.py
       - src/sfzmaps/place/streets.py
@@ -1987,6 +1992,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/linework.py
+      - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
       - src/sfzmaps/place/crossings.py
       - src/sfzmaps/place/streets.py
@@ -2183,6 +2189,7 @@ stages:
       - uv.lock
       - data/warp/1921
       - data/work/1921
+      - inputs/page_kinds.csv
       - inputs/1921/reviews
       - data/out/1921/districts
       - data/ref/parcels.parquet
@@ -2348,6 +2355,7 @@ stages:
       - uv.lock
       - data/warp/1929
       - data/work/1929
+      - inputs/page_kinds.csv
       - inputs/1929/reviews
       - data/out/1929/districts
       - data/ref/parcels.parquet
@@ -2513,6 +2521,7 @@ stages:
       - uv.lock
       - data/warp/1935
       - data/work/1935
+      - inputs/page_kinds.csv
       - inputs/1935/reviews
       - data/out/1935/districts
       - data/ref/parcels.parquet
@@ -2677,6 +2686,7 @@ stages:
       - uv.lock
       - data/warp/1948
       - data/work/1948
+      - inputs/page_kinds.csv
       - inputs/1948/reviews
       - data/out/1948/districts
       - data/ref/parcels.parquet
@@ -2841,6 +2851,7 @@ stages:
       - uv.lock
       - data/warp/1960
       - data/work/1960
+      - inputs/page_kinds.csv
       - data/out/1960/districts
       - data/ref/parcels.parquet
       - src/sfzmaps/templates/review.html
