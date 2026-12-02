@@ -103,6 +103,11 @@ sheets, is the spread round each sheet's start inside which the street-crossing 
 (`place.rough.start_spread`). They place no sheet and set no size and no turn; a series with no
 anchored sheet is refused.
 
+A `map` page of `inputs/page_kinds.csv` also has a hand-made `map_type` (`zoning`, `height`, `special_use`,
+`sign` or `other`; `map_type_checked` says who read it). Only a series' `zoning` pages (less its duplicate
+scans) are read for streets and placed (`place.streets.series_sheets`); a `map` page with a blank or unknown
+`map_type`, or a series with no zoning page, is refused by name.
+
 `inputs/districts.csv` (`district,west,south,east,north,covers`): named boxes in degrees. A map
 sheet's `district` in `inputs/page_kinds.csv` names one or more (";" between them); the rough
 start lays the sheet's kept frame (its frame cut) on the box round them. The atlas sheets of

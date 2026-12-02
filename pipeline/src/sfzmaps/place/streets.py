@@ -16,7 +16,8 @@ The crossings come out in the spike's order: ties are indexed by position, and t
 ties by order, so `skeleton_graph` reproduces skan's node ids and branch order exactly and `street_crossings` builds
 its junction set and groups in the spike's Python order.
 
-Stage `streets-<series>` (`streets_series`, `sfzmaps place streets`): every sheet of `series_sheets` read by the
+Stage `streets-<series>` (`streets_series`, `sfzmaps place streets`): every sheet of `series_sheets` (the `map` pages of `map_type`
+`zoning`) read by the
 finder's recorded run (RUN) in one exclusive GPU turn, then its crossings on the CPU, written to
 `data/streets/<series>/<sheet>.npz` with what they were made from (`place.crossings`). This module imports only the
 crossings' file format and the finder, never the stitch or the warp.
@@ -356,14 +357,31 @@ def street_crossings(street: np.ndarray) -> tuple[Crossings, dict]:
 
 # ---------------------------------------------------------------- the stage: streets-<series>
 
+# definition: what a `map` page of inputs/page_kinds.csv shows (its `map_type` column, filled by hand); only `zoning`
+# pages are read and placed
+MAP_TYPES = ("zoning", "height", "special_use", "sign", "other")
+
+
 def series_sheets(series: str) -> list[str]:
-    """The series' sheets the placement works on: its `map` pages in inputs/page_kinds.csv less its duplicate scans
-    (inputs/<series>/duplicate_scans.csv, left out: a duplicate is never read or placed), sorted. The same list for
-    the streets stage and the placement (`place.stage`)."""
+    """The series' sheets the placement works on: its `map` pages in inputs/page_kinds.csv whose `map_type` is
+    `zoning`, less its duplicate scans (inputs/<series>/duplicate_scans.csv, left out: a duplicate is never read or
+    placed), sorted.  Pages of another type (height, special use, sign districts, other) are not read and not placed.
+    `ValueError`, naming the series and the page, when a `map` page's `map_type` is blank or not one of MAP_TYPES;
+    `ValueError` when the series has no zoning page.  The same list for the streets stage and the placement
+    (`place.stage`)."""
     with open(config.INPUTS_DIR / "page_kinds.csv", newline="") as f:
-        maps = {r["sheet"] for r in csv.DictReader(f) if r["series"] == series and r["kind"] == "map"}
+        maps = {r["sheet"]: (r.get("map_type") or "").strip() for r in csv.DictReader(f)
+                if r["series"] == series and r["kind"] == "map"}
+    unknown = sorted(s for s, t in maps.items() if t not in MAP_TYPES)
+    if unknown:
+        raise ValueError(f"{series}: map page(s) {', '.join(unknown)} have a blank or unknown `map_type` in "
+                         f"inputs/page_kinds.csv (one of {', '.join(MAP_TYPES)}); nothing read or placed")
     dup = pages.duplicate_scans(series)
-    return sorted(s for s in maps if s not in dup)
+    sheets = sorted(s for s, t in maps.items() if t == "zoning" and s not in dup)
+    if not sheets:
+        raise ValueError(f"{series}: no zoning map page (`map_type` in inputs/page_kinds.csv, less its duplicate "
+                         "scans); nothing read or placed")
+    return sheets
 
 
 def sha256(path: Path) -> str:
@@ -403,8 +421,6 @@ def streets_series(series: str, root: Path = config.DATA_DIR, device: str | None
     from sfzmaps import gpu
     from sfzmaps.find.device import default_device
     sheets = series_sheets(series)
-    if not sheets:
-        raise ValueError(f"{series}: no map sheet in inputs/page_kinds.csv (less its duplicate scans); nothing read")
     run_folder = Path(root) / "find" / "runs" / RUN
     model_path = run_folder / "model.pt"
     refused = [why for why in (wholesheet.check((series, s)) for s in sheets) if why]

@@ -96,11 +96,9 @@ def reference() -> tuple[placeref.City, placeref.Allowances, float]:
 
 
 def _checked_sheets(series: str) -> list[str]:
-    """The series' map sheets (`series_sheets`), each refused by name before anything is read: its inputs
+    """The series' zoning map sheets (`series_sheets`; empty is refused there), each refused by name before anything is read: its inputs
     (`require_inputs`), its district, way up and print turn (`rough`)."""
     sheets = series_sheets(series)
-    if not sheets:
-        raise ValueError(f"{series}: no map sheet in inputs/page_kinds.csv (less its duplicate scans); nothing placed")
     require_inputs(series, sheets)
     for sid in (f"{series}/{s}" for s in sheets):
         rough.district_box(sid)                                     # MissingDistrict names inputs/page_kinds.csv

@@ -45,9 +45,9 @@ def _world(tmp_path, monkeypatch, sheets=("s1", "s2", "s3"), dups=None, cut=None
         monkeypatch.setattr(mod, name, value)
     dups = dict(dups or {})
     inp.mkdir(parents=True)
-    rows = ["series,sheet,kind,checked,maps,district,district_checked,way_up,way_up_checked",
-            f"{SERIES},t0,text,,,,,,"]
-    rows += [f"{SERIES},{s},map,,,d,test,0,test" for s in (*sheets, *dups)]
+    rows = ["series,sheet,kind,checked,maps,district,district_checked,way_up,way_up_checked,map_type,map_type_checked",
+            f"{SERIES},t0,text,,,,,,,,"]
+    rows += [f"{SERIES},{s},map,,,d,test,0,test,zoning,test" for s in (*sheets, *dups)]
     (inp / "page_kinds.csv").write_text("\n".join(rows) + "\n")
     (inp / "districts.csv").write_text("district,west,south,east,north\nd,-122.52,37.70,-122.35,37.82\n")
     (inp / "print_turns.csv").write_text("district,series,print_turn,read_on,read_by\nd,,0.0,test,test\n")
@@ -311,6 +311,38 @@ def test_the_streets_of_a_series_leave_a_duplicate_out_and_refuse_an_uncut_sheet
     assert meta["model_sha256"] == streets.sha256(run / "model.pt")
     assert meta["read_sha256"] == streets.sha256(run / "sheets" / SERIES / "s3.npz")
     assert meta["run"] == streets.RUN and meta["crossings"] == 1
+
+
+def _add_map_page(sheet, map_type):
+    with open(config.INPUTS_DIR / "page_kinds.csv", "a") as f:
+        f.write(f"{SERIES},{sheet},map,,,d,test,0,test,{map_type},test\n")
+
+
+def test_only_the_zoning_map_pages_that_are_not_duplicates_are_sheets_of_a_series(tmp_path, monkeypatch):
+    # s1 zoning; s2 a duplicate zoning scan; h height; g sign
+    _world(tmp_path, monkeypatch, sheets=("s1",), dups={"s2": "s1"})
+    _add_map_page("h", "height")
+    _add_map_page("g", "sign")
+    assert streets.series_sheets(SERIES) == ["s1"]
+
+
+@pytest.mark.parametrize("map_type", ["", "zonning"])
+def test_a_map_page_with_a_blank_or_unknown_type_is_refused_by_name(tmp_path, monkeypatch, map_type):
+    _world(tmp_path, monkeypatch, sheets=("s1",))
+    _add_map_page("s9", map_type)
+    with pytest.raises(ValueError, match="s9"):
+        streets.series_sheets(SERIES)
+
+
+def test_a_series_with_no_zoning_page_is_refused_by_the_streets_and_the_placement(tmp_path, monkeypatch):
+    data = _world(tmp_path, monkeypatch)
+    path = config.INPUTS_DIR / "page_kinds.csv"
+    path.write_text(path.read_text().replace(",zoning,test", ",height,test"))
+    _refuse_if_reached(monkeypatch)
+    with pytest.raises(ValueError, match=SERIES):
+        streets.streets_series(SERIES, root=data, device="cpu")
+    with pytest.raises(ValueError, match=SERIES):
+        stage.place_series(SERIES, out_root=tmp_path / "out", workers=1)
 
 
 # ------------------------------------------------------------------------- the stitch's path, and no tie at all
@@ -590,8 +622,8 @@ def test_a_sheet_whose_district_is_unknown_is_refused_before_anything_is_written
 
 def test_a_sheet_with_no_way_up_is_refused_before_anything_is_written(tmp_path, monkeypatch):
     _three_ready(tmp_path, monkeypatch)
-    rows = (config.INPUTS_DIR / "page_kinds.csv").read_text().replace(f"{SERIES},s3,map,,,d,test,0,test",
-                                                                      f"{SERIES},s3,map,,,d,test,,")
+    rows = (config.INPUTS_DIR / "page_kinds.csv").read_text().replace(f"{SERIES},s3,map,,,d,test,0,test,zoning,test",
+                                                                      f"{SERIES},s3,map,,,d,test,,,zoning,test")
     (config.INPUTS_DIR / "page_kinds.csv").write_text(rows)
     _refuse_if_reached(monkeypatch)
     out = tmp_path / "out"
