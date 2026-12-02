@@ -4,8 +4,9 @@
 Terra and Sol reads ("pivot to shipping with the saved reads from Terra and Sol. I want to get the published map
 updated"). The shipping plan is `docs/superpowers/plans/2026-11-18-ship-2000-saved-reads.md`. This note records
 everything tried on the way to reading the map's labels ourselves, what each attempt showed, and the controller's
-analysis that led to the pivot. The working records it draws on are archived next to it, in
-`docs/research/joint-solver/notes/2026-11-18-text-reader-records/` (see section 11).
+analysis that led to the pivot. The working records it draws on were archived next to it, in
+`docs/research/joint-solver/notes/2026-11-18-text-reader-records/` (see section 11); these verbatim task records were
+removed from the tree on 2026-12-01 and remain in git history (last held by commit 02f89d0).
 
 All numbers below come from the ledgers, notes and result files named beside them. Times are Pacific.
 
@@ -699,8 +700,8 @@ paper by the text-vs-line plan (`solver-text`, `solver-text-scores`, `solver-tex
 
 ### Records (archived with this note)
 
-`docs/research/joint-solver/notes/2026-11-18-text-reader-records/` holds the git-ignored working records, copied as
-they were on 11-18:
+`docs/research/joint-solver/notes/2026-11-18-text-reader-records/` held the git-ignored working records, copied as
+they were on 11-18 (in git history at 02f89d0):
 
 | Folder or file | What it is |
 |---|---|
