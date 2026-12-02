@@ -1,5 +1,3 @@
-# The original run used a local scratch folder; its path is replaced below by the placeholder
-# "/path/to/the-rnd-scratch-folder", which `python -m saved_reads run --scratch DIR` swaps for DIR.
 """Build the code-check page data: every 2000 use code, crops packed 25 to a sprite.
 Order: codes Terra or Sol read differently first, then the rest shuffled (seed 7), so a
 partial pass is still a fair sample."""
@@ -13,7 +11,7 @@ import numpy as np
 
 from sfzmaps import config
 
-SP = Path("/path/to/the-rnd-scratch-folder")
+SP = Path("/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/eb18d2fc-e22a-48a6-afbc-57c31cd3e134/scratchpad")
 OUT = SP / "codecheck"
 (OUT / "s").mkdir(parents=True, exist_ok=True)
 HALF, UP, PER, COLS = 110, 2, 25, 5

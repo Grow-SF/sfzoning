@@ -1,5 +1,3 @@
-# The original run used a local scratch folder; its path is replaced below by the placeholder
-# "/path/to/the-rnd-scratch-folder", which `python -m saved_reads run --scratch DIR` swaps for DIR.
 """Leader prompt iteration against a high-effort reference, on the codes medium and low disagree on.
 
 usage: leaders2.py set                       build the disagreement set -> leaders2/set.json
@@ -19,7 +17,7 @@ from pydantic import BaseModel
 
 from sfzmaps import config, llm
 
-S = Path("/path/to/the-rnd-scratch-folder")
+S = Path("/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/eb18d2fc-e22a-48a6-afbc-57c31cd3e134/scratchpad")
 D = S / "leaders2"
 SERIES = "2000-digital-zoning"
 HALF, UP = 160, 2
