@@ -3225,20 +3225,20 @@ stages:
       size: 241
     - path: inputs/districts.csv
       hash: md5
-      md5: 0008e736ad34bdf76ddc54d880646910
-      size: 10315
+      md5: fc4a9ce289e42e2ee3b97f0a1ca68871
+      size: 19128
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: 74640ffc1a02672d6377b6e6fffabf61
-      size: 45300
+      md5: 627814af49e370c7c095dc847669baec
+      size: 49021
     - path: inputs/print_turns.csv
       hash: md5
-      md5: 9a87a30a9dd709ddc60d50cd1a2e38b7
-      size: 4393
+      md5: d27e57f207606efd920fd45d4810db2f
+      size: 7714
     - path: inputs/sheet_anchors.csv
       hash: md5
-      md5: e6615eb823f7637634af847b9bc317d5
-      size: 19523
+      md5: 93b6c3441b536104feb3af6c941f930b
+      size: 25226
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -3591,20 +3591,20 @@ stages:
       size: 161
     - path: inputs/districts.csv
       hash: md5
-      md5: 0008e736ad34bdf76ddc54d880646910
-      size: 10315
+      md5: fc4a9ce289e42e2ee3b97f0a1ca68871
+      size: 19128
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: 74640ffc1a02672d6377b6e6fffabf61
-      size: 45300
+      md5: 627814af49e370c7c095dc847669baec
+      size: 49021
     - path: inputs/print_turns.csv
       hash: md5
-      md5: 9a87a30a9dd709ddc60d50cd1a2e38b7
-      size: 4393
+      md5: d27e57f207606efd920fd45d4810db2f
+      size: 7714
     - path: inputs/sheet_anchors.csv
       hash: md5
-      md5: e6615eb823f7637634af847b9bc317d5
-      size: 19523
+      md5: 93b6c3441b536104feb3af6c941f930b
+      size: 25226
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -3957,20 +3957,20 @@ stages:
       size: 139
     - path: inputs/districts.csv
       hash: md5
-      md5: 0008e736ad34bdf76ddc54d880646910
-      size: 10315
+      md5: fc4a9ce289e42e2ee3b97f0a1ca68871
+      size: 19128
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: 74640ffc1a02672d6377b6e6fffabf61
-      size: 45300
+      md5: 627814af49e370c7c095dc847669baec
+      size: 49021
     - path: inputs/print_turns.csv
       hash: md5
-      md5: 9a87a30a9dd709ddc60d50cd1a2e38b7
-      size: 4393
+      md5: d27e57f207606efd920fd45d4810db2f
+      size: 7714
     - path: inputs/sheet_anchors.csv
       hash: md5
-      md5: e6615eb823f7637634af847b9bc317d5
-      size: 19523
+      md5: 93b6c3441b536104feb3af6c941f930b
+      size: 25226
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -4319,20 +4319,20 @@ stages:
       size: 241
     - path: inputs/districts.csv
       hash: md5
-      md5: 0008e736ad34bdf76ddc54d880646910
-      size: 10315
+      md5: fc4a9ce289e42e2ee3b97f0a1ca68871
+      size: 19128
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: 74640ffc1a02672d6377b6e6fffabf61
-      size: 45300
+      md5: 627814af49e370c7c095dc847669baec
+      size: 49021
     - path: inputs/print_turns.csv
       hash: md5
-      md5: 9a87a30a9dd709ddc60d50cd1a2e38b7
-      size: 4393
+      md5: d27e57f207606efd920fd45d4810db2f
+      size: 7714
     - path: inputs/sheet_anchors.csv
       hash: md5
-      md5: e6615eb823f7637634af847b9bc317d5
-      size: 19523
+      md5: 93b6c3441b536104feb3af6c941f930b
+      size: 25226
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -32417,8 +32417,8 @@ stages:
       size: 186
     - path: src/sfzmaps/place/switch.py
       hash: md5
-      md5: 680fab0d38a0af183e1ee592f7b4fe8e
-      size: 2924
+      md5: 284724ab0fd50f4dd6b529e229c529f0
+      size: 3003
     - path: src/sfzmaps/placement.py
       hash: md5
       md5: f144e6a8926661883c5e1f4a3c5380dd
@@ -32547,8 +32547,8 @@ stages:
       size: 161
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: 74640ffc1a02672d6377b6e6fffabf61
-      size: 45300
+      md5: 627814af49e370c7c095dc847669baec
+      size: 49021
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -32775,8 +32775,8 @@ stages:
       size: 139
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: 74640ffc1a02672d6377b6e6fffabf61
-      size: 45300
+      md5: 627814af49e370c7c095dc847669baec
+      size: 49021
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -32999,8 +32999,8 @@ stages:
       nfiles: 389
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: 74640ffc1a02672d6377b6e6fffabf61
-      size: 45300
+      md5: 627814af49e370c7c095dc847669baec
+      size: 49021
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -33345,8 +33345,8 @@ stages:
       size: 186
     - path: src/sfzmaps/place/switch.py
       hash: md5
-      md5: 680fab0d38a0af183e1ee592f7b4fe8e
-      size: 2924
+      md5: 284724ab0fd50f4dd6b529e229c529f0
+      size: 3003
     - path: src/sfzmaps/placement.py
       hash: md5
       md5: f144e6a8926661883c5e1f4a3c5380dd
@@ -33593,8 +33593,8 @@ stages:
       size: 186
     - path: src/sfzmaps/place/switch.py
       hash: md5
-      md5: 680fab0d38a0af183e1ee592f7b4fe8e
-      size: 2924
+      md5: 284724ab0fd50f4dd6b529e229c529f0
+      size: 3003
     - path: src/sfzmaps/placement.py
       hash: md5
       md5: f144e6a8926661883c5e1f4a3c5380dd
@@ -33841,8 +33841,8 @@ stages:
       size: 186
     - path: src/sfzmaps/place/switch.py
       hash: md5
-      md5: 680fab0d38a0af183e1ee592f7b4fe8e
-      size: 2924
+      md5: 284724ab0fd50f4dd6b529e229c529f0
+      size: 3003
     - path: src/sfzmaps/placement.py
       hash: md5
       md5: f144e6a8926661883c5e1f4a3c5380dd
