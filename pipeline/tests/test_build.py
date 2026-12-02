@@ -10,6 +10,13 @@ from sfzmaps.districts.series import SERIES
 from sfzmaps.place import switch
 
 
+@pytest.fixture
+def on_the_per_sheet_warp(monkeypatch):
+    """1964, the example of an edition still placed by the per-sheet warp (`warp-1964`, `edition-1964` publishing its
+    own tiles), is not in `switch.SWITCHED` for the test, whatever the real set is."""
+    monkeypatch.setattr(switch, "SWITCHED", switch.SWITCHED - {"1964"})
+
+
 def test_every_series_is_in_exactly_one_stage():
     table = build.stages()
     owned = [s for st in table.values() for s in st.series]
@@ -24,7 +31,7 @@ def test_every_series_is_in_exactly_one_stage():
         f"publish-{s}" for s in switch.SWITCHED}
 
 
-def test_a_period_reads_heights_before_zoning_and_never_special_use():
+def test_a_period_reads_heights_before_zoning_and_never_special_use(on_the_per_sheet_warp):
     st = build.stages()["period-1980-1990"]
     assert st.districts == ("1980-1990-height", "1980-1990-zoning")
     assert build.stage_commands("period-1980-1990")[-2:] == [
@@ -47,7 +54,7 @@ def test_dvc_yaml_is_the_same_with_no_data(tmp_path, monkeypatch):
     assert build.dvc_yaml() == build.dvc_yaml_path().read_text()
 
 
-def test_stage_deps_are_per_series_and_skip_the_editor():
+def test_stage_deps_are_per_series_and_skip_the_editor(on_the_per_sheet_warp):
     st = build.stages()["edition-1964"]
     deps = build.stage_deps(st)
     assert "inputs/1964" in deps and "inputs/1921" not in deps and "data/raw" in deps
@@ -253,7 +260,7 @@ def test_stage_fails_while_any_sheet_is_in_error_even_on_a_retry(tmp_path, monke
         build.run_stage("edition-1964", run=run)
 
 
-def test_stage_fails_when_paper_skips_or_a_paid_read_is_needed(tmp_path, monkeypatch):
+def test_stage_fails_when_paper_skips_or_a_paid_read_is_needed(tmp_path, monkeypatch, on_the_per_sheet_warp):
     _stage_env(tmp_path, monkeypatch)
     with pytest.raises(build.StageFailed, match="skipped"):
         build.run_stage("edition-1964", run=lambda a, e: (0, "1964: skipped (no warped sheets)\n")
@@ -374,7 +381,7 @@ def test_every_series_has_one_warp_stage_after_the_stage_that_places_it():
         assert names.index(st.name) > names.index("place-reference") and names.index(st.name) < names.index("shared")
 
 
-def test_a_warp_stage_reads_its_series_work_and_writes_data_warp():
+def test_a_warp_stage_reads_its_series_work_and_writes_data_warp(on_the_per_sheet_warp):
     st = build.stages()["warp-1964"]
     assert build.stage_commands("warp-1964") == [["warp", "1964"]]
     assert build.stage_deps(st) == build._code_deps() + [
@@ -652,7 +659,8 @@ def _with_a_solve(series, monkeypatch):
 @pytest.mark.parametrize("series, owner, height", [("1964", "edition-1964", None),
                                                    ("1990-1996-zoning", "period-1990-1996", "1990-1996-height")])
 def test_a_series_published_from_its_solve_gets_its_own_stage_and_its_edition_hands_over(series, owner, height,
-                                                                                         monkeypatch):
+                                                                                         monkeypatch,
+                                                                                         on_the_per_sheet_warp):
     t = _with_a_solve(series, monkeypatch)
     st = t[f"solver-publish-{series}"]
     assert st.command == ("solver", "publish", "--series", series)
@@ -680,7 +688,7 @@ def test_a_series_published_from_its_solve_gets_its_own_stage_and_its_edition_ha
     _assert_dvc_accepts(t)
 
 
-def test_a_series_in_solved_before_its_solver_has_stages_stops_the_stage_table(monkeypatch):
+def test_a_series_in_solved_before_its_solver_has_stages_stops_the_stage_table(monkeypatch, on_the_per_sheet_warp):
     from sfzmaps.districts import solved
     from sfzmaps.solver import paths
     monkeypatch.setattr(solved, "SOLVED", solved.SOLVED | {"1964"})
@@ -695,7 +703,8 @@ def test_needs_prepare_is_false_for_command_stages():
 
 
 @pytest.mark.parametrize("build_jobs, workers", [(1, 6), (2, 3), (4, 1), (8, 1)])
-def test_the_warp_stages_a_build_runs_at_once_share_one_budget_of_workers(monkeypatch, build_jobs, workers):
+def test_the_warp_stages_a_build_runs_at_once_share_one_budget_of_workers(monkeypatch, build_jobs, workers,
+                                                                          on_the_per_sheet_warp):
     monkeypatch.setenv(build.BUILD_JOBS_ENV, str(build_jobs))
     monkeypatch.setattr(build, "WARP_WORKERS", 6)
     got = []

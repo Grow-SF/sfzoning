@@ -17,8 +17,9 @@ from sfzmaps import config
 
 # engineering: the switch itself (design §2): the series placed by the stitch; 1921 first, then the owner's next
 # series up through 1948 (2026-12-01), each shown on the map for his approval; 1960 added 2026-12-02 (the first
-# series of the 13-sheet zoning map)
-SWITCHED: frozenset[str] = frozenset({"1921", "1929", "1935", "1948", "1960"})
+# series of the 13-sheet zoning map); 1964, 1968, 1972, 1975 and 1980 added 2026-12-02 (the later editions of that
+# map: of the pages their books bind, only those typed `zoning` in inputs/page_kinds.csv are placed)
+SWITCHED: frozenset[str] = frozenset({"1921", "1929", "1935", "1948", "1960", "1964", "1968", "1972", "1975", "1980"})
 # decision (the coordinator's, 2026-12-01, so the build can run: at its own resolution 1929's whole needs about 97 GB,
 # more than this machine's 64 GB): every switched series' stitched whole is warped at ONE ground resolution, the one
 # this series' whole has by its own rule (`whole.frame_ft` over its sheets' rough starts, computed at run time by

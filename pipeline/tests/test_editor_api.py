@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from sfzmaps import inputs, config, runner
+from sfzmaps.place import switch
 from sfzmaps.editor import demo as demo_mod
 from sfzmaps.editor import server
 from sfzmaps.transform import SheetTransform
@@ -196,7 +197,13 @@ def test_deep_zoom_tiles(env):
     assert c.get(url(demo, f"/image/{z + 1}/0/0.png")).status_code == 404
 
 
-def test_rebuild_series_failing_steps_do_not_raise(monkeypatch, tmp_path, caplog):
+@pytest.fixture
+def on_the_per_sheet_warp(monkeypatch):
+    """1964, the example of an edition still placed by the per-sheet warp, is not in `switch.SWITCHED` for the test"""
+    monkeypatch.setattr(switch, "SWITCHED", switch.SWITCHED - {"1964"})
+
+
+def test_rebuild_series_failing_steps_do_not_raise(monkeypatch, tmp_path, caplog, on_the_per_sheet_warp):
     from sfzmaps import manifest, reviewpage, stitch
     monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
@@ -214,7 +221,7 @@ def test_rebuild_series_failing_steps_do_not_raise(monkeypatch, tmp_path, caplog
     assert seen == [None]  # manifest still rewritten, no tile report (previous one is kept)
 
 
-def test_rebuild_series_calls_task14_functions_in_order(monkeypatch, tmp_path):
+def test_rebuild_series_calls_task14_functions_in_order(monkeypatch, tmp_path, on_the_per_sheet_warp):
     from sfzmaps import manifest, reviewpage, stitch, tiles
     monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
