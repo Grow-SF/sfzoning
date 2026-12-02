@@ -8,7 +8,8 @@ edge), and areas closed from them by a watershed. The design's third answer (a z
 Every number under "test" comes from 14 hand-marked test pieces (651 blocks) that no run trained on. Every number
 under "choosing" comes from 8 other hand-marked pieces, also never trained on; recipes are compared there. The
 block outlines marked by hand on those pieces are the **answer key**: they score a result and are never shown to the
-model. Pictures named here are local (`pipeline/data/find/`, not in git).
+model. The pictures and result files of these runs were not kept in git; the figures were recorded when the runs were made
+(2026-11-23 and 2026-11-24) and can be remade with the commands under "Reproducing".
 
 ## Where it stands
 
@@ -140,7 +141,7 @@ The owner noticed Market Street on a 1960 piece: "it's wide and so your model do
   equally likely, then each of its sheets), labels and cut statements remade at the new size. The sizes are measured
   from the 337 sheets whose placement passes the warp's own check; no size or width is typed in.
 - Result: the tables above. Market's piece: street 0.904 to 0.971, 90% of its boundary within 2.7 ft instead of 21.9
-  ft (`look/owner/result-market-1960-before-after.png`). What remains red there lies under the letters "C-2" printed
+  ft (seen in a before-and-after picture of the two runs' reads of that piece). What remains red there lies under the letters "C-2" printed
   in the street.
 
 ## Open land
@@ -161,9 +162,9 @@ over 17 ft from any edge drawn.
 - **Third try**: one piece of Golden Gate Park's drives (1929 p08): about 12,000 px of two-line road through open
   land. Section 12's street share went to 0.897 (0.847 to 0.934 over three seeds; 0.701 to 0.730 without the
   piece); open land against a street is half within 30 ft instead of 116.
-  `look/owner/result-section12-streets-before-after.png` shows Sunnydale turning from missed to found.
+  A before-and-after picture of the runs' reads of Section 12 shows Sunnydale turning from missed to found.
 - **Still missed**: an edge is the more likely answer on only about half of Section 12's boundary
-  (`look/owner/result-section12-boundary-before-after.png`). The model now calls the roads street but draws their
+  (seen in a before-and-after picture of its boundary). The model now calls the roads street but draws their
   lines, and the open-land side of the empty blocks, faintly. No place off the test ground was found that shows an
   empty-outlined block's side facing open land.
 
@@ -217,7 +218,7 @@ Settling it takes three seeds without noise on the current recipe.
   path along it": it stays marked as a path (street), on his condition that the model can find it and it harms
   nothing else. Checked: runs never shown the piece were undecided on it (0.32 to 0.44 of the strip called street);
   the current model finds the same strip on the 1921, 1935 and 1948 scans, none of which it trained on
-  (`look/owner/result-presidio-strip-other-years.png`); block ground called not street and the placing of edges
+  (seen in a picture of the current model's read of the strip on those scans); block ground called not street and the placing of edges
   did not change in any era when the piece went in. The bands round the two lakes on the Golden Gate Park piece
   are "sidewalk paths": marked street, as drawn. The Stadium's rings are the sports track; he knows no general rule
   for it, none is made, and the piece stays as drawn (ways). That piece's strokes along the dashed park lines were

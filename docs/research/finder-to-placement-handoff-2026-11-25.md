@@ -103,8 +103,9 @@ The read's own confidence is the per-px chances above.
   `duplicate_scans` (line 733 on this branch; moved to `find/pages.py`) to refuse duplicate scans: on this branch for 1921, 1929, 1935, 1975,
   1980 and 1996-2000-su. Commit 243af8c added 1921's; none is on `placement-one-process`. That branch has its own
   reader of the same file name (`place/inputs.py` `duplicate_scans`, line 211), which finds no file there today.
-- The run folder `pipeline/data/find/runs/all-pieces/` (`model.pt`, `log.json`; also `sheets/` with the stored
-  reads). It is under `pipeline/data/`, not in git.
+- The run `pipeline/data/find/runs/all-pieces/`: on `main` its weights, `model.pt`, are the recorded output of the
+  build stage `find-model` (`build.FIND_RUN`; recorded in `pipeline/dvc.lock`), and the stored reads under `sheets/`
+  are written by the `streets-<series>` build stages.
 
 ## The trial's result, in brief
 
