@@ -8,6 +8,7 @@ import rasterio
 from rasterio.transform import from_origin
 
 from sfzmaps import inputs, config, manifest
+from sfzmaps.place import switch
 from sfzmaps.score import SheetScore
 from sfzmaps.tiles import TileReport
 
@@ -64,6 +65,18 @@ def test_manifest_marks_needs_review(work):
     assert by["c"]["reason"] == "skipped: index"
     assert m["pmtiles"] == "1964.pmtiles" and m["tile_report"] is None and m["credit"] is None
     assert m["series"] == "1964" and set(m) == {"series", "credit", "pmtiles", "tile_report", "sheets"}
+
+
+def test_a_switched_series_lists_only_the_pages_that_were_placed(work, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", work / "data")
+    monkeypatch.setattr(switch, "SWITCHED", frozenset({"1964"}))
+    _warp(work / "data" / "warp" / "1964" / "a")                     # placed
+    (config.WORK_DIR / "1964" / "h").mkdir(parents=True)             # read by the old pipeline, never placed
+    scores = {"a": _score(True), "h": _score(True)}
+    assert [s["sheet_id"] for s in _read(manifest.write("1964", scores))["sheets"]] == ["a"]
+    monkeypatch.setattr(switch, "SWITCHED", frozenset())              # the same series on the per-sheet warp
+    _warp(config.WORK_DIR / "1964" / "a")
+    assert [s["sheet_id"] for s in _read(manifest.write("1964", scores))["sheets"]] == ["a", "h"]
 
 
 def test_manifest_review_status_wins(work):

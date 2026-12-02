@@ -1,8 +1,8 @@
 """manifest.json for one series: the site and review page read it (sheet status, credit, tiles).
 
 A sheet's bounds are those of its placed warped.tif (`place.switch.sheet_folder`: data/warp for a series placed by the
-stitch, data/work for every other), null where it has none (a duplicate scan of a switched series has no data/warp
-folder); its score.json stays data/work's.  It holds no clock time: the same inputs write the same bytes (it is a
+stitch, data/work for every other); a series placed by the stitch lists only the pages that have a placed folder (a
+duplicate scan or a height page has none), and its score.json stays data/work's.  It holds no clock time: the same inputs write the same bytes (it is a
 declared output of the publish stage)."""
 from __future__ import annotations
 
@@ -49,6 +49,8 @@ def bounds_wgs84(warped: Path) -> list[float] | None:
 def write(series: str, scores: dict[str, SheetScore], tile_report=None) -> Path:
     sheets = []
     for sid in sorted(scores, key=lambda s: (len(s), s)):
+        if series in switch.SWITCHED and not switch.sheet_folder(series, sid).is_dir():
+            continue                     # a page the stitch did not place (a duplicate, a height page) is not listed
         sc = scores[sid]
         d = config.WORK_DIR / series / sid
         extra = _json(d / "score.json") or {}

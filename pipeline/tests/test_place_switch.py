@@ -148,7 +148,7 @@ def test_layer_inputs_key_a_switched_series_without_raising_and_leave_the_others
         assert set(fp["files"]) == {f"1948/c/{name}", f"1948/c/{fp_name}"}
 
 
-def test_a_switched_series_duplicate_is_left_out_and_its_bounds_are_null(tmp_tree):
+def test_a_switched_series_duplicate_is_left_out_of_the_layers_and_the_manifest(tmp_tree):
     root = switch.placement_root("1921")
     assert "dup" not in stitch.draw_order("1921", scores_of("1921"), root=root)
     assert "dup" not in stitch.draw_order("1921", scores_of("1921"), paper=True, root=root)
@@ -157,7 +157,7 @@ def test_a_switched_series_duplicate_is_left_out_and_its_bounds_are_null(tmp_tre
     stitch.build_vrt("1921", paper=True)
     sheets = json.loads(manifest.write("1921", scores_of("1921")).read_text())["sheets"]
     by = {s["sheet_id"]: s for s in sheets}
-    assert set(by) == {"a", "b", "dup"} and by["dup"]["bounds_wgs84"] is None
+    assert set(by) == {"a", "b"}          # dup was never placed: not listed
     # a placed sheet's bounds are its data/warp raster's, not the old placement's
     assert by["a"]["bounds_wgs84"] == manifest.bounds_wgs84(tmp_tree / "warp" / "1921" / "a" / "warped.tif")
     assert by["a"]["bounds_wgs84"] != manifest.bounds_wgs84(tmp_tree / "work" / "1921" / "a" / "warped.tif")
