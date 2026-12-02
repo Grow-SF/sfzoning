@@ -35195,3 +35195,923 @@ stages:
       hash: md5
       md5: 7b80277fc8ebff836dfe91a010ce1dcd
       size: 16511
+  streets-1968:
+    cmd: uv run --frozen sfzmaps stage streets-1968
+    deps:
+    - path: data/find/runs/all-pieces/model.pt
+      hash: md5
+      md5: fd18074e0425c17753db111c155d6f07
+      size: 4956939
+    - path: data/frame/1968
+      hash: md5
+      md5: 5a06ba7eb46268e1423de24510f14a43.dir
+      size: 54250204
+      nfiles: 88
+    - path: data/work/1968
+      hash: md5
+      md5: cd7c7e286920a5cb5bf50b380dc22033.dir
+      size: 331486934
+      nfiles: 615
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 7c271ff2bd6acf9eb80621516363e4f2
+      size: 132581
+    - path: pyproject.toml
+      hash: md5
+      md5: 253ba255ea764f315d3511ed20159c0d
+      size: 1489
+    - path: src/sfzmaps/__init__.py
+      hash: md5
+      md5: d41d8cd98f00b204e9800998ecf8427e
+      size: 0
+    - path: src/sfzmaps/config.py
+      hash: md5
+      md5: ed5d5538cef63f43a599ed253dba3c21
+      size: 8041
+    - path: src/sfzmaps/districts/__init__.py
+      hash: md5
+      md5: f8ad0a6281df003185999f9e21ae414e
+      size: 57
+    - path: src/sfzmaps/districts/lots.py
+      hash: md5
+      md5: e6be8028e9da09fb60bf3b0396c9e74e
+      size: 5227
+    - path: src/sfzmaps/districts/read.py
+      hash: md5
+      md5: e0949f7751be602aaa2d5cc8f74a8412
+      size: 7420
+    - path: src/sfzmaps/districts/series.py
+      hash: md5
+      md5: 7fcb2348d204f115889b33da4b9d7347
+      size: 1214
+    - path: src/sfzmaps/find/__init__.py
+      hash: md5
+      md5: 265eb66e49267a9b655b34cbe5108c35
+      size: 1683
+    - path: src/sfzmaps/find/areas.py
+      hash: md5
+      md5: bc62269bd9d3afed89463b759404e143
+      size: 1654
+    - path: src/sfzmaps/find/counts.py
+      hash: md5
+      md5: cf2b778392f8f4328da0f5663821279f
+      size: 29855
+    - path: src/sfzmaps/find/cuts.py
+      hash: md5
+      md5: f8d108c0fa4e438784c14fd9fca8c307
+      size: 12193
+    - path: src/sfzmaps/find/data.py
+      hash: md5
+      md5: c56238b4fcc5c3ca1b986c7351c88b84
+      size: 17219
+    - path: src/sfzmaps/find/device.py
+      hash: md5
+      md5: f51268d51bc9e9425931426f20e6acec
+      size: 699
+    - path: src/sfzmaps/find/drawn.py
+      hash: md5
+      md5: 476662ac4bd18f07619e6d0e2793cafe
+      size: 2326
+    - path: src/sfzmaps/find/handlabels.py
+      hash: md5
+      md5: 71cce15dc01da2a3f33fb27d3802bbf4
+      size: 28203
+    - path: src/sfzmaps/find/look.py
+      hash: md5
+      md5: f5755e698c48a3953bd3225619bf7f45
+      size: 30059
+    - path: src/sfzmaps/find/lotlabels.py
+      hash: md5
+      md5: 6ae46416f854d3fcbfe8608c9ef3620a
+      size: 18034
+    - path: src/sfzmaps/find/model.py
+      hash: md5
+      md5: ffbc1d1c3f2c618d814a2a58a050a858
+      size: 3264
+    - path: src/sfzmaps/find/pagegrid.py
+      hash: md5
+      md5: a72a62ee1d90f928ed2c664e48005715
+      size: 4593
+    - path: src/sfzmaps/find/pages.py
+      hash: md5
+      md5: dbd7acf2c3bbc5e41fc909a52bbfe86f
+      size: 4632
+    - path: src/sfzmaps/find/placeblocks.py
+      hash: md5
+      md5: 78d5a2a81481ea773c789de7cd76029e
+      size: 30686
+    - path: src/sfzmaps/find/read.py
+      hash: md5
+      md5: 6a3ffaf64e283ed2794e959456c948a4
+      size: 5738
+    - path: src/sfzmaps/find/streetlabels.py
+      hash: md5
+      md5: c202f2dfa4a92eb913e3d3ef890135bf
+      size: 16931
+    - path: src/sfzmaps/find/trial.py
+      hash: md5
+      md5: deae9edadceb0e702e90fc3583d18c28
+      size: 31780
+    - path: src/sfzmaps/find/wholesheet.py
+      hash: md5
+      md5: aa8fcb7be235952563af90b2f1b0e03d
+      size: 3495
+    - path: src/sfzmaps/frame/__init__.py
+      hash: md5
+      md5: 14286687a0a60bdb0e03a4f1c6c11807
+      size: 1371
+    - path: src/sfzmaps/frame/data.py
+      hash: md5
+      md5: 252d30e7f289b5d1a2e44a296a36a3e7
+      size: 5107
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: 218d49c7f1fd0d64ba1f0d5603bfe90b
+      size: 3292
+    - path: src/sfzmaps/linework.py
+      hash: md5
+      md5: c9f3c67aebeab922b2f61b894f20f868
+      size: 46718
+    - path: src/sfzmaps/pages.py
+      hash: md5
+      md5: 97e164736df49e627fb70c60332c5dc8
+      size: 16317
+    - path: src/sfzmaps/place/__init__.py
+      hash: md5
+      md5: 9b921c3c10400e0efe05c92a1f9a7b8a
+      size: 186
+    - path: src/sfzmaps/place/crossings.py
+      hash: md5
+      md5: e03b7d8191e9cee34c9b47bb7dcbfb25
+      size: 4729
+    - path: src/sfzmaps/place/streets.py
+      hash: md5
+      md5: 59ccbcdcbf39adbd9601e79c503d8b3d
+      size: 23587
+    - path: src/sfzmaps/sheetwarp/__init__.py
+      hash: md5
+      md5: b022d3514bee2408f02c85e5865d6d55
+      size: 832
+    - path: src/sfzmaps/sheetwarp/sheet.py
+      hash: md5
+      md5: 286120eeb830e433ae5ee74de07c0418
+      size: 5289
+    - path: src/sfzmaps/sheetwarp/targets.py
+      hash: md5
+      md5: 2164a2346e7cc18cd25a54d7335a450a
+      size: 9913
+    - path: src/sfzmaps/solver/__init__.py
+      hash: md5
+      md5: 56d5987d876e17a20920364df6a6d402
+      size: 107
+    - path: src/sfzmaps/solver/codes.py
+      hash: md5
+      md5: 75cd0443d1ff7c6aa915429d7befa5cc
+      size: 1476
+    - path: src/sfzmaps/solver/frame.py
+      hash: md5
+      md5: d3ffc046960ae8d19dce2cdc92fada51
+      size: 6847
+    - path: src/sfzmaps/solver/grid.py
+      hash: md5
+      md5: 4ca66adc6cb23b3833854e6358dde8be
+      size: 1934
+    - path: src/sfzmaps/solver/lots.py
+      hash: md5
+      md5: 7bfe61d5be6c34ee224b703f48b3c1e4
+      size: 6680
+    - path: src/sfzmaps/solver/page.py
+      hash: md5
+      md5: 0b7249666bc17ff0cacba3a1f4952d5f
+      size: 12482
+    - path: src/sfzmaps/solver/paths.py
+      hash: md5
+      md5: 5b2e4edb83a5cd67c8ff6b9196bb348f
+      size: 8130
+    - path: src/sfzmaps/solver/table.py
+      hash: md5
+      md5: 047c231bae7917c151375db8308e859f
+      size: 4260
+    - path: src/sfzmaps/solver/textread/store.py
+      hash: md5
+      md5: d498e0b1bfc45b901a0801c3cbea370a
+      size: 3843
+    - path: src/sfzmaps/sources/__init__.py
+      hash: md5
+      md5: d41d8cd98f00b204e9800998ecf8427e
+      size: 0
+    - path: src/sfzmaps/sources/datasf.py
+      hash: md5
+      md5: 341d9fcbd4ec01cc0104161847aa6849
+      size: 12222
+    - path: src/sfzmaps/transform.py
+      hash: md5
+      md5: e34bc80ae873c9f7eaab6d74fabd5aad
+      size: 20090
+    - path: uv.lock
+      hash: md5
+      md5: e7150a0a3946fdaf73db317e10c9c0da
+      size: 391844
+    outs:
+    - path: data/find/runs/all-pieces/sheets/1968
+      hash: md5
+      md5: df826cc9884db3c5caeab65ea55f0fde.dir
+      size: 190735639
+      nfiles: 26
+    - path: data/streets/1968
+      hash: md5
+      md5: 85902e65837a132c61f97c3e3f83a57a.dir
+      size: 57226569
+      nfiles: 26
+  streets-1972:
+    cmd: uv run --frozen sfzmaps stage streets-1972
+    deps:
+    - path: data/find/runs/all-pieces/model.pt
+      hash: md5
+      md5: fd18074e0425c17753db111c155d6f07
+      size: 4956939
+    - path: data/frame/1972
+      hash: md5
+      md5: 9803b762d71b08106b9cdae092224d62.dir
+      size: 81171405
+      nfiles: 124
+    - path: data/work/1972
+      hash: md5
+      md5: c67f480a2edf6adb6858553568e5349a.dir
+      size: 498546507
+      nfiles: 884
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 7c271ff2bd6acf9eb80621516363e4f2
+      size: 132581
+    - path: pyproject.toml
+      hash: md5
+      md5: 253ba255ea764f315d3511ed20159c0d
+      size: 1489
+    - path: src/sfzmaps/__init__.py
+      hash: md5
+      md5: d41d8cd98f00b204e9800998ecf8427e
+      size: 0
+    - path: src/sfzmaps/config.py
+      hash: md5
+      md5: ed5d5538cef63f43a599ed253dba3c21
+      size: 8041
+    - path: src/sfzmaps/districts/__init__.py
+      hash: md5
+      md5: f8ad0a6281df003185999f9e21ae414e
+      size: 57
+    - path: src/sfzmaps/districts/lots.py
+      hash: md5
+      md5: e6be8028e9da09fb60bf3b0396c9e74e
+      size: 5227
+    - path: src/sfzmaps/districts/read.py
+      hash: md5
+      md5: e0949f7751be602aaa2d5cc8f74a8412
+      size: 7420
+    - path: src/sfzmaps/districts/series.py
+      hash: md5
+      md5: 7fcb2348d204f115889b33da4b9d7347
+      size: 1214
+    - path: src/sfzmaps/find/__init__.py
+      hash: md5
+      md5: 265eb66e49267a9b655b34cbe5108c35
+      size: 1683
+    - path: src/sfzmaps/find/areas.py
+      hash: md5
+      md5: bc62269bd9d3afed89463b759404e143
+      size: 1654
+    - path: src/sfzmaps/find/counts.py
+      hash: md5
+      md5: cf2b778392f8f4328da0f5663821279f
+      size: 29855
+    - path: src/sfzmaps/find/cuts.py
+      hash: md5
+      md5: f8d108c0fa4e438784c14fd9fca8c307
+      size: 12193
+    - path: src/sfzmaps/find/data.py
+      hash: md5
+      md5: c56238b4fcc5c3ca1b986c7351c88b84
+      size: 17219
+    - path: src/sfzmaps/find/device.py
+      hash: md5
+      md5: f51268d51bc9e9425931426f20e6acec
+      size: 699
+    - path: src/sfzmaps/find/drawn.py
+      hash: md5
+      md5: 476662ac4bd18f07619e6d0e2793cafe
+      size: 2326
+    - path: src/sfzmaps/find/handlabels.py
+      hash: md5
+      md5: 71cce15dc01da2a3f33fb27d3802bbf4
+      size: 28203
+    - path: src/sfzmaps/find/look.py
+      hash: md5
+      md5: f5755e698c48a3953bd3225619bf7f45
+      size: 30059
+    - path: src/sfzmaps/find/lotlabels.py
+      hash: md5
+      md5: 6ae46416f854d3fcbfe8608c9ef3620a
+      size: 18034
+    - path: src/sfzmaps/find/model.py
+      hash: md5
+      md5: ffbc1d1c3f2c618d814a2a58a050a858
+      size: 3264
+    - path: src/sfzmaps/find/pagegrid.py
+      hash: md5
+      md5: a72a62ee1d90f928ed2c664e48005715
+      size: 4593
+    - path: src/sfzmaps/find/pages.py
+      hash: md5
+      md5: dbd7acf2c3bbc5e41fc909a52bbfe86f
+      size: 4632
+    - path: src/sfzmaps/find/placeblocks.py
+      hash: md5
+      md5: 78d5a2a81481ea773c789de7cd76029e
+      size: 30686
+    - path: src/sfzmaps/find/read.py
+      hash: md5
+      md5: 6a3ffaf64e283ed2794e959456c948a4
+      size: 5738
+    - path: src/sfzmaps/find/streetlabels.py
+      hash: md5
+      md5: c202f2dfa4a92eb913e3d3ef890135bf
+      size: 16931
+    - path: src/sfzmaps/find/trial.py
+      hash: md5
+      md5: deae9edadceb0e702e90fc3583d18c28
+      size: 31780
+    - path: src/sfzmaps/find/wholesheet.py
+      hash: md5
+      md5: aa8fcb7be235952563af90b2f1b0e03d
+      size: 3495
+    - path: src/sfzmaps/frame/__init__.py
+      hash: md5
+      md5: 14286687a0a60bdb0e03a4f1c6c11807
+      size: 1371
+    - path: src/sfzmaps/frame/data.py
+      hash: md5
+      md5: 252d30e7f289b5d1a2e44a296a36a3e7
+      size: 5107
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: 218d49c7f1fd0d64ba1f0d5603bfe90b
+      size: 3292
+    - path: src/sfzmaps/linework.py
+      hash: md5
+      md5: c9f3c67aebeab922b2f61b894f20f868
+      size: 46718
+    - path: src/sfzmaps/pages.py
+      hash: md5
+      md5: 97e164736df49e627fb70c60332c5dc8
+      size: 16317
+    - path: src/sfzmaps/place/__init__.py
+      hash: md5
+      md5: 9b921c3c10400e0efe05c92a1f9a7b8a
+      size: 186
+    - path: src/sfzmaps/place/crossings.py
+      hash: md5
+      md5: e03b7d8191e9cee34c9b47bb7dcbfb25
+      size: 4729
+    - path: src/sfzmaps/place/streets.py
+      hash: md5
+      md5: 59ccbcdcbf39adbd9601e79c503d8b3d
+      size: 23587
+    - path: src/sfzmaps/sheetwarp/__init__.py
+      hash: md5
+      md5: b022d3514bee2408f02c85e5865d6d55
+      size: 832
+    - path: src/sfzmaps/sheetwarp/sheet.py
+      hash: md5
+      md5: 286120eeb830e433ae5ee74de07c0418
+      size: 5289
+    - path: src/sfzmaps/sheetwarp/targets.py
+      hash: md5
+      md5: 2164a2346e7cc18cd25a54d7335a450a
+      size: 9913
+    - path: src/sfzmaps/solver/__init__.py
+      hash: md5
+      md5: 56d5987d876e17a20920364df6a6d402
+      size: 107
+    - path: src/sfzmaps/solver/codes.py
+      hash: md5
+      md5: 75cd0443d1ff7c6aa915429d7befa5cc
+      size: 1476
+    - path: src/sfzmaps/solver/frame.py
+      hash: md5
+      md5: d3ffc046960ae8d19dce2cdc92fada51
+      size: 6847
+    - path: src/sfzmaps/solver/grid.py
+      hash: md5
+      md5: 4ca66adc6cb23b3833854e6358dde8be
+      size: 1934
+    - path: src/sfzmaps/solver/lots.py
+      hash: md5
+      md5: 7bfe61d5be6c34ee224b703f48b3c1e4
+      size: 6680
+    - path: src/sfzmaps/solver/page.py
+      hash: md5
+      md5: 0b7249666bc17ff0cacba3a1f4952d5f
+      size: 12482
+    - path: src/sfzmaps/solver/paths.py
+      hash: md5
+      md5: 5b2e4edb83a5cd67c8ff6b9196bb348f
+      size: 8130
+    - path: src/sfzmaps/solver/table.py
+      hash: md5
+      md5: 047c231bae7917c151375db8308e859f
+      size: 4260
+    - path: src/sfzmaps/solver/textread/store.py
+      hash: md5
+      md5: d498e0b1bfc45b901a0801c3cbea370a
+      size: 3843
+    - path: src/sfzmaps/sources/__init__.py
+      hash: md5
+      md5: d41d8cd98f00b204e9800998ecf8427e
+      size: 0
+    - path: src/sfzmaps/sources/datasf.py
+      hash: md5
+      md5: 341d9fcbd4ec01cc0104161847aa6849
+      size: 12222
+    - path: src/sfzmaps/transform.py
+      hash: md5
+      md5: e34bc80ae873c9f7eaab6d74fabd5aad
+      size: 20090
+    - path: uv.lock
+      hash: md5
+      md5: e7150a0a3946fdaf73db317e10c9c0da
+      size: 391844
+    outs:
+    - path: data/find/runs/all-pieces/sheets/1972
+      hash: md5
+      md5: db27f1d1d8f5a34dc528481dbb614760.dir
+      size: 186088390
+      nfiles: 26
+    - path: data/streets/1972
+      hash: md5
+      md5: e25e289b64ae71bf9f57db797f8b47e8.dir
+      size: 57194574
+      nfiles: 26
+  streets-1975:
+    cmd: uv run --frozen sfzmaps stage streets-1975
+    deps:
+    - path: data/find/runs/all-pieces/model.pt
+      hash: md5
+      md5: fd18074e0425c17753db111c155d6f07
+      size: 4956939
+    - path: data/frame/1975
+      hash: md5
+      md5: 45ab29e45f02da63265226ec56af9bca.dir
+      size: 79492505
+      nfiles: 124
+    - path: data/work/1975
+      hash: md5
+      md5: 4e8ab37af617644b3785903b9db989e3.dir
+      size: 500572689
+      nfiles: 891
+    - path: inputs/1975/duplicate_scans.csv
+      hash: md5
+      md5: 0dc7e23663fd130f2ab22a3ba53f86b9
+      size: 137
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 7c271ff2bd6acf9eb80621516363e4f2
+      size: 132581
+    - path: pyproject.toml
+      hash: md5
+      md5: 253ba255ea764f315d3511ed20159c0d
+      size: 1489
+    - path: src/sfzmaps/__init__.py
+      hash: md5
+      md5: d41d8cd98f00b204e9800998ecf8427e
+      size: 0
+    - path: src/sfzmaps/config.py
+      hash: md5
+      md5: ed5d5538cef63f43a599ed253dba3c21
+      size: 8041
+    - path: src/sfzmaps/districts/__init__.py
+      hash: md5
+      md5: f8ad0a6281df003185999f9e21ae414e
+      size: 57
+    - path: src/sfzmaps/districts/lots.py
+      hash: md5
+      md5: e6be8028e9da09fb60bf3b0396c9e74e
+      size: 5227
+    - path: src/sfzmaps/districts/read.py
+      hash: md5
+      md5: e0949f7751be602aaa2d5cc8f74a8412
+      size: 7420
+    - path: src/sfzmaps/districts/series.py
+      hash: md5
+      md5: 7fcb2348d204f115889b33da4b9d7347
+      size: 1214
+    - path: src/sfzmaps/find/__init__.py
+      hash: md5
+      md5: 265eb66e49267a9b655b34cbe5108c35
+      size: 1683
+    - path: src/sfzmaps/find/areas.py
+      hash: md5
+      md5: bc62269bd9d3afed89463b759404e143
+      size: 1654
+    - path: src/sfzmaps/find/counts.py
+      hash: md5
+      md5: cf2b778392f8f4328da0f5663821279f
+      size: 29855
+    - path: src/sfzmaps/find/cuts.py
+      hash: md5
+      md5: f8d108c0fa4e438784c14fd9fca8c307
+      size: 12193
+    - path: src/sfzmaps/find/data.py
+      hash: md5
+      md5: c56238b4fcc5c3ca1b986c7351c88b84
+      size: 17219
+    - path: src/sfzmaps/find/device.py
+      hash: md5
+      md5: f51268d51bc9e9425931426f20e6acec
+      size: 699
+    - path: src/sfzmaps/find/drawn.py
+      hash: md5
+      md5: 476662ac4bd18f07619e6d0e2793cafe
+      size: 2326
+    - path: src/sfzmaps/find/handlabels.py
+      hash: md5
+      md5: 71cce15dc01da2a3f33fb27d3802bbf4
+      size: 28203
+    - path: src/sfzmaps/find/look.py
+      hash: md5
+      md5: f5755e698c48a3953bd3225619bf7f45
+      size: 30059
+    - path: src/sfzmaps/find/lotlabels.py
+      hash: md5
+      md5: 6ae46416f854d3fcbfe8608c9ef3620a
+      size: 18034
+    - path: src/sfzmaps/find/model.py
+      hash: md5
+      md5: ffbc1d1c3f2c618d814a2a58a050a858
+      size: 3264
+    - path: src/sfzmaps/find/pagegrid.py
+      hash: md5
+      md5: a72a62ee1d90f928ed2c664e48005715
+      size: 4593
+    - path: src/sfzmaps/find/pages.py
+      hash: md5
+      md5: dbd7acf2c3bbc5e41fc909a52bbfe86f
+      size: 4632
+    - path: src/sfzmaps/find/placeblocks.py
+      hash: md5
+      md5: 78d5a2a81481ea773c789de7cd76029e
+      size: 30686
+    - path: src/sfzmaps/find/read.py
+      hash: md5
+      md5: 6a3ffaf64e283ed2794e959456c948a4
+      size: 5738
+    - path: src/sfzmaps/find/streetlabels.py
+      hash: md5
+      md5: c202f2dfa4a92eb913e3d3ef890135bf
+      size: 16931
+    - path: src/sfzmaps/find/trial.py
+      hash: md5
+      md5: deae9edadceb0e702e90fc3583d18c28
+      size: 31780
+    - path: src/sfzmaps/find/wholesheet.py
+      hash: md5
+      md5: aa8fcb7be235952563af90b2f1b0e03d
+      size: 3495
+    - path: src/sfzmaps/frame/__init__.py
+      hash: md5
+      md5: 14286687a0a60bdb0e03a4f1c6c11807
+      size: 1371
+    - path: src/sfzmaps/frame/data.py
+      hash: md5
+      md5: 252d30e7f289b5d1a2e44a296a36a3e7
+      size: 5107
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: 218d49c7f1fd0d64ba1f0d5603bfe90b
+      size: 3292
+    - path: src/sfzmaps/linework.py
+      hash: md5
+      md5: c9f3c67aebeab922b2f61b894f20f868
+      size: 46718
+    - path: src/sfzmaps/pages.py
+      hash: md5
+      md5: 97e164736df49e627fb70c60332c5dc8
+      size: 16317
+    - path: src/sfzmaps/place/__init__.py
+      hash: md5
+      md5: 9b921c3c10400e0efe05c92a1f9a7b8a
+      size: 186
+    - path: src/sfzmaps/place/crossings.py
+      hash: md5
+      md5: e03b7d8191e9cee34c9b47bb7dcbfb25
+      size: 4729
+    - path: src/sfzmaps/place/streets.py
+      hash: md5
+      md5: 59ccbcdcbf39adbd9601e79c503d8b3d
+      size: 23587
+    - path: src/sfzmaps/sheetwarp/__init__.py
+      hash: md5
+      md5: b022d3514bee2408f02c85e5865d6d55
+      size: 832
+    - path: src/sfzmaps/sheetwarp/sheet.py
+      hash: md5
+      md5: 286120eeb830e433ae5ee74de07c0418
+      size: 5289
+    - path: src/sfzmaps/sheetwarp/targets.py
+      hash: md5
+      md5: 2164a2346e7cc18cd25a54d7335a450a
+      size: 9913
+    - path: src/sfzmaps/solver/__init__.py
+      hash: md5
+      md5: 56d5987d876e17a20920364df6a6d402
+      size: 107
+    - path: src/sfzmaps/solver/codes.py
+      hash: md5
+      md5: 75cd0443d1ff7c6aa915429d7befa5cc
+      size: 1476
+    - path: src/sfzmaps/solver/frame.py
+      hash: md5
+      md5: d3ffc046960ae8d19dce2cdc92fada51
+      size: 6847
+    - path: src/sfzmaps/solver/grid.py
+      hash: md5
+      md5: 4ca66adc6cb23b3833854e6358dde8be
+      size: 1934
+    - path: src/sfzmaps/solver/lots.py
+      hash: md5
+      md5: 7bfe61d5be6c34ee224b703f48b3c1e4
+      size: 6680
+    - path: src/sfzmaps/solver/page.py
+      hash: md5
+      md5: 0b7249666bc17ff0cacba3a1f4952d5f
+      size: 12482
+    - path: src/sfzmaps/solver/paths.py
+      hash: md5
+      md5: 5b2e4edb83a5cd67c8ff6b9196bb348f
+      size: 8130
+    - path: src/sfzmaps/solver/table.py
+      hash: md5
+      md5: 047c231bae7917c151375db8308e859f
+      size: 4260
+    - path: src/sfzmaps/solver/textread/store.py
+      hash: md5
+      md5: d498e0b1bfc45b901a0801c3cbea370a
+      size: 3843
+    - path: src/sfzmaps/sources/__init__.py
+      hash: md5
+      md5: d41d8cd98f00b204e9800998ecf8427e
+      size: 0
+    - path: src/sfzmaps/sources/datasf.py
+      hash: md5
+      md5: 341d9fcbd4ec01cc0104161847aa6849
+      size: 12222
+    - path: src/sfzmaps/transform.py
+      hash: md5
+      md5: e34bc80ae873c9f7eaab6d74fabd5aad
+      size: 20090
+    - path: uv.lock
+      hash: md5
+      md5: e7150a0a3946fdaf73db317e10c9c0da
+      size: 391844
+    outs:
+    - path: data/find/runs/all-pieces/sheets/1975
+      hash: md5
+      md5: cb093bfff56ed4c07be948fdd51f75d1.dir
+      size: 184110602
+      nfiles: 26
+    - path: data/streets/1975
+      hash: md5
+      md5: 062777df521efdf079c91e4e7a269ff5.dir
+      size: 57049882
+      nfiles: 26
+  streets-1980:
+    cmd: uv run --frozen sfzmaps stage streets-1980
+    deps:
+    - path: data/find/runs/all-pieces/model.pt
+      hash: md5
+      md5: fd18074e0425c17753db111c155d6f07
+      size: 4956939
+    - path: data/frame/1980
+      hash: md5
+      md5: 469e259da2b903b6f82e3faca2fc65e3.dir
+      size: 68935474
+      nfiles: 132
+    - path: data/work/1980
+      hash: md5
+      md5: d0a475a08b0419bdab0b2b9ef49e0421.dir
+      size: 416259045
+      nfiles: 951
+    - path: inputs/1980/duplicate_scans.csv
+      hash: md5
+      md5: 62558ab328d14b2ba4c71af1245f7199
+      size: 278
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 7c271ff2bd6acf9eb80621516363e4f2
+      size: 132581
+    - path: pyproject.toml
+      hash: md5
+      md5: 253ba255ea764f315d3511ed20159c0d
+      size: 1489
+    - path: src/sfzmaps/__init__.py
+      hash: md5
+      md5: d41d8cd98f00b204e9800998ecf8427e
+      size: 0
+    - path: src/sfzmaps/config.py
+      hash: md5
+      md5: ed5d5538cef63f43a599ed253dba3c21
+      size: 8041
+    - path: src/sfzmaps/districts/__init__.py
+      hash: md5
+      md5: f8ad0a6281df003185999f9e21ae414e
+      size: 57
+    - path: src/sfzmaps/districts/lots.py
+      hash: md5
+      md5: e6be8028e9da09fb60bf3b0396c9e74e
+      size: 5227
+    - path: src/sfzmaps/districts/read.py
+      hash: md5
+      md5: e0949f7751be602aaa2d5cc8f74a8412
+      size: 7420
+    - path: src/sfzmaps/districts/series.py
+      hash: md5
+      md5: 7fcb2348d204f115889b33da4b9d7347
+      size: 1214
+    - path: src/sfzmaps/find/__init__.py
+      hash: md5
+      md5: 265eb66e49267a9b655b34cbe5108c35
+      size: 1683
+    - path: src/sfzmaps/find/areas.py
+      hash: md5
+      md5: bc62269bd9d3afed89463b759404e143
+      size: 1654
+    - path: src/sfzmaps/find/counts.py
+      hash: md5
+      md5: cf2b778392f8f4328da0f5663821279f
+      size: 29855
+    - path: src/sfzmaps/find/cuts.py
+      hash: md5
+      md5: f8d108c0fa4e438784c14fd9fca8c307
+      size: 12193
+    - path: src/sfzmaps/find/data.py
+      hash: md5
+      md5: c56238b4fcc5c3ca1b986c7351c88b84
+      size: 17219
+    - path: src/sfzmaps/find/device.py
+      hash: md5
+      md5: f51268d51bc9e9425931426f20e6acec
+      size: 699
+    - path: src/sfzmaps/find/drawn.py
+      hash: md5
+      md5: 476662ac4bd18f07619e6d0e2793cafe
+      size: 2326
+    - path: src/sfzmaps/find/handlabels.py
+      hash: md5
+      md5: 71cce15dc01da2a3f33fb27d3802bbf4
+      size: 28203
+    - path: src/sfzmaps/find/look.py
+      hash: md5
+      md5: f5755e698c48a3953bd3225619bf7f45
+      size: 30059
+    - path: src/sfzmaps/find/lotlabels.py
+      hash: md5
+      md5: 6ae46416f854d3fcbfe8608c9ef3620a
+      size: 18034
+    - path: src/sfzmaps/find/model.py
+      hash: md5
+      md5: ffbc1d1c3f2c618d814a2a58a050a858
+      size: 3264
+    - path: src/sfzmaps/find/pagegrid.py
+      hash: md5
+      md5: a72a62ee1d90f928ed2c664e48005715
+      size: 4593
+    - path: src/sfzmaps/find/pages.py
+      hash: md5
+      md5: dbd7acf2c3bbc5e41fc909a52bbfe86f
+      size: 4632
+    - path: src/sfzmaps/find/placeblocks.py
+      hash: md5
+      md5: 78d5a2a81481ea773c789de7cd76029e
+      size: 30686
+    - path: src/sfzmaps/find/read.py
+      hash: md5
+      md5: 6a3ffaf64e283ed2794e959456c948a4
+      size: 5738
+    - path: src/sfzmaps/find/streetlabels.py
+      hash: md5
+      md5: c202f2dfa4a92eb913e3d3ef890135bf
+      size: 16931
+    - path: src/sfzmaps/find/trial.py
+      hash: md5
+      md5: deae9edadceb0e702e90fc3583d18c28
+      size: 31780
+    - path: src/sfzmaps/find/wholesheet.py
+      hash: md5
+      md5: aa8fcb7be235952563af90b2f1b0e03d
+      size: 3495
+    - path: src/sfzmaps/frame/__init__.py
+      hash: md5
+      md5: 14286687a0a60bdb0e03a4f1c6c11807
+      size: 1371
+    - path: src/sfzmaps/frame/data.py
+      hash: md5
+      md5: 252d30e7f289b5d1a2e44a296a36a3e7
+      size: 5107
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: 218d49c7f1fd0d64ba1f0d5603bfe90b
+      size: 3292
+    - path: src/sfzmaps/linework.py
+      hash: md5
+      md5: c9f3c67aebeab922b2f61b894f20f868
+      size: 46718
+    - path: src/sfzmaps/pages.py
+      hash: md5
+      md5: 97e164736df49e627fb70c60332c5dc8
+      size: 16317
+    - path: src/sfzmaps/place/__init__.py
+      hash: md5
+      md5: 9b921c3c10400e0efe05c92a1f9a7b8a
+      size: 186
+    - path: src/sfzmaps/place/crossings.py
+      hash: md5
+      md5: e03b7d8191e9cee34c9b47bb7dcbfb25
+      size: 4729
+    - path: src/sfzmaps/place/streets.py
+      hash: md5
+      md5: 59ccbcdcbf39adbd9601e79c503d8b3d
+      size: 23587
+    - path: src/sfzmaps/sheetwarp/__init__.py
+      hash: md5
+      md5: b022d3514bee2408f02c85e5865d6d55
+      size: 832
+    - path: src/sfzmaps/sheetwarp/sheet.py
+      hash: md5
+      md5: 286120eeb830e433ae5ee74de07c0418
+      size: 5289
+    - path: src/sfzmaps/sheetwarp/targets.py
+      hash: md5
+      md5: 2164a2346e7cc18cd25a54d7335a450a
+      size: 9913
+    - path: src/sfzmaps/solver/__init__.py
+      hash: md5
+      md5: 56d5987d876e17a20920364df6a6d402
+      size: 107
+    - path: src/sfzmaps/solver/codes.py
+      hash: md5
+      md5: 75cd0443d1ff7c6aa915429d7befa5cc
+      size: 1476
+    - path: src/sfzmaps/solver/frame.py
+      hash: md5
+      md5: d3ffc046960ae8d19dce2cdc92fada51
+      size: 6847
+    - path: src/sfzmaps/solver/grid.py
+      hash: md5
+      md5: 4ca66adc6cb23b3833854e6358dde8be
+      size: 1934
+    - path: src/sfzmaps/solver/lots.py
+      hash: md5
+      md5: 7bfe61d5be6c34ee224b703f48b3c1e4
+      size: 6680
+    - path: src/sfzmaps/solver/page.py
+      hash: md5
+      md5: 0b7249666bc17ff0cacba3a1f4952d5f
+      size: 12482
+    - path: src/sfzmaps/solver/paths.py
+      hash: md5
+      md5: 5b2e4edb83a5cd67c8ff6b9196bb348f
+      size: 8130
+    - path: src/sfzmaps/solver/table.py
+      hash: md5
+      md5: 047c231bae7917c151375db8308e859f
+      size: 4260
+    - path: src/sfzmaps/solver/textread/store.py
+      hash: md5
+      md5: d498e0b1bfc45b901a0801c3cbea370a
+      size: 3843
+    - path: src/sfzmaps/sources/__init__.py
+      hash: md5
+      md5: d41d8cd98f00b204e9800998ecf8427e
+      size: 0
+    - path: src/sfzmaps/sources/datasf.py
+      hash: md5
+      md5: 341d9fcbd4ec01cc0104161847aa6849
+      size: 12222
+    - path: src/sfzmaps/transform.py
+      hash: md5
+      md5: e34bc80ae873c9f7eaab6d74fabd5aad
+      size: 20090
+    - path: uv.lock
+      hash: md5
+      md5: e7150a0a3946fdaf73db317e10c9c0da
+      size: 391844
+    outs:
+    - path: data/find/runs/all-pieces/sheets/1980
+      hash: md5
+      md5: 95c427ef7768c6f6069d7628614375f7.dir
+      size: 152376471
+      nfiles: 26
+    - path: data/streets/1980
+      hash: md5
+      md5: 011d56851072151a025a33a78f52a115.dir
+      size: 38441197
+      nfiles: 26
