@@ -1379,8 +1379,26 @@ def test_a_trial_on_some_maps_has_its_own_folder_and_is_scored_on_whole_test_dra
     net = predict.load_model(folder / "model.pt", "cpu")
     want = scores.score_sheets({(sd.series, sd.sheet): predict.chance(net, data.page_ink(sd), "cpu")
                                 for sd in sheets}, "whole", sheets)
+    want["pages"] = {OLD: {"scored": 1, "no_placement": 0}}        # as the scores stage reports them
     assert res["test_scores"] == want == json.loads((folder / trial.TEST_FILE).read_text())
     assert "test" in json.loads((folder / "minutes.json").read_text())["plain"]
+
+
+def test_a_trial_trains_on_a_page_with_no_placement_and_validates_and_tests_only_the_placed_ones(built, monkeypatch):
+    from sfzmaps.place import placed
+    monkeypatch.setattr(scores, "_LINE_INK", {})
+    monkeypatch.setattr(paths, "TEXT_TEST_SERIES", (paths.SERIES, OLD))
+    monkeypatch.setattr(placed, "placed_sheets", lambda series, sheets: () if series == OLD else tuple(sheets))
+    shutil.rmtree(config.DATA_DIR / "warp" / OLD)              # the 1960 page is not placed
+    trained = []
+    real_fit = train.fit
+    monkeypatch.setattr(train, "fit", lambda sheets, *a: trained.append([(sd.series, sd.placed) for sd in sheets])
+                        or real_fit(sheets, *a))
+    res, = trial.run_trials([TINY], device="cpu", test_series=[paths.SERIES, OLD])
+    assert trained == [[(paths.SERIES, True), (OLD, False)]]
+    assert res["scores"]["where"] == "validation" and list(res["scores"]["series"]) == [paths.SERIES]
+    assert res["test_scores"]["pages"] == {paths.SERIES: {"scored": 1, "no_placement": 0},
+                                           OLD: {"scored": 0, "no_placement": 1}}
 
 
 def test_batches_go_to_the_gpu_without_waiting_and_are_held_until_their_copy_is_done():
@@ -1807,6 +1825,12 @@ def test_the_reader_stage_trains_four_detectors_in_one_turn_and_gives_each_px_it
     before = _tree(root)
     reader_stage.build_reader_text("cpu", TINY)
     assert _tree(root) == before
+    # a page with no placement is listed in held.json, trained on whole
+    from sfzmaps.place import placed
+    monkeypatch.setattr(placed, "placed_sheets", lambda series, sheets: () if series == OLD else tuple(sheets))
+    shutil.rmtree(config.DATA_DIR / "warp" / OLD)
+    reader_stage.build_reader_text("cpu", TINY)
+    assert json.loads((root / "held.json").read_text())["no_placement"] == [[OLD, OLD_SHEET]]
 
 
 def test_the_text_reader_command_runs_its_stage(monkeypatch):

@@ -105,7 +105,7 @@ anchored sheet is refused.
 
 A `map` page of `inputs/page_kinds.csv` also has a hand-made `map_type` (`zoning`, `height`, `special_use`,
 `sign` or `other`; `map_type_checked` says who read it). Only a series' `zoning` pages (less its duplicate
-scans) are read for streets and placed (`place.streets.series_sheets`); a `map` page with a blank or unknown
+scans) are read for streets and placed (`find.pages.series_sheets`); a `map` page with a blank or unknown
 `map_type`, or a series with no zoning page, is refused by name.
 
 `inputs/districts.csv` (`district,west,south,east,north,covers`): named boxes in degrees. A map

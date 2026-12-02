@@ -208,7 +208,7 @@ def layer_sheets(series: str, order: list[str]) -> list[str]:
     pages the 1964-1980 books bind beside the zoning sheets) when `series` is a zoning (use) edition; height and other
     series keep every sheet.  ValueError, naming series and pages, for a page of a zoning edition that the table does
     not list.  The same fact, from the same hand-made type, that picks the sheets the placement works on
-    (`place.streets.series_sheets`)."""
+    (`find.pages.series_sheets`)."""
     from sfzmaps import pages
     from sfzmaps.districts.series import SERIES
 

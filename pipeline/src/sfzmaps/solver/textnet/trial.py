@@ -46,8 +46,9 @@ import skimage
 import torch
 
 from sfzmaps import gpu
+from sfzmaps.place import placed
 from sfzmaps.solver import paths, runs
-from sfzmaps.solver.textnet import data, predict, scores, stage, train
+from sfzmaps.solver.textnet import data, predict, score_stage, scores, stage, train
 
 log = logging.getLogger(__name__)
 
@@ -269,9 +270,10 @@ def run_trials(recipes: list[train.Recipe], device: str | None = None, seed: int
         if reuse:
             _check_saved(out / FILES[0], r, seed)
     t0 = time.perf_counter()
-    sheets = data.load_sheets(maps, hold_out_validation=True)
-    scopes = validation_scopes(sheets)
-    test_sheets = data.load_sheets(tests, hold_out_validation=False) if tests else []
+    sheets = data.load_sheets(maps, hold_out_validation=True, placed_sheets=placed.placed_sheets)
+    placed_only = [sd for sd in sheets if sd.placed]     # a page with no placement has no validation area
+    scopes = validation_scopes(placed_only)
+    test_sheets, test_pages = score_stage.load_placed(tests) if tests else ([], {})
     lines = read_line_masks(sheets + test_sheets)
     load = (time.perf_counter() - t0) / 60
     log.info("%d sheets read, %d with px in the validation area, %d of test drawings; long lines kept for %d (%.1f "
@@ -299,7 +301,7 @@ def run_trials(recipes: list[train.Recipe], device: str | None = None, seed: int
             t0 = time.perf_counter()
             train.settle_torch()
             net = predict.load_model(work / FILES[0], device)
-            chances = validation_chances(net, sheets, scopes, device)
+            chances = validation_chances(net, placed_only, scopes, device)
             minutes["predict"] = (time.perf_counter() - t0) / 60
             t0 = time.perf_counter()
             test_chances = {(sd.series, sd.sheet): predict.chance(net, data.page_ink(sd), device)
@@ -307,14 +309,14 @@ def run_trials(recipes: list[train.Recipe], device: str | None = None, seed: int
             test_seconds = time.perf_counter() - t0
             del net
         t0 = time.perf_counter()
-        got = scores.score_sheets(chances, "validation", sheets)
-        keep_line_masks(sheets)
+        got = scores.score_sheets(chances, "validation", placed_only)
+        keep_line_masks(placed_only)
         minutes["score"] = (time.perf_counter() - t0) / 60
         del chances
         tested = None
         if tests:
             t0 = time.perf_counter()
-            tested = scores.score_sheets(test_chances, "whole", test_sheets)
+            tested = {**scores.score_sheets(test_chances, "whole", test_sheets), "pages": test_pages}
             keep_line_masks(test_sheets)
             minutes["test"] = (test_seconds + time.perf_counter() - t0) / 60
             _write_json(work / TEST_FILE, tested)

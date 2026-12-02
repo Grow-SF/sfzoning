@@ -23,6 +23,16 @@ log = logging.getLogger(__name__)
 SCORES_FILE = "scores.json"
 
 
+def load_placed(series) -> tuple[list[data.SheetData], dict]:
+    """The drawings of `series` that have a placement (`place.placed`), read whole, and per map how many pages are
+    `scored` and how many are left out for having `no_placement`."""
+    read = data.load_sheets(series, hold_out_validation=False, placed_sheets=placed.placed_sheets)
+    sheets = [sd for sd in read if sd.placed]
+    pages = {s: {"scored": sum(sd.series == s for sd in sheets),
+                 "no_placement": sum(sd.series == s and not sd.placed for sd in read)} for s in series}
+    return sheets, pages
+
+
 def build_scores(device: str | None = None) -> dict:
     """Score the stage's model on the test drawings and write TEXT_SCORES_DIR/scores.json (see the module).  Returns
     the scores and the seconds taken by each part."""
@@ -33,11 +43,7 @@ def build_scores(device: str | None = None) -> dict:
                                 "solver-text)")
     seconds = {}
     t0 = time.perf_counter()
-    read = data.load_sheets(paths.TEXT_TEST_SERIES, hold_out_validation=False, placed_sheets=placed.placed_sheets)
-    sheets = [sd for sd in read if sd.placed]
-    pages = {s: {"scored": sum(sd.series == s for sd in sheets),
-                 "no_placement": sum(sd.series == s and not sd.placed for sd in read)} for s in paths.TEXT_TEST_SERIES}
-    del read
+    sheets, pages = load_placed(paths.TEXT_TEST_SERIES)
     seconds["load"] = time.perf_counter() - t0
     log.info("pages scored, and left out for having no placement: %s", pages)
     chances = {}

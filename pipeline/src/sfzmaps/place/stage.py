@@ -1,5 +1,5 @@
 """Stage `warp-<series>` for a series placed by the stitch (`place_series`, `sfzmaps place series`, design §5-§7): the
-series' sheets (`streets.series_sheets`) placed together, then each written in today's per-sheet format.
+series' sheets (`find.pages.series_sheets`) placed together, then each written in today's per-sheet format.
 
   1. The inputs, every sheet checked before anything is read or written (refused by name, naming the stage to run):
      its page, its frame cut and erased page, its crossings (`data/streets/<series>/<sheet>.npz`) and that they were
