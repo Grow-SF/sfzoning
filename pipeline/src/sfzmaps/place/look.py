@@ -183,19 +183,24 @@ def ring(rgb: np.ndarray, centre_px, width_px: int, radius_px: int = MARK_RADIUS
 
 
 def render_rasters(paths: list[Path], win: Window) -> tuple[np.ndarray, np.ndarray]:
-    """Each georeferenced RGBA raster (a `warped_paper.tif` or `warped.tif`) resampled into the window (area average
-    where the window is coarser than the raster, bilinear otherwise; colour carried with its alpha), cut to its
-    footprint (`<name>.footprint.geojson` beside it, when there is one: the cutline the tile layer uses), the later
-    ones on top, over grey where none covers.  -> (BGR uint8 (H, W, 3), covered bool (H, W): alpha over one half)."""
+    """The georeferenced RGBA rasters (each a `warped_paper.tif` or `warped.tif`) stacked as the paper tile layer
+    stacks them (`stitch.build_vrt`), the later ones on top: first every raster whole (its own alpha, blank map inside
+    the printed frame included), then over them every raster again cut to its footprint (`<name>.footprint.geojson`
+    beside it, when there is one: the outline of its inked content), so that one sheet's blank paper never hides a
+    neighbour's ink.  Each is resampled into the window (area average where the window is coarser than the raster,
+    bilinear otherwise; colour carried with its alpha).  Grey where no raster's paper reaches; unlike the tile layer,
+    no plain-paper backing is drawn, so a real gap between two sheets shows grey.
+    -> (BGR uint8 (H, W, 3), covered bool (H, W): some raster's paper there, alpha over one half)."""
     import rasterio
     from rasterio.features import rasterize
     from rasterio.transform import from_origin
     from rasterio.warp import Resampling, reproject
 
     ft = win.ft_per_px
-    acc = np.empty((3, win.H, win.W), np.float32)
-    acc[:] = np.asarray(COLOURS["uncovered"][::-1], np.float32)[:, None, None]
-    alpha = np.zeros((win.H, win.W), np.float32)
+    # colour premultiplied by alpha, then alpha: every raster whole, and every raster cut to its footprint; each the
+    # later ones over the earlier, so the cut stack over the whole stack is the tile layer's order ("over" associates)
+    whole = np.zeros((4, win.H, win.W), np.float32)
+    inked = np.zeros((4, win.H, win.W), np.float32)
     dst_t = from_origin(win.x0, win.y1, ft, ft)
     x0, y0, x1, y1 = win.box
     for path in paths:
@@ -211,17 +216,21 @@ def render_rasters(paths: list[Path], win: Window) -> tuple[np.ndarray, np.ndarr
         out = np.zeros((4, win.H, win.W), np.float32)
         reproject(pm, out, src_transform=src_t, src_crs=crs, dst_transform=dst_t, dst_crs=crs, resampling=how,
                   src_nodata=None, dst_nodata=None)
-        sa = np.clip(out[3], 0.0, 1.0)
+        out[3] = np.clip(out[3], 0.0, 1.0)
+        whole *= 1.0 - out[3]
+        whole += out
         cut = Path(path).with_suffix(".footprint.geojson")
         if cut.is_file():
             doc = json.loads(cut.read_text())
             inside = rasterize([(f["geometry"], 1) for f in doc["features"]], out_shape=(win.H, win.W),
                                transform=dst_t, fill=0, dtype="uint8") > 0
-            sa, out = sa * inside, out * inside
-        acc = acc * (1.0 - sa) + out[:3]
-        alpha = alpha + sa * (1.0 - alpha)
-    rgb = np.clip(np.round(acc), 0, 255).astype(np.uint8)
-    return np.ascontiguousarray(rgb[::-1].transpose(1, 2, 0)), alpha > 0.5
+            out *= inside
+        inked *= 1.0 - out[3]
+        inked += out
+    inked += whole * (1.0 - inked[3])
+    grey = np.asarray(COLOURS["uncovered"][::-1], np.float32)[:, None, None]
+    rgb = np.clip(np.round(inked[:3] + grey * (1.0 - inked[3])), 0, 255).astype(np.uint8)
+    return np.ascontiguousarray(rgb[::-1].transpose(1, 2, 0)), inked[3] > 0.5
 
 
 def _cap_scale(cap_px: float) -> tuple[float, int]:

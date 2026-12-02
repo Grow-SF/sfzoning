@@ -38,6 +38,48 @@ def test_outlines_are_a_quarter_street_and_two_to_five_px():
     assert look.outline_px(66.0, 1.0) == 5 and look.outline_px(66.0, 40.0) == 2
 
 
+def write_sheet(folder, x0: float, rgb: tuple, footprint: tuple, ink: tuple | None = None, w: int = 30, h: int = 20):
+    """`folder/warped_paper.tif`: a sheet opaque all over, `w` x `h` px at 1 ft/px from (x0, h) ft (EPSG:2227) in
+    colour `rgb`, black ink in the columns `ink` (x ft, x ft), and beside it the footprint `footprint` (x0, x1 ft, the
+    whole height): the outline of its inked content, as `warp` writes one"""
+    import json
+
+    import rasterio
+    from rasterio.transform import from_origin
+    folder.mkdir(parents=True)
+    arr = np.empty((4, h, w), np.uint8)
+    arr[:3] = np.asarray(rgb, np.uint8)[:, None, None]
+    arr[3] = 255
+    if ink is not None:
+        arr[:3, :, int(ink[0] - x0):int(ink[1] - x0)] = 0
+    path = folder / "warped_paper.tif"
+    with rasterio.open(path, "w", driver="GTiff", width=w, height=h, count=4, dtype="uint8", crs="EPSG:2227",
+                       transform=from_origin(x0, h, 1.0, 1.0)) as dst:
+        dst.write(arr)
+    f0, f1 = footprint
+    ring = [[f0, 0.0], [f1, 0.0], [f1, float(h)], [f0, float(h)], [f0, 0.0]]
+    (folder / "warped_paper.footprint.geojson").write_text(json.dumps(
+        {"type": "FeatureCollection",
+         "features": [{"type": "Feature", "properties": {}, "geometry": {"type": "Polygon", "coordinates": [ring]}}]}))
+    return path
+
+
+def test_blank_paper_outside_the_footprint_is_paper_and_a_neighbours_blank_paper_never_hides_ink(tmp_path):
+    # lower sheet A: x 0-30 ft, ink at x 20-24 inside its footprint (x 0-25); upper sheet B: x 10-40 ft, blank paper
+    # all over, its footprint (its inked content) only x 32-40; nothing east of x 40 (the window runs to x 44)
+    a = write_sheet(tmp_path / "a", 0.0, (200, 210, 230), (0.0, 25.0), ink=(20.0, 24.0))
+    b = write_sheet(tmp_path / "b", 10.0, (180, 190, 160), (32.0, 40.0))
+    win = look.Window(x0=0.0, y1=20.0, ft_per_px=1.0, W=44, H=20)
+    img, covered = look.render_rasters([a, b], win)
+    row = 10
+    assert np.allclose(img[row, 30:32], (160, 190, 180), atol=1)     # B's blank paper outside its footprint: B's own
+    assert np.allclose(img[row, 26:29], (160, 190, 180), atol=1)     # colour (BGR), over A's blank paper below it
+    assert np.allclose(img[row, 21:23], 0, atol=1)                   # A's ink, under B's blank paper, still shows
+    assert np.allclose(img[row, 2:9], (230, 210, 200), atol=1)       # A alone
+    assert covered[:, :40].all() and not covered[:, 41:].any()      # covered: some sheet's paper is there
+    assert (img[:, 41:] == look.COLOURS["uncovered"]).all()         # grey only where no sheet's paper reaches
+
+
 def write_archive(path, tiles: dict, name: str = "SF zoning 1921 (paper)"):
     """a PMTiles archive holding lossless (PNG) raster tiles {(z, x, y): image}, as the pipeline's archives hold WEBP
     ones, named as `stitch.publish_layer` names them"""
