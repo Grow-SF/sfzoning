@@ -4,8 +4,8 @@ starts.
 The kept region is the largest 8-connected region the network calls map at even odds (P(map) >= P(outside) +
 P(removed block), no long-line curve); its outer contour, every px, is the **border**. One rectangle (one tilt, four
 side offsets) is fitted to the border points by EM: each point is on one of the four sides (offset from that side
-spread by the measured family, uniform along the side's length) or **elsewhere** (a corner piece, a wobble over blank
-paper: uniform over the page), and the share of each is estimated per page. So corner pieces and wobbles do not pull
+spread by the measured family, uniform along the page's own extent across that side: its width for top and bottom,
+its height for left and right) or **elsewhere** (a corner piece, a wobble over blank paper: uniform over the page), and the share of each is estimated per page. So corner pieces and wobbles do not pull
 the sides, and nothing is cut off at a typed number of sds; the tilt comes out of the fit, with no bound and no
 search over angles (owner, 2026-12-03: "starting from that border, drawing a straight line"; probabilities with
 measured spreads, never cut-offs).
@@ -94,6 +94,9 @@ class _Problem:
         self.dx = points[:, 0] + 0.5 - w / 2.0  # the centre rule of `Canvas.uv`
         self.dy = points[:, 1] + 0.5 - h / 2.0
         self.log_area = math.log(h * w)
+        # each side's along density: uniform over the page's own extent across it (fixed, so the fit gains nothing by
+        # shrinking a side: a side's own length here would make every collapsed rectangle infinitely likely)
+        self.log_along = np.log(np.array([w, w, h, h], np.float64))
         self.fitted_sd = family is None
         if family is None:
             self.w, self.mu, self.sd = np.ones(1), np.zeros(1), np.ones(1)
@@ -111,13 +114,10 @@ class _Problem:
 
 
 def _lengths(beta: np.ndarray) -> np.ndarray:
-    """Each side's length (SIDES order) between its neighbours' lines, from beta = (top, bottom, left, right)."""
+    """Each side's length (SIDES order) between its neighbours' lines, from beta = (top, bottom, left, right); a
+    rectangle is one where all four are positive."""
     across, down = -beta[3] - beta[2], -beta[1] - beta[0]
     return np.array([across, across, down, down])
-
-
-# d(length of each side) / d(beta): top and bottom span left to right, left and right span top to bottom
-_DLEN = np.array([[0, 0, -1, -1], [0, 0, -1, -1], [-1, -1, 0, 0], [-1, -1, 0, 0]], np.float64)
 
 
 def _side_logpdf(pb: _Problem, r: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -131,37 +131,34 @@ def _side_logpdf(pb: _Problem, r: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 def _e_step(pb: _Problem, phi: float, beta: np.ndarray, share: np.ndarray):
     """Responsibilities (N, 5), the side components' nested responsibilities (N, 4, J) and the log likelihood at
     (phi, beta) with the shares `share` (top, bottom, left, right, elsewhere)."""
-    lens = _lengths(beta)
-    if not np.all(lens > 0):
+    if not np.all(_lengths(beta) > 0):
         return None
     e, _ = pb.e(phi)
     lf, lj = _side_logpdf(pb, e - beta)
     with np.errstate(divide="ignore"):
         lshare = np.log(share)
-    lk = np.column_stack([lshare[:4] + lf - np.log(lens), np.full(len(e), lshare[4] - pb.log_area)])
+    lk = np.column_stack([lshare[:4] + lf - pb.log_along, np.full(len(e), lshare[4] - pb.log_area)])
     lli = logsumexp(lk, axis=1)
     resp = np.exp(lk - lli[:, None])
     nested = resp[:, :4, None] * np.exp(lj - lf[..., None])
     return resp, nested, float(lli.sum())
 
 
-def _objective(pb: _Problem, phi: float, beta: np.ndarray, nested: np.ndarray, n_side: np.ndarray) -> float:
+def _objective(pb: _Problem, phi: float, beta: np.ndarray, nested: np.ndarray) -> float:
     """The M step's objective in (phi, beta), responsibilities held: the weighted negative log likelihood of the
-    offsets plus each side's along-length term (its uniform density 1 / length)."""
-    lens = _lengths(beta)
-    if not np.all(lens > 0):
+    offsets (the along density is fixed); not a rectangle: infinite."""
+    if not np.all(_lengths(beta) > 0):
         return math.inf
     e, _ = pb.e(phi)
     z = ((e - beta)[..., None] - pb.mu) / pb.sd
-    return float(0.5 * (nested * z * z).sum() + (n_side * np.log(lens)).sum())
+    return float(0.5 * (nested * z * z).sum())
 
 
-def _m_step_shape(pb: _Problem, phi: float, beta: np.ndarray, nested: np.ndarray, n_side: np.ndarray):
+def _m_step_shape(pb: _Problem, phi: float, beta: np.ndarray, nested: np.ndarray):
     """(phi, beta) minimising `_objective` with the responsibilities held: Gauss-Newton steps (each a weighted least
-    squares; the along-length term enters by its exact gradient), halved until the objective falls, until it stops
-    falling at float64 resolution (computational)."""
+    squares), halved until the objective falls, until it stops falling at float64 resolution (computational)."""
     a = (nested / pb.sd ** 2).sum(axis=2)  # (N, 4): each point's weight per side
-    f = _objective(pb, phi, beta, nested, n_side)
+    f = _objective(pb, phi, beta, nested)
     while True:
         e, de = pb.e(phi)
         b = (nested * ((e - beta)[..., None] - pb.mu) / pb.sd ** 2).sum(axis=2)  # (N, 4)
@@ -171,7 +168,7 @@ def _m_step_shape(pb: _Problem, phi: float, beta: np.ndarray, nested: np.ndarray
         H[0, 1:] = H[1:, 0] = -(a * de).sum(axis=0)
         H[1:, 1:] = np.diag(a.sum(axis=0))
         g[0] = (b * de).sum()
-        g[1:] = -b.sum(axis=0) + _DLEN.T @ (n_side / _lengths(beta))
+        g[1:] = -b.sum(axis=0)
         step = -np.linalg.lstsq(H, g, rcond=None)[0]
         if not np.all(np.isfinite(step)):
             return phi, beta
@@ -180,7 +177,7 @@ def _m_step_shape(pb: _Problem, phi: float, beta: np.ndarray, nested: np.ndarray
             phi1, beta1 = phi + t * step[0], beta + t * step[1:]
             if phi1 == phi and np.array_equal(beta1, beta):
                 return phi, beta  # computational: no step falls at float64 resolution
-            f1 = _objective(pb, phi1, beta1, nested, n_side)
+            f1 = _objective(pb, phi1, beta1, nested)
             if f1 < f:
                 phi, beta, f = phi1, beta1, f1
                 break
@@ -189,7 +186,8 @@ def _m_step_shape(pb: _Problem, phi: float, beta: np.ndarray, nested: np.ndarray
 
 def fit_rectangle(points: np.ndarray, shape: tuple[int, int], family: Family | None) -> RectFit:
     """The rectangle fitted by EM to the border `points` ((N, 2) page column, row) of a page of `shape` (h, w), each
-    point on a side (density share x family(offset) / side length) or elsewhere (share / (h w)).
+    point on a side (density share x family(offset) / the page's extent across the side, w or h) or elsewhere
+    (share / (h w)).
 
     `family`: the spread of border points about a side (a measured `Family` on "px"); None fits one Gaussian
     about the side (mean 0) whose sd the M step estimates. Start: tilt 0, each side at the points' extreme, equal
@@ -224,7 +222,7 @@ def _em(pb: _Problem, phi: float, beta: np.ndarray, floor: float, shape: tuple[i
         resp, nested, ll = state
         n_side = resp[:, :4].sum(axis=0)
         share1 = resp.mean(axis=0)
-        phi1, beta1 = _m_step_shape(pb, phi, beta, nested, n_side)
+        phi1, beta1 = _m_step_shape(pb, phi, beta, nested)
         sd0 = pb.sd
         if pb.fitted_sd:
             e, _ = pb.e(phi1)

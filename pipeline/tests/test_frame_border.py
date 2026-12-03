@@ -155,6 +155,38 @@ def test_a_map_read_reach_to_the_page_edge_does_not_hold_a_side():
     assert all(abs(got.rect.beta[s] - (tr["beta"][s] + drawn[s] + 0.5 - SIDE_MEAN)) < 1.0 for s in SIDES)
 
 
+def _fit_region(rows, cols, family, shape=(1800, 2400)):
+    kept = np.zeros(shape, bool)
+    kept[700:700 + rows, 1000:1000 + cols] = True
+    rect = border.fit_rectangle(border.border_points(kept), shape, family).rect
+    b = rect.beta
+    return rect, -b["bottom"] - b["top"], -b["right"] - b["left"]
+
+
+def test_small_and_narrow_regions_do_not_collapse():
+    # a side's along density must not grow as the side shrinks: that made every page's likelihood unbounded at a
+    # rectangle of no area (5 x 5 to 40 x 40 regions came out 1e-14 px tall, turned by up to 120 degrees)
+    for rows, cols in ((5, 5), (20, 20), (8, 400), (400, 8)):
+        rect, height, width = _fit_region(rows, cols, None)
+        # one Gaussian with its own sd: the sides on the contour px centres
+        assert abs(rect.phi) < 1e-9 and abs(height - (rows - 1)) < 1e-6 and abs(width - (cols - 1)) < 1e-6
+        rect, height, width = _fit_region(rows, cols, measured_model().point_side)
+        # the measured family (sd 9.5 px) cannot tell sides apart closer than its spread, but the rectangle stays
+        # upright with area and keeps the region's long direction
+        assert abs(rect.phi) < 1e-9 and height > 1 and width > 1
+        assert (height > width) == (rows > cols) or rows == cols
+
+
+def test_an_all_map_page_puts_the_sides_on_its_edges():
+    # every px read map: the border is the page's own edge px; the sides sit the family's mean (1.9 px) beyond them,
+    # less the corners' pull (neighbouring sides' points within the spread), 0.05 px on a page this size
+    got = border.fit_rectangle(border.border_points(np.ones((1800, 2400), bool)), (1800, 2400),
+                               measured_model().point_side)
+    want = {"top": 0.5 - 900, "bottom": 0.5 - 900, "left": 0.5 - 1200, "right": 0.5 - 1200}
+    assert abs(got.rect.phi) < 1e-9
+    assert all(abs(got.rect.beta[s] - (want[s] - SIDE_MEAN)) < 0.1 for s in SIDES)
+
+
 def test_no_points_is_an_error():
     with pytest.raises(ValueError):
         border.fit_rectangle(np.zeros((0, 2)), (100, 100), None)
