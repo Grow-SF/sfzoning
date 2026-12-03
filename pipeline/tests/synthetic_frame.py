@@ -19,6 +19,12 @@ import numpy as np
 SIDES = ("top", "bottom", "left", "right")
 CORNERS = (("top", "left"), ("top", "right"), ("bottom", "left"), ("bottom", "right"))
 _BASE = np.array([[0.95, 0.04, 0.01], [0.04, 0.95, 0.01], [0.08, 0.02, 0.90]], np.float32)
+# The network's ink-weighted reading (p1 + p2, held-out chances calibrated as `run.chances`, no long-line curve) of the
+# printed rules just outside the labelled framed sides of the 51 training pages (placement-one-process model,
+# 2026-12-03; Task 3 report): the innermost rule median 0.680 (robust sd 0.253, p5 0.154, p95 0.933; n 177 sides of
+# 48 pages, 27% at or below even odds), the rules further out median 0.859 (robust sd 0.180; n 137); the innermost
+# rule sits a median 2 px (max 8) outside the labelled edge.
+RULE_READING = (0.680, 0.859)
 
 
 def _turn(phi, X, Y, cx, cy):
@@ -136,14 +142,20 @@ def make_page(h=900, w=1200, phi=1.2, offset=None, bow_top=0.0, arc=0.0, notch=N
 
 def measured_model():
     """The plan's "Measured values the tests draw from" table as a `spreads.BorderModel`: the side row (median +1.9 px
-    inward, robust sd 9.5 px, 174 rule sides of 51 training pages) for every border family, since no per-point,
-    box-edge or arc spread is measured before Task 8; 30 of 204 sides the page edge; corners 129 square, 3 box,
-    72 fillet; box depth log mean -1.962, log sd 0.347; fillet radius share 236 / 5400 = 0.0437, log sd 0.243."""
+    inward, robust sd 9.5 px, 174 rule sides of 51 training pages) for every fitted family (side, box edge, arc), since
+    no box-edge or arc spread is measured before Task 8; 30 of 204 sides the page edge; corners 129 square, 3 box,
+    72 fillet; box depth log mean -1.962, log sd 0.347; fillet radius share 236 / 5400 = 0.0437, log sd 0.243.
+
+    The point families (border points about a side, box edge or arc) take the row's sd about mean 0: the +1.9 px is
+    where the border's fitted side sits about the labelled side, so it belongs to the fitted families only; with it in
+    the point families too, the rectangle EM takes it off the border once and the snap expects it again (no per-point
+    spread is measured before Task 8)."""
     from sfzmaps.frame import spreads
 
     side = spreads.Family.gaussian("px", 1.9, 9.5)
+    point = spreads.Family.gaussian("px", 0.0, 9.5)
     return spreads.BorderModel(
-        point_side=side, point_box=side, point_arc=side, fit_side=side, fit_box=side, fit_arc=side,
+        point_side=point, point_box=point, point_arc=point, fit_side=side, fit_box=side, fit_arc=side,
         edge_share=30 / 204,
         corner_counts={"square": 129, "box": 3, "fillet": 72},
         box_depth=spreads.Family.gaussian("log share", -1.962, 0.347),
@@ -152,7 +164,7 @@ def measured_model():
 
 
 def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=None, unruled=(), box=None, arcs=None,
-                     stray=None, bow_top=0.0, blocks=False, seed=0):
+                     stray=None, bow_top=0.0, blocks=False, rule_reading=None, seed=0):
     """(lum, p, truth) of a synthetic page as `make_page` draws it (frame turned by `phi`, a 5-px rule just outside
     each framed side and a 15-px bar 10 px further out, the map 20% ink), with the network's own border placed and
     the printed features the frame decision must handle.
@@ -165,7 +177,7 @@ def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=Non
     inner_line: dict(share_from_edge, length_share, start_share, thick, reading[, side="top"]): a printed line inside
         the map, parallel to `side`, `share_from_edge` of the page across that side in from the page's edge,
         `length_share` of the frame's span long, starting `start_share` of the span from its low end, `thick` px;
-        its px read `reading` (p = (1 - reading, reading, 0)).
+        its px read `reading` (p = (1 - reading, reading, 0)), and `called` is that reading's class at even odds.
     unruled: sides that keep their frame geometry but have no printed rule or bar.
     box: dict(corner, du, dv, double=True): a legend box cut from the map at `corner`, `du` px deep across the
         corner's left/right side and `dv` px across its top/bottom side; a 5-px rule on its map side and, if
@@ -175,6 +187,9 @@ def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=Non
     stray: dict(corner, radius): a disc of that radius about the frame's corner that the network calls outside and
         that holds no ink (the map's blank corner).
     bow_top, blocks: as in `make_page`.
+    rule_reading: (inner, outer): the network's reading of the frame's own ink whatever the border, p = (1 - r, r, 0)
+        on every framed side's rule px (inner) and bar px (outer), and `called` its class at even odds; None: the
+        frame's ink reads as the region it lies in.  Measured on the training pages (`RULE_READING`).
     truth: make_page's keys (phi, offset, beta, bow_top, arc, K, cls) and `called` (the network's class per px:
         0 map, 1 outside, 2 removed block), `inner_line` (mask), `wobble_strip` (mask), `box_inner` (side -> the
         box edge's offset px inward of the page edge), `map_ink` (mask: map ink of the kept map)."""
@@ -237,6 +252,7 @@ def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=Non
     dist = dists(dict.fromkeys(SIDES, 0.0))
     K = region(dist)
     ink = np.zeros((h, w), np.float32)
+    rule_px, bar_px = np.zeros((h, w), bool), np.zeros((h, w), bool)
     for s in SIDES:
         if not framed[s] or s in unruled:
             continue
@@ -245,8 +261,9 @@ def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=Non
             if o != s:
                 span &= dist[o] >= -30
         d = dist[s]
-        ink[span & (d < 0) & (d >= -5)] = 1
-        ink[span & (d < -15) & (d >= -30)] = 1
+        rule_px |= span & (d < 0) & (d >= -5)
+        bar_px |= span & (d < -15) & (d >= -30)
+    ink[rule_px | bar_px] = 1
     if arcs:
         R, step = arcs["radius"], 4 + arcs["gap"]
         for s1, s2 in CORNERS:
@@ -308,7 +325,14 @@ def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=Non
     p = _BASE[called].transpose(2, 0, 1) * rng.uniform(0.8, 1.2, (3, h, w)).astype(np.float32)
     p /= p.sum(0, keepdims=True)
     if inner_line:
-        p[:, line] = np.array([1 - inner_line["reading"], inner_line["reading"], 0.0], np.float32)[:, None]
+        q = np.array([1 - inner_line["reading"], inner_line["reading"], 0.0], np.float32)
+        p[:, line] = q[:, None]
+        called[line] = 0 if q[0] >= q[1] + q[2] else 1  # the network's class at even odds, as `border.network_kept`
+    if rule_reading:
+        for px, r in ((bar_px, rule_reading[1]), (rule_px & ~bar_px, rule_reading[0])):
+            q = np.array([1 - r, r, 0.0], np.float32)
+            p[:, px] = q[:, None]
+            called[px] = 0 if q[0] >= q[1] + q[2] else 1
     lum = 1.0 - ink
     truth = dict(phi=phi, offset={s: (offset[s] if framed[s] else 0.0) for s in SIDES}, beta=beta,
                  bow_top=bow_top, arc=(arcs["radius"] if arcs else 0.0), K=K, cls=cls, called=called,

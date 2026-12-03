@@ -1,0 +1,92 @@
+"""Sides onto printed rules or the page edge (`snap`): from the network's border, through the fitted rectangle, each
+side lands on the printed rule (or the page edge) with the highest measured posterior and follows that rule's inner
+edge. Every number below is a row of the plan's "Measured values the tests draw from" table unless a comment says
+otherwise."""
+import numpy as np
+
+from sfzmaps.frame import border, rules, snap
+from sfzmaps.frame.geometry import Lines
+from synthetic_frame import RULE_READING, SIDES, _turn, make_border_page, measured_model
+
+# frame offsets: top 81 px (0.045 of 1800, the 1964 frame rule), bottom 140, left 180, right 150
+OFFS = {"top": 81.0, "bottom": 140.0, "left": 180.0, "right": 150.0}
+SIDE_MEAN, SIDE_SD = 1.9, 9.5  # table row "fitted side about the labelled side": median +1.9 px inward, sd 9.5 px
+
+
+def _drawn(seed):
+    """Four border offsets (px inward of each side) drawn from the measured side spread."""
+    return dict(zip(SIDES, np.random.default_rng(seed).normal(SIDE_MEAN, SIDE_SD, 4)))
+
+
+def _snap(lum, p):
+    """The chain from the network's chances to the snapped frame: (frame, choices, kept by the frame)."""
+    model = measured_model()
+    fit = border.fit_rectangle(border.border_points(border.network_kept(p)), lum.shape, model.point_side)
+    lines = snap.rule_lines(rules.rule_labels(lum), lum, p, fit.rect)
+    fr, ch = snap.snap_frame(fit, lines, model, lum.shape)
+    return fr, ch, fr.mask(lum.shape)
+
+
+def _side_px(fr, side, shape=(1800, 2400)):
+    """The side's offset (px inward of the page edge) at its middle, from `Lines.bound`."""
+    g = Lines(fr, *shape)
+    lo, hi = g.ends(side)
+    return g.offset_of(side, g.bound(side, (lo + hi) / 2.0))
+
+
+def test_the_network_class_of_an_inner_line_follows_its_reading():
+    # the generator's `called` must be the even-odds class of its own chances on an inner line too: the 1964 line's
+    # raw reading 0.225 is map, the long-line curve's 0.93 for it (spec "Why", item 2) is outside
+    for reading in (0.225, 0.93):
+        lum, p, tr = make_border_page(900, 1200, 0.4, {"top": 40.0, "bottom": 70.0, "left": 90.0, "right": 75.0},
+                                      inner_line=dict(share_from_edge=0.090, length_share=0.414, start_share=0.256,
+                                                      thick=11, reading=reading))
+        assert tr["inner_line"].any()
+        assert np.array_equal(tr["called"] == 0, p[0] >= p[1] + p[2])
+
+
+def test_a_long_line_inside_the_map_is_not_a_side():                       # spec case 1, the 1964 line
+    lum, p, tr = make_border_page(1800, 2400, 0.4, OFFS, border=_drawn(1), inner_line=dict(
+        share_from_edge=0.090, length_share=0.414, start_share=0.256, thick=11, reading=0.225))
+    fr, ch, kept = _snap(lum, p)
+    assert ch["top"].kind == "rule" and abs(_side_px(fr, "top") - tr["offset"]["top"]) <= 1
+    assert kept[tr["inner_line"]].all()
+
+
+def test_a_double_frame_rule_puts_the_side_on_the_inner_rule():         # spec case 2
+    # the left border sits at the measured p5 (-20.4 px), nearer the outer bar than the inner rule; the rule and bar
+    # read as measured on the training pages
+    lum, p, tr = make_border_page(1800, 2400, -0.7, OFFS, border={**_drawn(2), "left": -20.4},
+                                  rule_reading=RULE_READING)
+    fr, ch, _ = _snap(lum, p)
+    assert all(abs(_side_px(fr, s) - tr["offset"][s]) <= 1 for s in SIDES)
+
+
+def test_a_side_with_no_printed_rule_is_the_page_edge():                # spec case 3, test 1929 p14 left
+    lum, p, tr = make_border_page(1800, 2400, 0.0, {**OFFS, "left": 12.0}, border=_drawn(3), unruled=("left",))
+    fr, ch, _ = _snap(lum, p)
+    assert ch["left"].kind == "page edge" and fr.offset["left"] == 0.0
+    assert all(ch[s].kind == "rule" for s in ("top", "bottom", "right"))
+
+
+def test_a_frameless_page_is_four_page_edges():                         # spec case 4
+    lum, p, tr = make_border_page(1800, 2400, 0.0, dict.fromkeys(SIDES))
+    fr, ch, kept = _snap(lum, p)
+    assert all(ch[s].kind == "page edge" for s in SIDES) and fr.phi == 0.0 and kept.all()
+
+
+def test_a_wobbly_border_over_blank_paper_keeps_the_side_on_its_rule():  # spec case 7
+    lum, p, tr = make_border_page(1800, 2400, 0.9, OFFS, border=_drawn(7), wobble=("left", 22.5),  # p95
+                                  rule_reading=RULE_READING)
+    fr, ch, kept = _snap(lum, p)
+    # the strip's px more than 1 px inside the true side: a side fitted to the rule's ink lands within a small part
+    # of a px of the truth, either way, so px nearer than that go with the rounding, not with the wobble
+    Y, X = np.mgrid[0:1800, 0:2400]
+    inside = _turn(0.9, X, Y, 1200, 900)[0] - tr["beta"]["left"] > 1
+    assert abs(_side_px(fr, "left") - tr["offset"]["left"]) <= 1 and kept[tr["wobble_strip"] & inside].all()
+
+
+def test_side_follows_its_rule_bow():
+    lum, p, tr = make_border_page(1800, 2400, 0.3, OFFS, border=_drawn(8), bow_top=6.5)   # frame-facts |bow| p95
+    fr, _, _ = _snap(lum, p)
+    assert abs(fr.bow["top"] - 6.5) <= 1

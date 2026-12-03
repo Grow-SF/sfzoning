@@ -15,6 +15,8 @@ from synthetic_frame import SIDES, make_border_page, measured_model
 # frame offsets of the snap tests: top 81 px (0.045 of 1800, the 1964 frame rule), bottom 140, left 180, right 150
 OFFSETS = {"top": 81.0, "bottom": 140.0, "left": 180.0, "right": 150.0}
 SIDE_MEAN, SIDE_SD = 1.9, 9.5  # table row "fitted side about the labelled side": median +1.9 px inward, sd 9.5 px
+# border points about a side: the point family of `measured_model()` (the row's sd about mean 0; see its docstring)
+POINT_MEAN, POINT_SD = measured_model().point_side.means[0], measured_model().point_side.sds[0]
 
 
 def _xy(phi, h, w, side, e, along):
@@ -27,7 +29,7 @@ def _xy(phi, h, w, side, e, along):
 
 def synthetic_points(phi, h, w, rng):
     """Border points of a known rectangle (`OFFSETS`), one per px of each side, each offset inward from its side by a
-    draw from the measured side spread; a corner box piece at the bottom right whose two inner edges (262 px along
+    draw from the point family; a corner box piece at the bottom right whose two inner edges (262 px along
     the bottom, 281 px up the right: box depth shares 0.109 and 0.117 of the 2400 px long side, 1960/1's inset)
     replace the sides' points there, their points offset from the box edges by the same spread; and a wobble on the
     left: a stretch whose offsets gain a sinusoidal depth from 0 to 22.5 px (the side row's p95) and back.
@@ -44,7 +46,7 @@ def synthetic_points(phi, h, w, rng):
     pts, n_else = [], 0
     for s in SIDES:
         along = np.arange(math.ceil(span[s][0]), math.floor(span[s][1]) + 1, dtype=np.float64)
-        off = rng.normal(SIDE_MEAN, SIDE_SD, len(along))
+        off = rng.normal(POINT_MEAN, POINT_SD, len(along))
         if s == "left":
             patch = math.ceil(max(h, w) / LONG_PATCHES)
             a0 = (span[s][0] + span[s][1]) / 2 - 2 * patch
@@ -56,7 +58,7 @@ def synthetic_points(phi, h, w, rng):
     along_v = np.arange(math.ceil(-beta["bottom"] - dv), math.floor(-beta["bottom"]) + 1, dtype=np.float64)
     along_u = np.arange(math.ceil(-beta["right"] - du), math.floor(-beta["right"]) + 1, dtype=np.float64)
     for s, depth, along in (("right", du, along_v), ("bottom", dv, along_u)):
-        off = rng.normal(SIDE_MEAN, SIDE_SD, len(along))
+        off = rng.normal(POINT_MEAN, POINT_SD, len(along))
         pts.append(np.column_stack(_xy(phi, h, w, s, beta[s] + depth + off, along)))
         n_else += len(along)
     pts = np.concatenate(pts)
@@ -78,7 +80,7 @@ def least_squares_rectangle(pts, phi0=0.0, h=1800, w=2400):
         u, v = math.cos(t) * x + math.sin(t) * y, -math.sin(t) * x + math.cos(t) * y
         e = np.column_stack([v, -v, u, -u])
         r = e - np.array([beta[s] for s in SIDES])
-        new = np.argmin(np.abs(r - SIDE_MEAN), axis=1)
+        new = np.argmin(np.abs(r - POINT_MEAN), axis=1)
         if side is not None and (new == side).all():
             break
         side = new
@@ -87,7 +89,7 @@ def least_squares_rectangle(pts, phi0=0.0, h=1800, w=2400):
             u, v = math.cos(t) * x + math.sin(t) * y, -math.sin(t) * x + math.cos(t) * y
             e = np.column_stack([v, -v, u, -u])
             de = np.column_stack([-u, u, v, -v])[np.arange(len(x)), side] * math.pi / 180
-            res = e[np.arange(len(x)), side] - np.array([beta[s] for s in SIDES])[side] - SIDE_MEAN
+            res = e[np.arange(len(x)), side] - np.array([beta[s] for s in SIDES])[side] - POINT_MEAN
             J = np.zeros((len(x), 5))
             J[:, 0] = de
             J[np.arange(len(x)), 1 + side] = -1.0
@@ -117,13 +119,13 @@ def test_border_points_are_the_kept_regions_outer_contour():
 
 
 def test_the_rectangle_comes_through_corner_pieces_and_wobbles():
-    # border offsets per point drawn from the measured side spread (+1.9, 9.5); a 262 x 281 px box piece at one
+    # border offsets per point drawn from the point family (0, 9.5); a 262 x 281 px box piece at one
     # corner (box depth shares 0.109 / 0.117 of a 2400 px page) and a wobble of depth 22.5 px (p95) on the left
     rng = np.random.default_rng(0)
     pts, truth = synthetic_points(phi=1.2, h=1800, w=2400, rng=rng)
     got = border.fit_rectangle(pts, (1800, 2400), measured_model().point_side)
     assert abs(got.rect.phi - 1.2) < 0.05
-    assert all(abs(got.rect.beta[s] - truth["beta"][s]) < 1.5 for s in SIDES)   # the family's +1.9 is its mean
+    assert all(abs(got.rect.beta[s] - truth["beta"][s]) < 1.5 for s in SIDES)
     plain = least_squares_rectangle(pts)                # the test's own nearest-side fit, no elsewhere component
     assert max(abs(plain.beta[s] - truth["beta"][s]) for s in SIDES) > 5
     assert abs(got.elsewhere_share - truth["elsewhere_share"]) < 0.05
@@ -150,9 +152,9 @@ def test_a_map_read_reach_to_the_page_edge_does_not_hold_a_side():
     p[:, :120, 1000:1000 + reach] = np.array([0.9, 0.1, 0.0], np.float32)[:, None, None]
     got = border.fit_rectangle(border.border_points(border.network_kept(p)), (1800, 2400),
                                measured_model().point_side)
-    # the page border has no spread of its own: its px sit half a px inward of the drawn border, less the family's
-    # mean
-    assert all(abs(got.rect.beta[s] - (tr["beta"][s] + drawn[s] + 0.5 - SIDE_MEAN)) < 1.0 for s in SIDES)
+    # the page border has no spread of its own: its px sit half a px inward of the drawn border (the point family is
+    # centred)
+    assert all(abs(got.rect.beta[s] - (tr["beta"][s] + drawn[s] + 0.5 - POINT_MEAN)) < 1.0 for s in SIDES)
 
 
 def _fit_region(rows, cols, family, shape=(1800, 2400)):
@@ -171,10 +173,12 @@ def test_small_and_narrow_regions_do_not_collapse():
         # one Gaussian with its own sd: the sides on the contour px centres
         assert abs(rect.phi) < 1e-9 and abs(height - (rows - 1)) < 1e-6 and abs(width - (cols - 1)) < 1e-6
         rect, height, width = _fit_region(rows, cols, measured_model().point_side)
-        # the measured family (sd 9.5 px) cannot tell sides apart closer than its spread, but the rectangle stays
-        # upright with area and keeps the region's long direction
-        assert abs(rect.phi) < 1e-9 and height > 1 and width > 1
-        assert (height > width) == (rows > cols) or rows == cols
+        # the point family (mean 0, sd 9.5 px) cannot tell sides apart closer than its spread: across a region
+        # narrower than that the two sides meet in its middle (a bounded optimum, not the unbounded collapse above),
+        # but the rectangle stays upright and keeps an elongated region's long direction at its length
+        assert abs(rect.phi) < 1e-9
+        if rows != cols:
+            assert (height > width) == (rows > cols) and max(height, width) > max(rows, cols) - 4 * POINT_SD
 
 
 def test_an_all_map_page_puts_the_sides_on_its_edges():
@@ -184,7 +188,7 @@ def test_an_all_map_page_puts_the_sides_on_its_edges():
                                measured_model().point_side)
     want = {"top": 0.5 - 900, "bottom": 0.5 - 900, "left": 0.5 - 1200, "right": 0.5 - 1200}
     assert abs(got.rect.phi) < 1e-9
-    assert all(abs(got.rect.beta[s] - (want[s] - SIDE_MEAN)) < 0.1 for s in SIDES)
+    assert all(abs(got.rect.beta[s] - (want[s] - POINT_MEAN)) < 0.1 for s in SIDES)
 
 
 def test_no_points_is_an_error():
