@@ -100,6 +100,19 @@ the task named.
    `decide.decide` runs, no cut and no probability are recorded, outline `"shape": null`. Test in Task 9
    (`test_multi_map_page_keeps_the_per_pixel_decision`, rewritten).
 
+## Coordinator's decisions on points the plan draft left open
+
+- **Joining:** "one fit vs two fits" always favours two fits, so joining uses the measured residual distributions of
+  same-rule and other piece pairs (Task 2 as written). This is the spec's measured-odds intent.
+- **Boxes overlapping notches or arcs:** Task 1 counts, on the training pages, the box places that overlap any notch
+  or arc candidate region. In the decision such a box and notch (or arc) are mutually exclusive alternatives, handled
+  exactly by enumerating the overlapping pairs inside `joint.py` (Task 6 adds a brute-force test with one such pair).
+- **Leave-one-sheet-out honesty:** the line calibration (Task 3) and the ink curve are refitted per held-out sheet in
+  the leave-one-sheet-out report (Task 7); only the shipped model uses all training pages.
+- **Data for Tasks 1 and 11:** where this worktree's `pipeline/data/frame/` lacks a page's features or dev logits,
+  read them (read-only) from `/Users/sbuss/workspace/sfzoning/.claude/worktrees/placement-one-process/pipeline/data/frame/`.
+  Never write there.
+
 ---
 
 ## File structure
