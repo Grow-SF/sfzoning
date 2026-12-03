@@ -149,3 +149,169 @@ def measured_model():
         box_depth=spreads.Family.gaussian("log share", -1.962, 0.347),
         radius=spreads.Family.gaussian("log share", math.log(236 / 5400), 0.243),
         fitted_on={"source": "plan table", "pages": 51, "sides": 174})
+
+
+def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=None, unruled=(), box=None, arcs=None,
+                     stray=None, bow_top=0.0, blocks=False, seed=0):
+    """(lum, p, truth) of a synthetic page as `make_page` draws it (frame turned by `phi`, a 5-px rule just outside
+    each framed side and a 15-px bar 10 px further out, the map 20% ink), with the network's own border placed and
+    the printed features the frame decision must handle.
+
+    offset: side -> px inward of the page edge (None: no frame, the map runs to the page's edge).
+    border: side -> px the network's "outside" boundary sits inward of the side (negative: outward, over the rules);
+        a corner box's or fillet's border moves with its sides.  Default 0 on every side.
+    wobble: (side, depth_px): just inside that side a blank strip (no map ink) that the network calls outside, its
+        depth running sinusoidally from 0 at the side's ends to `depth_px` at its middle.
+    inner_line: dict(share_from_edge, length_share, start_share, thick, reading[, side="top"]): a printed line inside
+        the map, parallel to `side`, `share_from_edge` of the page across that side in from the page's edge,
+        `length_share` of the frame's span long, starting `start_share` of the span from its low end, `thick` px;
+        its px read `reading` (p = (1 - reading, reading, 0)).
+    unruled: sides that keep their frame geometry but have no printed rule or bar.
+    box: dict(corner, du, dv, double=True): a legend box cut from the map at `corner`, `du` px deep across the
+        corner's left/right side and `dv` px across its top/bottom side; a 5-px rule on its map side and, if
+        `double`, a second one 10 px further toward the corner; 15% ink inside.  Called outside.
+    arcs: dict(radius, rings, gap): a fillet of `radius` at every corner between two framed sides but the box's (the
+        cut beyond the innermost arc), with `rings` concentric 4-px arcs, each `gap` px further toward the corner.
+    stray: dict(corner, radius): a disc of that radius about the frame's corner that the network calls outside and
+        that holds no ink (the map's blank corner).
+    bow_top, blocks: as in `make_page`.
+    truth: make_page's keys (phi, offset, beta, bow_top, arc, K, cls) and `called` (the network's class per px:
+        0 map, 1 outside, 2 removed block), `inner_line` (mask), `wobble_strip` (mask), `box_inner` (side -> the
+        box edge's offset px inward of the page edge), `map_ink` (mask: map ink of the kept map)."""
+    rng = np.random.default_rng(seed)
+    framed = {s: offset.get(s) is not None for s in SIDES}
+    border = dict.fromkeys(SIDES, 0.0) | dict(border or {})
+    unruled = set(unruled)
+    c = math.cos(math.radians(phi))
+    half = {"top": h / 2, "bottom": h / 2, "left": w / 2, "right": w / 2}
+    beta = {s: offset[s] - c * half[s] for s in SIDES if framed[s]}
+    cx, cy = w / 2.0, h / 2.0
+    Y, X = np.mgrid[0:h, 0:w]
+    u, v = _turn(phi, X, Y, cx, cy)
+    e_of = {"top": v, "bottom": -v, "left": u, "right": -u}
+    al_of = {"top": u, "bottom": u, "left": v, "right": v}
+    inf = np.full((h, w), np.inf)
+
+    def span_of(side):
+        """(lo, hi) of the frame along `side` (the page's own half extent where a neighbour has no frame)."""
+        if side in ("top", "bottom"):
+            return beta.get("left", -cx), -beta.get("right", -cx)
+        return beta.get("top", -cy), -beta.get("bottom", -cy)
+
+    def dists(shift):
+        """Per side the inward distance from the side's line moved `shift[side]` px inward (inf: no frame)."""
+        d = {s: inf for s in SIDES}
+        for s in SIDES:
+            if not framed[s]:
+                continue
+            b = beta[s] + shift[s]
+            if s == "top" and bow_top:
+                lo, hi = beta["left"] + shift["left"], -(beta["right"] + shift["right"])
+                m, hw = (lo + hi) / 2, (hi - lo) / 2
+                b = b + bow_top * (1 - ((u - m) / hw) ** 2)
+            d[s] = e_of[s] - b
+        return d
+
+    def in_box(dist, inset):
+        """Px of the corner box less a band `inset` px wide along its map-side edges."""
+        s1, s2 = box["corner"]
+        depth = {s: (box["dv"] if s in ("top", "bottom") else box["du"]) for s in (s1, s2)}
+        da = {s: dist[s] if framed[s] else e_of[s] + c * half[s] for s in (s1, s2)}
+        return (da[s1] >= 0) & (da[s2] >= 0) & (da[s1] < depth[s1] - inset) & (da[s2] < depth[s2] - inset)
+
+    def region(dist):
+        """The kept region of the frame drawn by `dist`: inside every side, less the fillets' corners and the box."""
+        keep = np.ones((h, w), bool)
+        for d in dist.values():
+            keep &= d >= 0
+        if arcs:
+            R = arcs["radius"]
+            for s1, s2 in CORNERS:
+                if framed[s1] and framed[s2] and not (box and set(box["corner"]) == {s1, s2}):
+                    a, b = dist[s1], dist[s2]
+                    keep &= ~((a >= 0) & (b >= 0) & (a < R) & (b < R) & (np.hypot(a - R, b - R) > R))
+        if box:
+            keep &= ~in_box(dist, 0.0)
+        return keep
+
+    dist = dists(dict.fromkeys(SIDES, 0.0))
+    K = region(dist)
+    ink = np.zeros((h, w), np.float32)
+    for s in SIDES:
+        if not framed[s] or s in unruled:
+            continue
+        span = np.ones((h, w), bool)
+        for o in SIDES:
+            if o != s:
+                span &= dist[o] >= -30
+        d = dist[s]
+        ink[span & (d < 0) & (d >= -5)] = 1
+        ink[span & (d < -15) & (d >= -30)] = 1
+    if arcs:
+        R, step = arcs["radius"], 4 + arcs["gap"]
+        for s1, s2 in CORNERS:
+            if framed[s1] and framed[s2] and not (box and set(box["corner"]) == {s1, s2}):
+                a, b = dist[s1], dist[s2]
+                near = (a >= 0) & (b >= 0) & (a < R) & (b < R)
+                delta = np.hypot(a - R, b - R)
+                for i in range(arcs["rings"]):
+                    ink[near & (delta > R + i * step) & (delta <= R + i * step + 4)] = 1
+    box_inner = {}
+    if box:
+        whole = in_box(dist, 0.0)
+        ink[whole & (rng.random((h, w)) < 0.15)] = 1
+        ink[whole & ~in_box(dist, 5.0)] = 1
+        if box.get("double", True):
+            ink[in_box(dist, 15.0) & ~in_box(dist, 20.0)] = 1
+        for s in box["corner"]:
+            depth = box["dv"] if s in ("top", "bottom") else box["du"]
+            box_inner[s] = (offset[s] if framed[s] else 0.0) + depth
+    B = np.zeros((h, w), bool)
+    if blocks:
+        r = (u >= -410) & (u < -260) & (v >= 190) & (v < 300)
+        rb = r & ~((u >= -407) & (u < -263) & (v >= 193) & (v < 297))
+        ink[rb] = 1
+        ink[r & ~rb & (rng.random((h, w)) < 0.25)] = 1
+        e_ = np.hypot(u - 340, v + 260)
+        circ = e_ <= 30
+        ink[circ & (e_ > 26)] = 1
+        ink[circ & (e_ <= 26) & (rng.random((h, w)) < 0.25)] = 1
+        B = (r | circ) & K
+    wobble_strip = np.zeros((h, w), bool)
+    if wobble:
+        s, depth = wobble
+        lo, hi = span_of(s)
+        t = np.clip((al_of[s] - lo) / (hi - lo), 0.0, 1.0)
+        wobble_strip = K & (dist[s] < depth * (1 - np.cos(2 * np.pi * t)) / 2)
+    stray_disc = np.zeros((h, w), bool)
+    if stray:
+        s1, s2 = stray["corner"]
+        a = dist[s1] if framed[s1] else e_of[s1] + c * half[s1]
+        b = dist[s2] if framed[s2] else e_of[s2] + c * half[s2]
+        stray_disc = K & (np.hypot(a, b) < stray["radius"])
+    line = np.zeros((h, w), bool)
+    if inner_line:
+        s = inner_line.get("side", "top")
+        lo, hi = span_of(s)
+        e0 = inner_line["share_from_edge"] * (h if s in ("top", "bottom") else w) - c * half[s]
+        a0 = lo + inner_line["start_share"] * (hi - lo)
+        a1 = a0 + inner_line["length_share"] * (hi - lo)
+        line = K & (e_of[s] >= e0) & (e_of[s] < e0 + inner_line["thick"]) & (al_of[s] >= a0) & (al_of[s] < a1)
+    mapink = K & ~B & ~wobble_strip & ~stray_disc
+    ink[mapink] = (rng.random((h, w)) < 0.2)[mapink]
+    ink[line] = 1
+    cls = np.where(K & ~B, 0, 1).astype(np.uint8)
+    cls[B] = 2
+    called = np.where(region(dists(border)), 0, 1).astype(np.uint8)
+    called[B] = 2
+    called[wobble_strip | stray_disc] = 1
+    p = _BASE[called].transpose(2, 0, 1) * rng.uniform(0.8, 1.2, (3, h, w)).astype(np.float32)
+    p /= p.sum(0, keepdims=True)
+    if inner_line:
+        p[:, line] = np.array([1 - inner_line["reading"], inner_line["reading"], 0.0], np.float32)[:, None]
+    lum = 1.0 - ink
+    truth = dict(phi=phi, offset={s: (offset[s] if framed[s] else 0.0) for s in SIDES}, beta=beta,
+                 bow_top=bow_top, arc=(arcs["radius"] if arcs else 0.0), K=K, cls=cls, called=called,
+                 inner_line=line, wobble_strip=wobble_strip, box_inner=box_inner,
+                 map_ink=K & ~B & (ink > 0) & ~line)
+    return lum.astype(np.float32), p.astype(np.float32), truth
