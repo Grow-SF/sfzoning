@@ -132,3 +132,20 @@ def make_page(h=900, w=1200, phi=1.2, offset=None, bow_top=0.0, arc=0.0, notch=N
     truth = dict(phi=phi, offset={s: (offset[s] if framed[s] else 0.0) for s in SIDES}, beta=beta,
                  bow_top=bow_top, arc=arc, K=K, cls=cls)
     return lum.astype(np.float32), p.astype(np.float32), truth
+
+
+def measured_model():
+    """The plan's "Measured values the tests draw from" table as a `spreads.BorderModel`: the side row (median +1.9 px
+    inward, robust sd 9.5 px, 174 rule sides of 51 training pages) for every border family, since no per-point,
+    box-edge or arc spread is measured before Task 8; 30 of 204 sides the page edge; corners 129 square, 3 box,
+    72 fillet; box depth log mean -1.962, log sd 0.347; fillet radius share 236 / 5400 = 0.0437, log sd 0.243."""
+    from sfzmaps.frame import spreads
+
+    side = spreads.Family.gaussian("px", 1.9, 9.5)
+    return spreads.BorderModel(
+        point_side=side, point_box=side, point_arc=side, fit_side=side, fit_box=side, fit_arc=side,
+        edge_share=30 / 204,
+        corner_counts={"square": 129, "box": 3, "fillet": 72},
+        box_depth=spreads.Family.gaussian("log share", -1.962, 0.347),
+        radius=spreads.Family.gaussian("log share", math.log(236 / 5400), 0.243),
+        fitted_on={"source": "plan table", "pages": 51, "sides": 174})
