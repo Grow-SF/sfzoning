@@ -3,10 +3,11 @@ side lands on the printed rule (or the page edge) with the highest measured post
 edge. Every number below is a row of the plan's "Measured values the tests draw from" table unless a comment says
 otherwise."""
 import numpy as np
+import pytest
 
 from sfzmaps.frame import border, rules, snap
 from sfzmaps.frame.geometry import Lines
-from synthetic_frame import RULE_READING, SIDES, _turn, make_border_page, measured_model
+from synthetic_frame import RULE_READING, RULE_READING_INNER_P25, SIDES, _turn, make_border_page, measured_model
 
 # frame offsets: top 81 px (0.045 of 1800, the 1964 frame rule), bottom 140, left 180, right 150
 OFFS = {"top": 81.0, "bottom": 140.0, "left": 180.0, "right": 150.0}
@@ -54,12 +55,28 @@ def test_a_long_line_inside_the_map_is_not_a_side():                       # spe
 
 
 def test_a_double_frame_rule_puts_the_side_on_the_inner_rule():         # spec case 2
-    # the left border sits at the measured p5 (-20.4 px), nearer the outer bar than the inner rule; the rule and bar
-    # read as measured on the training pages
+    # every side has a 5 px rule and a 15 px bar 10 px further out, read as measured on the training pages (inner
+    # rule 0.680, bar 0.859: both outside at even odds). The left border is drawn at the measured p5 (-20.4 px), but
+    # with the rule read outside the network's kept region stops at the rule's inner face (the map-read gap beyond
+    # it is cut off by the rule), so what this tests is the choice between the inner rule and the outer bar when
+    # both read outside: the offset likelihood and the inward-rule factor put every side on the inner rule.
     lum, p, tr = make_border_page(1800, 2400, -0.7, OFFS, border={**_drawn(2), "left": -20.4},
                                   rule_reading=RULE_READING)
     fr, ch, _ = _snap(lum, p)
     assert all(abs(_side_px(fr, s) - tr["offset"][s]) <= 1 for s in SIDES)
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "known limit, for the owner: an inner frame rule read as map (27% of the 177 measured innermost rules read at or "
+    "below even odds, see RULE_READING) leaves the border outward of it, and the score then prefers the outer bar "
+    "(left side 15 px out, certainty 0.70)"))
+def test_a_double_frame_rule_read_as_map_inside_still_puts_the_side_on_the_inner_rule():
+    # the inner rule at the measured p25 reading (0.448, map at even odds), the bar at its median (0.859); the left
+    # border at the measured p5 (-20.4 px), so the kept region reaches over the rule and the gap to the bar
+    lum, p, tr = make_border_page(1800, 2400, -0.7, OFFS, border={**_drawn(2), "left": -20.4},
+                                  rule_reading=(RULE_READING_INNER_P25, RULE_READING[1]))
+    fr, ch, _ = _snap(lum, p)
+    assert abs(_side_px(fr, "left") - tr["offset"]["left"]) <= 1
 
 
 def test_a_side_with_no_printed_rule_is_the_page_edge():                # spec case 3, test 1929 p14 left

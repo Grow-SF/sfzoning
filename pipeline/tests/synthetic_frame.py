@@ -20,11 +20,13 @@ SIDES = ("top", "bottom", "left", "right")
 CORNERS = (("top", "left"), ("top", "right"), ("bottom", "left"), ("bottom", "right"))
 _BASE = np.array([[0.95, 0.04, 0.01], [0.04, 0.95, 0.01], [0.08, 0.02, 0.90]], np.float32)
 # The network's ink-weighted reading (p1 + p2, held-out chances calibrated as `run.chances`, no long-line curve) of the
-# printed rules just outside the labelled framed sides of the 51 training pages (placement-one-process model,
-# 2026-12-03; Task 3 report): the innermost rule median 0.680 (robust sd 0.253, p5 0.154, p95 0.933; n 177 sides of
-# 48 pages, 27% at or below even odds), the rules further out median 0.859 (robust sd 0.180; n 137); the innermost
-# rule sits a median 2 px (max 8) outside the labelled edge.
-RULE_READING = (0.680, 0.859)
+# printed rules just outside the labelled framed sides of the training pages: the plan's "Measured values" row
+# "network reading of the printed rules just outside the labelled sides", measured by
+# `scripts/frame_rule_readings.py`. The innermost rule median 0.680 (robust sd 0.253, p5 0.154, p25 0.448, p95
+# 0.933; n 177 sides of 48 pages, 27% at or below even odds), the rules further out median 0.859 (robust sd 0.180;
+# n 137); the innermost rule sits a median 2 px (max 8) outside the labelled edge.
+RULE_READING = (0.680, 0.859)  # (innermost rule, rules further out): the medians
+RULE_READING_INNER_P25 = 0.448  # the innermost rule's p25: a rule read as map at even odds
 
 
 def _turn(phi, X, Y, cx, cy):

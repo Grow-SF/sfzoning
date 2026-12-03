@@ -165,7 +165,7 @@ def _fit_region(rows, cols, family, shape=(1800, 2400)):
     return rect, -b["bottom"] - b["top"], -b["right"] - b["left"]
 
 
-def test_small_and_narrow_regions_do_not_collapse():
+def test_small_and_narrow_regions_stay_bounded_and_upright():
     # a side's along density must not grow as the side shrinks: that made every page's likelihood unbounded at a
     # rectangle of no area (5 x 5 to 40 x 40 regions came out 1e-14 px tall, turned by up to 120 degrees)
     for rows, cols in ((5, 5), (20, 20), (8, 400), (400, 8)):
@@ -173,17 +173,27 @@ def test_small_and_narrow_regions_do_not_collapse():
         # one Gaussian with its own sd: the sides on the contour px centres
         assert abs(rect.phi) < 1e-9 and abs(height - (rows - 1)) < 1e-6 and abs(width - (cols - 1)) < 1e-6
         rect, height, width = _fit_region(rows, cols, measured_model().point_side)
-        # the point family (mean 0, sd 9.5 px) cannot tell sides apart closer than its spread: across a region
-        # narrower than that the two sides meet in its middle (a bounded optimum, not the unbounded collapse above),
-        # but the rectangle stays upright and keeps an elongated region's long direction at its length
+        # the point family (mean 0, sd 9.5 px) cannot tell two sides apart closer than its spread: across a region
+        # narrower than that they meet in its middle, a bounded optimum inside the region (not the unbounded
+        # collapse above, which also turned the rectangle); along an elongated region the sides stay apart and keep
+        # most of its length (more than half; a region this narrow has only its two short ends to hold them)
         assert abs(rect.phi) < 1e-9
+        assert 0 <= height <= rows - 1 and 0 <= width <= cols - 1
         if rows != cols:
-            assert (height > width) == (rows > cols) and max(height, width) > max(rows, cols) - 4 * POINT_SD
+            assert max(height, width) > (max(rows, cols) - 1) / 2 > min(height, width)
+
+
+def test_a_region_a_few_spreads_across_keeps_its_area():
+    # regression for the side density: a 40 x 40 region (four point-family sds across) fitted with that fixed
+    # spread keeps both sides of each pair apart (29.7 x 28.3 px today); with each side's along density 1 / its own
+    # length (commit 0a2bd69) the same fit collapses to 2.5e-9 x 5.7e-14 px, the likelihood growing without bound
+    rect, height, width = _fit_region(40, 40, measured_model().point_side)
+    assert abs(rect.phi) < 1e-9 and height > (40 - 1) / 2 and width > (40 - 1) / 2
 
 
 def test_an_all_map_page_puts_the_sides_on_its_edges():
-    # every px read map: the border is the page's own edge px; the sides sit the family's mean (1.9 px) beyond them,
-    # less the corners' pull (neighbouring sides' points within the spread), 0.05 px on a page this size
+    # every px read map: the border is the page's own edge px; the sides sit on them (the point family is centred),
+    # less the corners' pull (neighbouring sides' points within the spread), under 0.1 px on a page this size
     got = border.fit_rectangle(border.border_points(np.ones((1800, 2400), bool)), (1800, 2400),
                                measured_model().point_side)
     want = {"top": 0.5 - 900, "bottom": 0.5 - 900, "left": 0.5 - 1200, "right": 0.5 - 1200}

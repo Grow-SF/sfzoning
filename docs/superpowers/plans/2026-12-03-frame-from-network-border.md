@@ -67,9 +67,10 @@ the scans' resolution); sizes are shares of the page's long side.
 | corners on 51 training pages | 72 fillets, 3 boxes (1960/1, 1975 p02, 1980-1990-zoning p01), 129 square | frame-facts 4b |
 | box depths, share of long side | 0.109, 0.117, 0.117, 0.109, 0.195, 0.243: log mean -1.962, log sd 0.347 | frame-facts 4b sizes over page sizes 6600, 6600, 5100 px |
 | fillet radius | p5 115, p50 236, p95 256 px (72 arcs); share 236 / 5400 = 0.0437, log sd ln(256/115)/3.29 = 0.243 | frame-facts 4b; 1929/1935 pages 5,400 px long |
+| network reading (p1 + p2) of the printed rules just outside the labelled sides (177 sides with a rule outward, of 204 on 48 of the 51 training pages; held-out chances, `run.chances`, no curve; placement-one-process model of 2026-12-03) | innermost rule: median 0.680, robust sd 0.253, p5 0.154, p25 0.448, p75 0.818, p95 0.933, 27% at or below even odds; rules further out (137 sides): median 0.859, robust sd 0.180; innermost rule a median 2 px (max 8) outside the labelled edge | `pipeline/scripts/frame_rule_readings.py` (middle half of each side, every column walked outward from the label edge, runs of `rules.rule_labels` px, ink-weighted) |
 
 Until Task 8 measures them, no per-point, box-edge or arc spread exists: the tests use the side row (+1.9, 9.5) for
-every border family. `tests/synthetic_frame.py::measured_model()` (Task 2) builds that `BorderModel` once.
+every fitted family and its sd about mean 0 for the point families (the +1.9 is the fitted side's, Task 3). `tests/synthetic_frame.py::measured_model()` (Task 2) builds that `BorderModel` once.
 
 ## Decisions this plan makes where the spec is silent (coordinator: confirm or change)
 
