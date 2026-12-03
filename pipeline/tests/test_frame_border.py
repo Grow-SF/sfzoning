@@ -10,7 +10,7 @@ import pytest
 
 from sfzmaps.frame import border
 from sfzmaps.frame.layout import LONG_PATCHES
-from synthetic_frame import SIDES, make_border_page, measured_model
+from synthetic_frame import SIDES, WOBBLE_RUN_P95, make_border_page, measured_model
 
 # frame offsets of the snap tests: top 81 px (0.045 of 1800, the 1964 frame rule), bottom 140, left 180, right 150
 OFFSETS = {"top": 81.0, "bottom": 140.0, "left": 180.0, "right": 150.0}
@@ -34,8 +34,9 @@ def synthetic_points(phi, h, w, rng):
     replace the sides' points there, their points offset from the box edges by the same spread; and a wobble on the
     left: a stretch whose offsets gain a sinusoidal depth from 0 to 22.5 px (the side row's p95) and back.
 
-    The wobble's length, four network patches (page long side / `LONG_PATCHES` each), is this test's choice: the
-    table measures no wobble length. Truth: the rectangle's betas and the share of points not drawn about a side
+    The wobble's length is the measured p95 run of a framed side the network's border does not hold
+    (`WOBBLE_RUN_P95` network patches, page long side / `LONG_PATCHES` each; table row "runs of a framed side the
+    border does not hold"). Truth: the rectangle's betas and the share of points not drawn about a side
     (the box edges)."""
     c = math.cos(math.radians(phi))
     half = {"top": h / 2, "bottom": h / 2, "left": w / 2, "right": w / 2}
@@ -48,9 +49,9 @@ def synthetic_points(phi, h, w, rng):
         along = np.arange(math.ceil(span[s][0]), math.floor(span[s][1]) + 1, dtype=np.float64)
         off = rng.normal(POINT_MEAN, POINT_SD, len(along))
         if s == "left":
-            patch = math.ceil(max(h, w) / LONG_PATCHES)
-            a0 = (span[s][0] + span[s][1]) / 2 - 2 * patch
-            t = (along - a0) / (4 * patch)
+            length = WOBBLE_RUN_P95 * max(h, w) / LONG_PATCHES
+            a0 = (span[s][0] + span[s][1] - length) / 2
+            t = (along - a0) / length
             inside = (t >= 0) & (t <= 1)
             off[inside] += 22.5 * (1 - np.cos(2 * np.pi * t[inside])) / 2
         pts.append(np.column_stack(_xy(phi, h, w, s, beta[s] + off, along)))
@@ -143,12 +144,13 @@ def test_the_rectangle_of_a_drawn_page_border():
 
 
 def test_a_map_read_reach_to_the_page_edge_does_not_hold_a_side():
-    # the network reads map in a strip from the top side to the page's top edge, four network patches wide (this
-    # test's choice; nothing measured): the extremes start puts the top side on the page edge
+    # the network reads map in a strip from the top side to the page's top edge, as wide as the measured p95 run of
+    # a framed side the border does not hold (`WOBBLE_RUN_P95` patches): the extremes start puts the top side on the
+    # page edge
     rng = np.random.default_rng(2)
     drawn = dict(zip(SIDES, rng.normal(SIDE_MEAN, SIDE_SD, 4)))
     lum, p, tr = make_border_page(1800, 2400, 0.7, OFFSETS, border=drawn)
-    reach = 4 * math.ceil(2400 / LONG_PATCHES)
+    reach = round(WOBBLE_RUN_P95 * 2400 / LONG_PATCHES)
     p[:, :120, 1000:1000 + reach] = np.array([0.9, 0.1, 0.0], np.float32)[:, None, None]
     got = border.fit_rectangle(border.border_points(border.network_kept(p)), (1800, 2400),
                                measured_model().point_side)

@@ -419,6 +419,16 @@ def _fillet(geom: _Geom, corner, sc: _Scorer, lum: np.ndarray, p_net: np.ndarray
     return float(face[best[np.argmin(face[best])]])  # ties: the smaller radius
 
 
+def _size_prob(family: Family, sizes, L: float) -> float:
+    """The log probability of a kind's snapped sizes (px), each within the scan's own px: the family's density of
+    log(size / L) less log(size) (the change of variable to px) for each, summed. A box has two sizes, a fillet one,
+    the square none, so the kinds are compared as probabilities and the answer does not depend on the unit the sizes
+    are measured in (a density per unit of log share would weigh a box's two sizes against a fillet's one and the
+    square's none at whatever scale that unit sets)."""
+    s = np.asarray(sizes, np.float64)
+    return float((family.logpdf(np.log(s / L)) - np.log(s)).sum())
+
+
 def _decide(corner, frame: Frame, fit: RectFit, points: np.ndarray, lum, p_net, lines, model: BorderModel, shape,
             lab: np.ndarray) -> CornerChoice:
     h, w = int(shape[0]), int(shape[1])
@@ -460,14 +470,14 @@ def _decide(corner, frame: Frame, fit: RectFit, points: np.ndarray, lum, p_net, 
             ea, eb = sc.a - d1, sc.b - d2
             # signed distance to the box's two inner edges (at the snapped depths), + on the map side
             d_box = np.where((ea >= 0) & (eb >= 0), np.hypot(ea, eb), np.maximum(ea, eb))
-            size = float(model.box_depth.logpdf(np.log([d1 / L, d2 / L])).sum())
+            size = _size_prob(model.box_depth, [d1, d2], L)
             hyps.append(("box", sc.prior["box"] + size + sc.loglik(d_box, model.point_box, perimeter), bxs, 0.0))
     if (sc.prior["fillet"] is not None and frame.framed(s1) and frame.framed(s2)
             and None not in (model.point_arc, model.fit_arc, model.radius)):
         radius = _fillet(geom, corner, sc, lum, p_net, model)
         if radius is not None:
             per = perimeter + (math.pi / 2 - 2.0) * radius
-            size = float(model.radius.logpdf(np.log([radius / L]))[0])
+            size = _size_prob(model.radius, [radius], L)
             ll = sc.loglik(_fillet_distance(sc.a, sc.b, radius), model.point_arc, per)
             hyps.append(("fillet", sc.prior["fillet"] + size + ll, None, radius))
     if not hyps:

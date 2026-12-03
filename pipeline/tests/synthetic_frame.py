@@ -16,6 +16,8 @@ import math
 
 import numpy as np
 
+from sfzmaps.frame.layout import LONG_PATCHES
+
 SIDES = ("top", "bottom", "left", "right")
 CORNERS = (("top", "left"), ("top", "right"), ("bottom", "left"), ("bottom", "right"))
 _BASE = np.array([[0.95, 0.04, 0.01], [0.04, 0.95, 0.01], [0.08, 0.02, 0.90]], np.float32)
@@ -27,6 +29,15 @@ _BASE = np.array([[0.95, 0.04, 0.01], [0.04, 0.95, 0.01], [0.08, 0.02, 0.90]], n
 # n 137); the innermost rule sits a median 2 px (max 8) outside the labelled edge.
 RULE_READING = (0.680, 0.859)  # (innermost rule, rules further out): the medians
 RULE_READING_INNER_P25 = 0.448  # the innermost rule's p25: a rule read as map at even odds
+# The runs of a labelled framed side the network's held-out border does not hold (no border point the page's fitted
+# rectangle puts on the side; runs reaching the side's ends left out): the plan's "Measured values" row "runs of a
+# framed side the border does not hold", measured by `scripts/frame_border_measure.py`. 18 runs on 175 framed sides
+# of 51 training pages: median 0.43 network patches (22.5 px), p95 4.4 patches (204 px), max 6.0.
+WOBBLE_RUN_P95 = 4.4  # network patches (the page's long side / `layout.LONG_PATCHES` each)
+# The radius the decision fits to a fillet piece's border points (`corners._fit_radius`) less the labelled radius, on
+# the 72 labelled fillets of the 51 training pages: one Gaussian, mean +27.8 px, sd 86.5 px (the plan's "Measured
+# values" row "fitted arc about the labelled arc", `scripts/frame_border_measure.py`).
+FIT_ARC = (27.77, 86.48)
 
 
 def _turn(phi, X, Y, cx, cy):
@@ -144,20 +155,22 @@ def make_page(h=900, w=1200, phi=1.2, offset=None, bow_top=0.0, arc=0.0, notch=N
 
 def measured_model():
     """The plan's "Measured values the tests draw from" table as a `spreads.BorderModel`: the side row (median +1.9 px
-    inward, robust sd 9.5 px, 174 rule sides of 51 training pages) for every fitted family (side, box edge, arc), since
-    no box-edge or arc spread is measured before Task 8; 30 of 204 sides the page edge; corners 129 square, 3 box,
+    inward, robust sd 9.5 px, 174 rule sides of 51 training pages) for the fitted side and box edge, the measured
+    `FIT_ARC` for the fitted arc; 30 of 204 sides the page edge; corners 129 square, 3 box,
     72 fillet; box depth log mean -1.962, log sd 0.347; fillet radius share 236 / 5400 = 0.0437, log sd 0.243.
 
     The point families (border points about a side, box edge or arc) take the row's sd about mean 0: the +1.9 px is
     where the border's fitted side sits about the labelled side, so it belongs to the fitted families only; with it in
     the point families too, the rectangle EM takes it off the border once and the snap expects it again (no per-point
-    spread is measured before Task 8)."""
+    spread is in this table: the measured ones, `scripts/frame_border_measure.py`, are mixtures with heavy tails and
+    the box families rest on three boxes, see the plan's rows)."""
     from sfzmaps.frame import spreads
 
     side = spreads.Family.gaussian("px", 1.9, 9.5)
     point = spreads.Family.gaussian("px", 0.0, 9.5)
+    fit_arc = spreads.Family.gaussian("px", FIT_ARC[0], FIT_ARC[1])
     return spreads.BorderModel(
-        point_side=point, point_box=point, point_arc=point, fit_side=side, fit_box=side, fit_arc=side,
+        point_side=point, point_box=point, point_arc=point, fit_side=side, fit_box=side, fit_arc=fit_arc,
         edge_share=30 / 204,
         corner_counts={"square": 129, "box": 3, "fillet": 72},
         box_depth=spreads.Family.gaussian("log share", -1.962, 0.347),
@@ -174,8 +187,10 @@ def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=Non
     offset: side -> px inward of the page edge (None: no frame, the map runs to the page's edge).
     border: side -> px the network's "outside" boundary sits inward of the side (negative: outward, over the rules);
         a corner box's or fillet's border moves with its sides.  Default 0 on every side.
-    wobble: (side, depth_px): just inside that side a blank strip (no map ink) that the network calls outside, its
-        depth running sinusoidally from 0 at the side's ends to `depth_px` at its middle.
+    wobble: (side, depth_px[, length_px]): just inside that side a blank strip (no map ink) that the network calls
+        outside, centred on the side's middle, `length_px` long (default the measured p95 run of a side the border
+        does not hold, `WOBBLE_RUN_P95` network patches), its depth running sinusoidally from 0 at its ends to
+        `depth_px` at its middle.
     inner_line: dict(share_from_edge, length_share, start_share, thick, reading[, side="top"]): a printed line inside
         the map, parallel to `side`, `share_from_edge` of the page across that side in from the page's edge,
         `length_share` of the frame's span long, starting `start_share` of the span from its low end, `thick` px;
@@ -314,10 +329,12 @@ def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=Non
         B = (r | circ) & K
     wobble_strip = np.zeros((h, w), bool)
     if wobble:
-        s, depth = wobble
+        s, depth = wobble[:2]
+        length = wobble[2] if len(wobble) > 2 else WOBBLE_RUN_P95 * max(h, w) / LONG_PATCHES
         lo, hi = span_of(s)
-        t = np.clip((al_of[s] - lo) / (hi - lo), 0.0, 1.0)
-        wobble_strip = K & (dist[s] < depth * (1 - np.cos(2 * np.pi * t)) / 2)
+        a0 = (lo + hi - length) / 2.0
+        t = (al_of[s] - a0) / length
+        wobble_strip = K & (t >= 0) & (t <= 1) & (dist[s] < depth * (1 - np.cos(2 * np.pi * t)) / 2)
     stray_disc = np.zeros((h, w), bool)
     if stray:
         s1, s2 = stray["corner"]
@@ -357,3 +374,99 @@ def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=Non
                  inner_line=line, wobble_strip=wobble_strip, box_inner=box_inner,
                  map_ink=K & ~B & (ink > 0) & ~line)
     return lum.astype(np.float32), p.astype(np.float32), truth
+
+
+# How far a hand-placed label vertex sits from the line it was put on: frame-facts 4b, "the labelled edge scatters
+# about its fit by a robust sd of p50 1.1 px" (the training labels).
+LABEL_SCATTER = 1.1
+ARC_STEP = 30.0  # px between label vertices along a corner arc: label rule 2 ("points every ~30 px along it")
+BOW_STEP = 350.0  # px between label vertices along a bowed side: label rule 8 ("every 300-400 px")
+
+
+def synthetic_label(w, h, phi, offsets, top_left=None, top_right=None, bottom_left=None, bottom_right=None, r=0.0,
+                    bow_points=0.0, scatter=0.0, grid=1.0, seed=0, **page_edges):
+    """A hand label's outline (vertices, page px (x, y)) of the frame `make_border_page` draws on a page `w` wide and
+    `h` high (x then y, as label points are written), drawn by the label rules of `inputs/frame-labels/README.md`.
+
+    offsets: side -> px inward of the page edge, as `make_border_page` (None: no frame there, the outline runs along
+        the page's own edge, x = 0 or w, y = 0 or h, rule 5); `<side>_page_edge=True` makes a side the page edge too.
+    top_left .. bottom_right: None (square), "fillet" (an arc of radius `r` tangent to both sides, vertices every
+        `ARC_STEP` px along it, rule 2) or ("box", du, dv): a legend box `du` px deep across the corner's left/right
+        side and `dv` across its top/bottom side, as `make_border_page`'s `box` (three vertices, rule 3).
+    bow_points: on every framed side, vertices every `BOW_STEP` px bowed inward by a parabola of this many px at the
+        side's middle, zero at its corners (rule 8).
+    scatter: each vertex moved by a normal draw of this sd in x and in y (a page-edge coordinate is written exactly);
+        0 draws an exact label, `LABEL_SCATTER` a hand's.
+    grid: the px grid the coordinates are written on (the training labels are on whole px, or tenths for 1921-1935
+        and some 1980-1996 labels); 0 writes them unrounded."""
+    rng = np.random.default_rng(seed)
+    kinds = {("top", "left"): top_left, ("top", "right"): top_right, ("bottom", "left"): bottom_left,
+             ("bottom", "right"): bottom_right}
+    edge = {s: offsets.get(s) is None or bool(page_edges.get(f"{s}_page_edge", False)) for s in SIDES}
+    t = math.radians(phi)
+    c, sn = math.cos(t), math.sin(t)
+    cx, cy = w / 2.0, h / 2.0
+    half = {"top": h / 2, "bottom": h / 2, "left": w / 2, "right": w / 2}
+    # e_s(x, y) = gx x + gy y + g0 at the label's px coordinates (px centres at +0.5, as `_turn`)
+    gu = (c, sn, c * (0.5 - cx) + sn * (0.5 - cy))
+    gv = (-sn, c, -sn * (0.5 - cx) + c * (0.5 - cy))
+    grad = {"top": gv, "bottom": tuple(-q for q in gv), "left": gu, "right": tuple(-q for q in gu)}
+    border_line = {"top": (0.0, 1.0, 0.0), "bottom": (0.0, 1.0, float(h)), "left": (1.0, 0.0, 0.0),
+                   "right": (1.0, 0.0, float(w))}
+
+    def e_line(s, target):
+        """The line e_s = target as (a, b, k): a x + b y = k."""
+        gx, gy, g0 = grad[s]
+        return gx, gy, target - g0
+
+    # each side's line: e = beta for a framed side, the page's own edge otherwise; a box's depth across a page-edge
+    # side counts from e = -cos(phi) half, as `make_border_page` draws it
+    base = {s: (-c * half[s] if edge[s] else offsets[s] - c * half[s]) for s in SIDES}
+    side_line = {s: (border_line[s] if edge[s] else e_line(s, base[s])) for s in SIDES}
+
+    def meet(l1, l2):
+        (a1, b1, k1), (a2, b2, k2) = l1, l2
+        x, y = np.linalg.solve(np.array([[a1, b1], [a2, b2]]), np.array([k1, k2]))
+        return float(x), float(y)
+
+    def on_edge(*sides):
+        return {("x" if s in ("left", "right") else "y") for s in sides if edge[s]}
+
+    def corner_points(corner):
+        """The corner's vertices from its top/bottom side s1 to its left/right side s2, each with the page-edge
+        coordinates it lies on."""
+        s1, s2 = corner
+        kind = kinds[corner]
+        if kind is None or kind == "square":
+            return [(meet(side_line[s1], side_line[s2]), on_edge(s1, s2))]
+        if kind == "fillet":
+            n = max(1, math.ceil(r * math.pi / 2 / ARC_STEP))
+            ths = np.linspace(0.0, math.pi / 2, n + 1)  # 0 on s1, pi/2 on s2
+            return [(meet(e_line(s1, base[s1] + r * (1 - math.cos(th))), e_line(s2, base[s2] + r * (1 - math.sin(th)))),
+                     set()) for th in ths]
+        _, du, dv = kind
+        e1, e2 = base[s1] + dv, base[s2] + du
+        return [(meet(side_line[s1], e_line(s2, e2)), on_edge(s1)), (meet(e_line(s1, e1), e_line(s2, e2)), set()),
+                (meet(e_line(s1, e1), side_line[s2]), on_edge(s2))]
+
+    # the walk, clockwise on the page: top-left, the top side, top-right, the right side, bottom-right, the bottom
+    # side, bottom-left, the left side
+    walk = [(("top", "left"), True, "top"), (("top", "right"), False, "right"),
+            (("bottom", "right"), True, "bottom"), (("bottom", "left"), False, "left")]
+    lists = [corner_points(cn)[::-1] if rev else corner_points(cn) for cn, rev, _ in walk]
+    out = []
+    for i, (_, _, side) in enumerate(walk):
+        out.extend(lists[i])
+        if bow_points and not edge[side]:
+            p0, p1 = np.array(lists[i][-1][0]), np.array(lists[(i + 1) % 4][0][0])
+            n = max(1, round(float(np.hypot(*(p1 - p0))) / BOW_STEP))
+            inward = np.array(grad[side][:2])
+            for lam in np.arange(1, n) / n:
+                q = p0 + lam * (p1 - p0) + 4 * bow_points * lam * (1 - lam) * inward
+                out.append(((float(q[0]), float(q[1])), set()))
+    poly = []
+    for (x, y), fixed in out:
+        dx, dy = rng.normal(0.0, scatter, 2) if scatter else (0.0, 0.0)
+        x, y = (x if "x" in fixed else x + float(dx)), (y if "y" in fixed else y + float(dy))
+        poly.append((round(x / grid) * grid, round(y / grid) * grid) if grid else (x, y))
+    return poly

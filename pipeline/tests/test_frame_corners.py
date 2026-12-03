@@ -45,7 +45,10 @@ def test_a_corner_box_edge_lies_on_the_rule_nearer_the_map():             # spec
     assert all(abs(_box_edge_px(ch.box, s) - tr["box_inner"][s]) <= 1 for s in ("bottom", "right"))
 
 
-@pytest.mark.xfail(strict=True, reason="fit_arc not yet measured (Task 5)")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
+    "two causes, for the coordinator: fit_arc, now measured (Task 5, scripts/frame_border_measure.py: FIT_ARC, "
+    "72 fillets), is wide; and the generator's held-out left border makes the network's fillet about 25-30 px "
+    "smaller than the printed one. With the measured fit_arc every corner still reads square"))
 def test_a_fillet_lies_on_the_innermost_printed_arc():                     # spec case 6, fillet
     # radius 0.0437 x 2400 = 105 px (p50 236 px on 5,400 px pages); a second ring 10 px nearer the corner; the rules
     # and arcs read as measured beside framed sides (RULE_READING; no arc reading is measured)
