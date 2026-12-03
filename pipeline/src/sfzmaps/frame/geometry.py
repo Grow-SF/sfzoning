@@ -255,3 +255,32 @@ class Lines:
         """`kept` on the page crop [y0, y1) x [x0, x1)."""
         y, x = np.mgrid[y0:y1, x0:x1]
         return self.kept(*self.cv.uv(x, y), **skip)
+
+
+@dataclass(frozen=True)
+class CornerBox:
+    """A legend box cut from a corner of the frame: on `Canvas.page(phi, h, w)`, the px whose inward coordinate `e`
+    (`e_along`) is below `inner[s]` for both of the corner's sides s are cut.  `inner[s]` is the box's edge parallel
+    to s, on its map side; a page-edge side's box reaches the page's own edge."""
+
+    corner: tuple[str, str]
+    phi: float
+    inner: dict[str, float]
+
+
+def boxes_mask(boxes: list[CornerBox], shape: tuple[int, int], chunk: int = 1024) -> np.ndarray:
+    """Bool, True = cut by one of the corner `boxes`, by the pixel-centre rule (`chunk` rows at a time,
+    computational)."""
+    h, w = shape
+    out = np.zeros((h, w), bool)
+    for bx in boxes:
+        cv = Canvas.page(bx.phi, h, w)
+        for y0 in range(0, h, chunk):
+            y1 = min(h, y0 + chunk)
+            y, x = np.mgrid[y0:y1, 0:w]
+            u, v = cv.uv(x, y)
+            cut = np.ones(u.shape, bool)
+            for s in bx.corner:
+                cut &= e_along(s, u, v)[0] < bx.inner[s]
+            out[y0:y1] |= cut
+    return out

@@ -181,17 +181,21 @@ def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=Non
         `length_share` of the frame's span long, starting `start_share` of the span from its low end, `thick` px;
         its px read `reading` (p = (1 - reading, reading, 0)), and `called` is that reading's class at even odds.
     unruled: sides that keep their frame geometry but have no printed rule or bar.
-    box: dict(corner, du, dv, double=True): a legend box cut from the map at `corner`, `du` px deep across the
-        corner's left/right side and `dv` px across its top/bottom side; a 5-px rule on its map side and, if
-        `double`, a second one 10 px further toward the corner; 15% ink inside.  Called outside.
+    box: dict(corner, du, dv, double=True, below=0): a legend box cut from the map at `corner`, `du` px deep across
+        the corner's left/right side and `dv` px across its top/bottom side; a 5-px rule on its map side and, if
+        `double`, a second one 10 px further toward the corner; 15% ink inside.  Called outside.  `below`: the box
+        (an inset) stands that many px in from the corner's top/bottom side, with blank paper between (no ink,
+        called outside with the box: the cut reaches the side) and a 5-px rule along the inset's edge facing it.
     arcs: dict(radius, rings, gap): a fillet of `radius` at every corner between two framed sides but the box's (the
         cut beyond the innermost arc), with `rings` concentric 4-px arcs, each `gap` px further toward the corner.
     stray: dict(corner, radius): a disc of that radius about the frame's corner that the network calls outside and
         that holds no ink (the map's blank corner).
     bow_top, blocks: as in `make_page`.
     rule_reading: (inner, outer): the network's reading of the frame's own ink whatever the border, p = (1 - r, r, 0)
-        on every framed side's rule px (inner) and bar px (outer), and `called` its class at even odds; None: the
-        frame's ink reads as the region it lies in.  Measured on the training pages (`RULE_READING`).
+        on every framed side's rule px, the box's map-side rule and the innermost arc (inner), and on the bars, the
+        box's other rules and the outer arcs (outer); `called` its class at even odds; None: the frame's ink reads as
+        the region it lies in.  Measured on the training pages beside framed sides (`RULE_READING`); the box's and
+        the arcs' rules take the same readings, as no reading of them is measured.
     truth: make_page's keys (phi, offset, beta, bow_top, arc, K, cls) and `called` (the network's class per px:
         0 map, 1 outside, 2 removed block), `inner_line` (mask), `wobble_strip` (mask), `box_inner` (side -> the
         box edge's offset px inward of the page edge), `map_ink` (mask: map ink of the kept map)."""
@@ -229,10 +233,14 @@ def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=Non
             d[s] = e_of[s] - b
         return d
 
+    def box_depth(s):
+        """The box's depth across side `s` of its corner, from that side (blank paper `below` it included)."""
+        return box["dv"] + box.get("below", 0.0) if s in ("top", "bottom") else box["du"]
+
     def in_box(dist, inset):
         """Px of the corner box less a band `inset` px wide along its map-side edges."""
         s1, s2 = box["corner"]
-        depth = {s: (box["dv"] if s in ("top", "bottom") else box["du"]) for s in (s1, s2)}
+        depth = {s: box_depth(s) for s in (s1, s2)}
         da = {s: dist[s] if framed[s] else e_of[s] + c * half[s] for s in (s1, s2)}
         return (da[s1] >= 0) & (da[s2] >= 0) & (da[s1] < depth[s1] - inset) & (da[s2] < depth[s2] - inset)
 
@@ -274,17 +282,25 @@ def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=Non
                 near = (a >= 0) & (b >= 0) & (a < R) & (b < R)
                 delta = np.hypot(a - R, b - R)
                 for i in range(arcs["rings"]):
-                    ink[near & (delta > R + i * step) & (delta <= R + i * step + 4)] = 1
+                    ring = near & (delta > R + i * step) & (delta <= R + i * step + 4)
+                    ink[ring] = 1
+                    (rule_px if i == 0 else bar_px)[ring] = True
     box_inner = {}
     if box:
         whole = in_box(dist, 0.0)
-        ink[whole & (rng.random((h, w)) < 0.15)] = 1
-        ink[whole & ~in_box(dist, 5.0)] = 1
+        s1 = box["corner"][0]
+        da1 = dist[s1] if framed[s1] else e_of[s1] + c * half[s1]
+        below = box.get("below", 0.0)
+        inset = whole & (da1 >= below)  # the box less the blank paper between it and its top/bottom side
+        ink[inset & (rng.random((h, w)) < 0.15)] = 1
+        rule_px |= inset & ~in_box(dist, 5.0)
+        if below:
+            bar_px |= inset & (da1 < below + 5) & in_box(dist, 5.0)
         if box.get("double", True):
-            ink[in_box(dist, 15.0) & ~in_box(dist, 20.0)] = 1
+            bar_px |= inset & in_box(dist, 15.0) & ~in_box(dist, 20.0)
+        ink[rule_px | bar_px] = 1
         for s in box["corner"]:
-            depth = box["dv"] if s in ("top", "bottom") else box["du"]
-            box_inner[s] = (offset[s] if framed[s] else 0.0) + depth
+            box_inner[s] = (offset[s] if framed[s] else 0.0) + box_depth(s)
     B = np.zeros((h, w), bool)
     if blocks:
         r = (u >= -410) & (u < -260) & (v >= 190) & (v < 300)
