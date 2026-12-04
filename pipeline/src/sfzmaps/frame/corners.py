@@ -49,6 +49,7 @@ page's own edge along the same inward direction.
 """
 from __future__ import annotations
 
+import copy
 import math
 from dataclasses import dataclass
 
@@ -911,7 +912,8 @@ class PageCorners:
     Beyond the plan's four fields (a page is decided on its year's grid from them, nothing computed again): `u` the
     grid; `r_terms` the per-corner terms of `joint_u` (each corner's box share given the radius); `radii` the page's
     unit grid of R (px), its corners' `fillet` likelihoods' radii; `L_max` the long side the grid was set by;
-    `p_box_sq` each corner's P(box | square page)."""
+    `p_box_sq` each corner's P(box | square page); `frame` a copy of the snapped frame the evidence was computed on
+    (`corner_evidence`; None on a page built without one), so a caller can check it is the frame it decides."""
 
     ev: dict
     L: float
@@ -922,6 +924,7 @@ class PageCorners:
     radii: np.ndarray
     L_max: float
     p_box_sq: dict
+    frame: Frame | None = None
 
 
 @dataclass
@@ -987,9 +990,12 @@ def corner_evidence(frame: Frame, fit: RectFit, net_out: np.ndarray, points: np.
                     p_net: np.ndarray, lines: list[RuleLine], model: BorderModel, shape: tuple[int, int],
                     L_max: float | None = None) -> PageCorners:
     """The page's corner evidence for its year (`PageCorners`), the arguments as `decide_corners`'s, on the grid
-    `u_grid(L_max)`: `L_max` the largest long side of the year's pages (None: this page's own)."""
+    `u_grid(L_max)`: `L_max` the largest long side of the year's pages (None: this page's own). It keeps a copy of
+    `frame` (`PageCorners.frame`)."""
     ev, radii, L = _page_evidence(frame, fit, net_out, points, lum, p_net, lines, model, shape)
-    return _page_corners(ev, radii, L, model, L if L_max is None else float(L_max))
+    page = _page_corners(ev, radii, L, model, L if L_max is None else float(L_max))
+    page.frame = copy.deepcopy(frame)
+    return page
 
 
 def year_corners(pages: list[PageCorners], model: BorderModel) -> YearCorners:
