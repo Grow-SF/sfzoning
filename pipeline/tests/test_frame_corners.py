@@ -5,6 +5,7 @@ import math
 
 import numpy as np
 import pytest
+from scipy.special import logsumexp
 
 from sfzmaps.frame import border, corners, geometry, rules, snap
 from synthetic_frame import COVER_SQUARE, RULE_READING, SIDES, make_border_page, measured_model
@@ -59,6 +60,32 @@ def test_the_size_factor_is_a_probability_in_any_unit(unit):
                                                      tuple(unit * v for v in f.sds)), [unit * v for v in box], unit * L)
     assert here <= 0.0
     assert there == pytest.approx(here, abs=1e-6)
+
+
+def _size_factor_on_a_dense_grid(prior, fitted, sizes, L):
+    """The size factor on a plain grid of log shares from a millionth of a px to 4 page lengths (3001 per size)."""
+    s_hat = np.asarray(sizes, np.float64)
+    g = np.linspace(math.log(1e-6 / L), math.log(4.0), 3001)
+    u1, u2 = np.meshgrid(g, g, indexing="ij")
+    lf = fitted.logpdf(s_hat[0] - L * np.exp(u1)) + fitted.logpdf(s_hat[1] - L * np.exp(u2))
+    return float(logsumexp(prior.logpdf(np.stack([u1, u2], -1)) + lf - 2 * corners._peak_logpdf(fitted))
+                 + 2 * math.log(g[1] - g[0]))
+
+
+@pytest.mark.parametrize("fit", ["narrow", "measured"])
+@pytest.mark.parametrize("shares", [(0.186, 0.2075), (0.109, 0.117), (0.27, 0.24)])
+def test_the_size_factor_matches_a_dense_grid(fit, shares):
+    # a box's two depths on a 6,600 px page (the scans' long side; 2,400 px pages are the synthetic ones): shares of
+    # the measured boxes (BOX_DEPTHS rows; 0.109/0.117 is 1960/1's inset), under the measured joint prior. The fitted
+    # depth's spread narrow (the side row, +1.9 sd 9.5 px: the likelihood a spike a few px wide on a 1,200 px depth)
+    # and as measured (fit_box, -472 sd 547 in this table, wide enough that depths of no px count)
+    from sfzmaps.frame.spreads import Family
+    m = measured_model()
+    f = m.fit_box if fit == "narrow" else Family("px", (1.0,), (-472.0,), (547.0,))
+    L = 6600.0
+    sizes = [v * L for v in shares]
+    got = corners._size_factor(m.box_depth, f, sizes, L)
+    assert got == pytest.approx(_size_factor_on_a_dense_grid(m.box_depth, f, sizes, L), abs=1e-3)
 
 
 def test_a_fillet_the_points_cannot_tell_from_a_square_adds_nothing():

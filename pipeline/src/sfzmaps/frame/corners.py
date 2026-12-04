@@ -50,9 +50,9 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 from scipy import ndimage as ndi
-from scipy import integrate
 from scipy.special import logsumexp
 from scipy.stats import norm
+from scipy.stats import t as student_t
 
 from sfzmaps.frame import layout, rules
 from sfzmaps.frame.border import RectFit
@@ -543,25 +543,53 @@ def _peak_logpdf(family: Family) -> float:
     return best
 
 
+# computational: the fitted sizes' likelihood is dropped where it is below float resolution of its peak, each mixture
+# component farther than sqrt(2 ln(1 / eps)) sd from its mean (there each is under eps of its own peak, so their sum
+# under eps of the family's); the prior mass dropped with it is under eps
+_SIZE_Z = math.sqrt(2.0 * math.log(1.0 / np.finfo(np.float64).eps))
+# computational: cells per size, both over the prior's whole range and over the likelihood's window (each midpoint
+# rule); doubling them moves the factor under 2e-5 nats on the training box sizes at 2400 and 6600 px pages, for
+# the measured fit_box and a narrow one (sd 9.5 px), `test_the_size_factor_matches_a_dense_grid`
+_SIZE_CELLS = 256
+
+
 def _size_factor(prior: Predictive, fitted: Family, sizes, L: float) -> float:
     """The log Occam factor of a kind's fitted sizes (coordinator ruling I2, 2026-12-03): the integral over the true
     sizes s of prior(s) L(s) / L(s_hat), with L(s) the fitted sizes' likelihood (each fitted size s_hat_i = s_i +
     an error drawn from `fitted`, the measured spread of a fitted size about the true one) and L(s_hat) its highest
     value (`_peak_logpdf` per size). The prior is a density of the sizes' log shares of the page's long side `L`, so
     the integral runs over those (u_i = log(s_i / L)); the factor is at most 1 (a probability: the prior integrates
-    to 1 and L(s) / L(s_hat) <= 1) and the same in any unit the sizes are measured in. For one Gaussian prior and
-    error it is the Laplace form sqrt(2 pi) sigma_post prior(s_hat) exp(..), sigma_post^-2 = sigma_prior^-2 +
-    sigma_fit^-2 (computational: `scipy.integrate.nquad` at its default tolerances)."""
+    to 1 and L(s) / L(s_hat) <= 1) and the same in any unit the sizes are measured in.
+
+    Computed on a grid in each size's prior marginal CDF (v_i = F_i(u_i), the prior's Student-t marginal; du_i =
+    dv_i / f_i(u_i)), which maps the prior's heavy tails, down to sizes of a fraction of a px, onto (0, 1): per size
+    `_SIZE_CELLS` even cells over (0, 1), the two end cells halved toward 0 and 1, and as many
+    even cells over the likelihood's window (the true sizes whose error lies within `_SIZE_Z` sd of a component of
+    `fitted`), each cell at its midpoint."""
     s_hat = np.asarray(sizes, np.float64)
     peak = _peak_logpdf(fitted)
-
-    def f(*u):
-        u = np.asarray(u, np.float64)
-        lf = fitted.logpdf(s_hat - L * np.exp(u)) - peak
-        return math.exp(float(prior.logpdf(u)) + float(np.sum(lf)))
-
-    val, _ = integrate.nquad(f, [(-np.inf, np.inf)] * len(s_hat))
-    return math.log(val) if val > 0 else -math.inf
+    mean = np.asarray(prior.mean, np.float64)
+    scale = np.sqrt(np.diag(np.asarray(prior.cov, np.float64)))
+    e_lo = min(m - _SIZE_Z * sd for m, sd in zip(fitted.means, fitted.sds))
+    e_hi = max(m + _SIZE_Z * sd for m, sd in zip(fitted.means, fitted.sds))
+    # the two end cells, where the prior's tails run to sizes of no px and past the page's size, halved down to a cell
+    # of float resolution of (0, 1) (a smaller one next to 1 is not held by float64)
+    halvings = int(np.log2(1.0 / (np.finfo(np.float64).eps * _SIZE_CELLS)))
+    axes = []
+    for k, sh in enumerate(s_hat):
+        marg = student_t(prior.df, mean[k], scale[k])
+        win = [marg.cdf(math.log(x / L)) if x > 0 else 0.0 for x in (sh - e_hi, sh - e_lo)]
+        tail = np.exp2(-np.arange(1.0, halvings + 1)) / _SIZE_CELLS  # the end cells halved toward 0 and 1
+        edges = np.unique(np.concatenate([np.linspace(0.0, 1.0, _SIZE_CELLS + 1), tail, 1.0 - tail,
+                                          np.linspace(win[0], win[1], _SIZE_CELLS + 1)]))
+        v = 0.5 * (edges[1:] + edges[:-1])
+        u = marg.ppf(v)
+        axes.append((u, np.log(np.diff(edges)) - marg.logpdf(u) + fitted.logpdf(sh - L * np.exp(u)) - peak))
+    grid = np.stack(np.meshgrid(*(u for u, _ in axes), indexing="ij"), axis=-1)
+    total = prior.logpdf(grid)
+    for k, (_, w) in enumerate(axes):
+        total = total + np.expand_dims(w, tuple(a for a in range(len(axes)) if a != k))
+    return float(logsumexp(total))
 
 
 @dataclass
