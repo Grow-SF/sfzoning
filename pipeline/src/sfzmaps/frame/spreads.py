@@ -14,10 +14,11 @@ in the frame `model.json`.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.special import gammaln, logsumexp
+from scipy.special import gammaln, log_ndtr, logsumexp, stdtr
 from scipy.stats import norm
 
 SCALES = ("px", "log share")  # the scales a family's values are on
@@ -79,6 +80,16 @@ class Family:
         total += top
         total[np.isneginf(top)] = -np.inf  # both terms -inf
         return total
+
+    def logsf(self, x: np.ndarray) -> np.ndarray:
+        """Log survival of each value of `x`: log P(X > x) = log sum_j w_j Phi((mean_j - x) / sd_j), each term by
+        `scipy.special.log_ndtr` (exact far into either tail), summed about the largest (log-sum-exp)."""
+        x = np.asarray(x, np.float64)
+        with np.errstate(divide="ignore"):
+            lj = [np.log(w) + log_ndtr((m - x) / s) for w, m, s in zip(self.weights, self.means, self.sds)]
+        if len(lj) == 1:
+            return lj[0]
+        return np.logaddexp(lj[0], lj[1]) if len(lj) == 2 else logsumexp(np.stack(lj, axis=-1), axis=-1)
 
     def to_json(self) -> dict:
         return {"scale": self.scale, "weights": [float(v) for v in self.weights],
@@ -303,6 +314,15 @@ class Predictive:
         nu = self.df
         return (gammaln((nu + d) / 2) - gammaln(nu / 2) - d / 2 * np.log(nu * np.pi)
                 - 0.5 * np.linalg.slogdet(c)[1] - (nu + d) / 2 * np.log1p(q / nu))
+
+    def logsf(self, x: np.ndarray) -> np.ndarray:
+        """Log survival of each value of `x` (d = 1 only): log P(X > x) of the Student-t, its upper tail taken directly
+        (`scipy.special.stdtr` at -z, no 1 - cdf)."""
+        if len(self.mean) != 1:
+            raise ValueError("logsf is defined for a 1-D predictive only")
+        z = (np.asarray(x, np.float64) - self.mean[0]) / math.sqrt(self.cov[0][0])
+        with np.errstate(divide="ignore"):
+            return np.log(stdtr(self.df, -z))
 
     def to_json(self) -> dict:
         return {"scale": self.scale, "df": float(self.df), "mean": [float(v) for v in self.mean],
