@@ -173,7 +173,8 @@ def snap_edge(fitted: float, inward: int, span: tuple[float, float], lines: list
     """The candidate a side (or an edge) at across coordinate `fitted` snaps to, over the along `span` (lo, hi):
     every line of the `horizontal` family with ink in the span, and the page edge at across coordinate `edge` when
     given. Scores as in the module docstring, compared in logs; ties go to the first (lines in order, then the page
-    edge). None when there is no candidate at all."""
+    edge). None when there is no candidate at all. When every candidate is impossible under the model (all scores
+    -inf), the page edge at certainty `edge_share` and no log odds, or None when no page edge is offered."""
     n_span = math.floor(span[1]) - math.ceil(span[0]) + 1
     cands = []  # (kind, inner, line index, coverage, offset, log prior x coverage x likelihood)
     if n_span > 0:
@@ -203,8 +204,14 @@ def snap_edge(fitted: float, inward: int, span: tuple[float, float], lines: list
         keep = sum(math.log1p(-cov * r) if cov * r < 1 else -math.inf
                    for pos, cov, r in rules_ if inward * (pos - inner) > 0)
         score[i] = base + keep
-    best = int(np.argmax(score))
     total = logsumexp(score)
+    if not np.isfinite(total):
+        # every candidate impossible under the model (no posterior: 0/0); never NaN. A side takes the page edge at
+        # its prior share, with nothing weighed against it; an edge with no page edge offered has no candidate
+        if edge is None:
+            return None
+        return EdgeChoice("page edge", float(edge), None, float(edge_share), None, inward * (fitted - edge), 1.0)
+    best = int(np.argmax(score))
     post = float(np.exp(score[best] - total))
     log_odds = None
     if len(cands) > 1:

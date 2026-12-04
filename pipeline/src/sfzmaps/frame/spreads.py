@@ -289,7 +289,8 @@ class BorderModel:
     """Every measured number of the frame decision (spec section 6), fitted on the training frames.
 
     `point_*`: offset of single border points about a side, box edge or arc (px); `fit_*`: offset of the fitted side,
-    box edge or arc about the labelled one (px); `edge_share`: the share of sides that are the page edge;
+    box edge or arc about the labelled one (px); `edge_share`: the chance a side is the page edge (the
+    labelled count's posterior predictive, Jeffreys prior: (count + 1/2) / (sides + 1));
     `corner_counts`: labelled corners by kind (`square`, `box`, `fillet`); `box_depth`: a legend box's two depths
     (across its top/bottom side, across its left/right side) as log shares of the page's long side, jointly
     (`Predictive`, d = 2); `radius`: a rounded page's radius (the mean of its fillets' log shares, `Predictive`);

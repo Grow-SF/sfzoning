@@ -893,14 +893,15 @@ def check_disk(out: Path) -> None:
 
 def _rank_key(row: dict) -> tuple:
     """A page's place in `rank_pages`: first a page with no least certain side or corner (the per-pixel cut, several
-    maps) or one whose certainty is NaN (every candidate impossible under the border model: no posterior), as nothing
-    says how sure their cut is; then by the least certain one's log odds, or logit(certainty) without them
-    (`shape._odds`, coordinator ruling A: one measure for every side and corner), lowest first; then its certainty;
-    then more dropped ink first."""
+    maps) or one whose least certain side or corner has a NaN certainty or log odds (no posterior, as
+    `shape.Cut.least` takes it), as nothing says how sure their cut is; then by the least certain one's log odds, or
+    logit(certainty) without them (`shape._odds`, coordinator ruling A: one measure for every side and corner),
+    lowest first; then its certainty; then more dropped ink first."""
     least = row["least"]
-    if least is None or math.isnan(least["certainty"]):
+    odds = None if least is None else shape._odds(least["log_odds"], least["certainty"])
+    if least is None or math.isnan(odds) or math.isnan(least["certainty"]):
         return (0, 0.0, 0.0, -row["dropped_ink"])
-    return (1, shape._odds(least["log_odds"], least["certainty"]), least["certainty"], -row["dropped_ink"])
+    return (1, odds, least["certainty"], -row["dropped_ink"])
 
 
 def rank_pages(rows: list[dict]) -> list[dict]:

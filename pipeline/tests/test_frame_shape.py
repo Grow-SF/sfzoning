@@ -1,6 +1,8 @@
 """The whole frame decision (`shape.decide`): the network's border, the rectangle, the sides on printed rules or the
 page edge, the corners, then today's removed blocks inside the cut. Every number below is a row of the plan's
 "Measured values the tests draw from" table unless a comment says otherwise."""
+import math
+
 import numpy as np
 import pytest
 from scipy import ndimage as ndi
@@ -134,6 +136,21 @@ def test_the_least_certain_is_by_log_odds_else_logit():          # coordinator r
     assert cut.least() == ("bottom left", None, 0.6)
     cs[("bottom", "left")] = corner(("bottom", "left"), 1.0)
     assert cut.least() == ("top", 0.5, 0.62)
+
+
+def test_a_side_or_corner_with_no_posterior_is_the_least_certain():
+    # a NaN certainty or log odds (no posterior) after finite ones: `min` over NaN keys would skip it
+    def side(log_odds, certainty):
+        return snap.EdgeChoice("rule", 0.0, 0, certainty, log_odds, 0.0, 1.0)
+
+    sides = {"top": side(0.5, 0.62), "bottom": side(None, 1.0), "left": side(3.0, 0.95), "right": side(None, math.nan)}
+    cs = {k: corners.CornerChoice(k, "square", 1.0, None, None, 0.0) for k in shape.CORNERS}
+    cut = shape.Cut(shape.Frame(), [], [], sides, cs, None, 0.0)
+    what, log_odds, certainty = cut.least()
+    assert what == "right" and log_odds is None and math.isnan(certainty)
+    sides["right"] = side(None, 1.0)
+    sides["left"] = side(math.nan, 0.95)
+    assert cut.least()[0] == "left"
 
 
 def test_all_ink_page_does_not_crash():

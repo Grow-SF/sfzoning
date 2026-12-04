@@ -86,6 +86,22 @@ def test_a_side_with_no_printed_rule_is_the_page_edge():                # spec c
     assert all(ch[s].kind == "rule" for s in ("top", "bottom", "right"))
 
 
+def test_every_candidate_impossible_is_the_page_edge_at_its_share_not_nan():
+    # a border model whose page-edge share is 0 (as the raw count gave on a label set with no page-edge side) and a
+    # side with no rule in its span: the page edge, its only candidate, is impossible; the choice must still be a
+    # number, the page edge at its share with nothing weighed against it
+    fam = measured_model().fit_side
+    ch = snap.snap_edge(-880.0, 1, (-1000.0, 1000.0), [], True, fam, -900.0, 0.0)
+    assert ch.kind == "page edge" and ch.position == -900.0 and ch.line is None
+    assert ch.certainty == 0.0 and ch.log_odds is None and ch.offset == 20.0
+    # a box edge (no page edge offered) whose only rule is impossible (so far off that its likelihood underflows to
+    # 0 in float64): no choice, as with no candidate
+    cols = np.arange(-1000, 1001)
+    rule = snap.RuleLine(True, cols, np.full(len(cols), -890.0), np.full(len(cols), -885.0), 0.5, 1e4)
+    with np.errstate(over="ignore"):
+        assert snap.snap_edge(1e200, 1, (-1000.0, 1000.0), [rule], True, fam, None, 30 / 204) is None
+
+
 def test_a_frameless_page_is_four_page_edges():                         # spec case 4
     lum, p, tr = make_border_page(1800, 2400, 0.0, dict.fromkeys(SIDES))
     fr, ch, kept = _snap(lum, p)

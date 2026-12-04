@@ -34,8 +34,8 @@ shape placed at the label's size, a point the shape's when nearer than all four 
 are likeliest (`corners._fit_radius`, the decision's own fillet likelihood: each point on the arc, on any of the
 rectangle's four sides or elsewhere) less the labelled arc's face, both about the fitted rectangle (one frame, as
 `corners._fillet` compares them) -> `fit_arc`. From the labels:
-the share of sides that are the page edge, the corners by kind, box depths and fillet radii (log shares of the page's
-long side). The point families are centred on 0 (their median taken off: where the border sits about the
+the chance a side is the page edge (Jeffreys predictive of the count), the corners by kind, box depths and fillet
+radii (log shares of the page's long side). The point families are centred on 0 (their median taken off: where the border sits about the
 labelled sides is `fit_side`'s, not each point's); the fitted families keep their measured means. A family with no
 data is None and its corner kind's count 0 (never offered).
 
@@ -936,7 +936,10 @@ def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = Non
 
     # labels: page edges, corner kinds, page styles, sizes
     n_edge = sum(sum(m.label.edge.values()) for m in measures)
-    edge_share = n_edge / (4 * len(measures))
+    # the chance a side is the page edge: the posterior predictive of the labelled count (Jeffreys prior, as the
+    # coverage outcomes, `corners._cover_lr`), so a set of pages with no page-edge side (or no framed one) never makes
+    # either impossible
+    edge_share = (n_edge + 0.5) / (4 * len(measures) + 1)
     kinds = [(m, c, cl) for m in measures for c, cl in m.label.corners.items()]
     counts = {k: sum(cl.kind == k for _, _, cl in kinds) for k in ("square", "box", "fillet")}
     rounded = [m for m in measures if any(cl.kind == "fillet" for cl in m.label.corners.values())]

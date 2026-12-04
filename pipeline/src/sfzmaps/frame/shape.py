@@ -79,11 +79,18 @@ class Cut:
     def least(self) -> tuple[str, float | None, float]:
         """(what, log_odds, certainty) of the least certain side or corner (a corner named by its two sides, "top
         left"): by its `log_odds`, or logit(certainty) where it has none (coordinator ruling A: one measure for every
-        side and corner; a sole candidate, certainty 1, is +inf), then by certainty; ties: sides first in `SIDES`
-        order, then corners in `CORNERS` order."""
+        side and corner; a sole candidate, certainty 1, is +inf), then by certainty; a NaN certainty or log odds (no
+        posterior) is the least certain of all, never skipped; ties: sides first in `SIDES` order, then corners in
+        `CORNERS` order."""
         items = [(s, c.log_odds, c.certainty) for s, c in self.sides.items()]
         items += [(" ".join(k), c.log_odds, c.certainty) for k, c in self.corners.items()]
-        return min(items, key=lambda t: (_odds(t[1], t[2]), t[2]))
+
+        def key(t):
+            odds = _odds(t[1], t[2])
+            if math.isnan(odds) or math.isnan(t[2]):
+                return (0, 0.0, 0.0)
+            return (1, odds, t[2])
+        return min(items, key=key)
 
 
 def _odds(log_odds: float | None, certainty: float) -> float:

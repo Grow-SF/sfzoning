@@ -361,17 +361,17 @@ def test_predict_cuts_every_page_with_the_fitted_model(fake_world):
     assert {(p["series"], p["sheet"]) for p in pages} == every
     assert not any("held_out" in p for p in pages)
     assert [p["rank"] for p in pages] == list(range(1, len(pages) + 1)) and pages == run.rank_pages(pages)
-    # the toy labels have no page-edge side, so the toy border model's page-edge share is 0 and a side whose only
-    # candidate is the page edge gets no posterior (NaN): those pages rank first
-    unsure = [math.isnan(p["least"]["certainty"]) for p in pages]
-    assert any(unsure) and unsure == sorted(unsure, reverse=True)
-    for p, nan in zip(pages, unsure):                           # each side and corner's choice, and the least of them
+    # the toy labels have no page-edge side: the page edge stays possible (the share's Jeffreys predictive, 0.5 of 24
+    # sides + 1), so a side whose only candidate is the page edge still has a posterior
+    border = json.loads((out / run.MODEL_DIR / "model.json").read_text())["border"]
+    assert border["fitted_on"]["page_edge_sides"] == 0 and border["edge_share"] == 0.5 / 25
+    for p in pages:                                             # each side and corner's choice, and the least of them
         outline = json.loads((run.sheet_dir(out, (p["series"], p["sheet"])) / run.OUTLINE_FILE).read_text())
         assert p["sides"] == outline["shape"]["sides"] and p["corners"] == outline["shape"]["corners"]
-        if not nan:
-            choices = [*p["sides"].values(), *p["corners"].values()]
-            assert min(shape._odds(c["log_odds"], c["certainty"]) for c in choices) == \
-                shape._odds(p["least"]["log_odds"], p["least"]["certainty"])
+        choices = [*p["sides"].values(), *p["corners"].values()]
+        assert not any(math.isnan(c["certainty"]) for c in choices)
+        assert min(shape._odds(c["log_odds"], c["certainty"]) for c in choices) == \
+            shape._odds(p["least"]["log_odds"], p["least"]["certainty"])
 
 
 def test_predict_refuses_a_full_disk(monkeypatch, fake_world):
@@ -508,8 +508,8 @@ def test_a_sole_candidate_ranks_by_its_certainty_and_an_unjudged_page_first():
     # ruling A: without log odds a side or corner ranks by logit(certainty), +inf for a sole candidate (certainty 1);
     # a page of several maps (no cut) and one with no posterior (NaN) say nothing of how sure they are: first
     rows = [_row("sure", None, 1.0, 0.0), _row("odds", 3.0, 0.95, 0.0), _row("nan", None, math.nan, 1.0),
-            {"series": "s", "sheet": "maps", "least": None, "dropped_ink": 0.0}]
-    assert [r["sheet"] for r in run.rank_pages(rows)] == ["nan", "maps", "odds", "sure"]
+            {"series": "s", "sheet": "maps", "least": None, "dropped_ink": 0.0}, _row("nan odds", math.nan, 0.9, 0.5)]
+    assert [r["sheet"] for r in run.rank_pages(rows)] == ["nan", "nan odds", "maps", "odds", "sure"]
 
 
 def test_fit_adds_the_chances_to_a_current_model_without_retraining(fake_world, spy_train_head):

@@ -146,7 +146,7 @@ def test_page_edge_sides_do_not_fit_the_side_points(pages12):
 def test_border_model_recovers_the_drawn_spreads(pages12):
     m = measure.fit_border_model(pages12)
     assert abs(m.fit_side.means[0] - 1.9) < 3 * 9.5 / np.sqrt(48) and 0.6 * 9.5 < m.fit_side.sds[0] < 1.4 * 9.5
-    assert m.edge_share == pytest.approx(_edge_sides(12) / 48)
+    assert m.edge_share == pytest.approx((_edge_sides(12) + 0.5) / 49)          # Jeffreys predictive of the count
     assert m.corner_counts == _drawn_corner_counts(12)
     rounded = sum(_kind(k) is _KINDS[0] for k in range(12))       # kind 0: four fillets of one radius
     assert m.page_counts == {"rounded": rounded, "square": 12 - rounded}
