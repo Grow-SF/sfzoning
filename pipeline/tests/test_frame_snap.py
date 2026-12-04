@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 from scipy.special import logsumexp
 
-from sfzmaps.frame import border, rules, snap, spreads
-from sfzmaps.frame.geometry import Lines
+from sfzmaps.frame import border, learned, rules, snap, spreads
+from sfzmaps.frame.geometry import Lines, half
 from synthetic_frame import RULE_READING, RULE_READING_INNER_P25, SIDES, _turn, make_border_page, measured_model
 
 # frame offsets: top 81 px (0.045 of 1800, the 1964 frame rule), bottom 140, left 180, right 150
@@ -21,7 +21,8 @@ def _drawn(seed):
 
 
 def _snap(lum, p):
-    """The chain from the network's chances to the snapped frame: (frame, choices, kept by the frame)."""
+    """The chain from the network's chances to the snapped frame: (frame, choices, kept by the frame). The rule lines
+    are read on `p` itself (in the pipeline, the learned chances), so their readings are the page's own."""
     model = measured_model()
     fit = border.fit_rectangle(border.border_points(border.network_kept(p)), lum.shape, model.point_side)
     lines = snap.rule_lines(rules.rule_labels(lum), lum, p, fit.rect)
@@ -238,3 +239,43 @@ def test_snap_frame_takes_the_chosen_sides():
             assert abs(snap.INWARD[s] * g.bound(s, (lo + hi) / 2.0) - chosen[s].position) <= 1
         else:
             assert not fr.framed(s)
+
+
+def test_a_long_rule_read_low_charges_the_candidates_outward_of_it_by_its_learned_chance():
+    # the network under-reads whole printed rules (`learned`): a long rule it reads at 0.3 is frame or box nearly nine
+    # times in ten. The rule lines are read on the learned chances, so a frame rule outward of that long rule is
+    # charged log(1 - cov x the learned chance), not log(1 - cov x 0.3). The test's curve is the measured fit
+    # (amendment 6, as `test_frame_learned`'s MEASURED), chosen for this test; the page is a blank 200 x 1001 px with
+    # two 3-px rules 800 px long, the frame rule (read 0.9) above the long rule (read 0.3), the rest read as map (an
+    # odd width, so that the level rectangle's px centres fall on whole along coordinates)
+    curve = learned.Chances(rule=(-6.03, 2.17, 1.46), ink=(0.16, 1.0))
+    h, w = 200, 1001
+    lum = np.ones((h, w), np.float32)
+    p = np.zeros((3, h, w), np.float32)
+    p[0], p[1] = 0.98, 0.02
+    for rows, reading in ((slice(20, 23), 0.9), (slice(100, 103), 0.3)):
+        lum[rows, 100:900] = 0.0
+        p[0, rows, 100:900], p[1, rows, 100:900] = 1.0 - reading, reading
+    labels = rules.rule_labels(lum)
+    p_learned = learned.apply(p, lum, curve, labels)
+    chance = float(p_learned[1, 101, 500] + p_learned[2, 101, 500])            # the long rule's learned chance
+    assert chance == pytest.approx(1 / (1 + np.exp(6.03 - 2.17 * np.log(0.3 / 0.7) - 1.46 * np.log(800))), abs=1e-5)
+    assert chance > 0.85
+    rect = border.Rect(0.0, {s: -half(s, h, w) for s in SIDES}, (h, w))
+    lines = snap.rule_lines(labels, lum, p_learned, rect)
+    assert [ln.horizontal for ln in lines] == [True, True]
+    frame_rule, long_rule = lines                                           # in across order: the frame rule first
+    assert long_rule.reading == pytest.approx(chance, abs=1e-6)
+    assert snap.rule_lines(labels, lum, p, rect)[1].reading == pytest.approx(0.3, abs=1e-6)   # the raw reading
+    # the top side, fitted on the long rule's inner face: the frame rule's score with the long rule inward of it, less
+    # its score with no line inward of it, is the long rule's charge
+    fam = spreads.Family.gaussian("px", 0.0, 10.0)
+    args = (float(np.median(long_rule.inner_max)), 1, rect.ends("top"))
+    rest = (True, fam, snap.page_edge_across(rect, "top", rect.ends("top")), measured_model().edge_share, 0.0, 1.0)
+    both = snap.side_candidates(*args, lines, *rest)
+    alone = snap.side_candidates(*args, [frame_rule], *rest)
+    cov = next(c.coverage for c in both if c.kind == "rule" and c.line == 1)
+    charge = next(c.score for c in both if c.line == 0) - next(c.score for c in alone if c.line == 0)
+    assert cov == pytest.approx(800 / 1001)
+    assert charge == pytest.approx(np.log1p(-cov * chance), abs=1e-9)
+    assert charge < np.log1p(-cov * 0.3) - 0.5                       # -1.19 nats, the raw reading's -0.27

@@ -653,12 +653,15 @@ def spy_apply(monkeypatch):
 
 def test_dev_and_test_pages_use_the_learned_chances(fake_world, spy_apply, monkeypatch):
     """Orchestration test (the shape decision is stubbed with the per-pixel cut, and records its chances): the frame
-    is decided on the network's chances, the blocks on the learned ones, and the learned ones are written."""
+    is decided on the network's chances, the blocks on the learned ones, and the learned ones are written. The year's
+    sides and corners passes read their rule lines and arc strokes on the learned chances too (`run._load`), with the
+    same fit."""
     labelled, out = fake_world
     decided = []
 
     def stub(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, timing=None, **year_):
-        decided.append((np.array(p_net), np.array(p_learned), model))
+        decided.append((np.array(p_net), p_learned, model))         # the learned chances themselves: `check` finds
+        # the `learned.apply` call that made them
         return _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps)
     monkeypatch.setattr(shape, "decide", stub)
     run.fit("cpu", out)
@@ -669,8 +672,10 @@ def test_dev_and_test_pages_use_the_learned_chances(fake_world, spy_apply, monke
     heads, _ = run.load_model(out)
 
     def check(where, pages, model_p, the_border=True):
-        assert len(spy_apply) == len(decided) == len(pages)
-        for call, (p_net, p_learned, model), sid in zip(spy_apply, decided, pages):
+        assert all(call["chances"] == want for call in spy_apply)       # the passes' calls as well as the decision's
+        ours = [call for call in spy_apply if any(call["q"] is q for _, q, _ in decided)]
+        assert len(ours) == len(decided) == len(pages)
+        for call, (p_net, p_learned, model), sid in zip(ours, decided, pages):
             assert call["chances"] == want
             np.testing.assert_array_equal(call["p"], model_p(sid))           # the model's chances, corrected
             np.testing.assert_array_equal(p_net, model_p(sid))               # the frame: the network's chances
@@ -874,8 +879,8 @@ def test_dev_scoring_leaves_the_fold_out_of_the_year(fake_world, spy_infer_year,
     monkeypatch.setattr(run, "sides_page", spy_sides)
     no_region, real = set(), shape.sides_pass
 
-    def spy(p_net, lum, model, labels=None, sid=(), timing=None):
-        got = real(p_net, lum, model, labels, sid, timing)
+    def spy(p_net, p_read, lum, model, labels=None, sid=(), timing=None):
+        got = real(p_net, p_read, lum, model, labels, sid, timing)
         if got is None:
             no_region.add(sid)
         return got

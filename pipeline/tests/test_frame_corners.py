@@ -22,7 +22,8 @@ def _drawn(seed):
 
 def _chain(lum, p):
     """The arguments of `corners.decide_corners` from the network's chances through the snapped frame (Task 3's
-    `_snap`)."""
+    `_snap`). The rule lines and arc strokes are read on `p` itself (in the pipeline, the learned chances), so their
+    readings are the page's own."""
     model = measured_model()
     pts = border.border_points(border.network_kept(p))
     fit = border.fit_rectangle(pts, lum.shape, model.point_side)

@@ -34,7 +34,9 @@ radius posterior in place of its own; the same terms as the page alone (`_page_d
   the arc's angular span it covers, the measured spread of the radius the corner's own border points give
   (`_fit_radius`'s statistic) about the stroke's face, both in the fitted rectangle's frame as `fit_arc` was
   measured, the face about the page's radius (`radius_within`), and the chance that the strokes it would keep
-  between itself and the map are map.
+  between itself and the map are map, each stroke's reading taken, as a rule line's is (`snap`), from the learned
+  chances (`learned.apply`: the px of a printed rule piece its piece's calibrated chance of being frame or box,
+  other ink the ink curve's), not from the network's raw chances.
 
 The border points are scored about the fitted rectangle's sides (the border's own), each kind's shape placed on them
 at its snapped size; the snapped frame places the corner, its piece and the printed edges (see `_evidence`).
@@ -253,7 +255,8 @@ def arc_strokes(lab: np.ndarray, angle_lo: np.ndarray, angle_hi: np.ndarray, rho
       inner face's median over the arc, as a side's inner face is its median over the side's columns; NaN: none).
       A fillet of that radius cuts the stroke's px (the pixel-centre rule of `Lines.kept`, rho < radius) and keeps
       the px beyond it.
-    - `reading`: the ink-weighted mean of the network's `out` (p1 + p2) over the stroke's px."""
+    - `reading`: the ink-weighted mean of `out` (p1 + p2 of the chances read: the learned ones, `strokes`) over the
+      stroke's px."""
     lab = np.asarray(lab, np.int64).ravel()
     n = int(lab.max()) + 1 if len(lab) else 0
     lo, hi = np.asarray(angle_lo, np.float64).ravel(), np.asarray(angle_hi, np.float64).ravel()
@@ -425,11 +428,12 @@ def _ink_px(lum: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return np.nonzero(1.0 - np.asarray(lum, np.float64) > rules.INK)
 
 
-def strokes(geom: _Geom, corner, rect, lum: np.ndarray, p_net,
+def strokes(geom: _Geom, corner, rect, lum: np.ndarray, p_read,
             ink_px: tuple[np.ndarray, np.ndarray] | None = None) -> tuple[np.ndarray, ...] | None:
     """The printed arc strokes of a corner of `geom`'s frame (`arc_strokes`): (face about the frame's sides, face
-    about `rect`'s, angular coverage, reading) per stroke with a face in both and some coverage, or None. `ink_px`:
-    the page's `_ink_px(lum)` when the caller has them."""
+    about `rect`'s, angular coverage, reading) per stroke with a face in both and some coverage, or None. `p_read`
+    (3, h, w): the chances each stroke's reading is taken from, the learned chances (`learned.apply`; see the
+    module). `ink_px`: the page's `_ink_px(lum)` when the caller has them."""
     s1, s2 = corner
     i1, i2 = INWARD[s1], INWARD[s2]
     width, height = geom.extent()
@@ -484,8 +488,8 @@ def strokes(geom: _Geom, corner, rect, lum: np.ndarray, p_net,
     rho_next[q], rho_next_f[q] = rn[q[inside]], rn_f[q[inside]]
     rho_next_f[~np.isfinite(rho_f)] = np.nan
     ink = 1.0 - np.asarray(lum[py, px], np.float64)
-    out = open_chance(np.asarray(p_net[1, py, px], np.float64) + np.asarray(p_net[2, py, px], np.float64),
-                      np.asarray(p_net).dtype)  # no single stroke's reading vetoes the strokes outward of it
+    out = open_chance(np.asarray(p_read[1, py, px], np.float64) + np.asarray(p_read[2, py, px], np.float64),
+                      np.asarray(p_read).dtype)  # no single stroke's reading vetoes the strokes outward of it
     lo_ang, hi_ang = corner_angles.min(axis=1), corner_angles.max(axis=1)
     face, cov, reading = arc_strokes(lab, lo_ang, hi_ang, rho, rho_next, ink, out)
     # the same px in the fitted rectangle's frame (a px outward of a fitted side has no radius there)
@@ -678,14 +682,14 @@ def _can_fillet(frame: Frame, corner, model: BorderModel) -> bool:
 
 
 def _evidence(corner, frame: Frame, fit: RectFit, points: np.ndarray, lines, model: BorderModel, shape,
-              lab: np.ndarray, radii: np.ndarray, lum: np.ndarray, p_net: np.ndarray,
+              lab: np.ndarray, radii: np.ndarray, lum: np.ndarray, p_read: np.ndarray,
               ink_px: tuple[np.ndarray, np.ndarray] | None = None) -> _CornerEvidence:
     h, w = int(shape[0]), int(shape[1])
     geom = _Geom(frame, fit.rect.phi, (h, w))
     can_fillet = _can_fillet(frame, corner, model)
     cover, arcs = 0.0, None
     if can_fillet:  # the printed arc ink a fillet would lie on (a fillet edge never lies on blank paper)
-        arcs = strokes(geom, corner, fit.rect, lum, p_net, ink_px)
+        arcs = strokes(geom, corner, fit.rect, lum, p_read, ink_px)
         cover = _cover_lr(None if arcs is None else arc_cover(arcs[0], arcs[2], model.radius, float(max(h, w))),
                           model)
     piece = _piece(lab, geom, corner)
@@ -1080,7 +1084,7 @@ def _page_corners(ev: dict, radii: np.ndarray, L: float, model: BorderModel, L_m
 
 
 def _page_evidence(frame: Frame, fit: RectFit, net_out: np.ndarray, points: np.ndarray, lum: np.ndarray,
-                   p_net: np.ndarray, lines: list[RuleLine], model: BorderModel,
+                   p_read: np.ndarray, lines: list[RuleLine], model: BorderModel,
                    shape: tuple[int, int]) -> tuple[dict, np.ndarray, float]:
     """(each corner's `_CornerEvidence`, the page's unit grid of radii (px), its long side L)."""
     h, w = int(shape[0]), int(shape[1])
@@ -1090,17 +1094,17 @@ def _page_evidence(frame: Frame, fit: RectFit, net_out: np.ndarray, points: np.n
     r_max = int(math.floor(min(width, height)))
     radii = np.arange(1, max(r_max, 1) + 1, dtype=np.float64)
     ink_px = _ink_px(lum) if any(_can_fillet(frame, c, model) for c in CORNERS) else None  # the strokes' ink
-    ev = {c: _evidence(c, frame, fit, points, lines, model, (h, w), lab, radii, lum, p_net, ink_px) for c in CORNERS}
+    ev = {c: _evidence(c, frame, fit, points, lines, model, (h, w), lab, radii, lum, p_read, ink_px) for c in CORNERS}
     return ev, radii, float(max(h, w))
 
 
 def corner_evidence(frame: Frame, fit: RectFit, net_out: np.ndarray, points: np.ndarray, lum: np.ndarray,
-                    p_net: np.ndarray, lines: list[RuleLine], model: BorderModel, shape: tuple[int, int],
+                    p_read: np.ndarray, lines: list[RuleLine], model: BorderModel, shape: tuple[int, int],
                     L_max: float | None = None) -> PageCorners:
     """The page's corner evidence for its year (`PageCorners`), the arguments as `decide_corners`'s, on the grid
     `u_grid(L_max)`: `L_max` the largest long side of the year's pages (None: this page's own). It keeps a copy of
     `frame` (`PageCorners.frame`)."""
-    ev, radii, L = _page_evidence(frame, fit, net_out, points, lum, p_net, lines, model, shape)
+    ev, radii, L = _page_evidence(frame, fit, net_out, points, lum, p_read, lines, model, shape)
     page = _page_corners(ev, radii, L, model, L if L_max is None else float(L_max))
     page.frame = copy.deepcopy(frame)
     return page
@@ -1210,12 +1214,14 @@ def _year_radius(page: PageCorners, year: YearCorners, model: BorderModel) -> fl
 
 
 def decide_corners(frame: Frame, fit: RectFit, net_out: np.ndarray, points: np.ndarray, lum: np.ndarray,
-                   p_net: np.ndarray, lines: list[RuleLine], model: BorderModel, shape: tuple[int, int],
+                   p_read: np.ndarray, lines: list[RuleLine], model: BorderModel, shape: tuple[int, int],
                    year: YearCorners | None = None,
                    page: PageCorners | None = None) -> dict[tuple[str, str], CornerChoice]:
     """The four corners of the snapped `frame` (see the module docstring), decided together: `fit` the rectangle EM's
     fit (its shares and coordinates), `net_out` the network's outside (p1 + p2 > p0), `points` the network's border
-    points, `lines` the rule lines in `fit.rect`'s frame (`snap.rule_lines`), `model` the measured numbers.
+    points, `p_read` the chances the arc strokes' readings are taken from (the learned chances, `learned.apply`, as
+    `lines` were read), `lines` the rule lines in `fit.rect`'s frame (`snap.rule_lines`), `model` the measured
+    numbers.
 
     `year`: the year's corner style and radius (`year_corners` over its sharing pages; `_decide_page`), with `page`
     this page's `corner_evidence` on the year's grid when the caller has it (else computed here). Without `year`, the
@@ -1224,12 +1230,12 @@ def decide_corners(frame: Frame, fit: RectFit, net_out: np.ndarray, points: np.n
     else computed here."""
     if year is not None:
         if page is None:
-            page = corner_evidence(frame, fit, net_out, points, lum, p_net, lines, model, shape, L_max=year.L_max)
+            page = corner_evidence(frame, fit, net_out, points, lum, p_read, lines, model, shape, L_max=year.L_max)
         return _decide_page(page, year, model)
     if page is not None:
         ev, radii, L = page.ev, page.radii, page.L
     else:
-        ev, radii, L = _page_evidence(frame, fit, net_out, points, lum, p_net, lines, model, shape)
+        ev, radii, L = _page_evidence(frame, fit, net_out, points, lum, p_read, lines, model, shape)
     _, post_R, kinds = _page_decision(ev, radii, model, L)
     R_page = None if post_R is None else float(radii[int(np.argmax(post_R))])
     return _choices(ev, radii, kinds, R_page, model, L)

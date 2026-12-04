@@ -12,11 +12,18 @@ inner edge, `family` the measured spread of the fitted side about the labelled s
 `side_off` that the network's edge says nothing here, the mixture (1 - side_off) family(off) + side_off / the page's
 size across the side, design 1b), the edge share the measured
 share of sides that are the page edge, and the product over the same-family lines j inward of the candidate that
-overlap the span, `r_j` the network's reading of j as outside: the chance that the rules the candidate would keep
+overlap the span, `r_j` j's reading as outside: the chance that the rules the candidate would keep
 between itself and the map are map (label rule 1, "the edge lies between the innermost rule and the first map ink",
 as a probability: "nearly tied, the one nearer the map wins", with no cut-off). The posterior is the score over the
 sum; the best candidate wins and its posterior is the side's certainty (owner rule: probabilities with measured
 spreads, no thresholds, windows or limits).
+
+A line's reading is taken from the learned chances (`learned.apply`), not from the network's raw chances: the
+network under-reads whole printed rules, and `learned` measured how far on the training sheets (its rule curve, a
+logistic on the rule's raw reading and length fitted to the share of the rule's ink the labels call frame or box).
+`learned.apply` gives every px of a `rules.rule_labels` piece its piece's calibrated chance, so a line pooled from
+those pieces reads as the ink-weighted mean over its pieces of the chance that the piece's ink is frame or box: the
+quantity that curve was fitted to predict.
 
 The side then follows the chosen rule's inner edge (toward the map), fitted from that rule's own ink as a straight
 line with a bow; a page-edge side is the page's own edge (offset 0). No tilt or bow bound and no slide: the printed
@@ -50,8 +57,9 @@ INWARD = {"top": 1, "bottom": -1, "left": 1, "right": -1}
 class RuleLine:
     """One printed straight line in the rectangle's frame: `horizontal` (top/bottom family) or not; per along column
     `cols` (int px, ascending, each once) the least and greatest across coordinate of its ink (`inner_min`,
-    `inner_max`: the ink px's outer and inner faces); `reading` the ink-weighted mean of the network's p1 + p2 over
-    its px (each strictly between 0 and 1, `open_chance`); `ink` its summed ink (1 - lum)."""
+    `inner_max`: the ink px's outer and inner faces); `reading` the ink-weighted mean of p1 + p2 of the chances it was
+    read from (`rule_lines`' `p_read`: the learned chances) over its px (each strictly between 0 and 1,
+    `open_chance`); `ink` its summed ink (1 - lum)."""
 
     horizontal: bool
     cols: np.ndarray
@@ -78,7 +86,7 @@ class EdgeChoice:
     coverage: float
 
 
-def rule_lines(labels: tuple[np.ndarray, int], lum: np.ndarray, p_net: np.ndarray, rect: Rect) -> list[RuleLine]:
+def rule_lines(labels: tuple[np.ndarray, int], lum: np.ndarray, p_read: np.ndarray, rect: Rect) -> list[RuleLine]:
     """The rule pieces of `labels` (`rules.rule_labels(lum)`) in `rect`'s frame, pooled into lines.
 
     A piece's family is the direction its stroke runs: horizontal when the ink runs through its px (ink as
@@ -87,11 +95,14 @@ def rule_lines(labels: tuple[np.ndarray, int], lum: np.ndarray, p_net: np.ndarra
     a double rule, `rule_labels` leaves the crossing rule's piece between the two (as long across as the gap, as
     thick as the rule), and taken by its extent that piece would join the double rule's two lines into one. Per
     family, pieces whose across ranges (the medians of their per-column outer and inner faces) overlap, taken in
-    across order, are one line. `p_net` (3, h, w): the network's chances. Order: horizontal lines then vertical,
-    each by across position."""
+    across order, are one line. `p_read` (3, h, w): the chances each line's reading is taken from, the learned
+    chances (`learned.apply` with these `labels`: every px of a piece its piece's calibrated chance of being frame
+    or box, see the module), not the network's raw chances. Order: horizontal lines then vertical, each by across
+    position."""
     lab, _ = labels
     ink_all = 1.0 - np.asarray(lum, np.float64)
-    out_all = open_chance(np.asarray(p_net[1], np.float64) + np.asarray(p_net[2], np.float64), np.asarray(p_net).dtype)
+    out_all = open_chance(np.asarray(p_read[1], np.float64) + np.asarray(p_read[2], np.float64),
+                          np.asarray(p_read).dtype)
     stroke = ink_all > rules.INK
     run_row, run_col = _run_lengths(stroke, 1), _run_lengths(stroke, 0)
     cv = Canvas.page(rect.phi, *rect.shape)

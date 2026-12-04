@@ -34,9 +34,10 @@ The model is stale (`model_stale`) when `model.json` is missing, has no learned 
 frame decision is the border model's; the block step's price is the constant `PARAMS` (spec section 5, unchanged).
 
 Every page's decision (`shape.decide`, or the per-pixel one on a page of several maps) takes the network's chances
-(`chances`, no long-line curve) for the frame and the learned chances (`learned.apply`) for the removed blocks; the
-learned chances are the ones written.  `score_dev` cuts each training sheet from its dev logits, with block bounds and
-a border model from its fold's other sheets (as its heads; plan decision 11, from the stored `BORDER_ROWS`);
+(`chances`, no long-line curve) for the frame and the learned chances (`learned.apply`) for the rule lines' and arc
+strokes' readings and the removed blocks; the learned chances are the ones written.  `score_dev` cuts each training
+sheet from its dev logits, with block bounds and a border model from its fold's other sheets (as its heads; plan
+decision 11, from the stored `BORDER_ROWS`);
 `score_test` cuts each test sheet with the final heads and the model's border model.  Both score the cuts against the
 labels apart by what is deleted (`scores.split_scores`: frame ink, label-box ink, map ink cut by the frame and by
 boxes), and write under `out/dev/` or `out/test/` the sheets' outputs, `scores.json` (per sheet and pooled) and
@@ -375,8 +376,8 @@ class PageJob:
 
 def _load(job: PageJob) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple]:
     """The page's luminance, the network's chances (`chances`, no long-line curve: they decide the frame), the learned
-    chances (`learned.apply` on them: they decide the removed blocks and are written) and its rule labels
-    (`rules.rule_labels`), found once for both `learned.apply` and `shape.decide`."""
+    chances (`learned.apply` on them: the rule lines' and arc strokes' readings and the removed blocks, and they are
+    written) and its rule labels (`rules.rule_labels`), found once for both `learned.apply` and `shape`."""
     lum = data.load_luminance(job.page)
     labels = rules.rule_labels(lum)
     p_net = chances(job.zs, lum.shape, job.temperature)
@@ -386,12 +387,11 @@ def _load(job: PageJob) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple]:
 
 def sides_page(job: PageJob) -> shape.SidesRecord | None:
     """The year's first pass on one page (a worker): `shape.sides_pass` as sheet `job.sid` on the network's chances,
-    with the job's border model; None for a page with no map region.  The record goes back without its rule labels
-    (a full-page label image, nearly all of the record's bytes): the last pass finds them again from the page
-    (`_decide`), as `_load` always has."""
-    lum = data.load_luminance(job.page)
-    p_net = chances(job.zs, lum.shape, job.temperature)
-    record = shape.sides_pass(p_net, lum, job.border, rules.rule_labels(lum), job.sid)
+    its rule lines read on the learned chances (`_load`), with the job's border model; None for a page with no map
+    region.  The record goes back without its rule labels (a full-page label image, nearly all of the record's
+    bytes): the later passes find them again from the page (`corners_page`, `_decide`), as `_load` always has."""
+    lum, p_net, p_learned, labels = _load(job)
+    record = shape.sides_pass(p_net, p_learned, lum, job.border, labels, job.sid)
     return None if record is None else dataclasses.replace(record, labels=None)
 
 
@@ -406,11 +406,10 @@ class CornersJob:
 
 
 def corners_page(cj: CornersJob) -> list[corners.PageCorners]:
-    """The year's second pass on one page (a worker): `shape.corners_pass` for each of its years (`cj.years`), the page
-    and its chances loaded once."""
-    lum = data.load_luminance(cj.job.page)
-    p_net = chances(cj.job.zs, lum.shape, cj.job.temperature)
-    return [shape.corners_pass(cj.record, p_net, lum, model, sheet_year, L_max)
+    """The year's second pass on one page (a worker): `shape.corners_pass` for each of its years (`cj.years`), the page,
+    its chances and its learned chances (`_load`, the arc strokes' readings) loaded once."""
+    lum, p_net, p_learned, _ = _load(cj.job)
+    return [shape.corners_pass(cj.record, p_net, p_learned, lum, model, sheet_year, L_max)
             for model, sheet_year, L_max in cj.years]
 
 
