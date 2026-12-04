@@ -761,9 +761,10 @@ def _lognormal_cells(edges: np.ndarray, centre: np.ndarray, within: float) -> np
     zl, zh = z[:, :-1], z[:, 1:]
     low = zh <= 0
     # Phi(zh) - Phi(zl) below the centre (both edges at or below it), Phi(-zl) - Phi(-zh) above it
-    with np.errstate(invalid="ignore"):  # the cell across the centre fits neither form: its own, below
-        out = np.where(low, gh, gl) + _log1mexp(np.where(low, gl - gh, gh - gl))
-    across = (zl <= 0) & ~low  # 1 - Phi(zl) - Phi(-zh)
+    across = (zl <= 0) & ~low  # 1 - Phi(zl) - Phi(-zh): the one cell across the centre fits neither form
+    d = np.where(low, gl - gh, gh - gl)
+    d[across] = -math.inf  # replaced below
+    out = np.where(low, gh, gl) + _log1mexp(d)
     out[across] = _log1mexp(np.logaddexp(gl[across], gh[across]))
     return out
 
@@ -900,17 +901,31 @@ def _rounded_terms(b: dict, f_terms: dict) -> dict:
     return {c: np.logaddexp(b[c], f_terms[c]) for c in b}
 
 
-def _kinds(ev: dict, p_round: float, round_share: dict, sq_share: dict) -> dict:
-    """Per corner (P(square), P(box), P(fillet)) from the page's style probability and each style's (P(box),
-    P(no box)) (`_box_share_rounded`, `_box_share_square`): no box on a rounded page is a fillet (a square where no
-    fillet is offered), on a square page a square. Each kind's share is its own sum of products, normalised over the
-    three (none is 1 less the others, which rounding can take below 0)."""
+def _style_post(e_round: float, e_sq: float) -> tuple[float, float]:
+    """(log P(rounded | data), log P(square | data)) from the two styles' log evidence, each its own evidence less
+    their sum (neither 1 less the other: P(square) stays above 0 where P(rounded) rounds to 1). A style with no
+    evidence (-inf) has log probability -inf and the other 0."""
+    if e_round == -math.inf:
+        return -math.inf, 0.0
+    if e_sq == -math.inf:
+        return 0.0, -math.inf
+    top = float(np.logaddexp(e_round, e_sq))
+    return e_round - top, e_sq - top
+
+
+def _kinds(ev: dict, style: tuple[float, float], round_share: dict, sq_share: dict) -> dict:
+    """Per corner (P(square), P(box), P(fillet)) from the page's style probabilities (`style`, (log P(rounded),
+    log P(square)), `_style_post`) and each style's (P(box), P(no box)) (`_box_share_rounded`, `_box_share_square`):
+    no box on a rounded page is a fillet (a square where no fillet is offered), on a square page a square. Each kind's
+    share is its own sum of products, normalised over the three (none is 1 less the others, which rounding can take
+    to 0 or below)."""
+    p_r, p_s = math.exp(style[0]), math.exp(style[1])
     kinds = {}
     for c, e in ev.items():
         (rb, rn), (sb, sn) = round_share[c], sq_share[c]
-        pb = p_round * rb + (1 - p_round) * sb
-        pf = p_round * rn if e.fillet is not None else 0.0
-        ps = (1 - p_round) * sn + (0.0 if e.fillet is not None else p_round * rn)
+        pb = p_r * rb + p_s * sb
+        pf = p_r * rn if e.fillet is not None else 0.0
+        ps = p_s * sn + (0.0 if e.fillet is not None else p_r * rn)
         total = ps + pb + pf
         kinds[c] = (ps / total, pb / total, pf / total)
     return kinds
@@ -947,8 +962,8 @@ def _page_decision(ev: dict, radii: np.ndarray, model: BorderModel, L: float):
         e_round = log_round + float(logsumexp(joint))
         post_R = np.exp(joint - logsumexp(joint))
         round_share = _box_share_rounded(post_R, b, f_terms)
-    p_round = float(np.exp(e_round - np.logaddexp(e_round, e_sq))) if e_round > -math.inf else 0.0
-    return p_round, post_R, _kinds(ev, p_round, round_share, p_box_sq)
+    style = _style_post(e_round, e_sq)
+    return math.exp(style[0]), post_R, _kinds(ev, style, round_share, p_box_sq)
 
 
 def _grid_k(L_max: float, model: BorderModel) -> np.ndarray:
@@ -1014,15 +1029,22 @@ class PageCorners:
 
 @dataclass
 class YearCorners:
-    """The year's corner style and radius (`year_corners`): `p_round` P(rounded | the year's pages); `post_u` the
-    posterior over `u` (the grid) given rounded, each point's cell's mass (over the unit cell of k, `u_grid`),
-    summing to 1 (None: no page, or no rounded page possible). Beyond the plan's two fields: `u` the grid and `L_max`
-    the long side it was set by (a page is checked against, and computed on, its year's grid)."""
+    """The year's corner style and radius (`year_corners`): `log_round`, `log_square` log P(rounded | the year's
+    pages) and log P(square | them) (`_style_post`: each from the evidence, neither 1 less the other), `p_round` the
+    first's probability; `post_u` the posterior over `u` (the grid) given rounded, each point's cell's mass (over the
+    unit cell of k, `u_grid`), summing to 1 (None: no page, or no rounded page possible). Beyond the plan's two
+    fields: `u` the grid and `L_max` the long side it was set by (a page is checked against, and computed on, its
+    year's grid)."""
 
-    p_round: float
+    log_round: float
+    log_square: float
     post_u: np.ndarray | None
     u: np.ndarray | None = None
     L_max: float | None = None
+
+    @property
+    def p_round(self) -> float:
+        return math.exp(self.log_round)
 
 
 def _page_R(page: PageCorners, k: np.ndarray) -> np.ndarray:
@@ -1097,9 +1119,7 @@ def year_corners(pages: list[PageCorners], model: BorderModel) -> YearCorners:
     share it. No page: the style prior alone."""
     _, _, log_round, log_sq = _style_logs(model)
     if not pages:
-        with np.errstate(divide="ignore"):
-            p_round = float(np.exp(log_round - np.logaddexp(log_round, log_sq))) if log_round > -math.inf else 0.0
-        return YearCorners(p_round, None, None, None)
+        return YearCorners(*_style_post(log_round, log_sq), None, None, None)
     u, L_max = pages[0].u, pages[0].L_max
     if any(p.L_max != L_max or not np.array_equal(p.u, u) for p in pages[1:]):
         raise ValueError("the year's pages are on different radius grids")
@@ -1119,8 +1139,7 @@ def year_corners(pages: list[PageCorners], model: BorderModel) -> YearCorners:
             e_round = log_round + total
             post_u = np.zeros(len(k))
             post_u[ok] = np.exp(joint - total)
-    p_round = float(np.exp(e_round - np.logaddexp(e_round, e_sq))) if e_round > -math.inf else 0.0
-    return YearCorners(p_round, post_u, u, L_max)
+    return YearCorners(*_style_post(e_round, e_sq), post_u, u, L_max)
 
 
 def _choices(ev: dict, radii: np.ndarray, kinds: dict, R_page: float | None, model: BorderModel,
@@ -1179,13 +1198,13 @@ def _decide_page(page: PageCorners, year: YearCorners, model: BorderModel) -> di
             raise ValueError("the page's radius grid is not its year's")
         round_share = _box_share_rounded(year.post_u, b, page.f_terms, _on_page(page, _grid_k(page.L_max, model)))
         R_page = _year_radius(page, year, model)
-    return _choices(ev, page.radii, _kinds(ev, year.p_round, round_share, page.p_box_sq), R_page, model, page.L)
+    return _choices(ev, page.radii, _kinds(ev, (year.log_round, year.log_square), round_share, page.p_box_sq), R_page, model, page.L)
 
 
 def _year_radius(page: PageCorners, year: YearCorners, model: BorderModel) -> float:
-    """The page radius (px) at the year's radius posterior's mode: R = k L / L_max at its likeliest cell. The cells
-    are unit steps of k, even in R on every page, so this is the mode of the density in R, as the page alone's over
-    unit steps of R."""
+    """The page radius (px) at the year's radius posterior's mode: R = k L / L_max at its likeliest cell (`post_u`
+    holds each unit cell of k's mass; the cells are even in R on every page, so the likeliest cell is that of R, as
+    the page alone's over its unit cells of R)."""
     k = _grid_k(year.L_max, model)
     return float(k[int(np.argmax(year.post_u))] * page.L / page.L_max)  # `_page_R` at that k
 

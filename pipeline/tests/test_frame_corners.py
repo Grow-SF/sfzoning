@@ -219,8 +219,8 @@ def _page_decision_pinned(ev, radii, model, L):
     """`corners._page_decision` as it was before the year (commit 0490620) with ruling B's unit cells (2026-12-04: the
     radius prior's mass over each unit cell of R, `_radius_prior_cells`, in place of its density / R) and each kind's
     share computed directly (a box's and no box's share each from its own log term less the corner's total, averaged
-    over the radius posterior where the total is finite, the three kinds normalised; never 1 less the others): the
-    oracle of the bit-equality test below."""
+    over the radius posterior where the total is finite, each style's probability its own evidence less both styles',
+    the three kinds normalised; never 1 less the others): the oracle of the bit-equality test below."""
     total = sum(model.corner_counts.values())
     n_box = model.corner_counts.get("box", 0)
     with np.errstate(divide="ignore"):
@@ -257,12 +257,19 @@ def _page_decision_pinned(ev, radii, model, L):
             mass = float(wt.sum())
             rnd[c] = ((float(np.dot(wt, np.exp(b[c] - r))) / mass, float(np.dot(wt, np.exp(f_c[c][m][ok] - r))) / mass)
                       if mass > 0 else (0.0, 1.0))
-    p_round = float(np.exp(e_round - np.logaddexp(e_round, e_sq))) if e_round > -math.inf else 0.0
+    if e_round == -math.inf:
+        log_r, log_s = -math.inf, 0.0
+    elif e_sq == -math.inf:
+        log_r, log_s = 0.0, -math.inf
+    else:
+        top = float(np.logaddexp(e_round, e_sq))
+        log_r, log_s = e_round - top, e_sq - top
+    p_round, p_sq = math.exp(log_r), math.exp(log_s)
     kinds = {}
     for c, e in ev.items():
-        pb = p_round * rnd[c][0] + (1 - p_round) * sq[c][0]
+        pb = p_round * rnd[c][0] + p_sq * sq[c][0]
         pf = p_round * rnd[c][1] if e.fillet is not None else 0.0
-        ps = (1 - p_round) * sq[c][1] + (0.0 if e.fillet is not None else p_round * rnd[c][1])
+        ps = p_sq * sq[c][1] + (0.0 if e.fillet is not None else p_round * rnd[c][1])
         t = ps + pb + pf
         kinds[c] = (ps / t, pb / t, pf / t)
     return p_round, post_R, kinds
@@ -343,8 +350,9 @@ def test_decide_corners_without_year_is_unchanged(box_page, messy_fillet_page):
 @pytest.mark.parametrize("fixture", ["box_page", "messy_fillet_page"])
 def test_a_one_sheet_year_decides_its_page_as_alone(fixture, request):       # Review Focus 1
     # one page through `year_corners` (its own grid) takes the kinds, boxes and radii it takes alone, and the same
-    # style probability: on its own grid (u_k = log(k / L), cells du_k = 1 / k) the year sums the page alone's terms,
-    # unit steps of R (bit-equal on both pages here; rel 1e-12 leaves room for float rounding only)
+    # style probability: on its own grid (u_k = log(k / L), each point the unit cell of k, the prior's mass over it)
+    # the year sums the page alone's terms, unit cells of R (bit-equal on both pages here; rel 1e-12 leaves room for
+    # float rounding only)
     args = request.getfixturevalue(fixture)
     alone = corners.decide_corners(*args)
     page = corners.corner_evidence(*args)
@@ -417,6 +425,23 @@ def test_year_grids_and_an_empty_year():
 
 
 # ---- ruling B: a unit cell of radius holds the density's mass, not its value (debug-3 trace, bug B) ----
+
+def test_the_radius_priors_cells_are_its_mass_over_each_unit_cell():
+    # `_radius_prior_cells` against scipy's Student-t: the CDF difference over [log((R - 1/2) / L), log((R + 1/2) / L)]
+    # below the prior's centre, the survival difference above it (so neither tail cancels), on a 6,600 px page from
+    # R = 1 px (the prior's far lower tail) to the page's side (its far upper tail)
+    from scipy.stats import t as student_t
+    m = measured_model()
+    L = 6600.0
+    R = np.arange(1.0, L + 1)
+    d = student_t(m.radius.df, m.radius.mean[0], math.sqrt(m.radius.cov[0][0]))
+    lo, hi = np.log((R - 0.5) / L), np.log((R + 0.5) / L)
+    up = lo > m.radius.mean[0]
+    ref = np.log(np.where(up, d.sf(lo) - d.sf(hi), d.cdf(hi) - d.cdf(lo)))
+    got = corners._radius_prior_cells(m, R, L)
+    assert np.isfinite(ref).all()
+    assert np.allclose(got, ref, rtol=1e-12, atol=1e-12)  # float rounding (logs near 0 are near the centre only)
+
 
 def _square_page(L, covers, model):
     """A page of long side L (frame 0.75 L by L) whose four corners' points are as likely under a fillet of any

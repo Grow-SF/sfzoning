@@ -266,7 +266,7 @@ def test_an_exception_sheet_decides_its_corners_alone(synthetic_page):
     yc = corners.year_corners([page], YEAR_MODEL)
     at = np.zeros(len(yc.u))
     at[int(np.argmin(np.abs(np.exp(yc.u) * page.L - 300.0)))] = 1.0  # the year's radius: 300 px on this page
-    other = dataclasses.replace(yc, p_round=0.0, post_u=at)
+    other = dataclasses.replace(yc, log_round=-math.inf, log_square=0.0, post_u=at)
     dec, cut = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, record=rec, sheet_year=exc, year_corners=other,
                             page_corners=page)
     dec0, cut0 = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS)
