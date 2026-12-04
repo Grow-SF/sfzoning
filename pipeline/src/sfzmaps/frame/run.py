@@ -846,7 +846,7 @@ def _bounds(meta_bounds: dict) -> blk.BlockBounds:
 # ---------------------------------------------------------------------------------------------------------------
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True)
 class YearGroup:
     """One year to infer: `model` the border model it is inferred, and its pages' corners weighed, with; `members` its
     pages, each a key (source, sheet id) of `_with_years`' sources (one key per sheet id); `decide` the pages to decide
@@ -854,7 +854,7 @@ class YearGroup:
 
     model: spreads.BorderModel
     members: list[tuple[str, SheetId]]
-    decide: dict
+    decide: dict[tuple[str, SheetId], PageJob]
 
 
 def _infer(item: tuple) -> year.Year:
@@ -1003,7 +1003,10 @@ def score_dev(out: Path = OUT) -> dict:
     is inferred from its series' map pages with every other sheet of its fold left out and the sheet itself in, as a
     new page would be: the sheet on its dev chances and its fold's border model, the other pages on the final heads'
     chances and the model's border model (each page's sides computed once for all the folds), the year and the
-    corners weighed with the fold's border model.  Refuses (`StaleFeatures`) a stale model."""
+    corners weighed with the fold's border model.  The final heads and border model saw the fold's sheets: that
+    reaches the held-out sheet only at second order, through the other pages' evidence in its year; its own evidence
+    is its fold's (design section 5 puts the other pages on the final model).  Refuses (`StaleFeatures`) a stale
+    model."""
     _require_current(out)
     heads, meta = load_model(out)
     torch.set_num_threads(THREADS)
