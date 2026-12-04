@@ -25,7 +25,9 @@ predictive of log o on the training labels, o > 0). An overhang is positive by d
 d >= W has no likelihood of sharing (-inf): that sheet's frame is wider than its year's, which the exception branch
 holds. Without a year a censored pair's frame is a free size S cut by an overhang, (g_s * h)(d) = integral over
 S > d of g_s(S) h(S - d). With no measured overhang a censored pair carries no share evidence (-inf) and the
-exception branch weighs it by g's density at d.
+exception branch weighs it by g's density at d. h is not truncated at o < W: the mass it puts on o >= W (a spacing
+d <= 0, which no pair has) is left in, not renormalised away (reviewed and kept; at the measured overhang about 1.1%
+at W = 6216 px, 1.4% at 4807, 5.9% at 1000).
 
 The year's size has a proper prior (ruling R6): per axis the free size g on the series' median page side for that
 axis, p(W) = t(log(W / P_median)) / W: a year's frame is a frame like any other before its sheets are seen. (With no
@@ -54,10 +56,11 @@ odds (as `snap.snap_edge` reports a side's). A sheet alone in its year has no ot
 leave-one-out posterior is the prior alone): its P(shares) is the prior 1 - e and it takes its own choice (accepted by
 the coordinator).
 
-The year's `w`, `h` are the mode of the (W, H) posterior on the lattice, with its sds. On an axis where every pair of
-every sheet in the year is censored the data bound the size from below only: `Year` flags it (`w_lower_only`,
-`h_lower_only`) and reports the largest cut of the sheets that share (else of the year's sheets' own choices) as that
-bound, with no sd.
+The year's `w`, `h` are the mode of the (W, H) posterior's density per px over every cell (`_mode_sd`: on the
+lattice, or in the log-even cells above it at that cell's resolution; a mode in the lower tail cell is raised), with
+its sds. On an axis where every pair of every sheet in the year is censored the data bound the size from below only:
+`Year` flags it (`w_lower_only`, `h_lower_only`) and reports the largest cut of the sheets that share (else of the
+year's sheets' own choices) as that bound, with no sd.
 
 Computational, not measured (tests check the step, the range and the sums):
 - The grid's cells: the lattice of multiples of `step` (default half the smallest sd of `year_size`) from the least
@@ -137,7 +140,7 @@ class SheetYear:
 
 @dataclass
 class Year:
-    """The year's frame: width `w` and height `h` (the mode of the (W, H) posterior on the lattice, px), `w_sd`,
+    """The year's frame: width `w` and height `h` (the mode of the (W, H) posterior, px; `_mode_sd`), `w_sd`,
     `h_sd` the posterior sds; on an axis flagged `*_lower_only` (every pair censored) the size is a lower bound with
     sd NaN (module docstring). Each sheet's `SheetYear` by sid. Without a year (no measured spread, or no sheet with
     pairs on both axes) the sizes are NaN and every sheet takes its own choice with `shares` 0."""
@@ -155,7 +158,7 @@ class Year:
 class _Cells:
     """An axis' grid cells, contiguous: `pts` each cell's point (px), `edges` the cells' edges (one more than the
     cells: cell c spans edges[c] to edges[c + 1]), `lmass` each cell's log prior mass, `lattice` the slice of the
-    lattice cells (equal widths: the mode and sds are taken there)."""
+    lattice cells (equal widths)."""
 
     pts: np.ndarray
     edges: np.ndarray
@@ -253,22 +256,22 @@ def _log_hbar(d: np.ndarray, cells: _Cells, hp: Predictive) -> np.ndarray:
     return _log_cell_mass(z, df) - np.log(np.diff(cells.edges))[None, :]
 
 
-def _cens_rows(d: np.ndarray, cells: _Cells, hp: Predictive):
-    """`_log_hbar` in blocks of spacings (computational: memory only)."""
+def _cens_hbar(p: AxisPairs, cells: _Cells, hp: Predictive | None) -> np.ndarray | None:
+    """`_log_hbar` of the axis' censored pairs on the cells, (censored pairs, cells), computed once per sheet and axis
+    for both branches (in blocks of spacings: memory only); None with no measured overhang or no censored pair."""
+    dc = p.d[p.censored]
+    if hp is None or len(dc) == 0:
+        return None
     blk = max(1, _BLOCK // max(1, len(cells.pts)))
-    for i0 in range(0, len(d), blk):
-        yield i0, _log_hbar(d[i0:i0 + blk], cells, hp)
+    return np.concatenate([_log_hbar(dc[i0:i0 + blk], cells, hp) for i0 in range(0, len(dc), blk)])
 
 
-def _share_terms(p: AxisPairs, cells: _Cells, fam: Family, hp: Predictive | None) -> np.ndarray:
+def _share_terms(p: AxisPairs, cells: _Cells, fam: Family, hb: np.ndarray | None) -> np.ndarray:
     """A_s^k on the cells, one row per component k of `fam`: log sum_ij exp(q_ij) f_k(d_ij - W) (ruled pairs) +
-    exp(q_ij) h(W - d_ij) (censored pairs, h's mean density over each cell; the same for every k)."""
+    exp(q_ij) h(W - d_ij) (censored pairs, h's mean density over each cell, `hb` from `_cens_hbar`; the same for
+    every k)."""
     c = p.censored
-    cens = np.full(len(cells.pts), -np.inf)
-    if hp is not None and c.any():
-        dc, qc = p.d[c], p.q[c]
-        for i0, rows in _cens_rows(dc, cells, hp):
-            cens = np.logaddexp(cens, _lse(qc[i0:i0 + len(rows), None] + rows, axis=0))
+    cens = np.full(len(cells.pts), -np.inf) if hb is None else _lse(p.q[c][:, None] + hb, axis=0)
     return np.stack([np.logaddexp(_lse_gauss(p.q[~c], p.d[~c], cells.pts, m, s, 1.0), cens)
                      for m, s in zip(fam.means, fam.sds)])
 
@@ -290,22 +293,16 @@ def _gmass(cells: _Cells, page: float, free: Predictive) -> np.ndarray:
     return _log_cell_mass(z, df)
 
 
-def _free_term(p: AxisPairs, page: float, free: Predictive | None, cells: _Cells, hp: Predictive | None) -> float:
+def _free_term(p: AxisPairs, page: float, free: Predictive | None, cells: _Cells, hb: np.ndarray | None) -> float:
     """A'_s: log sum_ij exp(q_ij) L'(d_ij): g's density for a ruled pair, (g * h)(d) = sum over cells of g's mass x
-    h's mean density for a censored one (g's density with no measured overhang); -inf with no free predictive (no
-    exception on this axis) or no pair."""
+    h's mean density (`hb` from `_cens_hbar`) for a censored one (g's density with no measured overhang); -inf with
+    no free predictive (no exception on this axis) or no pair."""
     if free is None or len(p.d) == 0:
         return -math.inf
     lg = _free_log(p, page, free)
-    c = p.censored
-    if hp is not None and c.any():
-        gm = _gmass(cells, page, free)
-        dc = p.d[c]
-        conv = np.empty(len(dc))
-        for i0, rows in _cens_rows(dc, cells, hp):
-            conv[i0:i0 + len(rows)] = _lse(gm[None, :] + rows, axis=1)
+    if hb is not None:
         lg = lg.copy()
-        lg[c] = conv
+        lg[p.censored] = _lse(_gmass(cells, page, free)[None, :] + hb, axis=1)
     return _lse(p.q + lg)
 
 
@@ -426,6 +423,21 @@ def own_choice(sheet: SheetSides, model: BorderModel) -> dict[str, EdgeChoice]:
     return {s: out[s] for s in SIDE_ORDER if s in out}
 
 
+def _mode_sd(lwh: np.ndarray, cw: _Cells, ch: _Cells) -> tuple[float, float, float, float]:
+    """(w, h, w_sd, h_sd) of the (W, H) log posterior `lwh` (log mass per cell pair): the mode is the cell pair of
+    the highest density per px^2 over every cell (the lattice, and the log-even cells above it, at their point; the
+    lattice's equal widths make it its mass there), the sds over every cell at its midpoint. A mode in the lower tail
+    cell has no position (a cell from 0 to the lattice): raised, never reported as the lattice's end."""
+    dens = lwh - np.log(np.diff(cw.edges))[:, None] - np.log(np.diff(ch.edges))[None, :]
+    i, j = np.unravel_index(int(np.argmax(dens)), dens.shape)
+    for k, cells, axis in ((i, cw, "width"), (j, ch, "height")):
+        if cells.lattice.start > 0 and k < cells.lattice.start:
+            raise ValueError(f"infer_year: the {axis} posterior's mode is below the lattice (its tail cell)")
+    mid_w, mid_h = (cw.lo + cw.hi) / 2, (ch.lo + ch.hi) / 2
+    return (float(cw.pts[i]), float(ch.pts[j]), _marginal_sd(_lse(lwh, axis=1), mid_w),
+            _marginal_sd(_lse(lwh, axis=0), mid_h))
+
+
 def _marginal_sd(lp: np.ndarray, grid: np.ndarray) -> float:
     p = np.exp(lp - _lse(lp))
     mean = float(p @ grid)
@@ -459,35 +471,55 @@ def infer_year(sheets: list[SheetSides], model: BorderModel, step: float | None 
     combos = [(kw, kh) for kw in range(K) for kh in range(K)]
     terms = []  # per sheet: A_s^k (k x cells W), B_s^k (k x cells H), log e + A'_s + B'_s
     for sh in in_year:
-        a = _share_terms(sh.width, cw, fam, hp)
-        b = _share_terms(sh.height, ch, fam, hp)
-        free = (_free_term(sh.width, sh.shape[AXES["width"][2]], model.free_width, cw, hp)
-                + _free_term(sh.height, sh.shape[AXES["height"][2]], model.free_height, ch, hp))
+        hw, hh = _cens_hbar(sh.width, cw, hp), _cens_hbar(sh.height, ch, hp)
+        a = _share_terms(sh.width, cw, fam, hw)
+        b = _share_terms(sh.height, ch, fam, hh)
+        free = (_free_term(sh.width, sh.shape[AXES["width"][2]], model.free_width, cw, hw)
+                + _free_term(sh.height, sh.shape[AXES["height"][2]], model.free_height, ch, hh))
         terms.append((a, b, log_exc + free))
 
     def term(a, b, x, kw, kh):  # T_s for components (k_w, k_h) over (W, H)
         return np.logaddexp(log_share + a[kw][:, None] + b[kh][None, :], x)
 
-    lp = np.empty((K, K, len(cw.pts), len(ch.pts)))
+    # the log posterior as a finite sum and a count of impossible (-inf) terms per cell, so that a sheet's
+    # leave-one-out takes its term out without ever computing -inf - -inf (the count is kept only once a term is
+    # impossible somewhere: a sheet with no exception branch on an axis; memory only)
+    fin = np.empty((K, K, len(cw.pts), len(ch.pts)))
+    n_inf = None
     for kw, kh in combos:
-        lp[kw, kh] = log_pi[kw] + log_pi[kh] + cw.lmass[:, None] + ch.lmass[None, :]
+        fin[kw, kh] = log_pi[kw] + log_pi[kh] + cw.lmass[:, None] + ch.lmass[None, :]
         for a, b, x in terms:
-            lp[kw, kh] += term(a, b, x, kw, kh)
+            t = term(a, b, x, kw, kh)
+            out_t = np.isneginf(t)
+            if out_t.any():
+                if n_inf is None:
+                    n_inf = np.zeros(fin.shape, np.int32)
+                n_inf[kw, kh] += out_t
+                t = np.where(out_t, 0.0, t)
+            fin[kw, kh] += t
+    if np.isnan(fin).any():
+        raise ValueError("infer_year: a NaN term in the year's log posterior")
+    lp = fin if n_inf is None else np.where(n_inf > 0, -np.inf, fin)
     lwh = lp[0, 0].copy()
     for kw, kh in combos[1:]:
         np.logaddexp(lwh, lp[kw, kh], out=lwh)
-    inner = lwh[cw.lattice, ch.lattice]  # the lattice cells (equal widths): the (W, H) posterior's mode and sds
-    i, j = np.unravel_index(int(np.argmax(inner)), inner.shape)
-    w, h = float(cw.pts[cw.lattice][i]), float(ch.pts[ch.lattice][j])
-    w_sd = _marginal_sd(_lse(inner, axis=1), cw.pts[cw.lattice])
-    h_sd = _marginal_sd(_lse(inner, axis=0), ch.pts[ch.lattice])
+    w, h, w_sd, h_sd = _mode_sd(lwh, cw, ch)
 
     for sh, (a, b, x) in zip(in_year, terms):
         if len(in_year) == 1:  # no other sheet sees the year: the prior, and the sheet's own choice
             out[sh.sid] = SheetYear(float(np.exp(log_share - np.logaddexp(log_share, log_exc))), out[sh.sid].sides)
             continue
-        loo = {c: lp[c] - term(a, b, x, *c) for c in combos}  # the year as the other sheets see it
+        loo = {}  # the year as the other sheets see it
+        for c in combos:
+            t = term(a, b, x, *c)
+            if n_inf is None:
+                loo[c] = fin[c] - t
+            else:
+                out_t = np.isneginf(t)
+                loo[c] = np.where(n_inf[c] - out_t > 0, -np.inf, fin[c] - np.where(out_t, 0.0, t))
         top = max(float(v.max()) for v in loo.values())
+        if not np.isfinite(top):
+            raise ValueError(f"infer_year: the other sheets leave sheet {sh.sid} no possible year")
         ex = {c: np.exp(v - top) for c, v in loo.items()}
         a0, b0 = float(a.max()), float(b.max())
         with np.errstate(invalid="ignore"):
@@ -500,7 +532,12 @@ def infer_year(sheets: list[SheetSides], model: BorderModel, step: float | None 
         else:  # the sum under float64's range in exp space: redone in logs
             s1 = log_share + _lse(np.array([_lse(a[kw][:, None] + b[kh][None, :] + loo[(kw, kh)])
                                             for kw, kh in combos])) - (math.log(z) + top)
-        shares = float(np.exp(s1 - np.logaddexp(s1, x))) if np.isfinite(s1) or np.isfinite(x) else 0.0
+        if math.isnan(s1) or math.isnan(x):
+            raise ValueError(f"infer_year: P(shares) of sheet {sh.sid} is NaN")
+        if s1 == -math.inf and x == -math.inf:  # neither branch can hold the sheet's pairs: it cannot share
+            shares = 0.0
+        else:
+            shares = float(np.exp(s1 - np.logaddexp(s1, x)))
         if not shares > 0.5:
             out[sh.sid] = SheetYear(shares, out[sh.sid].sides)
             continue

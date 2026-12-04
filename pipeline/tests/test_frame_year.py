@@ -12,6 +12,7 @@ inward of it, or a side score the debug-2 leads table measured
 (`.superpowers/sdd/2026-12-03-frame-year-level/debug-2-leads.md`) where a test says so."""
 import dataclasses
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -236,6 +237,43 @@ def test_censored_pairs_bound_from_below_only():
     assert abs(y.w - SIZE) < 3
     sy = y.sheets[cut.sid]
     assert sy.shares > 0.5 and sy.sides["left"].kind == "page edge" and sy.sides["right"].kind == "page edge"
+
+
+def test_a_page_edge_only_axis_with_no_free_size_shares():
+    # the review's case: with no free predictive on the width no exception is possible (x = -inf), and the cut sheet's
+    # width terms are impossible wherever W <= 950: its leave-one-out takes those terms out without -inf - -inf, and
+    # it shares (P(shares) 1: the exception branch is impossible), with no float warning
+    model = dataclasses.replace(_model(), free_width=None)
+    cut = _sheet(("y", "p06"), 950.0, SIZE, page=(PAGE[0], 950), rules=("top", "bottom"), model=model)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        y = year.infer_year(_year_sheets(5) + [cut], model)
+    assert y.sheets[cut.sid].shares == 1.0
+    assert y.sheets[cut.sid].sides["left"].kind == y.sheets[cut.sid].sides["right"].kind == "page edge"
+    assert abs(y.w - SIZE) < 3
+
+
+def _cells_of(model, ds, page):
+    return year._axis_cells([np.asarray(ds, float)], model.year_size, model.free_width, model.overhang, page,
+                            min(model.year_size.sds) / 2, 0.0)
+
+
+def test_the_mode_is_read_above_the_lattice_and_raised_in_the_tail_cell():
+    # a posterior uniform per px but for one cell pair: the mode is that cell's point, also in the log-even cells
+    # above the lattice (never the lattice's top cell), and a mode in the lower tail cell (no position) raises
+    model = _model()
+    cw, ch = _cells_of(model, [900.0, 1000.0], PAGE[1]), _cells_of(model, [900.0, 1000.0], PAGE[1])
+    assert cw.lattice.stop < len(cw.pts)  # log-even cells above the lattice
+    flat = np.log(np.diff(cw.edges))[:, None] + np.log(np.diff(ch.edges))[None, :]
+    up = cw.lattice.stop + 2
+    bump = flat.copy()
+    bump[up, 40] += 5.0
+    w, h, _, _ = year._mode_sd(bump, cw, ch)
+    assert (w, h) == (cw.pts[up], ch.pts[40]) and w > cw.hi[cw.lattice.stop - 1]
+    bump = flat.copy()
+    bump[0, 40] += 50.0
+    with pytest.raises(ValueError, match="below the lattice"):
+        year._mode_sd(bump, cw, ch)
 
 
 def test_one_sheet_year_gives_its_own_choice():
