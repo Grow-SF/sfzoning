@@ -320,9 +320,9 @@ def test_decide_corners_without_year_is_unchanged(box_page, messy_fillet_page):
 @pytest.mark.parametrize("fixture", ["box_page", "messy_fillet_page"])
 def test_a_one_sheet_year_decides_its_page_as_alone(fixture, request):       # Review Focus 1
     # one page through `year_corners` (its own grid) takes the kinds, boxes and radii it takes alone; the style's
-    # probability is the same integral on a finer grid (steps of 1 px at the largest radius against unit steps of R:
-    # the two sums differ by their quadrature error, 6e-8 of P(rounded) = 5.9e-4 on the box page; the fillet page's
-    # is 1 on both)
+    # probability is the same integral on another grid (u = log(k / L), cells by the midpoint rule in u, against unit
+    # steps of R: the two sums differ by their quadrature error, measured 8.1e-5 of P(rounded) = 5.9e-4 on the box
+    # page; the fillet page's is 1 on both)
     args = request.getfixturevalue(fixture)
     alone = corners.decide_corners(*args)
     page = corners.corner_evidence(*args)
@@ -331,7 +331,7 @@ def test_a_one_sheet_year_decides_its_page_as_alone(fixture, request):       # R
     assert {c: (g.kind, g.box, g.radius) for c, g in got.items()} == {c: (a.kind, a.box, a.radius)
                                                                      for c, a in alone.items()}
     p_alone = corners._page_decision(page.ev, page.radii, args[7], page.L)[0]
-    assert year.p_round == pytest.approx(p_alone, rel=1e-6)
+    assert year.p_round == pytest.approx(p_alone, rel=1e-3)
 
 
 def test_three_square_pages_outvote_one_pages_rounded_points():
