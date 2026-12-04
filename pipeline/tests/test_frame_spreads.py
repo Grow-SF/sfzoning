@@ -78,3 +78,34 @@ def test_the_elsewhere_share_is_estimated_not_typed():
 def test_border_model_round_trips_through_json():
     m = measured_model()          # the "Measured values" table as a BorderModel
     assert spreads.BorderModel.from_json(json.loads(json.dumps(m.to_json()))) == m
+
+
+def test_a_fold_whose_fit_collapses_is_scored_with_fewer_components():
+    # the fitted arc's case (Task 5, 72 fillets in 4 folds): its largest tail values sit in single folds, so holding
+    # out one of them leaves a lone tail value and the two-component fit collapses onto it. That fold is scored with
+    # its best valid fit of fewer components; the other folds still choose the count
+    rng = np.random.default_rng(1)
+    x = np.r_[rng.normal(SIDE_MEAN, SIDE_SD, SIDES), 500.0, 520.0]
+    g = np.r_[np.arange(SIDES) % 4, 0, 1]
+    assert spreads._em(x[g != 0], None, 2) is None and spreads._em(x[g != 1], None, 2) is None
+    fam, _ = spreads.fit_family(x, g, "px")
+    assert len(fam.weights) >= 2 and max(fam.means) > 400
+
+
+def test_the_predictive_of_few_sizes_is_the_student_t():
+    # the next of n sizes measured (log shares): a Student-t with n - d degrees of freedom about their mean, scale
+    # matrix S (n + 1) / (n (n - d)), S their scatter (d = 1: n - 1 df, scale sd sqrt(1 + 1 / n)); the depths are
+    # the table row "box depths" (shares 0.109 / 0.117, 0.195 / 0.243 and 0.214 / 0.214 of the long side)
+    from scipy import stats
+    two = np.log([[0.109, 0.117], [0.195, 0.243], [0.214, 0.214], [0.214, 0.195]])
+    one = two[:3, 0]
+    n, sd = len(one), one.std(ddof=1)
+    x = np.linspace(-3, 0, 7)
+    assert np.allclose(spreads.Predictive.of(one, "log share").logpdf(x),
+                       stats.t.logpdf(x, n - 1, one.mean(), sd * np.sqrt(1 + 1 / n)))
+    n, d = two.shape
+    S = (two - two.mean(0)).T @ (two - two.mean(0))
+    ref = stats.multivariate_t(two.mean(0), S * (n + 1) / (n * (n - d)), df=n - d)
+    pts = np.array([[-1.5, -1.5], [-2.0, -1.2], [-1.0, -1.9]])
+    assert np.allclose(spreads.Predictive.of(two, "log share").logpdf(pts), ref.logpdf(pts))
+    assert spreads.Predictive.of(two[:2], "log share") is None      # two boxes cannot carry a 2-d spread

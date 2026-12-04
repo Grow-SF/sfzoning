@@ -129,10 +129,6 @@ def _summary(name: str, x) -> str:
             f"p95 {p95:.3f} max {x.max():.3f}")
 
 
-def _family_json(f) -> dict | None:
-    return None if f is None else dict(scale=f.scale, weights=list(f.weights), means=list(f.means), sds=list(f.sds))
-
-
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("pipeline_dir", type=Path)
@@ -160,11 +156,7 @@ def main() -> None:
     if a.measures is not None:
         measure.save_measures(a.measures, measures)
     model = measure.fit_border_model(measures)
-    print("BORDER MODEL", json.dumps({
-        k: (_family_json(getattr(model, k)) if k not in ("edge_share", "corner_counts", "fitted_on")
-            else getattr(model, k))
-        for k in ("point_side", "point_box", "point_arc", "fit_side", "fit_box", "fit_arc", "edge_share",
-                  "corner_counts", "box_depth", "radius", "fitted_on")}, indent=1, default=float))
+    print("BORDER MODEL", json.dumps(model.to_json(), indent=1, default=float))
 
     kinds = {}
     radii, pairs = [], []

@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.special import logsumexp
+from scipy.special import gammaln, logsumexp
 from scipy.stats import norm
 
 SCALES = ("px", "log share")  # the scales a family's values are on
@@ -167,13 +167,25 @@ def _log_lik(fam: Family, share: float, x: np.ndarray, bg: np.ndarray | None) ->
     return float(lp.sum())
 
 
+def _fold_fit(x: np.ndarray, bg: np.ndarray | None, k: int) -> tuple[Family, float, float] | None:
+    """The fit a held-out fold is scored with at `k` components: the `k`-component fit, or, when that one collapses
+    (`_em` None: the training values cannot carry `k`), the valid fit of fewer components with the highest training
+    log likelihood (owner ruling, 2026-12-03: a fold whose fit collapses is scored with its best valid fit of at most
+    `k` components, not dropped); None when no count fits."""
+    fit = _em(x, bg, k)
+    if fit is not None:
+        return fit
+    fits = [f for f in (_em(x, bg, j) for j in range(k - 1, 0, -1)) if f is not None]
+    return max(fits, key=lambda f: f[2]) if fits else None
+
+
 def _held_out(x: np.ndarray, groups: np.ndarray, bg: np.ndarray | None, k: int) -> float | None:
-    """Summed log likelihood of each group under `k` components fitted on the other groups; None if any fit is
-    singular."""
+    """Summed log likelihood of each group under at most `k` components fitted on the other groups (`_fold_fit`);
+    None if no count fits some group's training values."""
     total = 0.0
     for g in np.unique(groups):
         test = groups == g
-        fit = _em(x[~test], None if bg is None else bg[~test], k)
+        fit = _fold_fit(x[~test], None if bg is None else bg[~test], k)
         if fit is None:
             return None
         fam, share, _ = fit
@@ -216,14 +228,78 @@ def fit_family(values: np.ndarray, groups: np.ndarray, scale: str,
 
 
 @dataclass(frozen=True)
+class Predictive:
+    """The posterior predictive of a size measured on few samples (owner ruling, 2026-12-03): `n` values of a
+    `d`-dimensional Gaussian with unknown mean and covariance (Jeffreys prior) predict the next one as a Student-t
+    with `df` = n - d degrees of freedom about the values' mean, scale matrix `cov` = S (n + 1) / (n df), S the
+    values' scatter matrix (d = 1: n - 1 df about the mean, scale sd sqrt(1 + 1 / n)). Values on `scale`."""
+
+    scale: str
+    df: float
+    mean: tuple[float, ...]
+    cov: tuple[tuple[float, ...], ...]
+
+    def __post_init__(self):
+        if self.scale not in SCALES:
+            raise ValueError(f"unknown scale {self.scale!r}; one of {SCALES}")
+        c = np.asarray(self.cov, np.float64)
+        if not (self.df > 0 and c.shape == (len(self.mean), len(self.mean)) and np.all(np.linalg.eigvalsh(c) > 0)):
+            raise ValueError("a predictive needs positive df and a positive definite d x d scale matrix")
+
+    @classmethod
+    def of(cls, values, scale: str) -> Predictive | None:
+        """The predictive of `values` (n, d) or (n,); None when they cannot carry one (n <= d, or no spread)."""
+        x = np.asarray(values, np.float64)
+        x = x[:, None] if x.ndim == 1 else x
+        n, d = x.shape
+        if n <= d:
+            return None
+        m = x.mean(axis=0)
+        S = (x - m).T @ (x - m)
+        df = float(n - d)
+        cov = S * (n + 1) / (n * df)
+        if not np.all(np.linalg.eigvalsh(cov) > 0):
+            return None
+        return cls(scale, df, tuple(float(v) for v in m), tuple(tuple(float(v) for v in r) for r in cov))
+
+    def logpdf(self, x: np.ndarray) -> np.ndarray:
+        """Log density of each value (last axis of length d; d = 1 may leave it out)."""
+        d = len(self.mean)
+        x = np.asarray(x, np.float64)
+        x = x[..., None] if d == 1 and (x.ndim == 0 or x.shape[-1] != 1) else x
+        c = np.asarray(self.cov, np.float64)
+        z = x - np.asarray(self.mean)
+        q = np.einsum("...i,ij,...j->...", z, np.linalg.inv(c), z)
+        nu = self.df
+        return (gammaln((nu + d) / 2) - gammaln(nu / 2) - d / 2 * np.log(nu * np.pi)
+                - 0.5 * np.linalg.slogdet(c)[1] - (nu + d) / 2 * np.log1p(q / nu))
+
+    def to_json(self) -> dict:
+        return {"scale": self.scale, "df": float(self.df), "mean": [float(v) for v in self.mean],
+                "cov": [[float(v) for v in r] for r in self.cov]}
+
+    @classmethod
+    def from_json(cls, d: dict) -> Predictive:
+        return cls(d["scale"], float(d["df"]), tuple(float(v) for v in d["mean"]),
+                   tuple(tuple(float(v) for v in r) for r in d["cov"]))
+
+
+@dataclass(frozen=True)
 class BorderModel:
     """Every measured number of the frame decision (spec section 6), fitted on the training frames.
 
     `point_*`: offset of single border points about a side, box edge or arc (px); `fit_*`: offset of the fitted side,
     box edge or arc about the labelled one (px); `edge_share`: the share of sides that are the page edge;
-    `corner_counts`: labelled corners by kind (`square`, `box`, `fillet`); `box_depth`, `radius`: box depth and fillet
-    radius as log shares of the page's long side; `fitted_on`: what the numbers were fitted on. A family with no data
-    is None (and its corner kind's count 0)."""
+    `corner_counts`: labelled corners by kind (`square`, `box`, `fillet`); `box_depth`: a legend box's two depths
+    (across its top/bottom side, across its left/right side) as log shares of the page's long side, jointly
+    (`Predictive`, d = 2); `radius`: a rounded page's radius (the mean of its fillets' log shares, `Predictive`);
+    `fitted_on`: what the numbers were fitted on; `page_counts`: training pages by corner style (`rounded`: a page
+    with filleted corners, `square`); `radius_within`: the sd of a fillet's log share about its page's mean (pooled
+    within pages); `cover_fillet`, `cover_square`: the log printed-arc coverage (`corners.arc_cover`) at labelled
+    fillets and at labelled square corners between two framed sides, `cover_counts` their counts (`fillet`, `square`),
+    those with no arc stroke at all (`*_none`) and with the whole quarter arc covered (`*_full`); the
+    families are of the rest. A family with no data is None (and its corner
+    kind's count 0)."""
 
     point_side: Family | None
     point_box: Family | None
@@ -233,20 +309,36 @@ class BorderModel:
     fit_arc: Family | None
     edge_share: float
     corner_counts: dict[str, int]
-    box_depth: Family | None
-    radius: Family | None
+    box_depth: Predictive | None
+    radius: Predictive | None
     fitted_on: dict
+    page_counts: dict[str, int]
+    radius_within: float | None
+    cover_fillet: Family | None = None
+    cover_square: Family | None = None
+    cover_counts: dict | None = None
 
-    FAMILIES = ("point_side", "point_box", "point_arc", "fit_side", "fit_box", "fit_arc", "box_depth", "radius")
+    FAMILIES = ("point_side", "point_box", "point_arc", "fit_side", "fit_box", "fit_arc", "cover_fillet",
+                "cover_square")
+    PREDICTIVES = ("box_depth", "radius")
 
     def to_json(self) -> dict:
-        d = {f: (None if getattr(self, f) is None else getattr(self, f).to_json()) for f in self.FAMILIES}
+        d = {f: (None if getattr(self, f) is None else getattr(self, f).to_json())
+             for f in self.FAMILIES + self.PREDICTIVES}
         d.update(edge_share=float(self.edge_share), corner_counts={k: int(v) for k, v in self.corner_counts.items()},
+                 page_counts={k: int(v) for k, v in self.page_counts.items()},
+                 radius_within=None if self.radius_within is None else float(self.radius_within),
+                 cover_counts=None if self.cover_counts is None else {k: int(v) for k, v in self.cover_counts.items()},
                  fitted_on=self.fitted_on)
         return d
 
     @classmethod
     def from_json(cls, d: dict) -> BorderModel:
-        fams = {f: (None if d[f] is None else Family.from_json(d[f])) for f in cls.FAMILIES}
+        fams = {f: (None if d.get(f) is None else Family.from_json(d[f])) for f in cls.FAMILIES}
+        fams.update({f: (None if d[f] is None else Predictive.from_json(d[f])) for f in cls.PREDICTIVES})
         return cls(**fams, edge_share=float(d["edge_share"]),
-                   corner_counts={k: int(v) for k, v in d["corner_counts"].items()}, fitted_on=d["fitted_on"])
+                   corner_counts={k: int(v) for k, v in d["corner_counts"].items()}, fitted_on=d["fitted_on"],
+                   page_counts={k: int(v) for k, v in d["page_counts"].items()},
+                   radius_within=None if d["radius_within"] is None else float(d["radius_within"]),
+                   cover_counts=None if d.get("cover_counts") is None else {k: int(v) for k, v in
+                                                                         d["cover_counts"].items()})

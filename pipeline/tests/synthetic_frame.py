@@ -35,9 +35,44 @@ RULE_READING_INNER_P25 = 0.448  # the innermost rule's p25: a rule read as map a
 # of 51 training pages: median 1.36 network patches (74.5 px), p95 9.4 patches (408 px), max 10.8.
 WOBBLE_RUN_P95 = 9.4  # network patches (the page's long side / `layout.LONG_PATCHES` each)
 # The radius the decision fits to a fillet piece's border points (`corners._fit_radius`) less the labelled arc's face,
-# both about the fitted rectangle, on the 72 labelled fillets of the 51 training pages: one Gaussian, mean +22.7 px,
-# sd 94.4 px (the plan's "Measured values" row "fitted arc about the labelled arc", `scripts/frame_border_measure.py`).
-FIT_ARC = (22.72, 94.38)
+# both about the fitted rectangle, on the 72 labelled fillets of the 51 training pages: two Gaussians (weight, mean px,
+# sd px), the count by held-out likelihood with a collapsing fold scored by its best smaller fit (the plan's
+# "Measured values" row "fitted arc about the labelled arc", `scripts/frame_border_measure.py`, fix round 2).
+FIT_ARC = ((0.9249, 3.21, 37.16), (0.0751, 262.88, 197.97))
+# The border points about a labelled framed side, as measured (`point_side` of `scripts/frame_border_measure.py`,
+# Task 5 fix round 1: 651,826 points of the framed sides of 51 training pages, the median +0.76 px taken off): four
+# Gaussians (weight, mean px, sd px), the heavy tails included.
+POINT_SIDE = ((0.0585, 99.32, 141.39), (0.1373, -7.86, 31.29), (0.5870, 3.63, 8.52), (0.2171, -11.31, 6.74))
+
+
+# The sizes of the training labels (`measure.fit_border_model`, Task 5 fix round 2): the three labelled legend boxes'
+# depths as shares of the page's long side (across the box's top/bottom side, across its left/right side: 1960/1,
+# 1975 p02, 1980-1990-zoning p01), and the 18 rounded pages' radii: (pages, the mean of their log shares, the
+# predictive's scale sd sqrt(1 + 1 / n)), a fillet's log share about its page's mean: the pooled within-page sd
+# (72 fillets, 54 degrees of freedom).
+BOX_DEPTHS = ((0.1860, 0.2075), (0.2074, 0.1867), (0.2690, 0.2421))
+PAGE_RADII = (18, -3.1855, 0.1914)
+RADIUS_WITHIN = 0.0448
+# The printed-arc coverage (`corners.arc_cover`) at the 72 labelled fillets and the 94 labelled square corners between
+# two framed sides of the training pages (`measure.fit_border_model`, Task 5 fix round 2): corners with no arc stroke,
+# with the whole quarter arc covered, and the log coverage of the rest (weight, mean, sd).
+COVER_COUNTS = {"fillet": 72, "fillet_none": 0, "fillet_full": 50, "square": 94, "square_none": 2, "square_full": 0}
+COVER_FILLET = ((0.4709, -1.8127, 1.3098), (0.5291, -0.0417, 0.0301))
+COVER_SQUARE = ((1.0, -4.1099, 1.5054),)
+
+
+def point_side_family():
+    """`POINT_SIDE` as a `spreads.Family`."""
+    from sfzmaps.frame import spreads
+
+    w, mu, sd = zip(*POINT_SIDE)
+    return spreads.Family("px", tuple(v / sum(w) for v in w), mu, sd)
+
+
+def draw(family, n, rng):
+    """`n` values drawn from a `spreads.Family` (a component per value by its weight, then its Gaussian)."""
+    k = rng.choice(len(family.weights), size=n, p=np.asarray(family.weights))
+    return rng.normal(np.asarray(family.means)[k], np.asarray(family.sds)[k])
 
 
 def _turn(phi, X, Y, cx, cy):
@@ -157,7 +192,10 @@ def measured_model():
     """The plan's "Measured values the tests draw from" table as a `spreads.BorderModel`: the side row (median +1.9 px
     inward, robust sd 9.5 px, 174 rule sides of 51 training pages) for the fitted side and box edge, the measured
     `FIT_ARC` for the fitted arc; 30 of 204 sides the page edge; corners 129 square, 3 box,
-    72 fillet; box depth log mean -1.962, log sd 0.347; fillet radius share 236 / 5400 = 0.0437, log sd 0.243.
+    72 fillet; pages 18 rounded, 33 square; the sizes as `measure.fit_border_model` reads them from the training
+    labels (Task 5 fix round 2): `BOX_DEPTHS`, the three training boxes' two depths, jointly (`spreads.Predictive`),
+    `PAGE_RADII` the 18 rounded pages' radii (each the mean of its four fillets' log shares, `spreads.Predictive`)
+    and `RADIUS_WITHIN` a fillet's log share about its page's; the printed-arc coverage `COVER_*`.
 
     The point families (border points about a side, box edge or arc) take the row's sd about mean 0: the +1.9 px is
     where the border's fitted side sits about the labelled side, so it belongs to the fitted families only; with it in
@@ -168,14 +206,25 @@ def measured_model():
 
     side = spreads.Family.gaussian("px", 1.9, 9.5)
     point = spreads.Family.gaussian("px", 0.0, 9.5)
-    fit_arc = spreads.Family.gaussian("px", FIT_ARC[0], FIT_ARC[1])
+    w, mu, sd = zip(*FIT_ARC)
+    fit_arc = spreads.Family("px", tuple(v / sum(w) for v in w), mu, sd)
     return spreads.BorderModel(
         point_side=point, point_box=point, point_arc=point, fit_side=side, fit_box=side, fit_arc=fit_arc,
         edge_share=30 / 204,
         corner_counts={"square": 129, "box": 3, "fillet": 72},
-        box_depth=spreads.Family.gaussian("log share", -1.962, 0.347),
-        radius=spreads.Family.gaussian("log share", math.log(236 / 5400), 0.243),
-        fitted_on={"source": "plan table", "pages": 51, "sides": 174})
+        box_depth=spreads.Predictive.of(np.log(BOX_DEPTHS), "log share"),
+        radius=spreads.Predictive("log share", PAGE_RADII[0] - 1, (PAGE_RADII[1],), ((PAGE_RADII[2] ** 2,),)),
+        fitted_on={"source": "plan table", "pages": 51, "sides": 174},
+        page_counts={"rounded": 18, "square": 33}, radius_within=RADIUS_WITHIN,
+        cover_fillet=_family("log share", COVER_FILLET), cover_square=_family("log share", COVER_SQUARE),
+        cover_counts=dict(COVER_COUNTS))
+
+
+def _family(scale, rows):
+    from sfzmaps.frame import spreads
+
+    w, mu, sd = zip(*rows)
+    return spreads.Family(scale, tuple(v / sum(w) for v in w), mu, sd)
 
 
 def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=None, unruled=(), box=None, arcs=None,

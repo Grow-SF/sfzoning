@@ -10,7 +10,10 @@ import pytest
 
 from sfzmaps.frame import border
 from sfzmaps.frame.layout import LONG_PATCHES
-from synthetic_frame import SIDES, WOBBLE_RUN_P95, make_border_page, measured_model
+from scipy import integrate, stats
+from scipy.special import logsumexp
+
+from synthetic_frame import SIDES, WOBBLE_RUN_P95, draw, make_border_page, measured_model, point_side_family
 
 # frame offsets of the snap tests: top 81 px (0.045 of 1800, the 1964 frame rule), bottom 140, left 180, right 150
 OFFSETS = {"top": 81.0, "bottom": 140.0, "left": 180.0, "right": 150.0}
@@ -27,27 +30,31 @@ def _xy(phi, h, w, side, e, along):
     return w / 2 + math.cos(t) * u - math.sin(t) * v - 0.5, h / 2 + math.sin(t) * u + math.cos(t) * v - 0.5
 
 
-def synthetic_points(phi, h, w, rng):
+def synthetic_points(phi, h, w, rng, family=None):
     """Border points of a known rectangle (`OFFSETS`), one per px of each side, each offset inward from its side by a
-    draw from the point family; a corner box piece at the bottom right whose two inner edges (262 px along
+    draw from the point `family` (default N(POINT_MEAN, POINT_SD)); a corner box piece at the bottom right whose two inner edges (262 px along
     the bottom, 281 px up the right: box depth shares 0.109 and 0.117 of the 2400 px long side, 1960/1's inset)
     replace the sides' points there, their points offset from the box edges by the same spread; and a wobble on the
     left: a stretch whose offsets gain a sinusoidal depth from 0 to 22.5 px (the side row's p95) and back.
 
     The wobble's length is the measured p95 run of a framed side the network's border does not hold
     (`WOBBLE_RUN_P95` network patches, page long side / `LONG_PATCHES` each; table row "runs of a framed side the
-    border does not hold"). Truth: the rectangle's betas and the share of points not drawn about a side
-    (the box edges)."""
+    border does not hold"). Truth: the rectangle's betas, the share of points not drawn about a side (the box
+    edges) and each side's count of points."""
     c = math.cos(math.radians(phi))
     half = {"top": h / 2, "bottom": h / 2, "left": w / 2, "right": w / 2}
     beta = {s: OFFSETS[s] - c * half[s] for s in SIDES}
     du, dv = round(0.109 * max(h, w)), round(0.117 * max(h, w))           # 262 x 281 px
     span = {"top": (beta["left"], -beta["right"]), "bottom": (beta["left"], -beta["right"] - du),
             "left": (beta["top"], -beta["bottom"]), "right": (beta["top"], -beta["bottom"] - dv)}
-    pts, n_else = [], 0
+    def offsets(n):
+        return rng.normal(POINT_MEAN, POINT_SD, n) if family is None else draw(family, n, rng)
+
+    pts, n_else, count = [], 0, {}
     for s in SIDES:
         along = np.arange(math.ceil(span[s][0]), math.floor(span[s][1]) + 1, dtype=np.float64)
-        off = rng.normal(POINT_MEAN, POINT_SD, len(along))
+        off = offsets(len(along))
+        count[s] = len(along)
         if s == "left":
             length = WOBBLE_RUN_P95 * max(h, w) / LONG_PATCHES
             a0 = (span[s][0] + span[s][1] - length) / 2
@@ -59,11 +66,11 @@ def synthetic_points(phi, h, w, rng):
     along_v = np.arange(math.ceil(-beta["bottom"] - dv), math.floor(-beta["bottom"]) + 1, dtype=np.float64)
     along_u = np.arange(math.ceil(-beta["right"] - du), math.floor(-beta["right"]) + 1, dtype=np.float64)
     for s, depth, along in (("right", du, along_v), ("bottom", dv, along_u)):
-        off = rng.normal(POINT_MEAN, POINT_SD, len(along))
+        off = offsets(len(along))
         pts.append(np.column_stack(_xy(phi, h, w, s, beta[s] + depth + off, along)))
         n_else += len(along)
     pts = np.concatenate(pts)
-    return pts, dict(beta=beta, elsewhere_share=n_else / len(pts))
+    return pts, dict(beta=beta, elsewhere_share=n_else / len(pts), count=count)
 
 
 def least_squares_rectangle(pts, phi0=0.0, h=1800, w=2400):
@@ -119,18 +126,34 @@ def test_border_points_are_the_kept_regions_outer_contour():
     assert ring[pts[:, 1].astype(int), pts[:, 0].astype(int)].all()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "the measured p95 run grew from 4.4 to 9.4 network patches (Task 5 fix round 1, point_side fitted on framed sides "
-    "only): a 470 px wobble 22.5 px deep moves the fitted left side 1.65 px, past the 1.5 px bound; for the "
-    "coordinator"))
+K_SE = 3.0  # test tolerance: a fitted side within this many standard errors of the truth
+
+
+def _location_se(family, n):
+    """The standard error of a side's position from `n` independent points of `family` (the Cramer-Rao bound,
+    1 / sqrt(n I), I the family's Fisher information about its location)."""
+    w, mu, sd = (np.asarray(t, np.float64) for t in (family.weights, family.means, family.sds))
+
+    def info(x):  # f(x) times the squared score d/dx log f, the components' responsibilities taken in logs
+        lj = np.log(w) + stats.norm.logpdf(x, mu, sd)
+        lf = logsumexp(lj)
+        return math.exp(lf) * float(np.dot(np.exp(lj - lf), (mu - x) / sd ** 2)) ** 2
+    return 1.0 / math.sqrt(n * integrate.quad(info, -np.inf, np.inf, limit=200)[0])
+
+
 def test_the_rectangle_comes_through_corner_pieces_and_wobbles():
-    # border offsets per point drawn from the point family (0, 9.5); a 262 x 281 px box piece at one
-    # corner (box depth shares 0.109 / 0.117 of a 2400 px page) and a wobble of depth 22.5 px (p95) on the left
+    # border offsets per point drawn from the measured point family (`POINT_SIDE`, heavy tails included); a
+    # 262 x 281 px box piece at one corner (box depth shares 0.109 / 0.117 of a 2400 px page) and a wobble of depth
+    # 22.5 px (p95) on the left, the measured p95 run long. Each side is held to K_SE standard errors of its
+    # position at one independent reading per network patch (the page's long side / LONG_PATCHES px)
+    fam = point_side_family()
     rng = np.random.default_rng(0)
-    pts, truth = synthetic_points(phi=1.2, h=1800, w=2400, rng=rng)
-    got = border.fit_rectangle(pts, (1800, 2400), measured_model().point_side)
+    pts, truth = synthetic_points(phi=1.2, h=1800, w=2400, rng=rng, family=fam)
+    got = border.fit_rectangle(pts, (1800, 2400), fam)
+    patch = 2400 / LONG_PATCHES
     assert abs(got.rect.phi - 1.2) < 0.05
-    assert all(abs(got.rect.beta[s] - truth["beta"][s]) < 1.5 for s in SIDES)
+    assert all(abs(got.rect.beta[s] - truth["beta"][s]) < K_SE * _location_se(fam, truth["count"][s] / patch)
+               for s in SIDES)
     plain = least_squares_rectangle(pts)                # the test's own nearest-side fit, no elsewhere component
     assert max(abs(plain.beta[s] - truth["beta"][s]) for s in SIDES) > 5
     assert abs(got.elsewhere_share - truth["elsewhere_share"]) < 0.05

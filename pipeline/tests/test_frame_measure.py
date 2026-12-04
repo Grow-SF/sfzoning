@@ -148,6 +148,10 @@ def test_border_model_recovers_the_drawn_spreads(pages12):
     assert abs(m.fit_side.means[0] - 1.9) < 3 * 9.5 / np.sqrt(48) and 0.6 * 9.5 < m.fit_side.sds[0] < 1.4 * 9.5
     assert m.edge_share == pytest.approx(_edge_sides(12) / 48)
     assert m.corner_counts == _drawn_corner_counts(12)
+    rounded = sum(_kind(k) is _KINDS[0] for k in range(12))       # kind 0: four fillets of one radius
+    assert m.page_counts == {"rounded": rounded, "square": 12 - rounded}
+    # one drawn radius per page, read back from labels drawn with the label scatter: the page's radius about it
+    assert abs(m.radius.mean[0] - np.log(RADIUS / 1200)) < m.radius_within
 
 
 def test_a_heavy_tailed_point_family_is_centred_on_its_core():

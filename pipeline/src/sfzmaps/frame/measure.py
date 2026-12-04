@@ -28,7 +28,8 @@ count of Gaussians by held-out likelihood over the page folds (`spreads.fit_fami
 rectangle with it and measures, about that FITTED rectangle (the same statistic the decision uses: `corners` scores a
 corner's points about the fitted rectangle, coordinator ruling 2026-12-03): the fitted side less the labelled side
 (the median over the side's span, framed sides) -> `fit_side`; the border points by a labelled box edge or arc, the
-shape placed at the label's size -> `point_box`, `point_arc`; the box fitted to the piece by region
+shape placed at the label's size, a point the shape's when nearer than all four of the rectangle's sides -> `point_box`,
+`point_arc`; the box fitted to the piece by region
 (`corners.fit_box_region`) less the labelled box edges -> `fit_box`; the radius under which the piece's border points
 are likeliest (`corners._fit_radius`, the decision's own fillet likelihood: each point on the arc, on any of the
 rectangle's four sides or elsewhere) less the labelled arc's face, both about the fitted rectangle (one frame, as
@@ -45,7 +46,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
@@ -55,7 +56,7 @@ from scipy import sparse
 from scipy.optimize import brentq, linprog, minimize
 from scipy.stats import norm
 
-from sfzmaps.frame import corners
+from sfzmaps.frame import corners, spreads
 from sfzmaps.frame.border import Rect, RectFit, border_points, fit_rectangle, network_kept
 from sfzmaps.frame.geometry import CORNERS, SIDES, Canvas, CornerBox, Frame, e_along, half, uv_of
 from sfzmaps.frame.spreads import BorderModel, Family, fit_family
@@ -96,7 +97,8 @@ class PageMeasure:
     distance inward of the labelled outline (px; + on the map side), `outline_len` the outline's length (px), `pieces`
     per labelled box or fillet corner whose corner px the network reads outside, the corner piece as ((row, column)
     origin, bool crop) (corners sharing one piece share one crop), and `outline` the label's vertices ((V, 2) page
-    x, y)."""
+    x, y); `strokes` per labelled corner between two framed sides its printed arc strokes about the label's sides
+    (`corners.strokes`: (faces, angular coverages))."""
 
     sid: tuple[str, str]
     fold: int
@@ -109,6 +111,7 @@ class PageMeasure:
     outline_len: float
     pieces: dict
     outline: np.ndarray
+    strokes: dict = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------------------------------------------- label
@@ -723,6 +726,21 @@ def _pieces(lf: LabelFrame, p_net: np.ndarray, shape) -> dict:
     return out
 
 
+def label_strokes(lf: LabelFrame, lum: np.ndarray) -> dict:
+    """Per corner of the label between two framed sides, its printed arc strokes about the label's own sides
+    (`corners.strokes`: (faces, angular coverages); no network reading needed, none taken)."""
+    shape = tuple(int(n) for n in np.shape(lum))
+    geom = corners._Geom(_label_as_frame(lf, shape), lf.rect.phi, shape)
+    blank = np.broadcast_to(np.float32(0.0), (3, *shape))
+    out = {}
+    for c in CORNERS:
+        if lf.edge[c[0]] or lf.edge[c[1]]:
+            continue
+        got = corners.strokes(geom, c, lf.rect, lum, blank)
+        out[c] = (np.zeros(0), np.zeros(0)) if got is None else (got[0], got[2])
+    return out
+
+
 def page_measure(sid, fold: int, p_net: np.ndarray, polygon, lum: np.ndarray) -> PageMeasure:
     """What one training page's held-out border shows about its label (see `PageMeasure`): `p_net` (3, h, w) the
     network's held-out chances (`run.chances` of the dev logits, no long-line curve), `polygon` the label's one map
@@ -736,7 +754,8 @@ def page_measure(sid, fold: int, p_net: np.ndarray, polygon, lum: np.ndarray) ->
     resid, near = _signed_distance(v, pts)
     part, side = _parts(lf, near[:, 0], near[:, 1])
     return PageMeasure(tuple(sid), int(fold), shape, lf, pts.astype(np.float32), part, side,
-                       resid.astype(np.float32), _perimeter(v), _pieces(lf, p_net, shape), v)
+                       resid.astype(np.float32), _perimeter(v), _pieces(lf, p_net, shape), v,
+                       label_strokes(lf, lum))
 
 
 # ---------------------------------------------------------------------------------------------------------------- model
@@ -817,28 +836,50 @@ def _label_arc_face(lf: LabelFrame, outline: np.ndarray, rect: Rect, corner) -> 
     return float(rho[k][int(np.flatnonzero(cw >= cw[-1] / 2.0)[0])])
 
 
-def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
-    """The border model of the training pages' measures (see the module docstring)."""
+@dataclass(frozen=True)
+class SideFit:
+    """Pass 1 of `fit_border_model`: `point_side` (centred), its uniform "elsewhere" share, the median taken off it
+    and the count of side points it was fitted on."""
+
+    point_side: Family
+    elsewhere_share: float
+    mean_taken_off: float
+    n_points: int
+
+
+def fit_point_side(measures: list[PageMeasure]) -> SideFit:
+    """Pass 1: `point_side` from the border points about the labelled framed sides. A page-edge side's points are the
+    network's kept region running out to the scan's edge: its contour px lie on the image's last row or column, where
+    the label puts the side (label rule 5), as no printed side's points do (on the training pages 127,284 of the
+    144,480 points of the 29 page-edge sides lie there, and they made 75% of the side points within 1 px of the
+    median, the sharp core a pooled fit found; 5.8% of the framed sides' points lie that near)."""
     if not measures:
         raise ValueError("no measured pages: nothing to fit a border model on")
-
-    def bg(m: PageMeasure, n: int) -> np.ndarray:
-        return np.full(n, m.outline_len / (m.shape[0] * m.shape[1]))
-
-    # pass 1: border points about the labelled framed sides. A page-edge side's points are the network's kept region
-    # running out to the scan's edge: its contour px lie on the image's last row or column, where the label puts the
-    # side (label rule 5), as no printed side's points do (on the training pages 127,284 of the 144,480 points of the
-    # 29 page-edge sides lie there, and they made 75% of the side points within 1 px of the median, the sharp core a
-    # pooled fit found; 5.8% of the framed sides' points lie that near).
     framed = [np.array([not m.label.edge[s] for s in SIDES] + [False]) for m in measures]
     on_side = [(m.part == 0) & f[m.side] for m, f in zip(measures, framed)]
     vals = np.concatenate([m.resid[s].astype(np.float64) for m, s in zip(measures, on_side)])
     groups = np.concatenate([np.full(int(s.sum()), m.fold) for m, s in zip(measures, on_side)])
-    back = np.concatenate([bg(m, int(s.sum())) for m, s in zip(measures, on_side)])
+    back = np.concatenate([_bg(m, int(s.sum())) for m, s in zip(measures, on_side)])
     fam, side_else = _family(vals, groups, "px", back)
     point_side, side_mean = _centred(fam)
     if point_side is None:
         raise ValueError("no border point lies by a labelled side: no rectangle can be fitted")
+    return SideFit(point_side, float(side_else), float(side_mean), len(vals))
+
+
+def _bg(m: PageMeasure, n: int) -> np.ndarray:
+    """The uniform "elsewhere" density of `n` of the page's border points: the outline's length over the page's area."""
+    return np.full(n, m.outline_len / (m.shape[0] * m.shape[1]))
+
+
+def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = None) -> BorderModel:
+    """The border model of the training pages' measures (see the module docstring). `side_fit`: pass 1's result when
+    already fitted on these same measures (`fit_point_side`), else it is fitted here."""
+    if not measures:
+        raise ValueError("no measured pages: nothing to fit a border model on")
+    sf = fit_point_side(measures) if side_fit is None else side_fit
+    point_side = sf.point_side
+    bg = _bg
 
     # pass 2: each page's rectangle fitted with it; everything else about that fitted rectangle
     side_v, side_g = [], []
@@ -864,10 +905,14 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
             bx, by = m.points[near, 0].astype(np.float64), m.points[near, 1].astype(np.float64)
             dn = rect.distances(bx, by)
             a, b = dn[s1], dn[s2]
+            # a point is the shape's when the shape is nearer than every side of the rectangle (all four: the
+            # decision's `corners._Scorer` takes the nearest of the four, as a piece ringing the frame holds the
+            # other sides' points too)
+            d_rect = np.min(np.stack([dn[s] for s in SIDES]), axis=0)
             if cl.kind == "box":
                 depth = {s: cl.box.inner[s] - m.label.rect.beta[s] for s in c}
                 d = _box_sdf(a - depth[s1], b - depth[s2])
-                on = d < _d_side(a, b)
+                on = d < d_rect
                 box_v.append(d[on]), box_g.append(np.full(int(on.sum()), m.fold)), box_b.append(bg(m, int(on.sum())))
                 yy, xx = np.mgrid[origin[0]:origin[0] + crop.shape[0], origin[1]:origin[1] + crop.shape[1]]
                 dp = rect.distances(xx, yy)
@@ -879,7 +924,7 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
                         boxfit_g.append(m.fold)
             elif cl.kind == "fillet":
                 d = _d_fillet(a, b, cl.radius)
-                on = d < _d_side(a, b)
+                on = d < d_rect
                 arc_v.append(d[on]), arc_g.append(np.full(int(on.sum()), m.fold)), arc_b.append(bg(m, int(on.sum())))
                 fillets.append((m, c, fit, dn, _label_arc_face(m.label, m.outline, rect, c), 2.0 * (width + height),
                                 int(math.floor(min(width, height)))))
@@ -889,23 +934,50 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
     fit_side = _family(side_v, side_g, "px")[0]
     fit_box = _family(boxfit_v, boxfit_g, "px")[0]
 
-    # labels: page edges, corner kinds, sizes
+    # labels: page edges, corner kinds, page styles, sizes
     n_edge = sum(sum(m.label.edge.values()) for m in measures)
     edge_share = n_edge / (4 * len(measures))
     kinds = [(m, c, cl) for m in measures for c, cl in m.label.corners.items()]
     counts = {k: sum(cl.kind == k for _, _, cl in kinds) for k in ("square", "box", "fillet")}
-    depth_v, depth_g, rad_v, rad_g = [], [], [], []
-    for m, c, cl in kinds:
-        long_side = float(max(m.shape))
-        if cl.kind == "box":
-            for s in c:
-                depth_v.append(math.log((cl.box.inner[s] - m.label.rect.beta[s]) / long_side))
-                depth_g.append(m.fold)
-        elif cl.kind == "fillet":
-            rad_v.append(math.log(cl.radius / long_side))
-            rad_g.append(m.fold)
-    box_depth = _family(depth_v, depth_g, "log share")[0]
-    radius = _family(rad_v, rad_g, "log share")[0]
+    rounded = [m for m in measures if any(cl.kind == "fillet" for cl in m.label.corners.values())]
+    page_counts = {"rounded": len(rounded), "square": len(measures) - len(rounded)}
+    # a box's two depths jointly (across its top/bottom side, across its left/right side: the corner's own order),
+    # few boxes: the posterior predictive (`spreads.Predictive`)
+    depths = [[math.log((cl.box.inner[s] - m.label.rect.beta[s]) / float(max(m.shape))) for s in c]
+              for m, c, cl in kinds if cl.kind == "box"]
+    box_depth = spreads.Predictive.of(np.array(depths).reshape(-1, 2), "log share")
+    # a rounded page's radius: the mean of its fillets' log shares, one value per page (predictive); a fillet about
+    # its page's mean: the pooled within-page sd (each page's mean takes one degree of freedom)
+    per_page = [np.array([math.log(cl.radius / float(max(m.shape))) for cl in m.label.corners.values()
+                          if cl.kind == "fillet"]) for m in rounded]
+    radius = spreads.Predictive.of(np.array([float(r.mean()) for r in per_page]), "log share")
+    n_fil = sum(len(r) for r in per_page)
+    ss = sum(float(((r - r.mean()) ** 2).sum()) for r in per_page)
+    radius_within = math.sqrt(ss / (n_fil - len(per_page))) if n_fil > len(per_page) and ss > 0 else None
+
+    # the printed-arc coverage at labelled fillets and at labelled square corners between framed sides (the stroke a
+    # fillet would take on the measured radius alone, `corners.arc_cover`), log coverage by fold
+    cov_v = {"fillet": [], "square": []}
+    cov_none, cov_full = {"fillet": 0, "square": 0}, {"fillet": 0, "square": 0}
+    if radius is not None:
+        for m in measures:
+            for c, (face, cv) in m.strokes.items():
+                kind = m.label.corners[c].kind
+                if kind not in cov_v:
+                    continue
+                x = corners.arc_cover(face, cv, radius, float(max(m.shape))) if len(face) else None
+                if x is None:
+                    cov_none[kind] += 1
+                elif corners.full_cover(x):  # the whole quarter arc: the coverage's ceiling, an outcome of its own
+                    cov_full[kind] += 1
+                else:
+                    cov_v[kind].append((math.log(x), m.fold))
+    cover = {k: _family([x for x, _ in v], [g for _, g in v], "log share")[0] if v else None
+             for k, v in cov_v.items()}
+    cover_counts = {}
+    for k in cov_v:
+        cover_counts.update({k: len(cov_v[k]) + cov_none[k] + cov_full[k], f"{k}_none": cov_none[k],
+                             f"{k}_full": cov_full[k]})
 
     # the radius the decision fits to a fillet piece's points (`corners._fit_radius`, the fillet hypothesis's own
     # likelihood) less the labelled arc's face, both about the fitted rectangle (one frame, as `corners._fillet`
@@ -913,7 +985,7 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
     fit_arc, arc_fits = None, []
     if point_arc is not None and fillets:
         so_far = BorderModel(point_side, point_box, point_arc, fit_side, fit_box, None, edge_share, counts, box_depth,
-                             radius, {})
+                             radius, {}, page_counts, radius_within)
         for m, c, fit, dn, face, perimeter, r_max in fillets:
             if r_max < 1 or not math.isfinite(face):
                 continue
@@ -921,24 +993,25 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
             arc_fits.append((corners._fit_radius(sc, r_max) - face, m.fold))
         fit_arc = _family([v for v, _ in arc_fits], [g for _, g in arc_fits], "px")[0]
 
-    if point_side is None:
-        counts["square"] = 0
     if None in (point_box, fit_box, box_depth):
         counts["box"] = 0
     if None in (point_arc, fit_arc, radius):
         counts["fillet"] = 0
+        page_counts["rounded"] = 0
     fitted_on = {
         "pages": len(measures), "folds": sorted({int(m.fold) for m in measures}),
         "sides": 4 * len(measures), "page_edge_sides": int(n_edge), "framed_sides_measured": len(side_v),
-        "border_points": int(sum(len(m.points) for m in measures)), "side_points": len(vals),
+        "border_points": int(sum(len(m.points) for m in measures)), "side_points": sf.n_points,
         "box_points": int(sum(len(x) for x in box_v)), "arc_points": int(sum(len(x) for x in arc_v)),
         "labelled_corners": {k: sum(cl.kind == k for _, _, cl in kinds) for k in ("square", "box", "fillet")},
+        "boxes": len(depths), "rounded_pages": len(rounded), "fillets_on_rounded_pages": n_fil,
         "box_edges_fitted": len(boxfit_v), "fillets_fitted": len(arc_fits),
-        "point_means_taken_off": {"point_side": side_mean, "point_box": box_mean, "point_arc": arc_mean},
-        "point_side_elsewhere_share": float(side_else),
+        "point_means_taken_off": {"point_side": sf.mean_taken_off, "point_box": box_mean, "point_arc": arc_mean},
+        "point_side_elsewhere_share": sf.elsewhere_share,
     }
     return BorderModel(point_side, point_box, point_arc, fit_side, fit_box, fit_arc, float(edge_share), counts,
-                       box_depth, radius, fitted_on)
+                       box_depth, radius, fitted_on, page_counts, radius_within, cover["fillet"], cover["square"],
+                       cover_counts)
 
 
 # ---------------------------------------------------------------------------------------------------------------- store
@@ -978,8 +1051,10 @@ def save_measures(path, measures: list[PageMeasure]) -> None:
                 crops[id(crop)] = len(crops)
                 arrays[f"crop/{crops[id(crop)]}"] = crop
             pieces[",".join(c)] = [crops[id(crop)], int(origin[0]), int(origin[1])]
+        for c, (face, cv) in m.strokes.items():
+            arrays[f"sface/{i}/{','.join(c)}"], arrays[f"scov/{i}/{','.join(c)}"] = face, cv
         meta.append({"sid": list(m.sid), "fold": m.fold, "shape": list(m.shape), "label": _label_json(m.label),
-                     "outline_len": m.outline_len, "pieces": pieces})
+                     "outline_len": m.outline_len, "pieces": pieces, "strokes": [",".join(c) for c in m.strokes]})
     arrays["meta"] = np.array(json.dumps(meta))
     with open(Path(path), "wb") as f:
         np.savez_compressed(f, **arrays)
@@ -1000,5 +1075,7 @@ def load_measures(path) -> list[PageMeasure]:
             out.append(PageMeasure(tuple(d["sid"]), int(d["fold"]), (int(d["shape"][0]), int(d["shape"][1])),
                                    _label_from_json(d["label"]), z[f"points/{i}"], z[f"part/{i}"], z[f"side/{i}"],
                                    z[f"resid/{i}"],
-                                   float(d["outline_len"]), pieces, z[f"outline/{i}"]))
+                                   float(d["outline_len"]), pieces, z[f"outline/{i}"],
+                                   {tuple(k.split(",")): (z[f"sface/{i}/{k}"], z[f"scov/{i}/{k}"])
+                                    for k in d.get("strokes", [])}))
     return out
