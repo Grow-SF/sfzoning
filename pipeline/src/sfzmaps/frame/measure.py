@@ -28,7 +28,8 @@ count of Gaussians by held-out likelihood over the page folds (`spreads.fit_fami
 rectangle with it and measures, about that FITTED rectangle (the same statistic the decision uses: `corners` scores a
 corner's points about the fitted rectangle, coordinator ruling 2026-12-03): the fitted side less the labelled side
 (the median over the side's span, framed sides) -> `fit_side`, beside a uniform "the network's edge says nothing here"
-component over the page's size across the side, whose share is `side_off` (design 1b); the border points by a
+component over the page's size across the side, whose count's Jeffreys predictive is `side_off` (design 1b,
+`_off_share`); the border points by a
 labelled box edge or arc, the shape placed at the label's size, a point the shape's when nearer than all four of the
 rectangle's sides -> `point_box`, `point_arc`; the box fitted to the piece by region
 (`corners.fit_box_region`) less the labelled box edges -> `fit_box`; the radius under which the piece's border points
@@ -875,6 +876,22 @@ def _bg(m: PageMeasure, n: int) -> np.ndarray:
     return np.full(n, m.outline_len / (m.shape[0] * m.shape[1]))
 
 
+def _off_share(fam: Family | None, share: float, values, background) -> float:
+    """`side_off`: the chance the network's edge says nothing about a side, as the posterior predictive of the uniform
+    component's count (Jeffreys prior, as `edge_share`): (sum_i r_i + 1/2) / (n + 1), r_i value i's responsibility
+    for the uniform under the fitted family (weight 1 - share) beside the uniform (weight share, density
+    `background[i]`), n the number of values. The maximum likelihood share alone falls to 0 when the family's tails
+    take every value (2e-23 on the training sides), which would make the edge being off impossible."""
+    x, bg = np.asarray(values, np.float64), np.asarray(background, np.float64)
+    r = np.zeros(len(x))
+    if fam is not None and share > 0:
+        with np.errstate(divide="ignore"):
+            lu = math.log(share) + np.log(bg)
+            lf = (np.log1p(-share) if share < 1 else -np.inf) + fam.logpdf(x)
+        r = np.exp(lu - np.logaddexp(lu, lf))
+    return float((r.sum() + 0.5) / (len(x) + 1))
+
+
 AXES = {"width": ("left", "right", 1), "height": ("top", "bottom", 0)}  # an axis's two sides, its page-shape index
 
 
@@ -976,8 +993,9 @@ def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = Non
     cat = (lambda xs: np.concatenate(xs) if xs else np.zeros(0))  # noqa: E731
     point_box, box_mean = _centred(_family(cat(box_v), cat(box_g), "px", cat(box_b))[0])
     point_arc, arc_mean = _centred(_family(cat(arc_v), cat(arc_g), "px", cat(arc_b))[0])
-    # the fitted side beside "the network's edge says nothing here" (design 1b): its share is `side_off`
-    fit_side, side_off = _family(side_v, side_g, "px", side_b)
+    # the fitted side beside "the network's edge says nothing here" (design 1b)
+    fit_side, side_share = _family(side_v, side_g, "px", side_b)
+    side_off = _off_share(fit_side, side_share, side_v, side_b)
     fit_box = _family(boxfit_v, boxfit_g, "px")[0]
 
     # labels: page edges, corner kinds, page styles, sizes

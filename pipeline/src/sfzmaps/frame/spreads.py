@@ -332,10 +332,11 @@ class BorderModel:
     families are of the rest. A family with no data is None (and its corner
     kind's count 0).
 
-    The year's frame (one frame size per series): `side_off` the share of `fit_side`'s uniform component, "the
-    network's edge says nothing here" (density 1 / the page's size across the side); `year_size` the sheet-to-sheet
-    spread of a series' frame size (px) about the series' mean (widths and heights pooled, axes with a page-edge side
-    left out); `free_width`, `free_height` the predictive of a frame's log size as a share of its page's width,
+    The year's frame (one frame size per series): `side_off` the chance of `fit_side`'s uniform component, "the
+    network's edge says nothing here" (density 1 / the page's size across the side): the posterior predictive of
+    its count (Jeffreys prior, as `edge_share`: (summed responsibilities + 1/2) / (sides + 1)); `year_size` the
+    sheet-to-sheet spread of a series' frame size (px) about the series' mean (widths and heights pooled, axes with a
+    page-edge side left out); `free_width`, `free_height` the predictive of a frame's log size as a share of its page's width,
     height (`Predictive`, "log share" of the page's own side); `exception_share` the chance a sheet does not share
     its year's frame (the labelled count's Jeffreys predictive, as `edge_share`). Models saved before these were
     measured load with `side_off` and `exception_share` 0 and the rest None."""

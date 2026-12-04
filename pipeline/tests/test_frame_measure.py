@@ -234,8 +234,20 @@ def synthetic_series_measures_with_edge():
 
 
 def test_fit_side_has_a_measured_off_share(pages12):
+    # the uniform's count's Jeffreys predictive: never below 1/2 over the sides + 1, even with no side off
     m = measure.fit_border_model(pages12)
-    assert 0.0 < m.side_off < 1.0
+    n = m.fitted_on["framed_sides_measured"]
+    assert 0.5 / (n + 1) <= m.side_off < 1.0
+
+
+def test_the_off_share_counts_the_sides_the_uniform_takes():
+    # 200 sides at the measured side spread and 20 anywhere across a 900 px page: the predictive count is about 20
+    rng = np.random.default_rng(0)
+    x = np.r_[rng.normal(SIDE_MEAN, SIDE_SD, 200), rng.uniform(-450, 450, 20)]
+    bg = np.full(len(x), 1 / 900)
+    fam, share = measure.fit_family(x, np.arange(len(x)) % 4, "px", bg)
+    off = measure._off_share(fam, share, x, bg)
+    assert abs(off * (len(x) + 1) - 0.5 - 20) < 5
 
 
 def test_year_size_is_the_spread_within_series(synthetic_series_measures):
