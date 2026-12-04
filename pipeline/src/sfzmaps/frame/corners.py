@@ -1114,14 +1114,17 @@ def decide_corners(frame: Frame, fit: RectFit, net_out: np.ndarray, points: np.n
 
     `year`: the year's corner style and radius (`year_corners` over its sharing pages; `_decide_page`), with `page`
     this page's `corner_evidence` on the year's grid when the caller has it (else computed here). Without `year`, the
-    page decides alone (`_page_decision`)."""
+    page decides alone (`_page_decision`), on `page`'s corner evidence when given (an exception sheet's, computed on
+    this `frame` for its year: its per-corner evidence, radii and long side are the page's own whatever the grid),
+    else computed here."""
     if year is not None:
         if page is None:
             page = corner_evidence(frame, fit, net_out, points, lum, p_net, lines, model, shape, L_max=year.L_max)
         return _decide_page(page, year, model)
     if page is not None:
-        raise ValueError("a page's year evidence is used only with its year")
-    ev, radii, L = _page_evidence(frame, fit, net_out, points, lum, p_net, lines, model, shape)
+        ev, radii, L = page.ev, page.radii, page.L
+    else:
+        ev, radii, L = _page_evidence(frame, fit, net_out, points, lum, p_net, lines, model, shape)
     _, post_R, kinds = _page_decision(ev, radii, model, L)
     R_page = None if post_R is None else float(radii[int(np.argmax(post_R))])
     return _choices(ev, radii, kinds, R_page, model, L)

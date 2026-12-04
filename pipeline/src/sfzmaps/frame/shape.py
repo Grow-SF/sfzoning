@@ -11,8 +11,12 @@ determine what is frame and what is not frame and then, starting from that borde
 2. one rectangle fitted to that border by EM (`border.fit_rectangle`): its tilt comes out of the fit, nothing is
    searched over angles;
 3. each side onto a printed rule or the page edge, following the rule's inner edge (`snap.rule_lines`,
-   `snap.snap_frame`);
-4. the corners, square, legend box or fillet, the page's corner style decided from all four (`corners.decide_corners`);
+   `snap.snap_frame`): every side's candidates scored (`snap.candidates_of`), the sides taken in opposite pairs, per
+   axis the best pair with positive spacing (`year.own_choice`, the sheet's own choice: a side alone could take a
+   rule on the far side of the page, design spec 2026-12-03-frame-year-level section 2, ruling R1), or the sides its
+   year gives the sheet (`year.infer_year`);
+4. the corners, square, legend box or fillet, the page's corner style decided from all four (`corners.decide_corners`),
+   or, on a sheet that shares its year's frame, the year's style and radius (`corners.year_corners`);
 5. the removed blocks (compass roses, badges, floating legends): today's step (`blocks`), unchanged, inside the cut,
    on today's learned chances (spec section 5: a separate detection problem, owner 2026-12-03);
 6. the kept region is one piece, the removed blocks its only holes.
@@ -21,6 +25,12 @@ Each side and corner keeps its posterior (`Cut`), so the least certain pages can
 7). No threshold, window, bound or price is typed here; `Params.lam_block` and the blocks' bounds belong to the block
 step (spec "Known remainder"). A page listed with several maps keeps the per-pixel decision (`decide.decide`) on the
 network's chances.
+
+The year (design spec 2026-12-03-frame-year-level, section 5) runs the chain in passes over a series' pages:
+`sides_pass` (steps 1-3's candidates, a `SidesRecord`) on every page, `year.infer_year` over the records' sheets,
+`corners_pass` (the corner evidence on the frame the year gives the sheet) on every page, `corners.year_corners` over
+the sharing sheets, then `decide` with the record and the year. `decide` alone runs the same passes on one page with
+no year.
 
 `cost_field`'s D (`geometry`) is the blocks' cost: D = ink x (p0 - p1 - p2), so D > 0 means "cheaper kept".
 """
@@ -36,7 +46,7 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from sfzmaps.frame import blocks as blk
-from sfzmaps.frame import border, corners, rules, snap
+from sfzmaps.frame import border, corners, rules, snap, year
 from sfzmaps.frame import decide as pixel
 from sfzmaps.frame.geometry import (
     CORNERS,
@@ -66,7 +76,10 @@ class Cut:
     """What the frame decision chose on a page: the `frame` (sides, tilt, bows and the fillets' radii, `Frame.arc`),
     the corner legend `boxes`, the removed `blocks`, each side's choice (`sides`, `snap.EdgeChoice`) and each corner's
     (`corners`, `corners.CornerChoice`), the fitted rectangle `rect` and the share of the border's points the fit put
-    elsewhere than on a side (`elsewhere_share`)."""
+    elsewhere than on a side (`elsewhere_share`). Decided with a year: `shares` the sheet's P(shares | data)
+    (`year.SheetYear`), and `year` the year's frame (`w`, `h`, `w_sd`, `h_sd`, `w_lower_only`, `h_lower_only`, from
+    `year.Year`; None without it) and corner style (`p_round`, from `corners.YearCorners`; None without it); both None
+    for a page decided alone."""
 
     frame: Frame
     boxes: list[CornerBox]
@@ -75,6 +88,8 @@ class Cut:
     corners: dict[tuple, corners.CornerChoice]
     rect: border.Rect
     elsewhere_share: float
+    shares: float | None = None
+    year: dict | None = None
 
     def least(self) -> tuple[str, float | None, float]:
         """(what, log_odds, certainty) of the least certain side or corner (a corner named by its two sides, "top
@@ -133,6 +148,89 @@ def _page(shape: tuple[int, int], model: BorderModel) -> tuple[Frame, dict, dict
     return Frame(), sides, cs, rect
 
 
+@dataclass
+class SidesRecord:
+    """A page's sides pass (`sides_pass`), carried to the later passes so that none of it is computed again: the
+    network's border `points` ((N, 2) page x, y), the rectangle `fit`, the rule `lines` in its frame, every side's
+    candidates `cands` (`snap.candidates_of`), the page's `shape` (h, w) and its pair options `sheet`
+    (`year.sheet_sides`, keyed by the sheet's id)."""
+
+    points: np.ndarray
+    fit: border.RectFit
+    lines: list[snap.RuleLine]
+    cands: dict[str, list[snap.Candidate]]
+    shape: tuple[int, int]
+    sheet: year.SheetSides
+
+
+def _no_region(pts: np.ndarray) -> bool:
+    """No map region, or one a single px row or column across (it spans no rectangle, `border.fit_rectangle`)."""
+    return len(pts) == 0 or not (np.ptp(pts[:, 0]) > 0 and np.ptp(pts[:, 1]) > 0)
+
+
+def sides_pass(p_net: np.ndarray, lum: np.ndarray, model: BorderModel, labels: tuple[np.ndarray, int] | None = None,
+               sid: tuple = (), timing: dict | None = None) -> SidesRecord | None:
+    """Steps 1-3's evidence of a page (see the module): the network's border points, the fitted rectangle, the rule
+    lines and every side's scored candidates, with the page's pair options as sheet `sid` of its year. None for a
+    page with no map region (it stays out of the year, `decide` cuts it at the page edges). `labels`, `timing`: as
+    `decide`'s (`timing` gets "border", "rectangle" and "sides")."""
+    timing = {} if timing is None else timing
+    if labels is None:
+        labels = rules.rule_labels(lum)
+    lum = np.asarray(lum, np.float32)
+    shape = (int(lum.shape[0]), int(lum.shape[1]))
+    t = time.perf_counter()
+    pts = border.border_points(border.network_kept(p_net))
+    timing["border"] = time.perf_counter() - t
+    if _no_region(pts):
+        return None
+    t = time.perf_counter()
+    fit = border.fit_rectangle(pts, shape, model.point_side)
+    timing["rectangle"] = time.perf_counter() - t
+    t = time.perf_counter()
+    lines = snap.rule_lines(labels, lum, p_net, fit.rect)
+    cands = snap.candidates_of(fit, lines, model, shape)
+    timing["sides"] = time.perf_counter() - t
+    return SidesRecord(pts, fit, lines, cands, shape, year.sheet_sides(sid, shape, cands, fit.rect))
+
+
+def _framed(record: SidesRecord, model: BorderModel,
+            sheet_year: year.SheetYear | None) -> tuple[Frame, dict[str, snap.EdgeChoice]]:
+    """The snapped frame and its sides (`snap.snap_frame`) on the sides the year gives the sheet (`sheet_year`), or
+    with none its own choice (`year.own_choice`: per axis the best pair with positive spacing, ruling R1). The page
+    edge is always a candidate (`snap.candidates_of`), so either names all four sides."""
+    chosen = year.own_choice(record.sheet, model) if sheet_year is None else sheet_year.sides
+    return snap.snap_frame(record.fit, record.lines, model, record.shape, chosen=chosen)
+
+
+def _net_out(p_net: np.ndarray) -> np.ndarray:
+    """The network's outside: p1 + p2 > p0."""
+    return np.asarray(p_net[0]) < np.asarray(p_net[1]) + np.asarray(p_net[2])
+
+
+def corners_pass(record: SidesRecord, p_net: np.ndarray, lum: np.ndarray, model: BorderModel,
+                 sheet_year: year.SheetYear, L_max: float) -> corners.PageCorners:
+    """The page's corner evidence for its year (`corners.corner_evidence` on the radius grid of `L_max`, the largest
+    long side of the year's pages) on the frame its year gives it (`sheet_year.sides`: given the year when it shares,
+    its own choice otherwise), as `decide` snaps it."""
+    frame, _ = _framed(record, model, sheet_year)
+    return corners.corner_evidence(frame, record.fit, _net_out(p_net), record.points, np.asarray(lum, np.float32),
+                                   p_net, record.lines, model, record.shape, L_max=L_max)
+
+
+def _year_of(year_frame: year.Year | None, year_corners: corners.YearCorners | None) -> dict | None:
+    """`Cut.year`: the year's frame size and corner style, each None where not given; None with neither."""
+    if year_frame is None and year_corners is None:
+        return None
+    out = dict.fromkeys(("w", "h", "w_sd", "h_sd", "w_lower_only", "h_lower_only", "p_round"))
+    if year_frame is not None:
+        out.update(w=year_frame.w, h=year_frame.h, w_sd=year_frame.w_sd, h_sd=year_frame.h_sd,
+                   w_lower_only=year_frame.w_lower_only, h_lower_only=year_frame.h_lower_only)
+    if year_corners is not None:
+        out["p_round"] = year_corners.p_round
+    return out
+
+
 def decide(
     p_net: np.ndarray,
     p_learned: np.ndarray,
@@ -143,6 +241,11 @@ def decide(
     maps: int = 1,
     labels: tuple[np.ndarray, int] | None = None,
     timing: dict | None = None,
+    record: SidesRecord | None = None,
+    sheet_year: year.SheetYear | None = None,
+    year_corners: corners.YearCorners | None = None,
+    page_corners: corners.PageCorners | None = None,
+    year_frame: year.Year | None = None,
 ) -> tuple[pixel.Decision, Cut | None]:
     """The frame decision of a page of luminance `lum` (see the module): (Decision, Cut).
 
@@ -151,7 +254,15 @@ def decide(
     rule's mean (`rules.share`): they decide only the removed blocks, today's step. `model`: the measured numbers.
     `labels`: the page's `rules.rule_labels(lum)` when the caller has them. A page of several `maps` keeps the
     per-pixel decision on the network's chances with the rules shared (Cut None). `timing`, if given, gets the seconds
-    of each step."""
+    of each step.
+
+    With its year (the module's passes): `record` the page's `sides_pass` (computed here when None; a page with no
+    map region has none and is cut at the page edges); `sheet_year` the sheet's sides and P(shares) from
+    `year.infer_year` (None: the sheet's own choice, as alone); `year_corners` the year's corner style and radius
+    (`corners.year_corners`), taken by a sheet that shares (`sheet_year.shares` > 1/2), an exception deciding its
+    corners alone; `page_corners` the page's `corners_pass` with the same `sheet_year` (computed here when None);
+    `year_frame` the year's `year.Year`, recorded in `Cut.year` with `year_corners`' style. With none of them, the
+    page alone: its own choice of sides and its own corners."""
     timing = {} if timing is None else timing
     t = time.perf_counter()
     if labels is None:
@@ -163,31 +274,29 @@ def decide(
     lum = np.asarray(lum, np.float32)
     shape = lum.shape
 
-    t = time.perf_counter()
-    pts = border.border_points(border.network_kept(p_net))
-    timing["border"] = time.perf_counter() - t
-    if len(pts) == 0 or not (np.ptp(pts[:, 0]) > 0 and np.ptp(pts[:, 1]) > 0):
-        # no map region, or one a single px row or column across (it spans no rectangle, `border.fit_rectangle`)
+    if record is None:
+        record = sides_pass(p_net, lum, model, labels, timing=timing)
+    shares = None
+    if record is None:
         log.info("no map region in the network's chances: the frame is the four page edges")
         frame, sides, cs, rect = _page(shape, model)
         boxes, elsewhere = [], 0.0  # no border points: none of them elsewhere
     else:
         t = time.perf_counter()
-        fit = border.fit_rectangle(pts, shape, model.point_side)
-        timing["rectangle"] = time.perf_counter() - t
+        frame, sides = _framed(record, model, sheet_year)
+        timing["sides"] = timing.get("sides", 0.0) + time.perf_counter() - t
         t = time.perf_counter()
-        lines = snap.rule_lines(labels, lum, p_net, fit.rect)
-        frame, sides = snap.snap_frame(fit, lines, model, shape)
-        timing["sides"] = time.perf_counter() - t
-        t = time.perf_counter()
-        net_out = np.asarray(p_net[0]) < np.asarray(p_net[1]) + np.asarray(p_net[2])
-        cs = corners.decide_corners(frame, fit, net_out, pts, lum, p_net, lines, model, shape)
+        # the sheet shares its year's frame as `year.infer_year` decides it: P(shares) over P(exception)
+        shared = sheet_year is not None and sheet_year.shares > 0.5 and year_corners is not None
+        cs = corners.decide_corners(frame, record.fit, _net_out(p_net), record.points, lum, p_net, record.lines,
+                                    model, shape, year=year_corners if shared else None, page=page_corners)
         for c, ch in cs.items():
             if ch.kind == "fillet":
                 frame.arc[c] = ch.radius
         boxes = [ch.box for ch in cs.values() if ch.kind == "box"]
         timing["corners"] = time.perf_counter() - t
-        rect, elsewhere = fit.rect, fit.elsewhere_share
+        rect, elsewhere = record.fit.rect, record.fit.elsewhere_share
+        shares = None if sheet_year is None else float(sheet_year.shares)
 
     t = time.perf_counter()
     K = frame.mask(shape) & ~boxes_mask(boxes, shape)
@@ -209,8 +318,8 @@ def decide(
         float(ink[dropped].sum(dtype=np.float64)),
         float(ink[removed].sum(dtype=np.float64)),
     )
-    cut = Cut(frame, boxes, bs, sides, cs, rect, float(elsewhere))
-    log.info("frame: sides %s; corners %s; %d boxes, %d blocks",
+    cut = Cut(frame, boxes, bs, sides, cs, rect, float(elsewhere), shares, _year_of(year_frame, year_corners))
+    log.info("frame: sides %s; corners %s; %d boxes, %d blocks%s",
              ", ".join(f"{s} {sides[s].kind}" for s in SIDES), ", ".join(cs[c].kind for c in CORNERS), len(boxes),
-             len(bs))
+             len(bs), "" if shares is None else f"; P(shares) {shares:.3f}")
     return dec, cut

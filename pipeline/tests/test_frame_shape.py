@@ -1,14 +1,15 @@
 """The whole frame decision (`shape.decide`): the network's border, the rectangle, the sides on printed rules or the
 page edge, the corners, then today's removed blocks inside the cut. Every number below is a row of the plan's
 "Measured values the tests draw from" table unless a comment says otherwise."""
+import dataclasses
 import math
 
 import numpy as np
 import pytest
 from scipy import ndimage as ndi
-from synthetic_frame import SIDES, make_border_page, make_page, measured_model
+from synthetic_frame import RULE_READING, SIDES, make_border_page, make_page, measured_model
 
-from sfzmaps.frame import corners, learned, rules, shape, snap
+from sfzmaps.frame import corners, learned, rules, shape, snap, spreads, year
 from sfzmaps.frame import decide as pixel
 from sfzmaps.frame.blocks import BlockBounds
 
@@ -20,6 +21,14 @@ BOUNDS = BlockBounds(rect_max=(225.0, 165.0), ellipse_max=(90.0, 90.0))
 PARAMS = shape.Params(lam_block=1e3)  # today's block cost (`run.PARAMS`)
 # the learned long-line curve as measured (amendment 6), which the block step still reads
 MEASURED_CURVE = learned.Chances(rule=(-6.03, 2.17, 1.46), ink=(0.16, 1.0))
+# the year's measured numbers (the Task 1 report's "Measured values", as `test_frame_year` takes them): `year_size`'s
+# two components, the free sizes (log share of the page's side), the exception share 0.5 / 52 and the network-off
+# share 0.5 / 176 (the coordinator's Jeffreys ruling)
+YEAR_MODEL = dataclasses.replace(
+    measured_model(), side_off=0.5 / 176, exception_share=0.5 / 52,
+    year_size=spreads.Family("px", (0.6157, 0.3843), (0.75, -1.19), (7.21, 162.20)),
+    free_width=spreads.Predictive("log share", 41.0, (-0.1513,), ((0.1769 ** 2,),)),
+    free_height=spreads.Predictive("log share", 43.0, (-0.2217,), ((0.1126 ** 2,),)))
 
 
 def _drawn(seed):
@@ -171,3 +180,67 @@ def test_frameless_page_only_loses_its_blocks():
     truth = tr["cls"] == 2
     assert (dec.removed & truth).sum() >= 0.999 * truth.sum()
     assert (dec.removed & ~truth).sum() <= 0.05 * truth.sum()
+
+
+@pytest.fixture(scope="module")
+def synthetic_page():
+    """A level page with filleted corners (radius 105 px, one printed arc ring, as `test_frame_corners`' fillet page)
+    whose frame's rules read as measured beside framed sides (`RULE_READING`): (lum, p)."""
+    lum, p, _ = make_border_page(1800, 2400, 0.0, OFFS, border=_drawn(6), arcs=dict(radius=105, rings=1, gap=10),
+                                 rule_reading=RULE_READING)
+    return lum, p
+
+
+def _in_passes(lum, p, model, sheet_year=None):
+    """The page through the passes as the one sheet of its year: (record, year, the sheet's `SheetYear`, its page
+    corners, the year's corners); `sheet_year` stands in for the year's choice when given."""
+    rec = shape.sides_pass(p, lum, model, sid=("synthetic", 1))
+    yr = year.infer_year([rec.sheet], model)
+    sy = yr.sheets[rec.sheet.sid] if sheet_year is None else sheet_year
+    page = shape.corners_pass(rec, p, lum, model, sy, L_max=float(max(lum.shape)))
+    return rec, yr, sy, page, corners.year_corners([page], model)
+
+
+def test_decide_in_passes_with_a_one_sheet_year_equals_decide_alone(synthetic_page):
+    # sides_pass -> infer_year([that sheet]) -> corners_pass -> year_corners([it]) -> decide(...): the deletion of
+    # `decide` with no year. A lone sheet shares at the prior 1 - e and takes its own choice (`year.infer_year`), and
+    # one page's year corners are its own (`corners.year_corners`), so both paths cut the same
+    lum, p = synthetic_page
+    rec, yr, sy, page, yc = _in_passes(lum, p, YEAR_MODEL)
+    assert sy.shares > 0.5 and yc.post_u is not None  # the sharing path, with a radius posterior
+    dec, cut = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, record=rec, sheet_year=sy, year_corners=yc,
+                            page_corners=page, year_frame=yr)
+    dec0, cut0 = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS)
+    assert (dec.outside == dec0.outside).all() and (dec.removed == dec0.removed).all()
+    assert cut.sides == cut0.sides == year.own_choice(rec.sheet, YEAR_MODEL)  # ruling R1: the best pair, alone too
+    assert {c: (g.kind, g.box, g.radius) for c, g in cut.corners.items()} == {
+        c: (g.kind, g.box, g.radius) for c, g in cut0.corners.items()}
+    assert all(g.kind == "fillet" for g in cut.corners.values())
+    assert cut.shares == sy.shares and cut0.shares is None and cut0.year is None
+    assert cut.year == dict(w=yr.w, h=yr.h, w_sd=yr.w_sd, h_sd=yr.h_sd, w_lower_only=yr.w_lower_only,
+                            h_lower_only=yr.h_lower_only, p_round=yc.p_round)
+
+
+def test_decide_takes_the_years_sides(synthetic_page):
+    # a SheetYear choosing each side's runner-up candidate (the second best by its own score among the candidates on
+    # its own half of the page: here each side's outer bar; with the network's edge allowed to be off, a side's
+    # runner-up over the whole page can be a rule of the opposite side): the cut sits on it, at the page's middle row
+    # and column (the page is level, so a side's across coordinate is its px row or column less the page's half size)
+    lum, p = synthetic_page
+    rec = shape.sides_pass(p, lum, YEAR_MODEL, sid=("synthetic", 1))
+    runner = {s: sorted((c for c in rec.cands[s] if snap.INWARD[s] * c.inner < 0), key=lambda c: -c.score)[1]
+              for s in SIDES}
+    sides = {s: snap.EdgeChoice(c.kind, c.inner, c.line, 0.9, 1.0, c.offset, c.coverage) for s, c in runner.items()}
+    rec, yr, sy, page, yc = _in_passes(lum, p, YEAR_MODEL, year.SheetYear(0.99, sides))
+    dec, cut = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, record=rec, sheet_year=sy, year_corners=yc,
+                            page_corners=page, year_frame=yr)
+    own = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS)[1].sides
+    h, w = lum.shape
+    rows = np.flatnonzero(~dec.deleted[:, w // 2])
+    cols = np.flatnonzero(~dec.deleted[h // 2])
+    kept = {"top": rows[0], "bottom": rows[-1] + 1, "left": cols[0], "right": cols[-1] + 1}  # the cut's faces
+    centre = {"top": h / 2, "bottom": h / 2, "left": w / 2, "right": w / 2}
+    for s in SIDES:
+        assert (cut.sides[s].kind, cut.sides[s].line) == (runner[s].kind, runner[s].line)
+        assert cut.sides[s].position != own[s].position
+        assert abs(kept[s] - (centre[s] + runner[s].inner)) <= 1.0, (s, kept[s], centre[s] + runner[s].inner)
