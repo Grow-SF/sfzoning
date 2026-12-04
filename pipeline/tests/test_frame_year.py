@@ -148,8 +148,9 @@ def test_censored_page_edges_just_over_a_tight_year_take_the_ruled_pair():
 
 
 def _odd(model):
-    # a frame 1500 x 1500 (500 px off the year on both axes) on a page sized to the free shares
-    return _sheet(("y", "p06"), 1500.0, 1500.0, page=(1875, 1745), model=model)
+    # the brief's case: a frame 1300 x 1300 (no pair within 300 px of the year's 1000 on either axis) on a page sized
+    # to the free shares
+    return _sheet(("y", "p06"), 1300.0, 1300.0, page=(1625, 1512), model=model)
 
 
 def test_odd_sheet_is_an_exception():
@@ -246,13 +247,114 @@ def test_only_page_edges_on_an_axis_does_not_crash():
     sheets = [_sheet(("y", f"p{k:02d}"), SIZE + d, SIZE, page=(1000 + 3 * k, PAGE[1]), rules=("left", "right"),
                      model=model) for k, d in enumerate((0.0, 2.0, -2.0, 1.0, -1.0, 0.5))]
     y = year.infer_year(sheets, model)
-    assert np.isfinite([y.w, y.h, y.w_sd, y.h_sd]).all()
-    assert abs(y.w - SIZE) < 3 and 1000 <= y.h <= 1015
+    assert np.isfinite([y.w, y.h, y.w_sd]).all() and abs(y.w - SIZE) < 3 and not y.w_lower_only
+    # the height is bounded from below only: flagged, the largest sharing cut, no sd
+    assert y.h_lower_only and np.isnan(y.h_sd)
+    cuts = [sy.sides["bottom"].position - sy.sides["top"].position for sy in y.sheets.values() if sy.shares > 0.5]
+    assert cuts and y.h == max(cuts)
     for sh in sheets:
         sy = y.sheets[sh.sid]
         assert 0.0 <= sy.shares <= 1.0
         assert sy.sides["top"].kind == "page edge" and sy.sides["bottom"].kind == "page edge"
         assert sy.sides["left"].kind == "rule"
+
+
+def test_padding_the_grid_moves_nothing():
+    # the grid's range is computational: padding it (2,000 or 8,000 px past f's reach) moves no P(shares), no mode,
+    # no choice; a two-sheet year (its prior matters most), the odd-sheet year and a page-edge-only height
+    model = _model()
+    fixtures = [
+        _year_sheets(2),
+        _year_sheets(5) + [_odd(model)],
+        [_sheet(("y", f"p{k:02d}"), SIZE + d, SIZE, page=(1000 + 3 * k, PAGE[1]), rules=("left", "right"),
+                model=model) for k, d in enumerate((0.0, 2.0, -2.0))],
+    ]
+    for sheets in fixtures:
+        a = year.infer_year(sheets, model)
+        for pad in (2000.0, 8000.0):
+            b = year.infer_year(sheets, model, pad=pad)
+            assert (b.w, b.h, b.w_lower_only, b.h_lower_only) == (a.w, a.h, a.w_lower_only, a.h_lower_only)
+            for sh in sheets:
+                assert b.sheets[sh.sid].shares == pytest.approx(a.sheets[sh.sid].shares, rel=1e-9, abs=1e-12)
+                assert _kinds(b.sheets[sh.sid].sides) == _kinds(a.sheets[sh.sid].sides)
+
+
+SMALL = spreads.Family("px", (0.6, 0.4), (0.0, 0.0), (2.0, 20.0))  # a small-scale spread, so a plain grid is cheap
+
+
+def _small_year(model):
+    """Four sheets on ~120 px pages: two ruled at 100 +- 1, one cut inside its frame on width (page edges 98 apart,
+    censored) and one 20 px off on both axes (P(shares) between 0 and 1)."""
+    return [_sheet(("s", "p0"), 100.0, 100.0, page=(125, 116), model=model),
+            _sheet(("s", "p1"), 101.0, 99.0, page=(125, 116), model=model),
+            _sheet(("s", "p2"), 98.0, 100.0, page=(125, 98), rules=("top", "bottom"), model=model),
+            _sheet(("s", "p3"), 120.0, 120.0, page=(150, 140), model=model)]
+
+
+def _plain_shares(sheets, model):
+    """P(shares) of each sheet from the module's formulas by plain scipy sums on an independent grid (1 px, offset
+    half a px, 5-1000 px: the prior's mass beyond is under 1e-15)."""
+    fam, e = model.year_size, model.exception_share
+    grid = np.arange(5.5, 1000.0, 1.0)
+    pw, ph = np.median([s.shape[1] for s in sheets]), np.median([s.shape[0] for s in sheets])
+
+    def prior(free, pmed):
+        return t.logpdf(np.log(grid / pmed), free.df, free.mean[0], math.sqrt(free.cov[0][0])) - np.log(grid)
+
+    def share(p):  # (k, grid)
+        rows = []
+        for m, s in zip(fam.means, fam.sds):
+            x = p.d[:, None] - grid[None, :]
+            rows.append(logsumexp(p.q[:, None] + np.where(p.censored[:, None], norm.logsf(x, m, s),
+                                                          norm.logpdf(x, m, s)), axis=0))
+        return np.array(rows)
+
+    def free(p, page, f):
+        z = np.log(p.d / page)
+        sc = math.sqrt(f.cov[0][0])
+        return logsumexp(p.q + np.where(p.censored, t.logsf(z, f.df, f.mean[0], sc),
+                                        t.logpdf(z, f.df, f.mean[0], sc) - np.log(p.d)))
+
+    terms = [(share(s.width), share(s.height),
+              math.log(e) + free(s.width, s.shape[1], model.free_width) + free(s.height, s.shape[0], model.free_height))
+             for s in sheets]
+    lpi = np.log(fam.weights)
+    T = [np.array([[np.logaddexp(math.log1p(-e) + a[kw][:, None] + b[kh][None, :], x) for kh in range(2)]
+                   for kw in range(2)]) for a, b, x in terms]
+    lp = (lpi[:, None, None, None] + lpi[None, :, None, None] + prior(model.free_width, pw)[:, None]
+          + prior(model.free_height, ph)[None, :] + sum(T))
+    out = []
+    for (a, b, x), Ts in zip(terms, T):
+        loo = lp - Ts
+        s1 = math.log1p(-e) + logsumexp(a[:, None, :, None] + b[None, :, None, :] + loo) - logsumexp(loo)
+        out.append(float(np.exp(s1 - np.logaddexp(s1, x))))
+    return out
+
+
+def test_shares_match_a_plain_computation(monkeypatch):
+    model = dataclasses.replace(_model(), year_size=SMALL)
+    sheets = _small_year(model)
+    plain = _plain_shares(sheets, model)
+    assert 0.01 < plain[3] < 0.99  # the off sheet is a real question
+    y = year.infer_year(sheets, model)
+    np.testing.assert_allclose([y.sheets[s.sid].shares for s in sheets], plain, rtol=1e-8)
+    monkeypatch.setattr(year, "_TINY_SUM", math.inf)  # every leave-one-out sum redone in logs
+    y = year.infer_year(sheets, model)
+    np.testing.assert_allclose([y.sheets[s.sid].shares for s in sheets], plain, rtol=1e-8)
+
+
+def test_own_choice_without_a_valid_pair_takes_the_page_edges():
+    # every width pair crosses or is impossible: the axis takes its page edges, never each side's best alone
+    model = _model()
+    sh = _sheet(("z", "p01"), SIZE, SIZE, model=model)
+    left = [snap.Candidate("rule", 900.0, 0, 1.0, 0.0, -3.0),
+            snap.Candidate("page edge", 0.0, None, 1.0, 0.0, -math.inf)]
+    right = [snap.Candidate("rule", 100.0, 1, 1.0, 0.0, -3.0),
+             snap.Candidate("page edge", float(PAGE[1]), None, 1.0, 0.0, -math.inf)]
+    sh = _with(sh, left=left, right=right)
+    assert len(sh.width.d) == 0
+    own = year.own_choice(sh, model)
+    assert own["left"].kind == own["right"].kind == "page edge" and own["left"].certainty == 1.0
 
 
 def test_grid_step_halving_changes_no_choice():
