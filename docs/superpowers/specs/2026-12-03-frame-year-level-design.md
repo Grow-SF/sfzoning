@@ -113,7 +113,11 @@ a text, inset or coastal sheet differs on both):
   count, (count + 1/2) / (sheets + 1) (my call: the labels hold no such sheet; the inset, coastal and text sheets
   are found by the mixture, not listed).
 - (W, H) on a 2-D grid fine enough that halving its step changes no sheet's choice (computational); the posterior
-  is kept, not only its mode.
+  is kept, not only its mode. (W, H) have a proper prior, g on the series' median page side per axis (my call after
+  the Task 3 review: a flat prior over the grid made P(shares) and the mode depend on the grid's range). An axis on
+  which every pair of the year is a page-edge pair is reported as a lower bound, not a mode.
+- In P(shares), a page-edge pair is a lower bound in both branches (f's and g's survival), so the two branches'
+  evidence is in one unit; choosing a sheet's own cut uses g's density (below).
 - Each year-axis follows ONE of `year_size`'s components, not each sheet independently (my call, after Task 3 and
   the measured leads, 2026-12-03: the labels show tight years, e.g. every height within 30 px, and loose ones, the
   1929/1935 widths in two groups near 4,750 and 5,270 px; a per-sheet mixture let a sheet 150-300 px off a tight
