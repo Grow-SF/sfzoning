@@ -126,10 +126,10 @@ a text, inset or coastal sheet differs on both):
 - A sheet's own pair (the exception branch, and every per-page decision with no year) is the best pair of opposite
   sides with positive spacing under q + log g, never each side's argmax alone (measured 2026-12-03: with the
   network-off component a side alone can take a rule on the far side of the page, 4,000-6,300 px from its fitted
-  side; the pair rule removes it). With no shared size (that choice and the exception branch's evidence) every pair,
-  page-edge pairs included, is weighed by g's density at its spacing; only the year branch treats a page-edge pair
-  as a lower bound (survival), since only there is a shared size to bound (my call: a probability beside a density
-  per px favoured page edges by 5-8 nats for units, not evidence).
+  side; the pair rule removes it). Choosing that pair weighs every pair, page-edge pairs
+  included, by g's density at its spacing, since the cut a page-edge pair makes has that spacing (my call: a
+  probability beside a density per px favoured page edges by 5-8 nats for units, not evidence). The evidence for
+  P(shares) treats a page-edge pair as a lower bound in both branches (above).
 
 ### 3. Each sheet's sides given the year
 
