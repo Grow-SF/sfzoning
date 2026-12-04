@@ -41,9 +41,10 @@ radii (log shares of the page's long side); the year's frame (`_year_fields`): t
 series' frame size, the free size as a share of the page's side, the chance a sheet does not share its year's frame
 (the labelled sheets' expected count of exceptions under the year model itself, its Jeffreys predictive, iterated to
 its fixed point: `exception_share_field`), and the overhang a page edge cuts off a year's frame (`overhang_field`,
-ruling C's; the year model's own fit of it, jointly with e, is `year_share_fit`). The point families are centred on
-0 (their median taken off: where the border sits about the labelled sides is `fit_side`'s, not each point's); the
-fitted families keep their measured means. A family with no data is None and its corner kind's count 0 (never offered).
+ruling C's; the year model's own posterior predictive, fitted jointly with e, is `year_share_fit`, not yet wired in).
+The point families are centred on 0 (their median taken off: where the border sits about the labelled sides is
+`fit_side`'s, not each point's); the fitted families keep their measured means. A family with no data is None and
+its corner kind's count 0 (never offered).
 
 Owner rules: every number of the frame decision measured on the training frames (the test frames never fit
 anything), families Gaussian or mixtures counted by held-out likelihood, nothing typed; one method for every map.
@@ -60,7 +61,7 @@ import numpy as np
 from scipy import ndimage as ndi
 from scipy import sparse
 from scipy.optimize import brentq, linprog, minimize
-from scipy.special import stdtrit
+from scipy.special import log_ndtr, ndtr, ndtri, stdtr, stdtrit
 from scipy.stats import norm
 
 from sfzmaps.frame import corners, spreads, year
@@ -997,12 +998,19 @@ def _year_only_model(year_size, free: dict, overhang, e: float) -> BorderModel:
                        overhang=overhang)
 
 
-def _labelled_series(measures: list[PageMeasure]) -> dict[str, list[year.SheetSides]]:
+def _censored(sh: year.SheetSides) -> bool:
+    return bool(sh.width.censored.any() or sh.height.censored.any())
+
+
+def _labelled_series(measures: list[PageMeasure], uncensored: bool = False) -> dict[str, list[year.SheetSides]]:
     """The labelled sheets as the year model's input, by series, of the series with two or more labelled sheets (a
-    lone sheet carries no evidence on the exception share: `exception_share_field`)."""
+    lone sheet carries no evidence on the exception share: `exception_share_field`); `uncensored`: only the sheets
+    with no page-edge side (with no overhang measured a page-edge sheet's spacing carries no evidence on sharing)."""
     by = {}
     for m in measures:
-        by.setdefault(m.sid[0], []).append(_label_sheet(m))
+        sh = _label_sheet(m)
+        if not (uncensored and _censored(sh)):
+            by.setdefault(m.sid[0], []).append(sh)
     return {k: v for k, v in sorted(by.items()) if len(v) >= 2}
 
 
@@ -1037,11 +1045,14 @@ def exception_share_field(measures: list[PageMeasure], year_size: Family | None,
     after `_FIXED_POINT_CAP` steps). A sheet alone in its series carries no evidence: its P(shares) is the prior
     1 - e, so it would add e to the count and 1 to n, which leaves the fixed point unchanged (e (n + 1) = sum + 1/2
     either way); it is left out. With no `year_size` there is no year model and no sheet's P is measured: every sheet
-    is as a lone one, and e is the Jeffreys predictive of no evidence, 1/2.
+    is as a lone one, and e is the Jeffreys predictive of no evidence, 1/2. With no `overhang` (no labelled page-edge
+    axis has a reference to measure it on) a page-edge sheet's spacing is a crop of unknown size, no evidence on
+    whether it shares: those sheets are left out like lone ones (the year model would read their censored spacing as
+    impossible for a sharing sheet and count each as an exception), and the count is over the rest.
 
     f_k (`year_size`) is still measured assuming every labelled sheet shares its year's frame (`_year_fields`): a
     known remainder."""
-    series = _labelled_series(measures)
+    series = _labelled_series(measures, uncensored=overhang is None)
     n = sum(len(v) for v in series.values())
     if year_size is None or n == 0:
         return 0.5, {"sheets": n, "note": "no year model on the labels: the Jeffreys predictive of no evidence"}
@@ -1103,34 +1114,77 @@ def _overhang_values(measures: list[PageMeasure]) -> tuple[list[OverhangValue], 
 
 
 class ImproperPosterior(ValueError):
-    """The overhang's posterior under the Jeffreys prior does not fall off where h degenerates
-    (`overhang_posterior`): the likelihood keeps a plateau there, over which the prior's mass is infinite."""
+    """The overhang's posterior does not fall under eps of its peak in some direction of (mu, log sigma) however far
+    its grid is widened (`overhang_posterior`): it is not proper on these values."""
 
 
 _OH_DLOG = 1.0 / 32  # computational: the o-cells' log width (h's density moves ~3% across one), / `fine`
 _OH_DPX = 1.0 / 8  # computational: o-cells at most this share of f's narrowest sd wide (out to f's reach), / `fine`
 _OH_COARSE = 48  # computational: points a side of the grids that locate the posterior, x `fine`
-_OH_STEP = 1.0  # computational: the final grid's step in posterior sds on each axis, / `fine`
+_OH_STEP = 0.5  # computational: the final grid's step in posterior sds on each axis, / `fine` (on the labels 1 sd moved
+#   h's 10% quantile by 3%, 0.5 -> 0.25 by 1e-6)
 _OH_BLOCK = 256  # computational: grid points per block of the o-cell sums (memory only)
+_OH_DX = 1.0 / 2  # computational: the x-cells of the Fisher information at most this share of f's narrowest sd wide
+_OH_REACH = 4.0  # computational: the final grid's first reach from the peak in posterior sds (then doubled)
+_OH_WIDEN = 40  # computational: doublings of the grid a side before a posterior still over eps there raises
 
 
 @dataclass
 class _OhLik:
     """The overhang likelihood's pieces on the o-cells: `edges` (0 first), `lf` (values, K + 1, cells) per value the
     log mean density over each cell of f'_k(o - x_i) (K rows) and of g_i(d_i + o) (last row), `groups` the values'
-    indices per series-axis group, `log_pi` the components' log weights."""
+    indices per series-axis group, `log_pi` the components' log weights; for the prior (`log_prior`), per value the
+    chance of each x-cell given o at each o-cell's middle, `kf` (values, cells, x-cells) a sharing sheet's (x = o -
+    eps, eps ~ f'_k, mixed over k by pi_k) and `kg` an exception's (x = W_ref + o - S, S ~ g_i)."""
 
     edges: np.ndarray
     lf: np.ndarray
     groups: list[list[int]]
     log_pi: np.ndarray
+    kf: np.ndarray
+    kg: np.ndarray
+
+    def log_prior(self, mu: np.ndarray, ls: np.ndarray, e: float) -> np.ndarray:
+        """The Jeffreys prior of the observed values, log sqrt det I(mu, log sigma), up to a constant: I the Fisher
+        information of the labels' x values summed over the values, each value's x distributed as its per-value
+        likelihood mixed over k, (1 - e) sum_k pi_k (f'_k * h)(x) + e (g_i * h)(W_ref,i - x), binned on the x-cells
+        (the information of x read to its cell: computational, it converges as the cells are refined). Each bin's
+        chance and its derivatives in mu and log sigma are sums over the o-cells of h's mass there (and its
+        derivatives, exact: normal densities at the cells' edges) times the bin's chance given o at the cell's
+        middle. The information is taken in the coordinates (c, t) = (-mu / S, log sigma), S = sqrt(sigma^2 + 1)
+        (`_cell_mass_grad`), the prior in (mu, log sigma) its root determinant over the Jacobian S (Jeffreys's prior
+        is the same in any coordinates): as sigma -> inf every direction but c's changes the x values' distribution
+        less and less, and in (mu, log sigma) the determinant of the nearly rank-one I would cancel to float64's
+        resolution, in (c, t) its terms stay apart (computational: exact either way). The masses and gradients are
+        scaled together to at most 1 a point (I scales as their scale, its determinant as its square, taken back in
+        logs), so that no G^2 / P overflows where all of h's mass on the cells underflows. -inf where the information
+        is singular."""
+        lo = np.log(self.edges[1:])
+        ks = [(1.0 - e) * self.kf[i] + e * self.kg[i] for i in range(len(self.kf))]
+        out = np.empty(len(mu))
+        for j0 in range(0, len(mu), _OH_BLOCK):
+            mb, sb = mu[j0:j0 + _OH_BLOCK], np.exp(ls[j0:j0 + _OH_BLOCK])
+            m, d_c, d_t, log_s = _cell_mass_grad(lo, mb, sb)
+            sc = np.maximum.reduce([np.abs(d_c).max(axis=1), np.abs(d_t).max(axis=1), m.max(axis=1)])
+            sc = np.where(sc > 0, sc, 1.0)
+            m, d_c, d_t = m / sc[:, None], d_c / sc[:, None], d_t / sc[:, None]
+            aa, ab, bb = (np.zeros(len(mb)) for _ in range(3))
+            for k in ks:
+                pk, ak, bk = m @ k, d_c @ k, d_t @ k
+                rp = np.sqrt(pk)
+                ak = np.divide(ak, rp, out=np.zeros_like(ak), where=pk > 0)  # G / sqrt(P): no 1 / P to overflow
+                bk = np.divide(bk, rp, out=np.zeros_like(bk), where=pk > 0)
+                aa += (ak * ak).sum(axis=1)
+                ab += (ak * bk).sum(axis=1)
+                bb += (bk * bk).sum(axis=1)
+            det = aa * bb - ab * ab
+            with np.errstate(divide="ignore", invalid="ignore"):
+                out[j0:j0 + _OH_BLOCK] = np.where(det > 0, 0.5 * np.log(det) + np.log(sc) - log_s, -np.inf)
+        return out
 
     def log_mass(self, mu: np.ndarray, ls: np.ndarray) -> np.ndarray:
-        """(points, cells) log of the normal on log o at (mu, log sigma)'s mass over each o-cell."""
-        lo = np.full(len(self.edges), -np.inf)
-        lo[1:] = np.log(self.edges[1:])
-        z = (lo[None, :] - mu[:, None]) / np.exp(ls)[:, None]
-        return year._log_gauss_mass(z[:, :-1], z[:, 1:])
+        """(points, cells) log of the normal on log o at (mu, log sigma)'s mass over each o-cell (`_log_cell_mass`)."""
+        return _log_cell_mass(np.log(self.edges[1:]), mu, np.exp(ls))
 
     def terms(self, mu: np.ndarray, ls: np.ndarray) -> np.ndarray:
         """(points, values, K + 1) log of each value's share terms (f'_k * h)(x_i) and exception term (g_i * h)(d_i)
@@ -1162,6 +1216,67 @@ class _OhLik:
         for g in self.groups:
             out += year._lse(self.log_pi[None, :] + v[:, g, :].sum(axis=1), axis=1)
         return out
+
+
+_SLIVER = 1e-3  # computational: a cell this small a share of the normal's sd (and of its distance to it) is a sliver
+
+
+def _log_cell_mass(lo: np.ndarray, mu: np.ndarray, sig: np.ndarray) -> np.ndarray:
+    """(points, cells) log mass of the normal on log o (mu, sig) over the o-cells [0, e^lo[0]], [e^lo[c - 1],
+    e^lo[c]]. Computational, exact however wide or narrow the normal: the first cell and any cell that is not a
+    sliver from the nearer tails in logs (`log_ndtr`, the difference by expm1); a sliver (half-width h = (lo[c] -
+    lo[c - 1]) / 2 sig and h |z_m| both under `_SLIVER`, z_m its middle's z) as phi(z_m) 2h (1 + He_2(z_m) h^2 / 6 +
+    He_4 h^4 / 120 + He_6 h^6 / 5040), the integral of phi(z_m + v) = phi(z_m) sum_n He_n(-z_m) v^n / n! over |v| < h
+    (the next term under 1e-24 of the sum there), where the tails' difference would cancel."""
+    sg = sig[:, None]
+    z = (lo[None, :] - mu[:, None]) / sg
+    za, zb = z[:, :-1], z[:, 1:]
+    flip = za > 0
+    a, b = np.where(flip, -zb, za), np.where(flip, -za, zb)
+    la, lb = log_ndtr(a), log_ndtr(b)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        gen = np.where(np.isneginf(lb) | (la >= lb), -np.inf, lb + np.log(-np.expm1(la - lb)))
+        h = (np.diff(lo) / 2)[None, :] / sg
+        zm = (((lo[:-1] + lo[1:]) / 2)[None, :] - mu[:, None]) / sg
+        x2, h2 = zm * zm, h * h
+        ser = (-0.5 * x2 - 0.5 * math.log(2 * math.pi) + np.log(2 * h)
+               + np.log1p((x2 - 1) * h2 / 6 + (x2 * x2 - 6 * x2 + 3) * h2 * h2 / 120
+                          + (x2 * x2 * x2 - 15 * x2 * x2 + 45 * x2 - 15) * h2 * h2 * h2 / 5040))
+    rest = np.where((h < _SLIVER) & (np.abs(zm) * h < _SLIVER), ser, gen)
+    return np.concatenate([log_ndtr(z[:, :1]), rest], axis=1)
+
+
+def _cell_mass_grad(lo: np.ndarray, mu: np.ndarray, sig: np.ndarray):
+    """(mass, d mass / d c, d mass / d t, S), the first three (points, cells), of the normal on log o (mu, sig) over the
+    o-cells [0, e^lo[0]], [e^lo[c - 1], e^lo[c]], the derivatives in the coordinates c = -mu / S, t = log sigma, S =
+    sqrt(sigma^2 + 1) (`_OhLik.log_prior`): with z = (lo - mu) / sigma at each edge, dz/dc = S / sigma and dz/dt =
+    -(lo - mu / S^2) / sigma, so d mass = phi(zb) dzb - phi(za) dza. Computational, without cancellation however wide
+    or narrow the normal: the mass `_log_cell_mass`'s; phi(zb) - phi(za) from the edge nearer the middle times expm1
+    of the exponents' difference ((zb - za) from the edges' log difference), and d mass / dt as phi(zb) (dzb - dza) +
+    (phi(zb) - phi(za)) dza, dzb - dza = -(zb - za) exactly."""
+    sg = sig[:, None]
+    log_s = np.logaddexp(2 * np.log(sig), 0.0) / 2
+    s_over = np.exp(np.logaddexp(0.0, -2 * np.log(sig)) / 2)[:, None]  # S / sigma
+    m_s2 = (mu / np.exp(2 * log_s))[:, None]  # mu / S^2
+    z = (lo[None, :] - mu[:, None]) / sg  # the upper edges; the first cell's lower edge is -inf
+    zt = -(lo[None, :] - m_s2) / sg  # dz/dt at each upper edge
+    dz = np.diff(lo)[None, :] / sg
+    za, zb = z[:, :-1], z[:, 1:]
+    mass = np.exp(_log_cell_mass(lo, mu, sig))
+    c = 1.0 / math.sqrt(2.0 * math.pi)
+    base_a = np.abs(za) <= np.abs(zb)
+    zs = np.where(base_a, za, zb)
+    with np.errstate(over="ignore", invalid="ignore", under="ignore"):
+        q = -dz * (za + zb) / 2  # -(zb^2 - za^2) / 2
+        phs = c * np.exp(-0.5 * zs * zs)
+        em = np.where(base_a, np.expm1(q), np.expm1(-q))
+        dphi = np.where(base_a, phs * em, -phs * em)  # phi(zb) - phi(za)
+        phb = c * np.exp(-0.5 * zb * zb)
+        d_t = phb * -dz + dphi * zt[:, :-1]
+    p0 = c * np.exp(-0.5 * z[:, 0] ** 2)
+    d_c = np.concatenate([p0[:, None], dphi], axis=1) * s_over
+    d_t = np.concatenate([(p0 * zt[:, 0])[:, None], d_t], axis=1)
+    return mass, np.nan_to_num(d_c), np.nan_to_num(d_t), log_s
 
 
 def _oh_lik(values: list[OverhangValue], fam: Family, free: dict, fine: float) -> _OhLik:
@@ -1198,19 +1313,52 @@ def _oh_lik(values: list[OverhangValue], fam: Family, free: dict, fine: float) -
     groups = [[i for i, v in enumerate(values) if (v.series, v.axis) == k] for k in keys]
     with np.errstate(divide="ignore"):
         log_pi = np.log(np.asarray(fam.weights, np.float64))
-    return _OhLik(edges, lf, groups, log_pi)
+    # the x-cells of the prior's Fisher information: even, `_OH_DX` of f's narrowest sd wide, from where a sharing
+    # sheet's x can fall with o at 0 out to f's reach, then even in log x out to o's last cell, a tail cell each end
+    dx = s_min * _OH_DX / fine
+    x_lo = -max(max(m + s * year._Z_EPS for m, s in zip(fam.means, r)) for r in sp)
+    x_hi = max(reach, x_lo + dx)
+    xs = [x_lo + dx * np.arange(math.ceil((x_hi - x_lo) / dx) + 1)]
+    x_top = float(xs[-1][-1])
+    if x_top <= 0:
+        xs.append(np.array([max(o_lo, dx)]))
+        x_top = float(xs[-1][-1])
+    if edges[-1] > x_top:
+        xs.append(x_top * np.exp(dlog * np.arange(1, math.ceil(math.log(edges[-1] / x_top) / dlog) + 1)))
+    xe = np.concatenate([[-np.inf], *xs, [np.inf]])
+    xa, xb = xe[:-1], xe[1:]
+    mid = (a + b) / 2
+    pi = np.asarray(fam.weights, np.float64)
+    kf = np.zeros((len(values), len(a), len(xa)))
+    kg = np.empty((len(values), len(a), len(xa)))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        for i, (v, r) in enumerate(zip(values, sp)):
+            for w, m, sd in zip(pi, fam.means, r):  # eps = o - x in [o - xb, o - xa]
+                za = (mid[:, None] - xb[None, :] - m) / sd
+                zb = (mid[:, None] - xa[None, :] - m) / sd
+                kf[i] += w * np.where(za > 0, ndtr(-za) - ndtr(-zb), ndtr(zb) - ndtr(za))
+            mu_g, sc_g, df_g = year._pred_args(free[v.axis])
+            w_ref = v.x + v.d  # S = W_ref + o - x in [W_ref + o - xb, W_ref + o - xa]
+            sa, sb = w_ref + mid[:, None] - xb[None, :], w_ref + mid[:, None] - xa[None, :]
+            za = np.where(sa > 0, (np.log(np.where(sa > 0, sa, 1.0) / v.page) - mu_g) / sc_g, -np.inf)
+            zb = np.where(sb > 0, (np.log(np.where(sb > 0, sb, 1.0) / v.page) - mu_g) / sc_g, -np.inf)
+            za, zb = np.where(np.isposinf(sa), np.inf, za), np.where(np.isposinf(sb), np.inf, zb)
+            kg[i] = np.where(za > 0, stdtr(df_g, -za) - stdtr(df_g, -zb), stdtr(df_g, zb) - stdtr(df_g, za))
+    return _OhLik(edges, lf, groups, log_pi, np.maximum(kf, 0.0), np.maximum(kg, 0.0))
 
 
 @dataclass
 class _OhGrid:
-    """A grid in (mu, log sigma): `mu`, `ls` its points (flattened, mu major), `t` their `_OhLik.terms`, `shape`
-    (mu points, log sigma points), `box` (mu lo, mu hi, log sigma lo, log sigma hi)."""
+    """A grid in (mu, log sigma): `mu`, `ls` its points (flattened, first axis major), `t` their `_OhLik.terms`,
+    `shape` (points on the first axis, on the second), `box` (mu lo, mu hi, log sigma lo, log sigma hi), `lj` each
+    point's log cell area in (mu, log sigma) (0: equal cells)."""
 
     mu: np.ndarray
     ls: np.ndarray
     t: np.ndarray
     shape: tuple[int, int]
     box: tuple[float, float, float, float]
+    lj: np.ndarray | float = 0.0
 
 
 def _oh_grid(lik: _OhLik, box, n_mu: int, n_ls: int) -> _OhGrid:
@@ -1224,80 +1372,130 @@ def _plateau(lik: _OhLik, e: float) -> float:
     return float(lik.log_lik(np.moveaxis(lik.lf, 2, 0), e).max())
 
 
+def _oh_post(lik: _OhLik, g: _OhGrid, e: float) -> np.ndarray:
+    """The log posterior (up to a constant) at the grid's points: log likelihood + log Jeffreys prior."""
+    return lik.log_lik(g.t, e) + lik.log_prior(g.mu, g.ls, e)
+
+
 def _oh_peak(lik: _OhLik, e: float, box: list[float], n: int) -> tuple[float, np.ndarray]:
-    """The posterior's peak (log, flat prior) and where: from the best of an n x n grid on `box`, Nelder-Mead on
-    (mu, log sigma) to float64's resolution of the log (computational: it bounds the peak from below, exactly at
-    convergence)."""
+    """The posterior's peak (log) and where: from the best of an n x n grid on `box`, Nelder-Mead on (mu, log sigma)
+    to float64's resolution of the log (computational: it bounds the peak from below, exactly at convergence)."""
     g = _oh_grid(lik, box, n, n)
-    lp = lik.log_lik(g.t, e)
+    lp = _oh_post(lik, g, e)
     j = int(np.argmax(lp))
 
     def neg(v):
-        return -float(lik.log_lik(lik.terms(np.array([v[0]]), np.array([v[1]])), e)[0])
+        mu, ls = np.array([v[0]]), np.array([v[1]])
+        return -float(lik.log_lik(lik.terms(mu, ls), e)[0] + lik.log_prior(mu, ls, e)[0])
 
     r = minimize(neg, np.array([g.mu[j], g.ls[j]]), method="Nelder-Mead",
                  options={"xatol": 1e-9, "fatol": 1e-12, "maxiter": 4000})
     return max(-float(r.fun), float(lp[j])), (r.x if -r.fun >= lp[j] else np.array([g.mu[j], g.ls[j]]))
 
 
-def _oh_locate(lik: _OhLik, e: float, fine: float, pad: float) -> _OhGrid:
-    """The final grid (`overhang_posterior`): the peak found, the plateau checked against it, the data's box widened
-    upward until the posterior there is under eps of the peak, zoomed in, then at the posterior's sds."""
+def _oh_box(lik: _OhLik) -> list[float]:
+    """The data's box in (mu, log sigma): mu over the o-cells' range in log o, log sigma from the narrowest cell's log
+    width to the range's width."""
     lo_c = np.log(lik.edges[1:])
-    box = [float(lo_c[0]), float(lo_c[-1]), float(np.log(np.diff(lo_c).min())), float(np.log(lo_c[-1] - lo_c[0]))]
+    return [float(lo_c[0]), float(lo_c[-1]), float(np.log(np.diff(lo_c).min())), float(np.log(lo_c[-1] - lo_c[0]))]
+
+
+_SIDES = ("mu down", "mu up", "log sigma down", "log sigma up")
+
+
+def _edge_rel(lp: np.ndarray, top: float) -> list[float]:
+    """The posterior's largest value on each side of a grid (`_SIDES`), less the peak (logs)."""
+    return [float(lp[0].max()) - top, float(lp[-1].max()) - top, float(lp[:, 0].max()) - top,
+            float(lp[:, -1].max()) - top]
+
+
+class _Ridge:
+    """Coordinates (c, t) about the peak `at`: t = log sigma, c = (at[0] - mu) / S(t), S = sqrt(sigma^2 + sigma_0^2)
+    (sigma_0 the peak's): where sigma >> sigma_0 the share of h's sd its median sits under the peak's, along which the
+    posterior's tails run straight (mu -> -inf with sigma ~ |mu|: h a share Phi(c) of its mass at o -> 0; sigma -> inf
+    at fixed mu: c -> 0); where sigma << sigma_0 mu itself in units of sigma_0 (as sigma -> 0 the posterior spreads
+    over mu, h a point mass at any value). Steps `dc`, `dt`; each point's cell area in (mu, log sigma) is S(t) dc dt
+    (the Jacobian of (mu, log sigma) in (c, t))."""
+
+    def __init__(self, at, dc: float, dt: float):
+        self.at, self.dc, self.dt = (float(at[0]), float(at[1])), float(dc), float(dt)
+
+    def points(self, kc: np.ndarray, kt: np.ndarray):
+        c, t = self.dc * kc, self.at[1] + self.dt * kt
+        log_s = np.logaddexp(2 * t, 2 * self.at[1]) / 2
+        return self.at[0] - c * np.exp(log_s), t, log_s + math.log(self.dc * self.dt)
+
+
+def _oh_scales(lik: _OhLik, e: float, at, box: list[float], n: int) -> list[float]:
+    """The posterior's sds about its peak (the grid's scale only: computational), from n x n grids about the peak at
+    8 sds a side, from the data's box, until they move under a tenth."""
+    sd = None
+    b = box
+    for _ in range(_OH_WIDEN):
+        g = _oh_grid(lik, b, n, n)
+        lp = _oh_post(lik, g, e)
+        p = np.exp(lp - lp.max())
+        p /= p.sum()
+        new = [math.sqrt(float(p @ (v - float(p @ v)) ** 2)) for v in (g.mu, g.ls)]
+        steps = [(b[1] - b[0]) / (n - 1), (b[3] - b[2]) / (n - 1)]
+        new = [max(v, st / 2) for v, st in zip(new, steps)]  # under a step: resolved to the step's half
+        if sd is not None and all(abs(x - y) < 0.1 * y for x, y in zip(new, sd)):
+            return new
+        sd = new
+        b = [at[0] - 8 * sd[0], at[0] + 8 * sd[0], at[1] - 8 * sd[1], at[1] + 8 * sd[1]]
+    raise ValueError("overhang_posterior: the posterior's scale did not settle")
+
+
+def _oh_locate(lik: _OhLik, e: float, fine: float, pad: float) -> _OhGrid:
+    """The final grid (`overhang_posterior`): the peak; the posterior's sds there (`_oh_scales`); a lattice even in
+    the ridge coordinates (`_Ridge`) through the peak, `_OH_STEP` / fine of those sds a step, out `_OH_REACH` sds each
+    side, each side's reach doubled until the largest cell mass on that side is under eps of the largest (raises
+    `ImproperPosterior` after `_OH_WIDEN` doublings), and `pad` sds more each side (a superset)."""
+    box = _oh_box(lik)
     n = max(8, round(_OH_COARSE * fine))
     floor = math.log(year._EPS)
     peak, at = _oh_peak(lik, e, box, n)
-    plateau = _plateau(lik, e)
-    if plateau >= peak + floor:  # the widening below would never end (sigma -> inf tends to half the plateau)
-        raise ImproperPosterior(_improper(plateau, peak))
-    box = [min(box[0], at[0]), max(box[1], at[0]), min(box[2], at[1]), max(box[3], at[1])]
+    sd = _oh_scales(lik, e, at, box, n)
+    step = _OH_STEP / fine
+    rd = _Ridge(at, step * sd[0] / (math.sqrt(2) * math.exp(at[1])), step * sd[1])
+    k1 = math.ceil(_OH_REACH / step)
+    ext = [k1] * 4  # lattice steps from the peak: c up (mu down), c down (mu up), t down, t up
 
-    def post(b):
-        g = _oh_grid(lik, b, n, n)
-        lp = lik.log_lik(g.t, e).reshape(g.shape)
-        return g, lp, max(float(lp.max()), peak)
-
-    for _ in range(_FIXED_POINT_CAP):  # widen the upper sides until the posterior there is under eps of its peak
-        g, lp, top = post(box)
-        up_mu, up_ls = lp[-1].max() >= top + floor, lp[:, -1].max() >= top + floor
-        if not (up_mu or up_ls):
-            break
-        box[1] += (box[1] - box[0]) if up_mu else 0.0
-        box[3] += (box[3] - box[2]) if up_ls else 0.0
-    else:
-        raise ValueError("overhang_posterior: the posterior does not fall under eps of its peak upward")
-    for _ in range(_FIXED_POINT_CAP):  # zoom in to the points over eps of the peak and a point beyond each side
-        over = lp >= top + floor
-        im, il = np.nonzero(over.any(axis=1))[0], np.nonzero(over.any(axis=0))[0]
-        if len(im) and im[-1] - im[0] >= n - 3 and il[-1] - il[0] >= n - 3:
-            break
-        if not len(im):  # the region is narrower than a point: around the peak, a point each side
-            mus, lss = np.linspace(box[0], box[1], n), np.linspace(box[2], box[3], n)
-            dm, dl = mus[1] - mus[0], lss[1] - lss[0]
-            new = [float(at[0] - dm), float(at[0] + dm), float(at[1] - dl), float(at[1] + dl)]
+    def line(side):
+        if side < 2:
+            kt = np.arange(-ext[2], ext[3] + 1, dtype=np.float64)
+            kc = np.full(len(kt), ext[0] if side == 0 else -ext[1], dtype=np.float64)
         else:
-            mus, lss = np.linspace(box[0], box[1], n), np.linspace(box[2], box[3], n)
-            new = [float(mus[max(im[0] - 1, 0)]), float(mus[min(im[-1] + 1, n - 1)]),
-                   float(lss[max(il[0] - 1, 0)]), float(lss[min(il[-1] + 1, n - 1)])]
-        if new == box:
+            kc = np.arange(-ext[1], ext[0] + 1, dtype=np.float64)
+            kt = np.full(len(kc), -ext[2] if side == 2 else ext[3], dtype=np.float64)
+        mu, ls, lj = rd.points(kc, kt)
+        with np.errstate(all="ignore"):
+            lp = lik.log_lik(lik.terms(mu, ls), e) + lik.log_prior(mu, ls, e) + lj
+        return float(np.max(lp))  # nan where float64 cannot evaluate it
+
+    top = peak + rd.points(np.zeros(1), np.zeros(1))[2][0]
+    over = [True] * 4
+    for _ in range(_OH_WIDEN):
+        rel = [line(side) for side in range(4)]
+        if any(r == math.inf for r in rel):
+            raise ValueError("overhang_posterior: the posterior is not finite at its grid's edge")
+        top = max(top, *rel)
+        over = [not r < top + floor for r in rel]  # nan: not shown under
+        if not any(over) or any(math.isnan(r) for r in rel):
             break
-        box = new
-        g, lp, top = post(box)
-    else:
-        raise ValueError("overhang_posterior: the zoom did not settle")
-    p = np.exp(lp.ravel() - top)
-    p /= p.sum()
-    sd = [math.sqrt(float(p @ (v - float(p @ v)) ** 2)) for v in (g.mu, g.ls)]
-    # the final lattice: through the peak, `_OH_STEP` / fine posterior sds a step, over the box (and `pad` sds more)
-    axes = []
-    for c, s, lo, hi in ((at[0], sd[0], box[0], box[1]), (at[1], sd[1], box[2], box[3])):
-        step = s * _OH_STEP / fine
-        k0, k1 = math.floor((lo - pad * s - c) / step), math.ceil((hi + pad * s - c) / step)
-        axes.append(c + step * np.arange(k0, k1 + 1))
-    m, s = np.meshgrid(*axes, indexing="ij")
-    return _OhGrid(m.ravel(), s.ravel(), lik.terms(m.ravel(), s.ravel()), m.shape,
-                   (float(axes[0][0]), float(axes[0][-1]), float(axes[1][0]), float(axes[1][-1])))
+        ext = [2 * x if o else x for x, o in zip(ext, over)]
+    if any(over):
+        raise ImproperPosterior(
+            "overhang_posterior: widened %d times, the posterior's cells are still over eps of its largest toward %s "
+            "(or past float64's range there): not shown proper on these values" % (
+                _OH_WIDEN, ", ".join(sd for sd, o in zip(_SIDES, over) if o)))
+    kp = math.ceil(pad / step)
+    kc = np.arange(-ext[1] - kp, ext[0] + kp + 1, dtype=np.float64)
+    kt = np.arange(-ext[2] - kp, ext[3] + kp + 1, dtype=np.float64)
+    c, t = np.meshgrid(kc, kt, indexing="ij")
+    mu, ls, lj = rd.points(c.ravel(), t.ravel())
+    return _OhGrid(mu, ls, lik.terms(mu, ls), c.shape, (float(mu.min()), float(mu.max()), float(ls.min()),
+                                                        float(ls.max())), lj)
 
 
 def overhang_posterior(values: list[OverhangValue], year_size: Family, free: dict, e: float, fine: float = 1.0,
@@ -1305,8 +1503,10 @@ def overhang_posterior(values: list[OverhangValue], year_size: Family, free: dic
     """The overhang h under the year model (ruling D), fitted on the labelled page-edge axes `values`: (h, info,
     grid, lik), h the posterior predictive, a `Family` on "log px" (a mixture of normals on log o).
 
-    Model: log o ~ N(mu, sigma), Jeffreys prior p(mu, sigma) ∝ 1/sigma (flat in (mu, log sigma), as
-    `spreads.Predictive.of`). Value i of series-axis group G is x_i = W_ref,i - d_i (`OverhangValue`). Given the
+    Model: log o ~ N(mu, sigma), prior the Jeffreys prior of the observed values, sqrt det I(mu, log sigma), I the
+    Fisher information of the labels' x under the per-value likelihood below (`_OhLik.log_prior`; each value's x
+    mixed over k by pi_k, so a group of several values is charged the information of its values one at a time,
+    exact for a group of one). Value i of series-axis group G is x_i = W_ref,i - d_i (`OverhangValue`). Given the
     group's component k of `year_size` (its prior the component's weight pi_k) a sharing sheet's x is o - eps, eps ~
     f'_k = N(m_k, s_k^2 (1 + 1/n_ref,i)) (the sheet's own spread plus W_ref's error), so its likelihood is
     (f'_k * h)(x_i); an exception's spacing is a free size cut by an overhang, (g_i * h)(d_i), g_i the measured free
@@ -1318,22 +1518,20 @@ def overhang_posterior(values: list[OverhangValue], year_size: Family, free: dic
     are flat across it), then cells even in log o `_OH_DLOG` wide until they would be wider than `_OH_DPX` of f's
     narrowest sd, then even in o at that width out to f's reach, then even in log o again out to g's upper eps tail
     (h's mass beyond adds under eps of every term's peak). The posterior is taken on a grid in (mu, log sigma)
-    (`_oh_locate`): a box from the data (mu over the o-cells' range in log o, log sigma from the narrowest cell's log
-    width to the range's width); the peak, from the best point of a grid on it by Nelder-Mead; the box widened on its
-    upper sides until the posterior there is under eps of the peak, then zoomed in to the points over eps of the peak
-    and one point beyond each side, `_OH_COARSE` points a side each time; the final grid a lattice through the peak at
-    `_OH_STEP` of the posterior's sd a step per axis over that box (`pad` posterior sds more each side: a superset).
-    Each final point is one normal on log o in h, its weight the point's posterior mass (equal cells), components
-    under eps of the total pruned. Grid, cells and zoom are computational: `fine` divides every step, and the tests
-    show refining and padding move nothing.
+    (`_oh_locate`): the peak, from the best point of a `_OH_COARSE`-a-side grid on a box from the data (mu over the
+    o-cells' range in log o, log sigma from the narrowest cell's log width to the range's width) by Nelder-Mead; the
+    posterior's sds about it; then a lattice even in the ridge coordinates (`_Ridge`: (c, t) = ((mu_peak - mu) /
+    sigma, log sigma), in which the posterior's tails toward mu -> -inf with sigma ~ |mu| and toward sigma -> inf
+    run straight), `_OH_STEP` of those sds a step, widened on each side until the largest cell mass on that side is
+    under eps of the largest (`pad` sds more each side). Each point is one normal on log o in h, its
+    weight the point's posterior mass (density times its cell's area), components under eps of the total pruned.
+    Grid, cells and zoom are computational: `fine` divides every step, and the tests show refining and padding move
+    nothing.
 
-    Under this prior the posterior is proper only where the likelihood vanishes as h degenerates. As sigma -> 0 (at
-    any mu) or mu -> -inf (at any sigma) it tends to the labels' likelihood with h a point mass (`_plateau`), and as
-    sigma -> inf to it with half of h at o -> 0 (the other half beyond every value); these are positive (the f' and g
-    terms are positive everywhere) and the prior's mass there is infinite, so the posterior is improper for every data
-    set. A plateau under eps of the peak is below float64's resolution of the posterior per unit of (mu, log sigma)
-    and the grid ends where the posterior falls under it; a plateau at or over eps of the peak raises
-    `ImproperPosterior` (a prior is then a ruling to make, not a computational choice).
+    The likelihood keeps a plateau where h degenerates (sigma -> 0, mu -> -inf, sigma -> inf: `_plateau`); the
+    Jeffreys prior of the observation vanishes there (h's moves change the x values' distribution less and less), and
+    the posterior is proper when the widening ends; one still over eps of its largest cell after `_OH_WIDEN`
+    widenings a side (or past float64's range) raises `ImproperPosterior`.
 
     `grid`, `lik`: a previous call's, reused (on a fixed grid only e moves the posterior); `info` the fit's numbers."""
     if lik is None:
@@ -1341,14 +1539,13 @@ def overhang_posterior(values: list[OverhangValue], year_size: Family, free: dic
     floor = math.log(year._EPS)
     if grid is None:
         grid = _oh_locate(lik, e, fine, pad)
-    lp = lik.log_lik(grid.t, e)
+    lp = _oh_post(lik, grid, e) + grid.lj  # each point's log posterior mass (its cell's area)
     top = float(lp.max())
     plateau = _plateau(lik, e)
-    if plateau >= top + floor:
-        raise ImproperPosterior(_improper(plateau, top))
     lpg = lp.reshape(grid.shape)
-    if max(lpg[0].max(), lpg[-1].max(), lpg[:, 0].max(), lpg[:, -1].max()) >= top + floor:
-        raise ValueError("overhang_posterior: the posterior is over eps of its peak at its grid's edge")
+    edges = _edge_rel(lpg, top)
+    if max(edges) >= floor:
+        raise ValueError("overhang_posterior: the posterior's cells are over eps of the largest at its grid's edge")
     p = np.exp(lp - top)
     keep = p >= year._EPS * p.sum()  # components under eps of the total pruned (computational)
     w = p[keep] / p[keep].sum()
@@ -1359,24 +1556,21 @@ def overhang_posterior(values: list[OverhangValue], year_size: Family, free: dic
     sd = [math.sqrt(float(p @ (grid.mu - mean[0]) ** 2)), math.sqrt(float(p @ (grid.ls - mean[1]) ** 2))]
     info = {"values": len(values), "groups": len(lik.groups), "grid": list(grid.shape), "box": list(grid.box),
             "o_cells": len(lik.edges) - 1, "components": len(w), "posterior_mean (mu, log sigma)": mean,
-            "posterior_sd (mu, log sigma)": sd, "plateau_over_peak": math.exp(plateau - top),
+            "posterior_sd (mu, log sigma)": sd, "x_cells": lik.kf.shape[2],
+            "edge_cells_over_largest (mu down, mu up, log sigma down, log sigma up)": [math.exp(r) for r in edges],
+            "likelihood_plateau_over_its_peak_on_the_grid": math.exp(plateau - float(lik.log_lik(grid.t, e).max())),
             "o_quantiles (10, 50, 90)": [mix_quantile(h, q) for q in (0.1, 0.5, 0.9)]}
     return h, info, grid, lik
 
 
-def _improper(plateau: float, top: float) -> str:
-    return (f"overhang_posterior: where h degenerates (sigma -> 0, or mu -> -inf) the labels' likelihood tends to "
-            f"{math.exp(plateau - top):.3g} of its peak, at or over eps: under the Jeffreys prior the posterior is "
-            f"improper on these values")
-
-
 def mix_quantile(h: Family, q: float) -> float:
-    """The `q` quantile of o under h (a `Family` on log o): exp of the mixture's quantile on log o (to the float64
-    spacing; computational)."""
+    """The `q` quantile of o under h (a `Family` on log o): exp of the mixture's quantile on log o, which lies between
+    its components' least and greatest q quantiles (taken a widest sd and 1 further out each way, so the bracket holds
+    after rounding; to the float64 spacing; computational)."""
     w, m, s = (np.asarray(v, np.float64) for v in (h.weights, h.means, h.sds))
-    lo, hi = float((m - 40 * s).min()), float((m + 40 * s).max())
-    return math.exp(brentq(lambda u: float(w @ norm.cdf((u - m) / s)) - q, lo, hi, xtol=1e-15,
-                           rtol=4 * float(np.finfo(np.float64).eps)))
+    qs, out = m + s * ndtri(q), float(s.max()) + 1.0
+    return math.exp(brentq(lambda u: float(w @ norm.cdf((u - m) / s)) - q, float(qs.min()) - out, float(qs.max()) + out,
+                           xtol=1e-15, rtol=4 * float(np.finfo(np.float64).eps), maxiter=10000))
 
 
 def year_share_fit(measures: list[PageMeasure], year_size: Family | None, free: dict, fine: float = 1.0):
@@ -1386,7 +1580,12 @@ def year_share_fit(measures: list[PageMeasure], year_size: Family | None, free: 
     point (computational stop: e moving under `_FIXED_POINT_TOL`, h a function of e on the grid fixed at the first
     step, whose edges are checked under eps of the final posterior's peak; raises after `_FIXED_POINT_CAP` steps).
     With no overhang value or no `year_size`: h None and e from `exception_share_field` with no overhang.
-    `ImproperPosterior` propagates (`overhang_posterior`)."""
+    `ImproperPosterior` propagates (`overhang_posterior`).
+
+    Not wired into `fit_border_model` yet: under the Jeffreys prior of the observation the posterior's tails are
+    polynomial, so h is a mixture of thousands of normals with sds from ~1e-3 to ~1e20 on log o, and
+    `year.infer_year`'s grids, keyed on h's narrowest component and its eps range, grow ~20 times slower (and, with
+    a free size from few sheets, too large to build)."""
     values, no_ref = _overhang_values(measures)
     series = _labelled_series(measures)
     n = sum(len(v) for v in series.values())
@@ -1555,9 +1754,8 @@ def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = Non
     }
 
     # the year's frame (design section 2): the sheet-to-sheet spread of a series' frame size, the free size, the
-    # overhang a page edge cuts off (still ruling C's: `overhang_posterior`, the year model's own fit, is improper
-    # under its Jeffreys prior on the training labels and waits on a ruling), and the chance a sheet does not share
-    # its year's frame: the labelled sheets' expected count of exceptions under the year model (fix 8)
+    # overhang a page edge cuts off (still ruling C's: the year model's own fit, `year_share_fit`, is not wired in
+    # yet, see its docstring), and the chance a sheet does not share its year's frame (fix 8)
     year_size, free, year_on, free_on = _year_fields(measures)
     overhang, overhang_on = overhang_field(measures)
     exception_share, share_on = exception_share_field(measures, year_size, free, overhang)

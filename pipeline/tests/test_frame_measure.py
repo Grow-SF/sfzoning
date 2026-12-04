@@ -272,8 +272,8 @@ def test_year_size_leaves_out_page_edge_axes(synthetic_series_measures_with_edge
 def test_free_size_and_exception_share(synthetic_series_measures_with_edge):
     # the free size: log(frame / page side) over the frames ruled on both sides of the axis. The exception share is
     # the labelled sheets' expected count of exceptions under the year model (fix 8): here the three page-edge sheets
-    # run their frame out to the page edge, 75-190 px past their series' frame, with no measured overhang to hold it
-    # (every o <= 0), so they cannot share; the ruled ones do
+    # run their frame out to the page edge, 75-190 px past their series' frame, so no overhang is measured (every
+    # o <= 0) and their cut spacing carries no evidence on sharing: they are left out, and the ruled ones share
     ms = synthetic_series_measures_with_edge
     m = measure.fit_border_model(ms)
     widths = [-(q.label.rect.beta["left"] + q.label.rect.beta["right"]) for q in ms
@@ -283,8 +283,11 @@ def test_free_size_and_exception_share(synthetic_series_measures_with_edge):
     assert m.free_height.df == sum(not (q.label.edge["top"] or q.label.edge["bottom"]) for q in ms) - 1
     on = m.fitted_on["exception_share"]
     edged = {f"{q.sid[0]}/{q.sid[1]}" for q in ms if any(q.label.edge.values())}
-    assert set(on["exceptions (P(shares) < 1/2)"]) == edged
-    assert m.exception_share == pytest.approx((sum(1 - p for p in on["p_shares"].values()) + 0.5) / (len(ms) + 1),
+    assert m.overhang is None and len(edged) == 3
+    assert not edged & set(on["p_shares"]) and on["exceptions (P(shares) < 1/2)"] == []
+    n = on["sheets"]
+    assert n == len(on["p_shares"]) and n <= len(ms) - len(edged)
+    assert m.exception_share == pytest.approx((sum(1 - p for p in on["p_shares"].values()) + 0.5) / (n + 1),
                                               abs=1e-11)
 
 
@@ -406,13 +409,14 @@ def test_overhang_posterior_recovers_the_drawn_overhang(drawn_fit):
     assert sum(h.weights) == pytest.approx(1.0, abs=1e-12)
     q10, q50, q90 = info["o_quantiles (10, 50, 90)"]
     assert q10 < 60.0 < q90 and q50 == pytest.approx(60.0, rel=0.3)
-    assert info["plateau_over_peak"] < 1e-16  # proper to float64's resolution on these values
+    assert max(info["edge_cells_over_largest (mu down, mu up, log sigma down, log sigma up)"]) < measure.year._EPS
 
 
 def test_overhang_posterior_grid_refinement_and_padding_move_nothing(drawn_fit):
-    # computational: halving every step (o-cells, the locating grids, the final grid) moves h's quantiles by under
-    # 1e-4 of their value (measured: 2.8e-5, and 7.1e-6 at the next halving), and padding the final grid by three
-    # posterior sds each side (a superset of its points) by nothing
+    # computational: halving every step (o-cells, x-cells, the locating grids, the final grid) moves h's quantiles by
+    # under 1e-4 of their value (measured: 4.9e-5, and 1.4e-5 at the next halving; on the real labels each of the
+    # x-cells and o-cells moved them ~5e-4 a halving), and padding the final grid by three sds each side (a superset
+    # of its points) by nothing
     vals, (h, info, _, _) = drawn_fit
     q = np.array(info["o_quantiles (10, 50, 90)"])
     _, fine, _, _ = measure.overhang_posterior(vals, OH_YEAR, OH_FREE, 0.02, fine=2.0)
@@ -420,6 +424,35 @@ def test_overhang_posterior_grid_refinement_and_padding_move_nothing(drawn_fit):
     _, padded, _, _ = measure.overhang_posterior(vals, OH_YEAR, OH_FREE, 0.02, pad=3.0)
     np.testing.assert_allclose(padded["o_quantiles (10, 50, 90)"], q, rtol=1e-12)
     assert padded["components"] == info["components"]
+
+
+@pytest.mark.parametrize("mu, ls", [(4.1, -0.2), (2.0, 1.5), (-30.0, 3.5), (4.0, 12.0)])
+def test_the_jeffreys_prior_matches_a_plain_fisher_information(drawn_fit, mu, ls):
+    # sqrt det I(mu, log sigma) against I taken plainly: each x-cell's chance from h's o-cell masses (norm.cdf
+    # differences) and its derivatives by central differences in (c, t) = (-mu / S, log sigma), S = sqrt(sigma^2 + 1)
+    # (I(mu, log sigma)'s determinant is I(c, t)'s over the Jacobian S squared; in (mu, log sigma) central differences
+    # cannot resolve the nearly rank-one I far out), at the peak, wider, far down a ridge (mu -> -inf with sigma ~
+    # |mu|) and far up in sigma
+    _, (_, _, _, lik) = drawn_fit
+    e = 0.02
+    lo = np.log(lik.edges[1:])
+
+    def chances(c, t):
+        sig = math.exp(t)
+        cdf = norm.cdf((lo + c * math.sqrt(sig * sig + 1)) / sig)
+        mass = np.r_[cdf[0], np.diff(cdf)]
+        return [mass @ ((1 - e) * kf + e * kg) for kf, kg in zip(lik.kf, lik.kg)]
+
+    c0 = -mu / math.sqrt(math.exp(2 * ls) + 1)
+    d = 1e-6
+    i = np.zeros((2, 2))
+    for p, cm, cp, tm, tp in zip(chances(c0, ls), chances(c0 - d, ls), chances(c0 + d, ls), chances(c0, ls - d),
+                                 chances(c0, ls + d)):
+        g = np.stack([(cp - cm) / (2 * d), (tp - tm) / (2 * d)])
+        ok = p > 1e-12
+        i += (g[:, ok] / p[ok]) @ g[:, ok].T
+    plain = 0.5 * math.log(np.linalg.det(i)) - 0.5 * math.log(math.exp(2 * ls) + 1)
+    assert lik.log_prior(np.array([mu]), np.array([ls]), e)[0] == pytest.approx(plain, abs=1e-3)
 
 
 def test_overhang_posterior_sums_match_a_plain_integral(drawn_fit):
@@ -439,19 +472,32 @@ def test_overhang_posterior_sums_match_a_plain_integral(drawn_fit):
         np.testing.assert_allclose(t[i], [share, exc], atol=2e-3)
 
 
-def test_overhang_posterior_is_refused_where_the_jeffreys_prior_makes_it_improper():
-    # a loose year (sd 160 px) explains overhangs of 35-250 px with no overhang at all: where h degenerates the
-    # likelihood stays a sizeable share of its peak, and the Jeffreys prior's infinite mass there is the posterior
-    loose = spreads.Family("px", (1.0,), (0.0,), (160.0,))
-    vals = [measure.OverhangValue("s", f"p{k}", "width", x, 4000.0 - x, 1, 5000.0)
-            for k, x in enumerate((250.0, 90.0, 120.0, 35.0, 145.0))]
-    with pytest.raises(measure.ImproperPosterior, match="improper"):
-        measure.overhang_posterior(vals, loose, OH_FREE, 0.02)
+def _grid_log_mass(lik, grid, e):
+    return float(logsumexp(measure._oh_post(lik, grid, e) + grid.lj))
+
+
+@pytest.mark.parametrize("case", ["drawn", "loose"])
+def test_overhang_posterior_is_proper_as_its_grid_widens(drawn_fit, case):
+    # the posterior's mass beyond its grid is negligible: widening the grid six units each side (each parameter's
+    # reach from the peak about e^6 = 400 times further) adds under 1e-12 of it. "loose": a loose year (sd 160 px)
+    # explains overhangs of 35-250 px with no overhang at all, so the likelihood keeps a sizeable plateau where h
+    # degenerates (a 1/sigma prior's posterior is improper there); the Jeffreys prior of the observation vanishes there
+    if case == "drawn":
+        vals, (_, info, grid, lik) = drawn_fit
+        year_size = OH_YEAR
+    else:
+        year_size = spreads.Family("px", (1.0,), (0.0,), (160.0,))
+        vals = [measure.OverhangValue("s", f"p{k}", "width", x, 4000.0 - x, 1, 5000.0)
+                for k, x in enumerate((250.0, 90.0, 120.0, 35.0, 145.0))]
+        _, info, grid, lik = measure.overhang_posterior(vals, year_size, OH_FREE, 0.02)
+        assert info["likelihood_plateau_over_its_peak_on_the_grid"] > 1e-3
+    _, _, wide, _ = measure.overhang_posterior(vals, year_size, OH_FREE, 0.02, pad=6.0, lik=lik)
+    assert set(zip(grid.mu, grid.ls)) <= set(zip(wide.mu, wide.ls))
+    assert _grid_log_mass(lik, wide, 0.02) - _grid_log_mass(lik, grid, 0.02) < 1e-12
 
 
 def test_year_share_fit_reaches_the_joint_fixed_point():
-    # three series of ruled sheets and page-edge sheets cropped 20-120 px inside their year's frame: e and h
-    # together (with fewer crops the plateau where h degenerates is over eps of the peak: the test above)
+    # three series of ruled sheets and page-edge sheets cropped 20-120 px inside their year's frame: e and h together
     jit = (0.0, 2.0, -2.0, 1.0)
     ms = [_axes_measure((s, f"p{k}"), 1000.0 + jit[k], height=1000.0 - jit[k]) for s in "STU" for k in range(4)]
     crops = {"S": (20.0, 45.0, 80.0, 35.0, 60.0), "T": (30.0, 60.0, 110.0, 50.0, 90.0),
