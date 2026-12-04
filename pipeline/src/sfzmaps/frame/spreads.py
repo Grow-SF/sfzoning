@@ -330,7 +330,15 @@ class BorderModel:
     fillets and at labelled square corners between two framed sides, `cover_counts` their counts (`fillet`, `square`),
     those with no arc stroke at all (`*_none`) and with the whole quarter arc covered (`*_full`); the
     families are of the rest. A family with no data is None (and its corner
-    kind's count 0)."""
+    kind's count 0).
+
+    The year's frame (one frame size per series): `side_off` the share of `fit_side`'s uniform component, "the
+    network's edge says nothing here" (density 1 / the page's size across the side); `year_size` the sheet-to-sheet
+    spread of a series' frame size (px) about the series' mean (widths and heights pooled, axes with a page-edge side
+    left out); `free_width`, `free_height` the predictive of a frame's log size as a share of its page's width,
+    height (`Predictive`, "log share" of the page's own side); `exception_share` the chance a sheet does not share
+    its year's frame (the labelled count's Jeffreys predictive, as `edge_share`). Models saved before these were
+    measured load with `side_off` and `exception_share` 0 and the rest None."""
 
     point_side: Family | None
     point_box: Family | None
@@ -348,28 +356,38 @@ class BorderModel:
     cover_fillet: Family | None = None
     cover_square: Family | None = None
     cover_counts: dict | None = None
+    side_off: float = 0.0
+    year_size: Family | None = None
+    free_width: Predictive | None = None
+    free_height: Predictive | None = None
+    exception_share: float = 0.0
 
     FAMILIES = ("point_side", "point_box", "point_arc", "fit_side", "fit_box", "fit_arc", "cover_fillet",
                 "cover_square")
     PREDICTIVES = ("box_depth", "radius")
+    YEAR_FAMILIES = ("year_size",)  # the year's fields: absent from models saved before they were measured
+    YEAR_PREDICTIVES = ("free_width", "free_height")
 
     def to_json(self) -> dict:
         d = {f: (None if getattr(self, f) is None else getattr(self, f).to_json())
-             for f in self.FAMILIES + self.PREDICTIVES}
+             for f in self.FAMILIES + self.PREDICTIVES + self.YEAR_FAMILIES + self.YEAR_PREDICTIVES}
         d.update(edge_share=float(self.edge_share), corner_counts={k: int(v) for k, v in self.corner_counts.items()},
                  page_counts={k: int(v) for k, v in self.page_counts.items()},
                  radius_within=None if self.radius_within is None else float(self.radius_within),
                  cover_counts=None if self.cover_counts is None else {k: int(v) for k, v in self.cover_counts.items()},
+                 side_off=float(self.side_off), exception_share=float(self.exception_share),
                  fitted_on=self.fitted_on)
         return d
 
     @classmethod
     def from_json(cls, d: dict) -> BorderModel:
-        fams = {f: (None if d.get(f) is None else Family.from_json(d[f])) for f in cls.FAMILIES}
+        fams = {f: (None if d.get(f) is None else Family.from_json(d[f])) for f in cls.FAMILIES + cls.YEAR_FAMILIES}
         fams.update({f: (None if d[f] is None else Predictive.from_json(d[f])) for f in cls.PREDICTIVES})
+        fams.update({f: (None if d.get(f) is None else Predictive.from_json(d[f])) for f in cls.YEAR_PREDICTIVES})
         return cls(**fams, edge_share=float(d["edge_share"]),
                    corner_counts={k: int(v) for k, v in d["corner_counts"].items()}, fitted_on=d["fitted_on"],
                    page_counts={k: int(v) for k, v in d["page_counts"].items()},
                    radius_within=None if d["radius_within"] is None else float(d["radius_within"]),
                    cover_counts=None if d.get("cover_counts") is None else {k: int(v) for k, v in
-                                                                         d["cover_counts"].items()})
+                                                                         d["cover_counts"].items()},
+                   side_off=float(d.get("side_off", 0.0)), exception_share=float(d.get("exception_share", 0.0)))

@@ -124,3 +124,27 @@ def test_a_familys_log_density_is_the_log_of_its_weighted_component_densities():
         got = fam.logpdf(x)
         assert np.allclose(got, want, rtol=1e-13, atol=0.0), name
         assert float(fam.logpdf(np.float64(x[7]))) == got[7]  # a single value as an array of one
+
+
+def _year_model():
+    """The measured model with every year field set (illustrative values, not measured: the test is of the JSON form
+    only)."""
+    import dataclasses
+    return dataclasses.replace(
+        measured_model(), side_off=0.21, year_size=spreads.Family("px", (0.8, 0.2), (0.0, 1.5), (2.5, 9.0)),
+        free_width=spreads.Predictive.of(np.log([0.84, 0.86, 0.9, 0.81]), "log share"),
+        free_height=spreads.Predictive.of(np.log([0.88, 0.8, 0.85]), "log share"), exception_share=0.5 / 52)
+
+
+def test_border_model_json_round_trip_with_year_fields():
+    m = _year_model()
+    assert spreads.BorderModel.from_json(json.loads(json.dumps(m.to_json()))) == m
+
+
+def test_old_model_json_loads_without_year_fields():
+    d = measured_model().to_json()
+    for k in ("side_off", "year_size", "free_width", "free_height", "exception_share"):
+        d.pop(k, None)
+    m = spreads.BorderModel.from_json(d)
+    assert m.side_off == 0.0 and m.year_size is None
+    assert m.free_width is None and m.free_height is None and m.exception_share == 0.0

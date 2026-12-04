@@ -27,17 +27,20 @@ beside a uniform "elsewhere" component (density: the outline's length over the p
 count of Gaussians by held-out likelihood over the page folds (`spreads.fit_family`). Pass 2 fits each page's
 rectangle with it and measures, about that FITTED rectangle (the same statistic the decision uses: `corners` scores a
 corner's points about the fitted rectangle, coordinator ruling 2026-12-03): the fitted side less the labelled side
-(the median over the side's span, framed sides) -> `fit_side`; the border points by a labelled box edge or arc, the
-shape placed at the label's size, a point the shape's when nearer than all four of the rectangle's sides -> `point_box`,
-`point_arc`; the box fitted to the piece by region
+(the median over the side's span, framed sides) -> `fit_side`, beside a uniform "the network's edge says nothing here"
+component over the page's size across the side, whose share is `side_off` (design 1b); the border points by a
+labelled box edge or arc, the shape placed at the label's size, a point the shape's when nearer than all four of the
+rectangle's sides -> `point_box`, `point_arc`; the box fitted to the piece by region
 (`corners.fit_box_region`) less the labelled box edges -> `fit_box`; the radius under which the piece's border points
 are likeliest (`corners._fit_radius`, the decision's own fillet likelihood: each point on the arc, on any of the
 rectangle's four sides or elsewhere) less the labelled arc's face, both about the fitted rectangle (one frame, as
 `corners._fillet` compares them) -> `fit_arc`. From the labels:
 the chance a side is the page edge (Jeffreys predictive of the count), the corners by kind, box depths and fillet
-radii (log shares of the page's long side). The point families are centred on 0 (their median taken off: where the border sits about the
-labelled sides is `fit_side`'s, not each point's); the fitted families keep their measured means. A family with no
-data is None and its corner kind's count 0 (never offered).
+radii (log shares of the page's long side); the year's frame (`_year_fields`): the sheet-to-sheet spread of a
+series' frame size, the free size as a share of the page's side, and the chance a sheet does not share its year's
+frame (Jeffreys predictive of the labelled count, 0). The point families are centred on 0 (their median taken off:
+where the border sits about the labelled sides is `fit_side`'s, not each point's); the fitted families keep their
+measured means. A family with no data is None and its corner kind's count 0 (never offered).
 
 Owner rules: every number of the frame decision measured on the training frames (the test frames never fit
 anything), families Gaussian or mixtures counted by held-out likelihood, nothing typed; one method for every map.
@@ -872,6 +875,46 @@ def _bg(m: PageMeasure, n: int) -> np.ndarray:
     return np.full(n, m.outline_len / (m.shape[0] * m.shape[1]))
 
 
+AXES = {"width": ("left", "right", 1), "height": ("top", "bottom", 0)}  # an axis's two sides, its page-shape index
+
+
+def _frame_sizes(m: PageMeasure) -> dict[str, float]:
+    """The labelled frame's size (px) per axis whose two sides are both on rules (not the page edge): the distance
+    between the label's two sides along its own rectangle (each side keeps e - beta >= 0, so the width is
+    -(beta_left + beta_right))."""
+    b = m.label.rect.beta
+    return {a: -(b[s1] + b[s2]) for a, (s1, s2, _) in AXES.items() if not (m.label.edge[s1] or m.label.edge[s2])}
+
+
+def _year_fields(measures: list[PageMeasure]) -> tuple[Family | None, dict, dict, dict]:
+    """(year_size, free, fitted_on["year_size"], free counts) of the labelled frames (design section 2).
+
+    `year_size`: per series (`sid[0]`) and axis with two or more sheets ruled on both sides of it, each size's
+    residual about the series' mean on that axis times sqrt(n / (n - 1)) (n that series' count on that axis: the
+    residual's own variance is (n - 1) / n of a size's about the true mean, so the scaled residuals are draws of the
+    sheet-to-sheet spread), widths and heights pooled, fitted by `fit_family` over the page folds. An axis with a
+    page-edge side is left out (its size is censored: design section 2). `free`: per axis the predictive of
+    log(frame size / page size on that axis) over every frame ruled on both sides of it."""
+    by = {}  # (series, axis) -> [(size, fold)]
+    free_v = {a: [] for a in AXES}
+    for m in measures:
+        for a, size in _frame_sizes(m).items():
+            by.setdefault((m.sid[0], a), []).append((size, m.fold))
+            free_v[a].append(math.log(size / m.shape[AXES[a][2]]))
+    res, folds, series = [], [], {}
+    for (name, a), rows in sorted(by.items()):
+        series.setdefault(name, dict.fromkeys(AXES, 0))[a] = len(rows)
+        n = len(rows)
+        if n < 2:
+            continue
+        sizes = np.array([s for s, _ in rows])
+        res.extend((sizes - sizes.mean()) * math.sqrt(n / (n - 1)))
+        folds.extend(g for _, g in rows)
+    year_size = _family(res, folds, "px")[0] if res else None
+    free = {a: spreads.Predictive.of(np.array(v), "log share") for a, v in free_v.items()}
+    return year_size, free, {"series": series, "values": len(res)}, {a: len(v) for a, v in free_v.items()}
+
+
 def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = None) -> BorderModel:
     """The border model of the training pages' measures (see the module docstring). `side_fit`: pass 1's result when
     already fitted on these same measures (`fit_point_side`), else it is fitted here."""
@@ -882,7 +925,7 @@ def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = Non
     bg = _bg
 
     # pass 2: each page's rectangle fitted with it; everything else about that fitted rectangle
-    side_v, side_g = [], []
+    side_v, side_g, side_b = [], [], []
     box_v, box_g, box_b, arc_v, arc_g, arc_b = [], [], [], [], [], []
     boxfit_v, boxfit_g, fillets = [], [], []
     for m in measures:
@@ -896,6 +939,8 @@ def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = Non
             if not m.label.edge[s] and mine.any():
                 side_v.append(-float(np.median(dd[s][mine])))  # the fitted side's offset inward of the label's
                 side_g.append(m.fold)
+                # "the network's edge says nothing here": uniform over the page's size across the side
+                side_b.append(1.0 / m.shape[0 if s in ("top", "bottom") else 1])
         geom = corners._Geom(_label_as_frame(m.label, m.shape), m.label.rect.phi, m.shape)
         width, height = geom.extent()
         for c, (origin, crop) in m.pieces.items():
@@ -931,7 +976,8 @@ def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = Non
     cat = (lambda xs: np.concatenate(xs) if xs else np.zeros(0))  # noqa: E731
     point_box, box_mean = _centred(_family(cat(box_v), cat(box_g), "px", cat(box_b))[0])
     point_arc, arc_mean = _centred(_family(cat(arc_v), cat(arc_g), "px", cat(arc_b))[0])
-    fit_side = _family(side_v, side_g, "px")[0]
+    # the fitted side beside "the network's edge says nothing here" (design 1b): its share is `side_off`
+    fit_side, side_off = _family(side_v, side_g, "px", side_b)
     fit_box = _family(boxfit_v, boxfit_g, "px")[0]
 
     # labels: page edges, corner kinds, page styles, sizes
@@ -1012,9 +1058,17 @@ def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = Non
         "point_means_taken_off": {"point_side": sf.mean_taken_off, "point_box": box_mean, "point_arc": arc_mean},
         "point_side_elsewhere_share": sf.elsewhere_share,
     }
+
+    # the year's frame (design section 2): the sheet-to-sheet spread of a series' frame size, the free size, and the
+    # chance a sheet does not share its year's frame: the labels hold no such sheet, so the count is 0 and its
+    # Jeffreys predictive (as `edge_share`) keeps it possible
+    year_size, free, year_on, free_on = _year_fields(measures)
+    exception_share = (0 + 0.5) / (len(measures) + 1)
+    fitted_on.update(year_size=year_on, free_size=free_on, exception_share={"frames": len(measures), "exceptions": 0})
     return BorderModel(point_side, point_box, point_arc, fit_side, fit_box, fit_arc, float(edge_share), counts,
                        box_depth, radius, fitted_on, page_counts, radius_within, cover["fillet"], cover["square"],
-                       cover_counts)
+                       cover_counts, float(side_off), year_size, free["width"], free["height"],
+                       float(exception_share))
 
 
 # ---------------------------------------------------------------------------------------------------------------- store

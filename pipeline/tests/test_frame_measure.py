@@ -189,3 +189,77 @@ def test_measures_saved_without_the_arc_strokes_are_refused(tmp_path):
     np.savez_compressed(tmp_path / "old.npz", **arrays)
     with pytest.raises(ValueError, match="strokes"):
         measure.load_measures(tmp_path / "old.npz")
+
+
+# ----------------------------------------------------------------------------------------------- the year's frame size
+
+# three series' frames on pages of make_page's size: A the measured pages' frame (1035 x 790 px), B 400 px narrower
+# and 220 px lower, C 200 px narrower and 40 px lower; each sheet's sides drawn about its series' by YEAR_JITTER px
+# (the test asks only that the spread is the one within series, a few px, not the hundreds between them)
+SERIES_OFFS = {"A": SMALL_OFFS, "B": {"top": 150.0, "bottom": 180.0, "left": 290.0, "right": 275.0},
+               "C": {"top": 60.0, "bottom": 90.0, "left": 190.0, "right": 175.0}}
+YEAR_JITTER = 3.0
+# A and B four sheets each, every side ruled
+RULED = [("A", ())] * 4 + [("B", ())] * 4
+# A's first sheet has its right side the page edge, B's second its top; C two sheets, one with its left the page
+# edge: widths A 3, B 4, C 1 (one ruled width carries no spread), heights A 4, B 3, C 2
+WITH_EDGE = ([("A", ("right",))] + [("A", ())] * 3 + [("B", ()), ("B", ("top",))] + [("B", ())] * 2
+             + [("C", ("left",)), ("C", ())])
+EXPECTED_RULED_VALUES = 3 + 4 + 4 + 3 + 2
+
+
+def _series_pages(spec):
+    """Measured synthetic pages of `spec` ((series, page-edge sides) per page, folds k % 4): each a square-cornered
+    frame at its series' offsets, every side moved by a normal draw of `YEAR_JITTER` px."""
+    h, w = SMALL
+    out = []
+    for k, (series, edges) in enumerate(spec):
+        rng = np.random.default_rng(100 + k)
+        offs = {s: (None if s in edges else SERIES_OFFS[series][s] + rng.normal(0.0, YEAR_JITTER)) for s in SIDES}
+        drawn = dict(zip(SIDES, rng.normal(SIDE_MEAN, SIDE_SD, 4)))
+        lum, p, _ = make_border_page(h, w, 0.5, offs, border=drawn, seed=k)
+        poly = synthetic_label(w, h, 0.5, offs, scatter=LABEL_SCATTER, seed=k)
+        out.append(measure.page_measure((series, f"p{k:02d}"), k % 4, p, poly, lum))
+    return out
+
+
+@pytest.fixture(scope="module")
+def synthetic_series_measures():
+    return _series_pages(RULED)
+
+
+@pytest.fixture(scope="module")
+def synthetic_series_measures_with_edge():
+    return _series_pages(WITH_EDGE)
+
+
+def test_fit_side_has_a_measured_off_share(pages12):
+    m = measure.fit_border_model(pages12)
+    assert 0.0 < m.side_off < 1.0
+
+
+def test_year_size_is_the_spread_within_series(synthetic_series_measures):
+    # two series 400 x 220 px apart, each sheet's sides +-3 px: the spread is a few px, not the hundreds between
+    m = measure.fit_border_model(synthetic_series_measures)
+    assert max(m.year_size.sds) < 20
+    assert m.fitted_on["year_size"]["series"] == {"A": {"width": 4, "height": 4}, "B": {"width": 4, "height": 4}}
+
+
+def test_year_size_leaves_out_page_edge_axes(synthetic_series_measures_with_edge):
+    m = measure.fit_border_model(synthetic_series_measures_with_edge)
+    assert m.fitted_on["year_size"]["values"] == EXPECTED_RULED_VALUES
+    assert m.fitted_on["year_size"]["series"] == {"A": {"width": 3, "height": 4}, "B": {"width": 4, "height": 3},
+                                                  "C": {"width": 1, "height": 2}}
+
+
+def test_free_size_and_exception_share(synthetic_series_measures_with_edge):
+    # the free size: log(frame / page side) over the frames ruled on both sides of the axis; no labelled sheet differs
+    # from its year's frame: the Jeffreys predictive of a count of 0
+    ms = synthetic_series_measures_with_edge
+    m = measure.fit_border_model(ms)
+    widths = [-(q.label.rect.beta["left"] + q.label.rect.beta["right"]) for q in ms
+              if not (q.label.edge["left"] or q.label.edge["right"])]
+    assert m.free_width.df == len(widths) - 1
+    assert m.free_width.mean[0] == pytest.approx(np.mean(np.log(np.array(widths) / SMALL[1])))
+    assert m.free_height.df == sum(not (q.label.edge["top"] or q.label.edge["bottom"]) for q in ms) - 1
+    assert m.exception_share == pytest.approx(0.5 / (len(ms) + 1))
