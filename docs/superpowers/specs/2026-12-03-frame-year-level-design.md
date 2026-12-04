@@ -126,8 +126,9 @@ shares, it takes its most probable width pair and height pair given the year; if
 ### 4. The year's corner style and radius
 
 The corner evidence is computed on each sheet's frame after step 3 (its sides given the year), not before. The
-page-level corner decision (`corners._page_decision`) then sums its per-corner evidence over the year's sheets, each
-weighted by its P(shares): one style and one radius per year, the radius as a share of each page's long side L (as
+page-level corner decision (`corners._page_decision`) then sums its per-corner evidence over the year's sheets whose
+step-3 decision is "shares" (my call: a sheet's evidence counts whole or not at all; a weighted power of a
+likelihood is not a probability): one style and one radius per year, the radius as a share of each page's long side L (as
 `model.radius` is), so pages of one series that differ in size share it. Legend boxes stay per corner and per sheet.
 An exception sheet decides its corners alone, as now.
 
