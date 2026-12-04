@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from sfzmaps.frame import calibrate, data, decide, layout, learned, measure, rules, run, scores, shape, spreads
+from sfzmaps.frame import calibrate, data, decide, layout, learned, measure, rules, run, scores, shape, spreads, year
 from synthetic_frame import measured_model
 
 H, W = 40, 48
@@ -102,8 +102,9 @@ def fake_world(tmp_path, monkeypatch, tiny_backbone):
     return sorted(labelled), tmp_path / "out"
 
 
-def _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, timing=None):
-    """A fast stand-in for the shape decision (for the tests of the run's orchestration): the per-pixel cut."""
+def _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, timing=None, **year_):
+    """A fast stand-in for the shape decision (for the tests of the run's orchestration): the per-pixel cut (the
+    year's arguments, `year_`, ignored)."""
     return decide.decide(p_net, lum, maps), None
 
 
@@ -606,7 +607,7 @@ def test_dev_scores_use_a_border_model_without_the_scored_fold(fake_world, pixel
     monkeypatch.setattr(measure, "fit_border_model", spy)
     used = {}
 
-    def stub(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, timing=None):
+    def stub(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, timing=None, **year_):
         used[len(used)] = model
         return _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps)
     monkeypatch.setattr(shape, "decide", stub)
@@ -641,7 +642,7 @@ def test_dev_and_test_pages_use_the_learned_chances(fake_world, spy_apply, monke
     labelled, out = fake_world
     decided = []
 
-    def stub(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, timing=None):
+    def stub(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, timing=None, **year_):
         decided.append((np.array(p_net), np.array(p_learned), model))
         return _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps)
     monkeypatch.setattr(shape, "decide", stub)
@@ -674,3 +675,126 @@ def test_dev_and_test_pages_use_the_learned_chances(fake_world, spy_apply, monke
     check(out / run.TEST_DIR, TEST, final)
     run.predict_all("cpu", out)
     check(out, sorted(set(UNLABELLED) | set(labelled)), final)          # every map page, the training sheets too
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The year (design spec 2026-12-03-frame-year-level, section 5)
+# ---------------------------------------------------------------------------------------------------------------
+
+D = [("d", f"p{j}") for j in range(4)]       # `stub_pages`' series
+
+
+@pytest.fixture
+def stub_pages(fake_world):
+    """`fake_world` and a series "d" of four unlabelled map pages (`D`), each with the toy frame rule
+    (`_labelled_lum`).  Returns (training sheets, out dir)."""
+    labelled, out = fake_world
+    with open(data.PAGE_KINDS, "a", newline="") as f:
+        for j, sid in enumerate(D):
+            _save(_labelled_lum(20 + j), data.page_path(*sid, data.WORK))
+            f.write(f"{sid[0]},{sid[1]},map,test,\n")
+    return labelled, out
+
+
+@pytest.fixture
+def spy_infer_year(monkeypatch):
+    """Every `year.infer_year` call (the real inference): its sheets' ids, in the order given, and the year."""
+    calls, real = [], year.infer_year
+
+    def spy(sheets, model, *args, **kwargs):
+        got = real(sheets, model, *args, **kwargs)
+        calls.append(([sh.sid for sh in sheets], got))
+        return got
+    monkeypatch.setattr(year, "infer_year", spy)
+    return calls
+
+
+def _outline(out, sid) -> dict:
+    return json.loads((run.sheet_dir(out, sid) / run.OUTLINE_FILE).read_text())
+
+
+def test_series_pages_share_the_year(stub_pages, spy_infer_year):
+    """The stage infers one year over the series' pages, sorted by sheet, and every page's outline records it."""
+    labelled, out = stub_pages
+    run.fit("cpu", out)
+    run.predict_series("cpu", ["d"], out)
+    assert [sids for sids, _ in spy_infer_year] == [D]
+    got = spy_infer_year[0][1]
+    shapes = [_outline(out, sid)["shape"] for sid in D]
+    assert shapes[0]["year"] is not None and len({json.dumps(s["year"]) for s in shapes}) == 1   # one year on each
+    assert shapes[0]["year"]["w"] == pytest.approx(got.w, nan_ok=True)
+    assert shapes[0]["year"]["h"] == pytest.approx(got.h, nan_ok=True)
+    assert [s["shares"] for s in shapes] == [got.sheets[sid].shares for sid in D]
+
+
+def test_several_map_pages_stay_out_of_the_year(stub_pages, spy_infer_year):
+    """Review Focus 4: a page of several maps is decided alone (the per-pixel cut) and never enters its series' year;
+    a series whose every page is left out has no year at all."""
+    labelled, out = stub_pages
+    a_pages = [("a", h) for h in ("s0", "s1", "s2", "u0")]
+    rows = data.PAGE_KINDS.read_text().replace("d,p1,map,test,", "d,p1,map,test,2")
+    for s, h in a_pages:
+        rows = rows.replace(f"{s},{h},map,test,", f"{s},{h},map,test,3")
+    data.PAGE_KINDS.write_text(rows)
+    run.fit("cpu", out)
+    run.predict_series("cpu", ["a", "d"], out)
+    assert [sids for sids, _ in spy_infer_year] == [[("d", "p0"), ("d", "p2"), ("d", "p3")]]    # no year for a
+    for sid in [("d", "p1"), *a_pages]:
+        outline = _outline(out, sid)
+        assert outline["maps"] > 1 and outline["shape"] is None
+    for sid in [("d", "p0"), ("d", "p2"), ("d", "p3")]:
+        assert _outline(out, sid)["shape"]["shares"] is not None
+
+
+def test_pool_order_does_not_change_the_result(stub_pages, spy_infer_year, monkeypatch):
+    """Review Focus 5: the pages given in another order and the pool's items run in another order give the same
+    years and the same bytes."""
+    labelled, out = stub_pages
+    run.fit("cpu", out)
+    run.predict_series("cpu", ["b", "d"], out)
+    first = {p: p.read_bytes() for s in "bd" for p in sorted((out / s).rglob("*")) if p.is_file()}
+    years = [(sids, repr(y)) for sids, y in spy_infer_year]
+    spy_infer_year.clear()
+    real_pages, real_pool = data.map_pages, run.pool_map
+    monkeypatch.setattr(data, "map_pages", lambda *a, **k: real_pages(*a, **k)[::-1])
+
+    def backwards(fn, items, *args, **kwargs):            # the items run last to first; the results back in order
+        return real_pool(fn, list(items)[::-1], *args, **kwargs)[::-1]
+    monkeypatch.setattr(run, "pool_map", backwards)
+    run.predict_series("cpu", ["b", "d"], out)
+    assert len(years) == 2 and sorted((sids, repr(y)) for sids, y in spy_infer_year) == sorted(years)
+    assert all(sids == sorted(sids) for sids, _ in spy_infer_year)
+    assert {p: p.read_bytes() for p in first} == first
+
+
+def test_dev_scoring_leaves_the_fold_out_of_the_year(fake_world, spy_infer_year, monkeypatch):
+    """Each held-out sheet's year is inferred from its series' pages with every other sheet of its fold left out and
+    the held-out sheet itself in; fits.json records each sheet's P(shares) and year."""
+    labelled, out = fake_world
+    monkeypatch.setattr(run, "TEMPERATURE_FOLDS", 2)              # folds holding two sheets of one series
+    fitted = run.fit("cpu", out)
+    folds = [[tuple(s) for s in f] for f in fitted["folds"]]
+    assert {("a", "s0"), ("a", "s2")} <= set(folds[0])
+    # three toy sheets measure no spread: each fold's border model is the final one here (the folds' own models are
+    # `test_dev_scores_use_a_border_model_without_the_scored_fold`'s)
+    border = spreads.BorderModel.from_json(fitted["border"])
+    monkeypatch.setattr(measure, "fit_border_model", lambda measures, side_fit=None: border)
+    no_region, real = set(), shape.sides_pass
+
+    def spy(p_net, lum, model, labels=None, sid=(), timing=None):
+        got = real(p_net, lum, model, labels, sid, timing)
+        if got is None:
+            no_region.add(sid)
+        return got
+    monkeypatch.setattr(shape, "sides_pass", spy)
+    run.score_dev(out)
+    assert not no_region & set(labelled)                         # (the toy's blank pages have no map region)
+    pages = [p for p in data.map_pages(data.PAGE_KINDS, data.WORK) if p not in no_region]
+    want = sorted(sorted({p for p in pages if p[0] == s[0] and p not in fold} | {s}) for fold in folds for s in fold)
+    assert sorted(sids for sids, _ in spy_infer_year) == want
+    assert all(sids == sorted(sids) for sids, _ in spy_infer_year)
+    calls = [sids for sids, _ in spy_infer_year]
+    a = [p for p in pages if p[0] == "a"]
+    assert [p for p in a if p != ("a", "s2")] in calls and [p for p in a if p != ("a", "s0")] in calls   # fold 0's
+    fits = json.loads((out / run.DEV_DIR / run.FITS_FILE).read_text())
+    assert all(fits[f"{s}/{h}"]["shares"] is not None and fits[f"{s}/{h}"]["year"] is not None for s, h in labelled)

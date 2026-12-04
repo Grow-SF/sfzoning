@@ -148,7 +148,8 @@ whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, 
   needs more memory than the machine has. So each other switched series' `warp-<series>` also reads 1921's street
   crossings and frame cuts.
   Before it, for the switched series and the 2000 map (`switch.placed_series()`): `frame` cuts their pages with the
-  frame cutter's model (`sfzmaps frame --predict-only --series S ...`, into `data/frame/<series>/`);
+  frame cutter's model (`sfzmaps frame --predict-only --series S ...`, into `data/frame/<series>/`; each year's
+  pages share one frame size and one corner style, and a page that doesn't fit is decided on its own);
   `streets-<series>` reads each sheet with the street finder and finds its street crossings (`sfzmaps place streets
   <series>`, into `data/find/runs/all-pieces/sheets/<series>/` and `data/streets/<series>/`); `place-reference`
   measures today's crossings, the allowances and the stretch on the 2000 map (`sfzmaps place reference`, into

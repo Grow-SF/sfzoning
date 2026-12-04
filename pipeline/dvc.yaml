@@ -1641,6 +1641,7 @@ stages:
       - src/sfzmaps/frame/shape.py
       - src/sfzmaps/frame/snap.py
       - src/sfzmaps/frame/spreads.py
+      - src/sfzmaps/frame/year.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/threads.py
       - pyproject.toml
