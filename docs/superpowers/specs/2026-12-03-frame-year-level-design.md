@@ -114,6 +114,18 @@ a text, inset or coastal sheet differs on both):
   are found by the mixture, not listed).
 - (W, H) on a 2-D grid fine enough that halving its step changes no sheet's choice (computational); the posterior
   is kept, not only its mode.
+- Each year-axis follows ONE of `year_size`'s components, not each sheet independently (my call, after Task 3 and
+  the measured leads, 2026-12-03: the labels show tight years, e.g. every height within 30 px, and loose ones, the
+  1929/1935 widths in two groups near 4,750 and 5,270 px; a per-sheet mixture let a sheet 150-300 px off a tight
+  year cost only 3-4 nats). So L(W, H) = sum over (k_w, k_h) of pi_kw pi_kh prod_s [ ... f_kw ... f_kh ... ], pi
+  the components' measured weights; the posterior keeps (W, H, k_w, k_h).
+- A sheet's own pair (the exception branch, and every per-page decision with no year) is the best pair of opposite
+  sides with positive spacing under q + log g, never each side's argmax alone (measured 2026-12-03: with the
+  network-off component a side alone can take a rule on the far side of the page, 4,000-6,300 px from its fitted
+  side; the pair rule removes it). With no shared size (that choice and the exception branch's evidence) every pair,
+  page-edge pairs included, is weighed by g's density at its spacing; only the year branch treats a page-edge pair
+  as a lower bound (survival), since only there is a shared size to bound (my call: a probability beside a density
+  per px favoured page edges by 5-8 nats for units, not evidence).
 
 ### 3. Each sheet's sides given the year
 
