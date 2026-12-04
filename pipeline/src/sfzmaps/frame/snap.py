@@ -28,6 +28,7 @@ inward of the rule and none of the rule's own.
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass
 
@@ -48,7 +49,7 @@ class RuleLine:
     """One printed straight line in the rectangle's frame: `horizontal` (top/bottom family) or not; per along column
     `cols` (int px, ascending, each once) the least and greatest across coordinate of its ink (`inner_min`,
     `inner_max`: the ink px's outer and inner faces); `reading` the ink-weighted mean of the network's p1 + p2 over
-    its px; `ink` its summed ink (1 - lum)."""
+    its px (each strictly between 0 and 1, `open_chance`); `ink` its summed ink (1 - lum)."""
 
     horizontal: bool
     cols: np.ndarray
@@ -88,7 +89,7 @@ def rule_lines(labels: tuple[np.ndarray, int], lum: np.ndarray, p_net: np.ndarra
     each by across position."""
     lab, _ = labels
     ink_all = 1.0 - np.asarray(lum, np.float64)
-    out_all = np.asarray(p_net[1], np.float64) + np.asarray(p_net[2], np.float64)
+    out_all = open_chance(np.asarray(p_net[1], np.float64) + np.asarray(p_net[2], np.float64), np.asarray(p_net).dtype)
     stroke = ink_all > rules.INK
     run_row, run_col = _run_lengths(stroke, 1), _run_lengths(stroke, 0)
     cv = Canvas.page(rect.phi, *rect.shape)
@@ -126,6 +127,18 @@ def rule_lines(labels: tuple[np.ndarray, int], lum: np.ndarray, p_net: np.ndarra
             if q is not None:
                 cur, top = [q], q["b"]
     return lines
+
+
+def open_chance(q: np.ndarray, dtype) -> np.ndarray:
+    """The chances `q` (held in float type `dtype`) clipped to the open interval (0, 1) as that type represents it:
+    [epsneg, 1 - epsneg], epsneg the gap below 1 in `dtype` (float64 for a non-float type). Computational: a chance
+    stored as exactly 0 or 1 is one rounded there from within that gap, so this moves no chance by more than the
+    rounding that made it; it keeps every reading strictly between 0 and 1, so that no single reading vetoes a
+    candidate (a factor 1 - cov r of exactly 0 in `snap_edge` or the arc strokes would make every candidate
+    outward of that rule impossible, whatever the rest of the evidence)."""
+    dt = np.dtype(dtype) if np.issubdtype(np.dtype(dtype), np.floating) else np.dtype(np.float64)
+    tol = float(np.finfo(dt).epsneg)
+    return np.clip(q, tol, 1.0 - tol)
 
 
 def _run_lengths(mask: np.ndarray, axis: int) -> np.ndarray:
@@ -253,7 +266,8 @@ def snap_frame(fit: RectFit, lines: list[RuleLine], model: BorderModel,
     lines (`Lines.ends`, as `Lines.bound` takes them), bow = -c2 hw^2, slope = c1 + 2 c2 m, beta = q(m) - bow in the
     side's inward coordinate. The ends move with the neighbours' betas, so this repeats until the betas repeat
     exactly (computational). A page-edge side has offset 0. `phi` is the rectangle's, or 0 when no side is on a
-    rule. (A rule side whose offset comes out at or beyond the page edge is the page edge to `Frame`.)"""
+    rule. A rule side whose offset comes out at or beyond the page edge is the page edge (offset 0, its choice's kind
+    "page edge", at the page edge's position, with the rule's posterior); with no side left on a rule, `phi` is 0."""
     h, w = shape
     rect = fit.rect
     choices, quad = {}, {}
@@ -289,4 +303,16 @@ def snap_frame(fit: RectFit, lines: list[RuleLine], model: BorderModel,
             fr.offset[s] = g.offset_of(s, beta)
             fr.tilt[s] = math.degrees(math.atan(slope))
             fr.bow[s] = bow
+    for s in quad:
+        if fr.framed(s):
+            continue
+        # the rule's inner edge lies at or beyond the page edge: `Frame` cuts nothing there (offset 0), so the side is
+        # the page edge, and its choice says so (its posterior is the rule's: the chance of this cut)
+        fr.offset[s], fr.tilt[s], fr.bow[s] = 0.0, 0.0, 0.0
+        inward, span = INWARD[s], rect.ends(s)
+        edge = page_edge_across(rect, s, span)
+        choices[s] = dataclasses.replace(choices[s], kind="page edge", position=edge, line=None,
+                                         offset=inward * (inward * rect.beta[s] - edge), coverage=1.0)
+    if not any(fr.framed(s) for s in SIDES):
+        return Frame(), choices
     return fr, choices

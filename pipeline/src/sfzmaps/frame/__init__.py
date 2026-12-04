@@ -1,11 +1,12 @@
 """Map-frame finder (issue #71).
 
 A frozen pretrained backbone's features (`layout`, DINOv2 with small heads) give each page's layout as three chances
-per pixel: map, outside the frame (the printed frame, notches and all) and removed block (legend and title blocks,
-compass roses and "SECTION N" badges, deleted wherever they sit inside the frame).  The decision (`shape`) fits
-straight lines to them: one turned rectangle with per-side tilt and bow and filleted corners, ruled notches and
-removed blocks as rectangles or ellipses (`geometry`, `notches`, `blocks`), each line slid onto paper (`paper`); the
-per-pixel cut (`decide`) is the fallback for pages of several maps.  `run` orchestrates the held-out run, the final
+per pixel: map, outside the frame (the printed frame, corner boxes and all) and removed block (legend and title
+blocks, compass roses and "SECTION N" badges, deleted wherever they sit inside the frame).  The decision (`shape`)
+starts from the network's own border (`border`): one rectangle fitted to it, each side snapped onto a printed rule or
+the page edge (`snap`), each corner square, a legend box or a fillet (`corners`), every number measured on the
+training frames (`spreads`, `measure`); the removed blocks are rectangles or ellipses inside the cut (`blocks`); the
+per-pixel cut (`decide`) is kept for pages of several maps.  `run` orchestrates the held-out run, the final
 heads and every page; `scores`, `calibrate` and `look` score and picture it.
 Design: docs/superpowers/specs/2026-11-20-frame-crop-design.md (amendment 3)
 

@@ -107,3 +107,28 @@ def test_side_follows_its_rule_bow():
     lum, p, tr = make_border_page(1800, 2400, 0.3, OFFS, border=_drawn(8), bow_top=6.5)   # frame-facts |bow| p95
     fr, _, _ = _snap(lum, p)
     assert abs(fr.bow["top"] - 6.5) <= 1
+
+
+def test_rules_read_exactly_outside_still_snap_onto_the_frame():
+    # every frame rule and bar read exactly 1.0 (p = (0, 1, 0), as a float32 chance rounds there): the bottom rule,
+    # inward of every top candidate and covering the top's whole span, must not veto them all (a factor 1 - cov r of
+    # exactly 0 made a side jump to the opposite rule and the page grey, Task 5's pictures)
+    lum, p, tr = make_border_page(1800, 2400, 0.3, OFFS, border=_drawn(11), rule_reading=(1.0, 1.0))
+    assert (p[1][lum < 0.5] == 1.0).any()
+    fr, ch, _ = _snap(lum, p)
+    assert all(ch[s].kind == "rule" and abs(_side_px(fr, s) - tr["offset"][s]) <= 1 for s in SIDES)
+
+
+def test_a_rule_side_beyond_the_page_edge_is_the_page_edge():
+    # a full-length top rule whose inner face lies 2 px beyond the page's top edge (a page cropped through its rule):
+    # the rule outscores the page edge, but `Frame` cuts nothing there, so the choice must say "page edge" too
+    h, w = 1800, 2400
+    rect = border.Rect(0.0, {"top": -h / 2 + 5, "bottom": -h / 2 + 140, "left": -w / 2 + 180, "right": -w / 2 + 150},
+                       (h, w))
+    fit = border.RectFit(rect, dict.fromkeys(SIDES, 0.25), 0.0, np.zeros((0, 5)))
+    cols = np.arange(-w // 2, w // 2)
+    top = snap.RuleLine(True, cols, np.full(len(cols), -h / 2 - 7.0), np.full(len(cols), -h / 2 - 2.0), 0.9, 1e4)
+    fr, ch = snap.snap_frame(fit, [top], measured_model(), (h, w))
+    assert ch["top"].kind == "page edge" and ch["top"].line is None and ch["top"].position == -h / 2
+    assert fr.offset["top"] == 0.0 and not fr.framed("top")
+    assert all(ch[s].kind == "page edge" for s in ("bottom", "left", "right"))

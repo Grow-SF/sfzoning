@@ -57,7 +57,7 @@ from scipy.stats import t as student_t
 from sfzmaps.frame import layout, rules
 from sfzmaps.frame.border import RectFit
 from sfzmaps.frame.geometry import CORNERS, SIDES, Canvas, CornerBox, Frame, Lines, e_along
-from sfzmaps.frame.snap import INWARD, RuleLine, snap_edge
+from sfzmaps.frame.snap import INWARD, RuleLine, open_chance, snap_edge
 from sfzmaps.frame.spreads import BorderModel, Family, Predictive
 
 KINDS = ("square", "box", "fillet")  # the order ties go in
@@ -422,7 +422,8 @@ def strokes(geom: _Geom, corner, rect, lum: np.ndarray, p_net) -> tuple[np.ndarr
                  & np.isfinite(rho_f[ny[inside], nx[inside]]))
     rho_next[q], rho_next_f[q] = rho[ny[q], nx[q]], rho_f[ny[q], nx[q]]
     rho_next_f[~np.isfinite(rho_f[iy, ix])] = np.nan
-    out = np.asarray(p_net[1, y0:y1, x0:x1], np.float64) + np.asarray(p_net[2, y0:y1, x0:x1], np.float64)
+    out = open_chance(np.asarray(p_net[1, y0:y1, x0:x1], np.float64) + np.asarray(p_net[2, y0:y1, x0:x1], np.float64),
+                      np.asarray(p_net).dtype)  # no single stroke's reading vetoes the strokes outward of it
     lo_ang, hi_ang = corner_angles.min(axis=1), corner_angles.max(axis=1)
     face, cov, reading = arc_strokes(lab[iy, ix] - 1, lo_ang, hi_ang, rho[iy, ix], rho_next, ink[iy, ix],
                                      out[iy, ix])

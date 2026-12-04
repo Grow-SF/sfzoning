@@ -209,9 +209,34 @@ def fit_rectangle(points: np.ndarray, shape: tuple[int, int], family: Family | N
     pb.sd = np.array([max(float(np.sqrt(((e - beta).min(axis=1) ** 2).mean())), floor)])
     fit = _em(pb, 0.0, beta, floor, shape)
     if family is None:
-        return fit
+        return _upright(fit)
     start = fit.rect
-    return _em(_Problem(pts, shape, family), start.phi, np.array([start.beta[s] for s in SIDES]), floor, shape)
+    return _upright(_em(_Problem(pts, shape, family), start.phi, np.array([start.beta[s] for s in SIDES]), floor,
+                        shape))
+
+
+# a rectangle turned a quarter more, its sides renamed: (top, bottom, left, right) take the old sides at these indices
+_QUARTER = {+1: (3, 2, 0, 1), -1: (2, 3, 1, 0)}  # +1: phi + 90 degrees, -1: phi - 90 degrees
+
+
+def _upright(fit: RectFit) -> RectFit:
+    """The same rectangle with its tilt in (-45, 45] degrees: a rectangle turned by phi is the one turned by phi +- 90
+    with its sides renamed (at phi + 90 the top is the old right, the bottom the old left, the left the old top, the
+    right the old bottom), so this moves no side and adds no bound; it names each side by the page edge it faces, as
+    `snap` and `corners` read them. The EM leaves the tilt beyond 45 degrees only on a border too small to have a
+    shape (the speckle of a page read all but outside)."""
+    phi, beta = fit.rect.phi, [fit.rect.beta[s] for s in SIDES]
+    share, resp = [fit.side_share[s] for s in SIDES], fit.resp
+    if -45.0 < phi <= 45.0:
+        return fit
+    while not -45.0 < phi <= 45.0:
+        turn = 1 if phi <= -45.0 else -1
+        idx = _QUARTER[turn]
+        phi += 90.0 * turn
+        beta, share = [beta[i] for i in idx], [share[i] for i in idx]
+        resp = resp[:, list(idx) + [4]]
+    return RectFit(Rect(float(phi), dict(zip(SIDES, beta)), fit.rect.shape), dict(zip(SIDES, share)),
+                   fit.elsewhere_share, resp)
 
 
 def _em(pb: _Problem, phi: float, beta: np.ndarray, floor: float, shape: tuple[int, int]) -> RectFit:

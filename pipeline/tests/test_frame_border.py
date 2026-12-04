@@ -233,3 +233,21 @@ def test_an_all_map_page_puts_the_sides_on_its_edges():
 def test_no_points_is_an_error():
     with pytest.raises(ValueError):
         border.fit_rectangle(np.zeros((0, 2)), (100, 100), None)
+
+
+def test_the_tilt_comes_out_within_a_quarter_turn_with_the_sides_renamed():
+    # a speckle border (a page read all but outside: Dirichlet(1, 1, 1) chances, the largest map region 115 px) let
+    # the EM turn the rectangle to -53 degrees, its "top" facing the page's left: the same rectangle comes out at
+    # +37 degrees with each side named by the page edge it faces
+    rng = np.random.default_rng(4)
+    p = rng.dirichlet((1.0, 1.0, 1.0), (900, 1200)).transpose(2, 0, 1)
+    pts = border.border_points(border.network_kept(p))
+    fit = border.fit_rectangle(pts, (900, 1200), measured_model().point_side)
+    assert -45.0 < fit.rect.phi <= 45.0
+    b = fit.rect.beta
+    turned = border.RectFit(border.Rect(fit.rect.phi - 90.0, {"top": b["left"], "bottom": b["right"],
+                                                              "left": b["bottom"], "right": b["top"]}, (900, 1200)),
+                            dict.fromkeys(SIDES, 0.25), 0.0, np.zeros((len(pts), 5)))
+    back = border._upright(turned).rect
+    d0, d1 = fit.rect.distances(pts[:, 0], pts[:, 1]), back.distances(pts[:, 0], pts[:, 1])
+    assert back.phi == pytest.approx(fit.rect.phi) and all(np.allclose(d0[s], d1[s]) for s in SIDES)
