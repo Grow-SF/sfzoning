@@ -409,6 +409,20 @@ def _hbar(d, lo, hi, hp):
         return np.log(np.where(b > 0, _tmass(za, zb, hp.df), 0.0)) - np.log(hi - lo)[None, :]
 
 
+def _plain_conv(x, m, s, hp):
+    """log (f * h)(x) = log of the integral over o > 0 of h(o) N(o - x; m, s), by a plain sum over u = log o
+    (h(o) do = t(u) du) on a fine grid; x any shape."""
+    mu, sc = hp.mean[0], math.sqrt(hp.cov[0][0])
+    u = np.arange(mu - 40 * sc, math.log(max(float(np.max(x)) + m + 12 * s, 1.0)) + 1e-3, 2e-4)
+    lt = t.logpdf(u, hp.df, mu, sc) + math.log(2e-4)
+    xs, inv = np.unique(np.asarray(x, float), return_inverse=True)
+    out = np.empty(len(xs))
+    for i0 in range(0, len(xs), 64):
+        xb = xs[i0:i0 + 64, None]
+        out[i0:i0 + 64] = logsumexp(lt[None, :] + norm.logpdf(np.exp(u)[None, :] - xb, m, s), axis=1)
+    return out[inv].reshape(np.shape(x))
+
+
 def _plain_shares(sheets, model):
     """P(shares) of each sheet from the module's formulas by plain scipy sums on 1 px cells centred on whole px,
     5-1000 px (the prior's mass beyond is under 1e-15): the prior and the free size g as each cell's mass, f at the
@@ -424,11 +438,16 @@ def _plain_shares(sheets, model):
                              free.df))
 
     def share(p):  # (k, grid)
-        cens = logsumexp(p.q[p.censored][:, None] + _hbar(p.d[p.censored], lo, hi, hp), axis=0)
-        return np.array([np.logaddexp(logsumexp(p.q[~p.censored][:, None]
-                                                + norm.logpdf(p.d[~p.censored][:, None] - grid[None, :], m, s),
-                                                axis=0), cens)
-                         for m, s in zip(fam.means, fam.sds)])
+        rows = []
+        for m, s in zip(fam.means, fam.sds):
+            ruled = logsumexp(p.q[~p.censored][:, None]
+                              + norm.logpdf(p.d[~p.censored][:, None] - grid[None, :], m, s), axis=0)
+            if p.censored.any():
+                x = grid[None, :] - p.d[p.censored][:, None]
+                cens = logsumexp(p.q[p.censored][:, None] + _plain_conv(x, m, s, hp), axis=0)
+                ruled = np.logaddexp(ruled, cens)
+            rows.append(ruled)
+        return np.array(rows)
 
     def free(p, page, f):
         sc = math.sqrt(f.cov[0][0])
@@ -457,11 +476,17 @@ def test_shares_match_a_plain_computation(monkeypatch):
     sheets = _small_year(model)
     plain = _plain_shares(sheets, model)
     assert 0.01 < plain[3] < 0.99  # the off sheet is a real question
+    # the censored pair's (f_k * h) is a table (ruling D), first order in its step: measured 4.1e-5 off the plain sum
+    # at the default step, 1.1e-5 at a quarter of it; the rest of the sums are exact
     y = year.infer_year(sheets, model)
-    np.testing.assert_allclose([y.sheets[s.sid].shares for s in sheets], plain, rtol=1e-8)
+    got = np.array([y.sheets[s.sid].shares for s in sheets])
+    np.testing.assert_allclose(got, plain, atol=1e-4)
+    fine = year.infer_year(sheets, model, conv_fine=4.0)
+    got4 = np.array([fine.sheets[s.sid].shares for s in sheets])
+    assert np.abs(got4 - plain).max() < np.abs(got - plain).max() / 2  # converging on the plain sum
     monkeypatch.setattr(year, "_TINY_SUM", math.inf)  # every leave-one-out sum redone in logs
     y = year.infer_year(sheets, model)
-    np.testing.assert_allclose([y.sheets[s.sid].shares for s in sheets], plain, rtol=1e-8)
+    np.testing.assert_allclose([y.sheets[s.sid].shares for s in sheets], got, rtol=1e-10)
 
 
 def test_own_choice_without_a_valid_pair_takes_the_page_edges():
@@ -515,13 +540,63 @@ def test_component_sums_and_pruned_pair_scores_equal_the_plain_sums():
     lo, hi = grid - 1.8, grid + 1.8
     dens = logsumexp(np.stack([logsumexp(mk[k][None, :] + norm.logpdf(d[:, None] - grid[None, :], m, s), axis=1)
                                for k, (m, s) in enumerate(zip(YEAR_SIZE.means, YEAR_SIZE.sds))]), axis=0)
-    over = logsumexp(logsumexp(mk, axis=0)[None, :] + _hbar(d, lo, hi, OVERHANG), axis=1)
+    conv = year._conv_table(YEAR_SIZE, OVERHANG, float(grid.min() - d.max()), float(grid.max() - d.min()))
+    over = logsumexp(np.stack([logsumexp(mk[k][None, :] + conv(k, grid[None, :] - d[:, None]), axis=1)
+                               for k in range(2)]), axis=0)
     full = lw + np.where(cens, over, dens)
     p = year.AxisPairs(d, lw, cens, np.arange(3000), np.arange(3000))
     cells = year._Cells(grid, np.r_[lo, hi[-1]], np.zeros(len(grid)), slice(0, len(grid)))
-    r = year._pair_given_year(p, cells, mk, YEAR_SIZE, OVERHANG)
+    r = year._pair_given_year(p, cells, mk, YEAR_SIZE, conv)
     top = np.argsort(-full)[:2]
     assert list(np.argsort(-r)[:2]) == list(top)
     np.testing.assert_allclose(r[top], full[top], rtol=1e-12)
     assert logsumexp(r) == pytest.approx(logsumexp(full), rel=1e-14)
     assert np.isinf(r).sum() > 2000  # most pairs never needed their exact score
+
+
+def test_the_convolution_table_matches_a_plain_integral_and_converges():
+    # (f_k * h)(x), x = W - d, on both measured components, from a sheet 1500 px wider than its year to one cut 3000
+    # px inside it: the table (interpolated) against a plain sum over log o, and against itself at half the steps
+    x = np.r_[np.linspace(-1500.0, 3000.0, 451), -400.0, -0.5, 0.0, 0.5, 45.0]
+    conv = year._conv_table(YEAR_SIZE, OVERHANG, -1600.0, 3100.0)
+    fine = year._conv_table(YEAR_SIZE, OVERHANG, -1600.0, 3100.0, fine=2.0)
+    for k, (m, s) in enumerate(zip(YEAR_SIZE.means, YEAR_SIZE.sds)):
+        got = conv(k, x)
+        assert np.isfinite(got).all()  # nothing is impossible: a cropped sheet may be wider than its year
+        plain = _plain_conv(x, m, s, OVERHANG)
+        # measured: at most 0.019 nats off the plain integral (the narrow component, where a cell of o is wider than
+        # its sd), and the table at half its steps closer still
+        np.testing.assert_allclose(got, plain, atol=0.03)
+        assert np.abs(fine(k, x) - plain).max() < np.abs(got - plain).max()
+        assert conv.peak[k] <= -math.log(s) - 0.5 * math.log(2 * math.pi) + 1e-9  # at most f_k's peak
+
+
+def test_a_cropped_sheet_wider_than_a_loose_year_keeps_its_frame():
+    # 1935 p02: the scan cuts the frame's left side off (left: the page edge) and its right frame rule is 17 px in
+    # from the page's right edge, about 400 px wider than its year; a rule inside the map (the Marina's edge, 392 px
+    # inward) would fit the year's width. The year's widths vary as 1929's do (ruled frames 4639-5373 px; heights
+    # within 20 px). Before ruling D the frame rule was impossible (an overhang of -400 px) and the inner rule won.
+    model = _model()
+    page = (4140, 5400)
+    widths = (4707.0, 4863.0, 4752.0, 4811.0, 4841.0, 4639.0, 4641.0, 5373.0, 5272.0)
+    sheets = [_sheet(("y", f"p{k:02d}"), w, 3590.0 + (k % 3) * 4 - 4, page=page, model=model)
+              for k, w in enumerate(widths)]
+    sh = _sheet(("y", "p20"), 5383.0, 3590.0, page=page, model=model)
+    w = float(page[1])
+    sh = _with(sh, left=[_cand(model, "page edge", 0.0, 0.0, 1, w)],
+               right=[_cand(model, "rule", 5383.0, 5383.0, -1, w, line=0),
+                      _cand(model, "rule", 4991.0, 5383.0, -1, w, line=5),
+                      _cand(model, "page edge", w, 5383.0, -1, w)])
+    y = year.infer_year(sheets + [sh], model)
+    sy = y.sheets[sh.sid]
+    assert sy.shares > 0.5
+    assert sy.sides["left"].kind == "page edge"
+    assert sy.sides["right"].kind == "rule" and sy.sides["right"].position == 5383.0
+
+
+def test_the_convolution_table_survives_a_heavy_tailed_overhang():
+    # a dev fold's overhang (df 7, scale 1.92: fold 1's model): h's eps lower tail lies below float64's range, and the
+    # table must still be finite everywhere
+    hp = spreads.Predictive("log px", 7.0, (3.871809537023653,), ((3.6873179090630983,),))
+    conv = year._conv_table(YEAR_SIZE, hp, -2000.0, 6000.0)
+    assert all(np.isfinite(t).all() for t in conv.logl)
