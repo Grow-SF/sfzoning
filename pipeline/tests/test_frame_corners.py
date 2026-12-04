@@ -319,10 +319,9 @@ def test_decide_corners_without_year_is_unchanged(box_page, messy_fillet_page):
 
 @pytest.mark.parametrize("fixture", ["box_page", "messy_fillet_page"])
 def test_a_one_sheet_year_decides_its_page_as_alone(fixture, request):       # Review Focus 1
-    # one page through `year_corners` (its own grid) takes the kinds, boxes and radii it takes alone; the style's
-    # probability is the same integral on another grid (u = log(k / L), cells by the midpoint rule in u, against unit
-    # steps of R: the two sums differ by their quadrature error, measured 8.1e-5 of P(rounded) = 5.9e-4 on the box
-    # page; the fillet page's is 1 on both)
+    # one page through `year_corners` (its own grid) takes the kinds, boxes and radii it takes alone, and the same
+    # style probability: on its own grid (u_k = log(k / L), cells du_k = 1 / k) the year sums the page alone's terms,
+    # unit steps of R (bit-equal on both pages here; rel 1e-12 leaves room for float rounding only)
     args = request.getfixturevalue(fixture)
     alone = corners.decide_corners(*args)
     page = corners.corner_evidence(*args)
@@ -331,7 +330,7 @@ def test_a_one_sheet_year_decides_its_page_as_alone(fixture, request):       # R
     assert {c: (g.kind, g.box, g.radius) for c, g in got.items()} == {c: (a.kind, a.box, a.radius)
                                                                      for c, a in alone.items()}
     p_alone = corners._page_decision(page.ev, page.radii, args[7], page.L)[0]
-    assert year.p_round == pytest.approx(p_alone, rel=1e-3)
+    assert year.p_round == pytest.approx(p_alone, rel=1e-12, abs=0.0)
 
 
 def test_three_square_pages_outvote_one_pages_rounded_points():
@@ -339,7 +338,6 @@ def test_three_square_pages_outvote_one_pages_rounded_points():
     # radius 105 px) but whose printed corners are square (the square page's ink): alone the fourth page reads its
     # points as rounded; with `year_corners` over the 4 its corners are square
     m = measured_model()
-    grid = corners.u_grid(2400.0, m)
     pages, chains = [], []
     for seed in (11, 12, 13, 14):
         lum, p, _ = make_border_page(1800, 2400, 0.0, OFFS, border=_drawn(seed), rule_reading=RULE_READING,
@@ -348,14 +346,14 @@ def test_three_square_pages_outvote_one_pages_rounded_points():
             _, p, _ = make_border_page(1800, 2400, 0.0, OFFS, border=_drawn(seed), rule_reading=RULE_READING,
                                        arcs=dict(radius=105, rings=1, gap=10), seed=seed)
         chains.append(_chain(lum, p))
-        pages.append(corners.corner_evidence(*chains[-1], grid=grid))
+        pages.append(corners.corner_evidence(*chains[-1], L_max=2400.0))
     assert all(c.kind == "fillet" for c in corners.decide_corners(*chains[3]).values())
     year = corners.year_corners(pages, m)
     got = corners.decide_corners(*chains[3], year=year, page=pages[3])
     assert all(c.kind == "square" for c in got.values())
 
 
-def _flat_page(L, u0, model, grid):
+def _flat_page(L, u0, model, L_max):
     """A page of long side L (frame 0.75 L by L) whose four corners' points say a fillet of log share u0 of L (a
     log-likelihood peaked there, 0.01 wide in log share), with every printed arc covered whole and no arc stroke kept
     (the radius taken from the year's)."""
@@ -363,17 +361,19 @@ def _flat_page(L, u0, model, grid):
     ll = -0.5 * ((np.log(radii / L) - u0) / 0.01) ** 2
     lr = corners._cover_lr(1.0, model)
     ev = {c: corners._CornerEvidence(float(ll.max()), None, ll.copy(), None, lr) for c in geometry.CORNERS}
-    return corners._page_corners(ev, radii, float(L), model, grid)
+    return corners._page_corners(ev, radii, float(L), model, L_max)
 
 
 def test_year_radius_is_a_share_of_each_page():                            # Review Focus 3
     # pages 4,000 and 6,000 px long whose points give one share of their long side, 0.06: the year's one u gives each
     # page a radius in px that scales with its L (within a px of rounding on the smaller page)
     m = measured_model()
-    grid = corners.u_grid(6000.0, m)
-    pages = [_flat_page(L, math.log(0.06), m, grid) for L in (4000.0, 6000.0)]
+    pages = [_flat_page(L, math.log(0.06), m, 6000.0) for L in (4000.0, 6000.0)]
     year = corners.year_corners(pages, m)
     assert year.p_round > 0.5
+    # the year's one radius, its posterior's mode, is one share of each page's long side
+    R4, R6 = (corners._year_radius(pg, year, m) for pg in pages)
+    assert R4 / 4000.0 == pytest.approx(R6 / 6000.0, rel=1e-12)
     r = [corners._decide_page(pg, year, m) for pg in pages]
     assert all(c.kind == "fillet" for got in r for c in got.values())
     r4, r6 = r[0][("top", "left")].radius, r[1][("top", "left")].radius
@@ -384,8 +384,8 @@ def test_year_radius_is_a_share_of_each_page():                            # Rev
 def test_year_grids_and_an_empty_year():
     # pages on different grids cannot be summed; a year with no page is the style prior alone
     m = measured_model()
-    a = _flat_page(4000.0, math.log(0.06), m, corners.u_grid(4000.0, m))
-    b = _flat_page(6000.0, math.log(0.06), m, corners.u_grid(6000.0, m))
+    a = _flat_page(4000.0, math.log(0.06), m, 4000.0)
+    b = _flat_page(6000.0, math.log(0.06), m, 6000.0)
     with pytest.raises(ValueError):
         corners.year_corners([a, b], m)
     empty = corners.year_corners([], m)
