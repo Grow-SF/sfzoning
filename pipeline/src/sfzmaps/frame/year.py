@@ -10,20 +10,25 @@ a latent k_w for the width and k_h for the height, with the components' measured
 either shares the year's frame on both axes or is an exception (a text, inset or coastal sheet):
 
     A_s^k(W) = log sum_ij exp(q_ij) f_k(d_ij - W)    (f_k component k's Gaussian; its survival for a censored pair)
-    A'_s     = log sum_ij exp(q_ij) g_s(d_ij)        (g_s likewise replaced by its survival for a censored pair)
+    A'_s     = log sum_ij exp(q_ij) g_s(d_ij)        (g_s's density for every pair, censored or not: ruling R4)
     T_s^{k_w k_h}(W, H) = logaddexp(log(1 - e) + A_s^{k_w}(W) + B_s^{k_h}(H), log(e) + A'_s + B'_s)
 
 and the year's log posterior over (k_w, k_h, W, H) is log pi_{k_w} + log pi_{k_h} + sum_s T_s on a (W, H) grid (flat
 prior over the grid). B_s, B'_s are the same on the height pairs. A pair with a page-edge side is censored (the
 printed frame runs to or past the page, so its size is at least d_ij). g_s is the measured free size of a frame on
-sheet s's page (`free_width`, `free_height`: a Student-t on log(size / page side), so g(d) = t(log(d / P)) / d, a
-censored pair its survival at log(d / P)); e is the measured `exception_share`. When an axis has no free predictive,
+sheet s's page (`free_width`, `free_height`: a Student-t on log(size / page side), so g(d) = t(log(d / P)) / d); e
+is the measured `exception_share`. When an axis has no free predictive,
 no exception is possible on it (A' = -inf).
 
 A sheet's own choice (`own_choice`: the exception branch's pair, a lone sheet's, and every per-page decision with no
-year) is per axis the best pair under q_ij + log g_s(d_ij) (a censored pair: g's survival), never each side's best
-alone: with the network's edge allowed to be off a side alone can take a rule on the far side of the page (spec
-section 2, ruling R1).
+year) is per axis the best pair under q_ij + log g_s(d_ij), never each side's best alone: with the network's edge
+allowed to be off a side alone can take a rule on the far side of the page (spec section 2, ruling R1). With no
+shared size every pair, censored or not, is weighed by g's density at its spacing (ruling R4): there is no year's
+size for a page-edge pair to bound, the cut a page-edge pair makes has that spacing (the per-page method takes the
+page edge as the side's position), and a survival probability beside a density per px would favour page edges by
+5-8 nats for units, not evidence. The exception branch's A'_s, B'_s use the same density, so the branch's evidence
+and its choice agree. Only the year branch keeps the survival for a censored pair: there a page edge inside the
+year's frame really is a lower bound on the size.
 
 Each sheet's P(shares | data) integrates its two branches over the year as the other sheets see it: the posterior
 from every sheet but s (the full log posterior less T_s, over (k_w, k_h, W, H)), against which (1 - e) A_s B_s is
@@ -185,11 +190,11 @@ def _share_terms(p: AxisPairs, grid: np.ndarray, fam: Family) -> np.ndarray:
 
 
 def _free_log(p: AxisPairs, page: float, free: Predictive | None) -> np.ndarray | None:
-    """Each pair's log g on a page side of `page` px (a censored pair: g's survival); None with no free predictive."""
+    """Each pair's log g on a page side of `page` px, g's density for every pair, censored or not (ruling R4, module
+    docstring); None with no free predictive."""
     if free is None:
         return None
-    x = np.log(p.d / page)
-    return np.where(p.censored, free.logsf(x), free.logpdf(x) - np.log(p.d))
+    return free.logpdf(np.log(p.d / page)) - np.log(p.d)
 
 
 def _free_term(p: AxisPairs, page: float, free: Predictive | None) -> float:
@@ -264,9 +269,9 @@ def _sides(sh: SheetSides, rw: np.ndarray, rh: np.ndarray) -> dict[str, EdgeChoi
 
 def own_choice(sheet: SheetSides, model: BorderModel) -> dict[str, EdgeChoice]:
     """The sheet's own sides with no year (ruling R1): per axis the pair of opposite sides with positive spacing that
-    maximises q_ij + log g(d_ij) (a censored pair: g's survival; with no free predictive on the axis, q_ij alone), its
-    posterior among the axis' pairs the sides' certainty and its log odds against the runner-up pair. An axis with no
-    pair at all (only possible when no page edge is offered) falls back to each side's best candidate alone (as
+    maximises q_ij + log g(d_ij) (g's density for every pair, censored or not: ruling R4; with no free predictive on
+    the axis, q_ij alone), its posterior among the axis' pairs the sides' certainty and its log odds against the
+    runner-up pair. An axis with no pair at all (only possible when no page edge is offered) falls back to each side's best candidate alone (as
     `snap.snap_edge`); a side with no candidate is left out."""
     out = {}
     for axis, (side_a, side_b, dim) in AXES.items():

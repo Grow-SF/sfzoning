@@ -206,6 +206,18 @@ def test_own_choice_never_takes_a_crossed_pair():
     assert set(own) == {"top", "bottom", "left", "right"}
 
 
+def test_own_choice_weighs_page_edges_and_rules_alike():
+    # a full ruled pair and the page edges at equal per-side scores: alone, every pair is weighed by the free size's
+    # density at its spacing (ruling R4), so the ruled frame, at the measured usual share of its page, wins; under
+    # g's survival the censored page-edge pair would win by units alone
+    model = _model()
+    sh = _sheet(("z", "p01"), SIZE, SIZE, model=model)
+    sh = _with(sh, **{s: [dataclasses.replace(c, score=-8.0) for c in cs] for s, cs in sh.cands.items()})
+    own = year.own_choice(sh, model)
+    assert all(c.kind == "rule" for c in own.values())
+    assert year.infer_year([sh], model).sheets[sh.sid].sides == own
+
+
 def test_no_free_size_means_no_exception():
     # with no free predictive on an axis no exception is possible: even the odd sheet shares, and its own choice
     # weighs its pairs by their scores alone on that axis
