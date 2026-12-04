@@ -155,3 +155,47 @@ def test_box_off_a_page_edge_corner_by_blank_paper():                      # Rev
     ch = _corners(lum, p)[("top", "right")]
     assert ch.kind == "box" and all(abs(_box_edge_px(ch.box, s) - tr["box_inner"][s]) <= 1 for s in ("top", "right"))
     assert not geometry.boxes_mask([ch.box], lum.shape)[tr["map_ink"]].any()
+
+
+def test_the_corner_pieces_and_arc_strokes_read_only_where_they_can_be():
+    # the outside's pieces are labelled from the frame's mask at the network's outside px only, and each corner's
+    # arc strokes found from the page's ink px are those found from the corner's own window (turned frame, two rings)
+    from scipy import ndimage as ndi
+    lum, p, tr = make_border_page(1800, 2400, 0.5, OFFS, border=_drawn(6), arcs=dict(radius=105, rings=2, gap=10),
+                                  rule_reading=RULE_READING)
+    model = measured_model()
+    pts = border.border_points(border.network_kept(p))
+    fit = border.fit_rectangle(pts, lum.shape, model.point_side)
+    fr, _ = snap.snap_frame(fit, snap.rule_lines(rules.rule_labels(lum), lum, p, fit.rect), model, lum.shape)
+    net_out = p[0] < p[1] + p[2]
+    want = ndi.label(net_out & fr.mask(lum.shape), structure=corners._FOUR)[0]
+    assert np.array_equal(corners._labels(net_out, fr, lum.shape), want)
+    geom = corners._Geom(fr, fit.rect.phi, lum.shape)
+    ink = corners._ink_px(lum)
+    for c in geometry.CORNERS:
+        alone, paged = corners.strokes(geom, c, fit.rect, lum, p), corners.strokes(geom, c, fit.rect, lum, p, ink)
+        assert alone is not None and all(np.array_equal(x, y) for x, y in zip(alone, paged, strict=True))
+
+
+def test_the_fillet_likelihoods_are_the_corners_likelihood_with_each_arc():
+    # `fillet_loglik` at each radius is `loglik` with that fillet's arc (perimeter shortened by it), and the page-radius
+    # integral of several corners at once is each corner's own, the Gaussian over log r about log R
+    from types import SimpleNamespace
+
+    from scipy.stats import norm
+    m = measured_model()
+    rng = np.random.default_rng(3)
+    d = {s: rng.uniform(-20.0, 900.0, 400) for s in SIDES}
+    sc = corners._Scorer(d, ("top", "left"), SimpleNamespace(elsewhere_share=0.2), m, (1800, 2400), 8000.0)
+    radii = np.arange(1.0, 801.0)
+    ll = sc.fillet_loglik(radii)
+    want = [sc.loglik(corners._fillet_distance(sc.a, sc.b, r), m.point_arc, 8000.0 + (np.pi / 2 - 2.0) * r)
+            for r in radii]
+    assert np.allclose(ll, want, rtol=1e-12, atol=0.0)
+    lls = np.stack([ll, ll[::-1], np.zeros(len(radii))])
+    got = corners._corner_given_radius(lls, radii, m.radius_within)
+    lr = np.log(radii)
+    for row, g in zip(lls, got, strict=True):
+        assert np.array_equal(corners._corner_given_radius(row, radii, m.radius_within), g)
+        ref = logsumexp(row[None, :] + norm.logpdf(lr[None, :], lr[:, None], m.radius_within) - lr[None, :], axis=1)
+        assert np.allclose(g, ref, rtol=1e-12, atol=1e-12)  # float rounding (the zero row crosses 0)

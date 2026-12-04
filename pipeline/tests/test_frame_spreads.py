@@ -109,3 +109,18 @@ def test_the_predictive_of_few_sizes_is_the_student_t():
     pts = np.array([[-1.5, -1.5], [-2.0, -1.2], [-1.0, -1.9]])
     assert np.allclose(spreads.Predictive.of(two, "log share").logpdf(pts), ref.logpdf(pts))
     assert spreads.Predictive.of(two[:2], "log share") is None      # two boxes cannot carry a 2-d spread
+
+
+def test_a_familys_log_density_is_the_log_of_its_weighted_component_densities():
+    # every measured family (one to four Gaussians), from the middle of a component out to its far tails, where each
+    # component's density underflows on its own (the sum is taken about its largest term), and at +-inf
+    from scipy.special import logsumexp
+    from scipy.stats import norm
+    m = measured_model()
+    x = np.r_[np.linspace(-3e3, 3e3, 2001), -1e6, 1e6, -np.inf, np.inf]
+    for name in spreads.BorderModel.FAMILIES:
+        fam = getattr(m, name)
+        want = logsumexp(np.log(fam.weights) + norm.logpdf(x[:, None], fam.means, fam.sds), axis=1)
+        got = fam.logpdf(x)
+        assert np.allclose(got, want, rtol=1e-13, atol=0.0), name
+        assert float(fam.logpdf(np.float64(x[7]))) == got[7]  # a single value as an array of one

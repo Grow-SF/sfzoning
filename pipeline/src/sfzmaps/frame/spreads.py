@@ -21,6 +21,7 @@ from scipy.special import gammaln, logsumexp
 from scipy.stats import norm
 
 SCALES = ("px", "log share")  # the scales a family's values are on
+NORM_LOG_C = np.log(np.sqrt(2 * np.pi))  # a Gaussian's log normalising constant, as `scipy.stats.norm` computes it
 
 
 @dataclass(frozen=True)
@@ -45,10 +46,39 @@ class Family:
         return cls(scale, (1.0,), (float(mean),), (float(sd),))
 
     def logpdf(self, x: np.ndarray) -> np.ndarray:
-        """Log density of each value of `x` (on the family's scale)."""
+        """Log density of each value of `x` (on the family's scale): log sum_j w_j N(x; mean_j, sd_j), the sum taken
+        about its largest term (log-sum-exp).
+
+        Computational: the arithmetic of `scipy.special.logsumexp` over `log(w_j) + scipy.stats.norm.logpdf`, step
+        for step (so to the last bit), without their per-call overhead: one array per component, and for one or two
+        components no sum array at all (the larger term plus log1p(exp(smaller - larger)))."""
         x = np.asarray(x, np.float64)
-        lj = np.log(self.weights) + norm.logpdf(x[..., None], np.asarray(self.means), np.asarray(self.sds))
-        return logsumexp(lj, axis=-1)
+        if x.ndim == 0:
+            return self.logpdf(x[None])[0]
+        lj = []  # each component's log weight + log density, one array the shape of x per component
+        with np.errstate(divide="ignore", over="ignore"):
+            log_w, log_sd = np.log(np.asarray(self.weights, np.float64)), np.log(np.asarray(self.sds, np.float64))
+            for m, s, lw, ls in zip(self.means, self.sds, log_w, log_sd):
+                z = (x - m) / s
+                z *= z
+                z *= -0.5
+                z -= NORM_LOG_C
+                z -= ls
+                z += lw
+                lj.append(z)
+        if len(lj) == 1:  # one Gaussian: no sum
+            return lj[0]
+        if len(lj) > 2:
+            return logsumexp(np.stack(lj, axis=-1), axis=-1)
+        top = np.maximum(lj[0], lj[1])
+        total = np.minimum(lj[0], lj[1], out=lj[0])
+        with np.errstate(invalid="ignore"):
+            total -= top
+        np.exp(total, out=total)
+        np.log1p(total, out=total)
+        total += top
+        total[np.isneginf(top)] = -np.inf  # both terms -inf
+        return total
 
     def to_json(self) -> dict:
         return {"scale": self.scale, "weights": [float(v) for v in self.weights],

@@ -58,11 +58,15 @@ from sfzmaps.frame import layout, rules
 from sfzmaps.frame.border import RectFit
 from sfzmaps.frame.geometry import CORNERS, SIDES, Canvas, CornerBox, Frame, Lines, e_along
 from sfzmaps.frame.snap import INWARD, RuleLine, open_chance, snap_edge
-from sfzmaps.frame.spreads import BorderModel, Family, Predictive
+from sfzmaps.frame.spreads import NORM_LOG_C, BorderModel, Family, Predictive
 
 KINDS = ("square", "box", "fillet")  # the order ties go in
 _FOUR = ndi.generate_binary_structure(2, 1)
-_R_CHUNK = 256  # computational: radii scored at a time when fitting a fillet to the border points (memory only)
+_R_CHUNK = 256  # computational: page radii scored at a time when choosing the printed arcs (memory only)
+# computational: entries of a (point or radius) x radius block computed at a time (`_Scorer.fillet_loglik`,
+# `_corner_given_radius`), a block that stays in the CPU's cache (speed only: each sum runs over the same terms in the
+# same order whatever the block)
+_BLOCK = 1 << 16
 
 
 @dataclass(frozen=True)
@@ -172,7 +176,13 @@ class _Geom:
 
 def _labels(net_out: np.ndarray, frame: Frame, shape) -> np.ndarray:
     """The 4-connected components of the network's outside inside the frame."""
-    lab, _ = ndi.label(np.asarray(net_out, bool) & frame.mask(tuple(shape)), structure=_FOUR)
+    h, w = int(shape[0]), int(shape[1])
+    ys, xs = np.nonzero(np.asarray(net_out, bool))
+    g = Lines(frame, h, w)
+    keep = g.kept(*g.cv.uv(xs, ys))  # `Frame.mask`, at the outside px only
+    out = np.zeros((h, w), bool)
+    out[ys[keep], xs[keep]] = True
+    lab, _ = ndi.label(out, structure=_FOUR)
     return lab
 
 
@@ -302,19 +312,40 @@ class _Scorer:
 
     def fillet_loglik(self, R) -> np.ndarray:
         """`loglik` of a fillet of each radius in `R` (its arc's distances scored by `point_arc`, the outline's
-        perimeter shortened by the arc), every point of the piece (computational: radii in chunks of `_R_CHUNK`)."""
+        perimeter shortened by the arc), every point of the piece (computational: in blocks of `_BLOCK`)."""
         R = np.atleast_1d(np.asarray(R, np.float64))
-        ls = self.model.point_side.logpdf(self.side)
+        ls = self.model.point_side.logpdf(self.side)[:, None]
+        a, b, side = self.a[:, None], self.b[:, None], self.side[:, None]
+        far = np.maximum(a, b)  # a point is beyond the arc's square (`_fillet_distance`) at radii up to this
         out = np.empty(len(R))
-        for k in range(0, len(R), _R_CHUNK):
-            r = R[k:k + _R_CHUNK]
-            d_arc = _fillet_distance(self.a, self.b, r)
-            on = d_arc < self.side[:, None]
-            lf = np.broadcast_to(ls[:, None], on.shape).copy()
+        step = max(1, _BLOCK // max(len(self.a), 1))
+        for k in range(0, len(R), step):
+            r = R[k:k + step]
+            d_arc = np.hypot(a - r, b - r)  # `_fillet_distance` where the point is in the arc's square
+            np.subtract(r, d_arc, out=d_arc)
+            on = far < r
+            on &= d_arc < side
+            lf = np.repeat(ls, len(r), axis=1)
             lf[on] = self.model.point_arc.logpdf(d_arc[on])
-            per = self.perimeter + (np.pi / 2 - 2.0) * r
-            out[k:k + len(r)] = self.weight * np.logaddexp(self.log_on + lf - np.log(per), self.log_else).sum(axis=0)
+            lf += self.log_on
+            lf -= np.log(self.perimeter + (np.pi / 2 - 2.0) * r)
+            out[k:k + len(r)] = self.weight * _logaddexp_into(lf, self.log_else).sum(axis=0)
         return out
+
+
+def _logaddexp_into(x: np.ndarray, c: float) -> np.ndarray:
+    """`np.logaddexp(x, c)` for a constant c, written into `x`: the larger of the two plus log1p(exp(-|x - c|)),
+    numpy's own formula, in whole-array steps (computational: about twice as fast as the ufunc here)."""
+    if c == -math.inf:
+        return x
+    top = np.maximum(x, c)
+    x -= c
+    np.abs(x, out=x)
+    np.negative(x, out=x)
+    np.exp(x, out=x)
+    np.log1p(x, out=x)
+    x += top
+    return x
 
 
 def _fillet_distance(a: np.ndarray, b: np.ndarray, R) -> np.ndarray:
@@ -336,8 +367,12 @@ def _box(geom: _Geom, corner, piece: np.ndarray, lines: list[RuleLine], model: B
     no rule to snap to or lands at or outward of its side."""
     s1, s2 = corner
     i1, i2 = INWARD[s1], INWARD[s2]
-    ys, xs = np.nonzero(piece)
-    u, v = geom.cv.uv(xs, ys)
+    # the piece's extent in u and v: u and v run monotonically along a row of px, so each row's first and last px of
+    # the piece hold its least and greatest u and v there
+    rows = np.flatnonzero(piece.any(axis=1))
+    first = piece[rows].argmax(axis=1)
+    last = piece.shape[1] - 1 - piece[rows, ::-1].argmax(axis=1)
+    u, v = geom.cv.uv(np.r_[first, last], np.r_[rows, rows])
     y0, y1, x0, x1 = geom.window((float(u.min()), float(u.max())), (float(v.min()), float(v.max())),
                                  geom.pad(corner))
     yy, xx = np.mgrid[y0:y1, x0:x1]
@@ -378,9 +413,16 @@ def _stroke_rho(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.where(ok, _rho(np.maximum(a, 0.0), np.maximum(b, 0.0)), np.inf)
 
 
-def strokes(geom: _Geom, corner, rect, lum: np.ndarray, p_net) -> tuple[np.ndarray, ...] | None:
+def _ink_px(lum: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(rows, columns) of the page's ink px (ink, 1 - lum, above `rules.INK`: a stroke's px), in raster order."""
+    return np.nonzero(1.0 - np.asarray(lum, np.float64) > rules.INK)
+
+
+def strokes(geom: _Geom, corner, rect, lum: np.ndarray, p_net,
+            ink_px: tuple[np.ndarray, np.ndarray] | None = None) -> tuple[np.ndarray, ...] | None:
     """The printed arc strokes of a corner of `geom`'s frame (`arc_strokes`): (face about the frame's sides, face
-    about `rect`'s, angular coverage, reading) per stroke with a face in both and some coverage, or None."""
+    about `rect`'s, angular coverage, reading) per stroke with a face in both and some coverage, or None. `ink_px`:
+    the page's `_ink_px(lum)` when the caller has them."""
     s1, s2 = corner
     i1, i2 = INWARD[s1], INWARD[s2]
     width, height = geom.extent()
@@ -391,18 +433,28 @@ def strokes(geom: _Geom, corner, rect, lum: np.ndarray, p_net) -> tuple[np.ndarr
     # angle measured from the snapped sides (the printed lines)
     uc, vc = geom.corner_uv(corner)
     y0, y1, x0, x1 = geom.window((uc, uc + i2 * (r_max + 1)), (vc, vc + i1 * (r_max + 1)), geom.pad(corner))
-    yy, xx = np.mgrid[y0:y1, x0:x1]
-    a, b = geom.dist(s1, xx, yy), geom.dist(s2, xx, yy)
-    ok = (a >= 0) & (b >= 0)
+    # every quantity below is per px, so it is computed only at the window's ink px (and their next px outward)
+    if ink_px is None:
+        iy, ix = _ink_px(lum[y0:y1, x0:x1])
+    else:  # the page's ink px in the window, in the window's raster order
+        lo, hi = np.searchsorted(ink_px[0], (y0, y1))
+        iy, ix = ink_px[0][lo:hi] - y0, ink_px[1][lo:hi] - x0
+        inw = (ix >= 0) & (ix < x1 - x0)
+        iy, ix = iy[inw], ix[inw]
+    a, b = geom.dist(s1, ix + x0, iy + y0), geom.dist(s2, ix + x0, iy + y0)
     rho = _stroke_rho(a, b)
-    rho_f = _stroke_rho(geom.e(s1, xx, yy)[0] - rect.beta[s1], geom.e(s2, xx, yy)[0] - rect.beta[s2])
-    ink = 1.0 - np.asarray(lum[y0:y1, x0:x1], np.float64)
-    stroke = ok & (ink > rules.INK) & (rho < r_max + 1)
-    n, lab = cv2.connectedComponents(stroke.astype(np.uint8), connectivity=8)
-    if n <= 1:
+    keep = (a >= 0) & (b >= 0) & (rho < r_max + 1)
+    if not keep.any():
         return None
-    iy, ix = np.nonzero(stroke)
+    iy, ix, a, b, rho = iy[keep], ix[keep], a[keep], b[keep], rho[keep]
+    stroke = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    stroke[iy, ix] = 1
+    lab = cv2.connectedComponents(stroke, connectivity=8)[1][iy, ix] - 1
     px, py = ix + x0, iy + y0
+
+    def rho_fit(x, y):  # the fillet radius of page px (x, y) about `rect`'s sides
+        return _stroke_rho(geom.e(s1, x, y)[0] - rect.beta[s1], geom.e(s2, x, y)[0] - rect.beta[s2])
+    rho_f = rho_fit(px, py)
     corner_angles = np.column_stack([
         _angle(np.maximum(geom.dist(s1, px + dx, py + dy), 0.0), np.maximum(geom.dist(s2, px + dx, py + dy), 0.0))
         for dx in (-0.5, 0.5) for dy in (-0.5, 0.5)])
@@ -411,24 +463,26 @@ def strokes(geom: _Geom, corner, rect, lum: np.ndarray, p_net) -> tuple[np.ndarr
     cx, cy = int(np.clip(round((x0 + x1) / 2), 0, geom.w - 1)), int(np.clip(round((y0 + y1) / 2), 0, geom.h - 1))
     normal = [np.array([float(geom.dist(s, cx + 1, cy) - geom.dist(s, cx, cy)),
                         float(geom.dist(s, cx, cy + 1) - geom.dist(s, cx, cy))]) for s in corner]
-    d = a[iy, ix, None] * normal[0] + b[iy, ix, None] * normal[1]
+    d = a[:, None] * normal[0] + b[:, None] * normal[1]
     big = np.maximum(np.abs(d).max(axis=1, keepdims=True), np.finfo(float).tiny)
     step = np.rint(d / big).astype(np.int64)
     ny, nx = iy + step[:, 1], ix + step[:, 0]
     inside = (ny >= 0) & (ny < y1 - y0) & (nx >= 0) & (nx < x1 - x0)
     rho_next, rho_next_f = np.full(len(iy), np.nan), np.full(len(iy), np.nan)
     q = inside.copy()
-    q[inside] = (~stroke[ny[inside], nx[inside]] & np.isfinite(rho[ny[inside], nx[inside]])
-                 & np.isfinite(rho_f[ny[inside], nx[inside]]))
-    rho_next[q], rho_next_f[q] = rho[ny[q], nx[q]], rho_f[ny[q], nx[q]]
-    rho_next_f[~np.isfinite(rho_f[iy, ix])] = np.nan
-    out = open_chance(np.asarray(p_net[1, y0:y1, x0:x1], np.float64) + np.asarray(p_net[2, y0:y1, x0:x1], np.float64),
+    qx, qy = nx[inside] + x0, ny[inside] + y0
+    rn = _stroke_rho(geom.dist(s1, qx, qy), geom.dist(s2, qx, qy))
+    rn_f = rho_fit(qx, qy)
+    q[inside] = (stroke[ny[inside], nx[inside]] == 0) & np.isfinite(rn) & np.isfinite(rn_f)
+    rho_next[q], rho_next_f[q] = rn[q[inside]], rn_f[q[inside]]
+    rho_next_f[~np.isfinite(rho_f)] = np.nan
+    ink = 1.0 - np.asarray(lum[py, px], np.float64)
+    out = open_chance(np.asarray(p_net[1, py, px], np.float64) + np.asarray(p_net[2, py, px], np.float64),
                       np.asarray(p_net).dtype)  # no single stroke's reading vetoes the strokes outward of it
     lo_ang, hi_ang = corner_angles.min(axis=1), corner_angles.max(axis=1)
-    face, cov, reading = arc_strokes(lab[iy, ix] - 1, lo_ang, hi_ang, rho[iy, ix], rho_next, ink[iy, ix],
-                                     out[iy, ix])
+    face, cov, reading = arc_strokes(lab, lo_ang, hi_ang, rho, rho_next, ink, out)
     # the same px in the fitted rectangle's frame (a px outward of a fitted side has no radius there)
-    face_f = arc_strokes(lab[iy, ix] - 1, lo_ang, hi_ang, rho_f[iy, ix], rho_next_f, ink[iy, ix], out[iy, ix])[0]
+    face_f = arc_strokes(lab, lo_ang, hi_ang, rho_f, rho_next_f, ink, out)[0]
     cand = np.flatnonzero(np.isfinite(face) & np.isfinite(face_f) & (cov > 0))
     if len(cand) == 0:
         return None
@@ -476,15 +530,15 @@ def _cover_lr(x: float | None, model: BorderModel) -> float:
             + share("fillet", "part") - share("square", "part"))
 
 
-def _arc_strokes(geom: _Geom, corner, r_fit: float | None, rect, lum: np.ndarray, p_net: np.ndarray,
+def _arc_strokes(got: tuple[np.ndarray, ...] | None, r_fit: float | None,
                  model: BorderModel) -> tuple[np.ndarray, np.ndarray] | None:
-    """The printed arc strokes of a fillet corner: (each stroke's face about the snapped sides, its log score), or
-    None when the corner's arc holds no edge. A stroke's score: the share of the arc's angular span it covers, the
+    """The printed arc strokes of a fillet corner (`got`: its `strokes`, faces about the snapped sides and about the
+    fitted rectangle): (each stroke's face about the snapped sides, its log score), or None when the corner's arc
+    holds no edge. A stroke's score: the share of the arc's angular span it covers, the
     chance that the strokes it would keep between itself and the map are map, and the radius the corner's own border
     points give (`r_fit`, `_fit_radius` about the fitted sides; None: the corner has no points, no term) less the
-    stroke's face measured from the fitted sides, by `fit_arc`: ONE frame, the fitted rectangle's (`rect`), as
+    stroke's face measured from the fitted sides, by `fit_arc`: ONE frame, the fitted rectangle's, as
     `fit_arc` was measured (a face from the snapped sides would charge each side's snapped offset again)."""
-    got = strokes(geom, corner, rect, lum, p_net)
     if got is None:
         return None
     face, face_f, cov, reading = got
@@ -598,29 +652,37 @@ class _CornerEvidence:
     """A corner's evidence: `square` the log likelihood of its points with no corner shape; `box` (log likelihood
     with the snapped box plus its size factor, CornerBox) or None when no box is offered; `fillet` the log
     likelihood at every radius of `radii` (px), None when no fillet is offered (a side of the corner is the page's
-    edge); `sc` the corner's scorer (None: no piece, no points)."""
+    edge); `sc` the corner's scorer (None: no piece, no points); `strokes` its printed arc strokes (`strokes`, kept
+    for the fillet's radius; None: no fillet offered, or no stroke)."""
 
     square: float
     box: tuple[float, CornerBox] | None
     fillet: np.ndarray | None
     sc: _Scorer | None
     cover: float = 0.0  # log likelihood ratio fillet : square of the corner's printed-arc coverage (`_cover_lr`)
+    strokes: tuple[np.ndarray, ...] | None = None
+
+
+def _can_fillet(frame: Frame, corner, model: BorderModel) -> bool:
+    """Whether a fillet is offered at the corner: between two framed sides, with the fillets' numbers measured."""
+    return (frame.framed(corner[0]) and frame.framed(corner[1]) and model.corner_counts.get("fillet", 0) > 0
+            and None not in (model.point_arc, model.fit_arc, model.radius))
 
 
 def _evidence(corner, frame: Frame, fit: RectFit, points: np.ndarray, lines, model: BorderModel, shape,
-              lab: np.ndarray, radii: np.ndarray, lum: np.ndarray, p_net: np.ndarray) -> _CornerEvidence:
+              lab: np.ndarray, radii: np.ndarray, lum: np.ndarray, p_net: np.ndarray,
+              ink_px: tuple[np.ndarray, np.ndarray] | None = None) -> _CornerEvidence:
     h, w = int(shape[0]), int(shape[1])
     geom = _Geom(frame, fit.rect.phi, (h, w))
-    s1, s2 = corner
-    can_fillet = (frame.framed(s1) and frame.framed(s2) and model.corner_counts.get("fillet", 0) > 0
-                  and None not in (model.point_arc, model.fit_arc, model.radius))
-    cover = 0.0
+    can_fillet = _can_fillet(frame, corner, model)
+    cover, arcs = 0.0, None
     if can_fillet:  # the printed arc ink a fillet would lie on (a fillet edge never lies on blank paper)
-        got = strokes(geom, corner, fit.rect, lum, p_net)
-        cover = _cover_lr(None if got is None else arc_cover(got[0], got[2], model.radius, float(max(h, w))), model)
+        arcs = strokes(geom, corner, fit.rect, lum, p_net, ink_px)
+        cover = _cover_lr(None if arcs is None else arc_cover(arcs[0], arcs[2], model.radius, float(max(h, w))),
+                          model)
     piece = _piece(lab, geom, corner)
     if piece is None:  # no points by the corner: every shape explains them alike
-        return _CornerEvidence(0.0, None, np.zeros(len(radii)) if can_fillet else None, None, cover)
+        return _CornerEvidence(0.0, None, np.zeros(len(radii)) if can_fillet else None, None, cover, arcs)
     # the border points 8-adjacent to the piece
     pts = np.asarray(points, np.float64).reshape(-1, 2)
     px, py = pts[:, 0].astype(np.int64), pts[:, 1].astype(np.int64)
@@ -651,21 +713,50 @@ def _evidence(corner, frame: Frame, fit: RectFit, points: np.ndarray, lines, mod
             size = _size_factor(model.box_depth, model.fit_box, [d1, d2], float(max(h, w)))
             box = (sc.loglik(d_box, model.point_box, perimeter) + size, bxs)
     fillet = sc.fillet_loglik(radii) if can_fillet else None
-    return _CornerEvidence(square, box, fillet, sc, cover)
+    return _CornerEvidence(square, box, fillet, sc, cover, arcs)
 
 
 def _corner_given_radius(ll: np.ndarray, radii: np.ndarray, within: float | None) -> np.ndarray:
     """log of the fillet likelihood of one corner at each page radius in `radii` (px): its own radius r drawn about
     the page's, log r ~ N(log R, `within`) (a density in px: / r), its points' likelihood `ll` at r integrated out
-    over the same radii (unit steps); with no measured within-page spread, the page's radius itself."""
+    over the same radii (unit steps); with no measured within-page spread, the page's radius itself. `ll` may hold
+    several corners' likelihoods, one row each (the Gaussian over log r computed once for them all)."""
     if within is None:
         return ll
+    ll = np.asarray(ll, np.float64)
     lr = np.log(radii)
-    out = np.empty(len(radii))
-    for k in range(0, len(radii), _R_CHUNK):  # computational: page radii in chunks (memory only)
-        lR = lr[k:k + _R_CHUNK, None]
-        out[k:k + _R_CHUNK] = logsumexp(ll[None, :] + norm.logpdf(lr[None, :], lR, within) - lr[None, :], axis=1)
-    return out
+    rows = np.atleast_2d(ll)
+    out = np.empty(rows.shape)
+    step = max(1, _BLOCK // max(len(radii), 1))
+    for k in range(0, len(radii), step):  # computational: page radii in blocks (memory and cache only)
+        # log N(log r; log R, within) per (R, r), as `scipy.stats.norm.logpdf` computes it
+        z = lr[None, :] - lr[k:k + step, None]
+        z /= within
+        z *= z
+        z *= -0.5
+        z -= NORM_LOG_C
+        z -= np.log(within)
+        for i, li in enumerate(rows):
+            t = li + z
+            t -= lr
+            out[i, k:k + step] = _logsumexp_rows(t)
+    return out.reshape(ll.shape)
+
+
+def _logsumexp_rows(t: np.ndarray) -> np.ndarray:
+    """`scipy.special.logsumexp(t, axis=1)` of a 2-d array, overwriting `t`: its arithmetic step for step (so to the
+    last bit) without its per-call overhead (computational)."""
+    top = t.max(axis=1, keepdims=True)
+    if not np.isfinite(top).all():  # an infinite or empty row: scipy's own handling
+        return logsumexp(t, axis=1)
+    at = t == top
+    m = at.sum(axis=1, keepdims=True, dtype=np.float64)  # the terms at the maximum, taken out of the sum
+    np.copyto(t, -np.inf, where=at)
+    t -= top
+    np.exp(t, out=t)
+    s = t.sum(axis=1, keepdims=True)
+    s = np.where(s == 0, s, s / m)
+    return (np.log1p(s) + np.log(m) + top)[:, 0]
 
 
 def _page_decision(ev: dict, radii: np.ndarray, model: BorderModel, L: float):
@@ -702,8 +793,11 @@ def _page_decision(ev: dict, radii: np.ndarray, model: BorderModel, L: float):
     if log_round > -math.inf:
         lr = np.log(radii)
         prior = model.radius.logpdf(lr - math.log(L)) - lr
-        f_c = {c: (log_rest + e.cover + _corner_given_radius(e.fillet, radii, model.radius_within)
-                   if e.fillet is not None else np.full(len(radii), log_rest + e.square)) for c, e in ev.items()}
+        fil = [c for c, e in ev.items() if e.fillet is not None]
+        given = (dict(zip(fil, _corner_given_radius(np.stack([ev[c].fillet for c in fil]), radii,
+                                                    model.radius_within))) if fil else {})
+        f_c = {c: (log_rest + e.cover + given[c] if e.fillet is not None else np.full(len(radii), log_rest + e.square))
+               for c, e in ev.items()}
         r_terms = {c: np.logaddexp(b[c], f_c[c]) for c in ev}
         joint = prior + sum(r_terms.values())
         e_round = log_round + float(logsumexp(joint))
@@ -730,7 +824,8 @@ def decide_corners(frame: Frame, fit: RectFit, net_out: np.ndarray, points: np.n
     width, height = geom.extent()
     r_max = int(math.floor(min(width, height)))
     radii = np.arange(1, max(r_max, 1) + 1, dtype=np.float64)
-    ev = {c: _evidence(c, frame, fit, points, lines, model, (h, w), lab, radii, lum, p_net) for c in CORNERS}
+    ink_px = _ink_px(lum) if any(_can_fillet(frame, c, model) for c in CORNERS) else None  # the strokes' ink
+    ev = {c: _evidence(c, frame, fit, points, lines, model, (h, w), lab, radii, lum, p_net, ink_px) for c in CORNERS}
     p_round, post_R, kinds = _page_decision(ev, radii, model, float(max(h, w)))
     out = {}
     for c in CORNERS:
@@ -747,7 +842,7 @@ def decide_corners(frame: Frame, fit: RectFit, net_out: np.ndarray, points: np.n
     for c in CORNERS:
         if out[c][0] == "fillet":
             r_own = None if ev[c].sc is None else float(radii[int(np.argmax(ev[c].fillet))])
-            got = _arc_strokes(geom, c, r_own, fit.rect, lum, p_net, model)
+            got = _arc_strokes(ev[c].strokes, r_own, model)
             if got is not None:
                 strokes[c] = got
     arc = _page_arcs(strokes, radii, model, float(max(h, w)))[1] if strokes else {}
