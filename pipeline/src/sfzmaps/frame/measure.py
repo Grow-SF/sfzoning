@@ -39,7 +39,8 @@ rectangle's four sides or elsewhere) less the labelled arc's face, both about th
 the chance a side is the page edge (Jeffreys predictive of the count), the corners by kind, box depths and fillet
 radii (log shares of the page's long side); the year's frame (`_year_fields`): the sheet-to-sheet spread of a
 series' frame size, the free size as a share of the page's side, and the chance a sheet does not share its year's
-frame (Jeffreys predictive of the labelled count, 0). The point families are centred on 0 (their median taken off:
+frame (Jeffreys predictive of the labelled count, 0), and the overhang a page edge cuts off a year's frame
+(`overhang_field`). The point families are centred on 0 (their median taken off:
 where the border sits about the labelled sides is `fit_side`'s, not each point's); the fitted families keep their
 measured means. A family with no data is None and its corner kind's count 0 (never offered).
 
@@ -932,6 +933,38 @@ def _year_fields(measures: list[PageMeasure]) -> tuple[Family | None, dict, dict
     return year_size, free, {"series": series, "values": len(res)}, {a: len(v) for a, v in free_v.items()}
 
 
+def overhang_field(measures: list[PageMeasure]) -> tuple[spreads.Predictive | None, dict]:
+    """(overhang, fitted_on["overhang"]) of the labelled frames (ruling C): per labelled axis with a page-edge side,
+    o = (the mean size on that axis of the series' other labelled sheets ruled on both its sides) - (its labelled
+    spacing): the px of the year's frame the page edge cuts off. An overhang is positive by definition (the page edge
+    cuts part of the frame off); o <= 0 is a sheet whose frame is wider than its year's, which the exception branch
+    holds, so it is outside the support, not overhang data. The predictive of log o (`spreads.Predictive`, "log px":
+    few values, its heavier tail carries that); None with fewer than two values."""
+    sizes = {}
+    for m in measures:
+        for a, size in _frame_sizes(m).items():
+            sizes.setdefault((m.sid[0], a), []).append((tuple(m.sid), size))
+    vals, used, outside, no_ref = [], {}, [], []
+    for m in measures:
+        b = m.label.rect.beta
+        for a, (s1, s2, _) in AXES.items():
+            if not (m.label.edge[s1] or m.label.edge[s2]):
+                continue
+            refs = [x for sid, x in sizes.get((m.sid[0], a), []) if sid != tuple(m.sid)]
+            if not refs:
+                no_ref.append([*m.sid, a])
+                continue
+            o = float(np.mean(refs)) + (b[s1] + b[s2])  # the series' size less the labelled spacing -(b1 + b2)
+            if o > 0:
+                vals.append(math.log(o))
+                used.setdefault(m.sid[0], []).append([m.sid[1], a, o, len(refs)])
+            else:
+                outside.append([*m.sid, a, o])
+    fitted = {"values": len(vals), "by_series": used, "outside_support (o <= 0)": outside,
+              "no_reference_sheet": no_ref}
+    return (spreads.Predictive.of(np.array(vals), "log px") if len(vals) >= 2 else None), fitted
+
+
 def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = None) -> BorderModel:
     """The border model of the training pages' measures (see the module docstring). `side_fit`: pass 1's result when
     already fitted on these same measures (`fit_point_side`), else it is fitted here."""
@@ -1082,11 +1115,13 @@ def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = Non
     # Jeffreys predictive (as `edge_share`) keeps it possible
     year_size, free, year_on, free_on = _year_fields(measures)
     exception_share = (0 + 0.5) / (len(measures) + 1)
-    fitted_on.update(year_size=year_on, free_size=free_on, exception_share={"frames": len(measures), "exceptions": 0})
+    overhang, overhang_on = overhang_field(measures)
+    fitted_on.update(year_size=year_on, free_size=free_on, exception_share={"frames": len(measures), "exceptions": 0},
+                     overhang=overhang_on)
     return BorderModel(point_side, point_box, point_arc, fit_side, fit_box, fit_arc, float(edge_share), counts,
                        box_depth, radius, fitted_on, page_counts, radius_within, cover["fillet"], cover["square"],
                        cover_counts, float(side_off), year_size, free["width"], free["height"],
-                       float(exception_share))
+                       float(exception_share), overhang)
 
 
 # ---------------------------------------------------------------------------------------------------------------- store

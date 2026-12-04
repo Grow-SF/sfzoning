@@ -1,11 +1,13 @@
 """What the training frames measure (`measure`): a label's own rectangle, page edges and corner kinds, and from the
 network's held-out border on labelled pages the spreads, shares, counts and sizes the frame decision uses. Every
 number below is a row of the plan's "Measured values the tests draw from" table unless a comment says otherwise."""
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from scipy.stats import norm
 
-from sfzmaps.frame import measure
+from sfzmaps.frame import measure, spreads
 from synthetic_frame import LABEL_SCATTER, SIDES, make_border_page, synthetic_label
 
 # frame offsets: top 81 px (0.045 of 1800, the 1964 frame rule), bottom 140, left 180, right 150
@@ -275,3 +277,26 @@ def test_free_size_and_exception_share(synthetic_series_measures_with_edge):
     assert m.free_width.mean[0] == pytest.approx(np.mean(np.log(np.array(widths) / SMALL[1])))
     assert m.free_height.df == sum(not (q.label.edge["top"] or q.label.edge["bottom"]) for q in ms) - 1
     assert m.exception_share == pytest.approx(0.5 / (len(ms) + 1))
+
+
+def _axes_measure(sid, width, width_edge=False):
+    """A stand-in for a labelled page's measure: only what the year fields read (sid, the label's beta and edges)."""
+    beta = {"left": -width / 2, "right": -width / 2, "top": -500.0, "bottom": -500.0}
+    edge = {"left": width_edge, "right": False, "top": False, "bottom": False}
+    return SimpleNamespace(sid=sid, label=SimpleNamespace(rect=SimpleNamespace(beta=beta), edge=edge))
+
+
+def test_overhang_is_the_series_size_less_a_page_edge_spacing():
+    # ruling C: series S ruled at 1000 and 1010 px (mean 1005); its page-edge widths 960 and 900 cut 45 and 105 px
+    # off, 1100 is wider than the series (no overhang: outside the support); T's page-edge width has no ruled sheet
+    ms = [_axes_measure(("S", "p0"), 1000.0), _axes_measure(("S", "p1"), 1010.0),
+          _axes_measure(("S", "p2"), 960.0, True), _axes_measure(("S", "p3"), 900.0, True),
+          _axes_measure(("S", "p4"), 1100.0, True), _axes_measure(("T", "p0"), 700.0, True)]
+    p, on = measure.overhang_field(ms)
+    ref = spreads.Predictive.of(np.log([45.0, 105.0]), "log px")
+    assert p.scale == "log px" and p.df == ref.df
+    np.testing.assert_allclose([p.mean[0], p.cov[0][0]], [ref.mean[0], ref.cov[0][0]], rtol=1e-12)
+    assert on["values"] == 2
+    assert [o[:3] for o in on["outside_support (o <= 0)"]] == [["S", "p4", "width"]]
+    assert on["no_reference_sheet"] == [["T", "p0", "width"]]
+    assert measure.overhang_field(ms[:3])[0] is None  # one value: no spread to fit

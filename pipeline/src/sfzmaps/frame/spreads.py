@@ -14,14 +14,13 @@ in the frame `model.json`.
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.special import gammaln, log_ndtr, logsumexp, stdtr
+from scipy.special import gammaln, logsumexp
 from scipy.stats import norm
 
-SCALES = ("px", "log share")  # the scales a family's values are on
+SCALES = ("px", "log share", "log px")  # the scales a family's values are on ("log px": the log of a size in px)
 NORM_LOG_C = np.log(np.sqrt(2 * np.pi))  # a Gaussian's log normalising constant, as `scipy.stats.norm` computes it
 
 
@@ -80,16 +79,6 @@ class Family:
         total += top
         total[np.isneginf(top)] = -np.inf  # both terms -inf
         return total
-
-    def logsf(self, x: np.ndarray) -> np.ndarray:
-        """Log survival of each value of `x`: log P(X > x) = log sum_j w_j Phi((mean_j - x) / sd_j), each term by
-        `scipy.special.log_ndtr` (exact far into either tail), summed about the largest (log-sum-exp)."""
-        x = np.asarray(x, np.float64)
-        with np.errstate(divide="ignore"):
-            lj = [np.log(w) + log_ndtr((m - x) / s) for w, m, s in zip(self.weights, self.means, self.sds)]
-        if len(lj) == 1:
-            return lj[0]
-        return np.logaddexp(lj[0], lj[1]) if len(lj) == 2 else logsumexp(np.stack(lj, axis=-1), axis=-1)
 
     def to_json(self) -> dict:
         return {"scale": self.scale, "weights": [float(v) for v in self.weights],
@@ -315,15 +304,6 @@ class Predictive:
         return (gammaln((nu + d) / 2) - gammaln(nu / 2) - d / 2 * np.log(nu * np.pi)
                 - 0.5 * np.linalg.slogdet(c)[1] - (nu + d) / 2 * np.log1p(q / nu))
 
-    def logsf(self, x: np.ndarray) -> np.ndarray:
-        """Log survival of each value of `x` (d = 1 only): log P(X > x) of the Student-t, its upper tail taken directly
-        (`scipy.special.stdtr` at -z, no 1 - cdf)."""
-        if len(self.mean) != 1:
-            raise ValueError("logsf is defined for a 1-D predictive only")
-        z = (np.asarray(x, np.float64) - self.mean[0]) / math.sqrt(self.cov[0][0])
-        with np.errstate(divide="ignore"):
-            return np.log(stdtr(self.df, -z))
-
     def to_json(self) -> dict:
         return {"scale": self.scale, "df": float(self.df), "mean": [float(v) for v in self.mean],
                 "cov": [[float(v) for v in r] for r in self.cov]}
@@ -356,10 +336,13 @@ class BorderModel:
     network's edge says nothing here" (density 1 / the page's size across the side): the posterior predictive of
     its count (Jeffreys prior, as `edge_share`: (summed responsibilities + 1/2) / (sides + 1)); `year_size` the
     sheet-to-sheet spread of a series' frame size (px) about the series' mean (widths and heights pooled, axes with a
-    page-edge side left out); `free_width`, `free_height` the predictive of a frame's log size as a share of its page's width,
-    height (`Predictive`, "log share" of the page's own side); `exception_share` the chance a sheet does not share
-    its year's frame (the labelled count's Jeffreys predictive, as `edge_share`). Models saved before these were
-    measured load with `side_off` and `exception_share` 0 and the rest None."""
+    page-edge side left out); `free_width`, `free_height` the predictive of a frame's log size as a share of its
+    page's width, height (`Predictive`, "log share" of the page's own side); `exception_share` the chance a sheet does
+    not share its year's frame (the labelled count's Jeffreys predictive, as `edge_share`); `overhang` the predictive
+    of log o, o = W - d > 0 the px of its year's frame that a page edge cuts off a sheet (`Predictive`, "log px"):
+    on the training labels ten values, all from one series (1948) against its one uncensored labelled sheet (ruling
+    C; `fitted_on["overhang"]`). Models saved before these were measured load with `side_off` and `exception_share`
+    0 and the rest None."""
 
     point_side: Family | None
     point_box: Family | None
@@ -382,12 +365,13 @@ class BorderModel:
     free_width: Predictive | None = None
     free_height: Predictive | None = None
     exception_share: float = 0.0
+    overhang: Predictive | None = None
 
     FAMILIES = ("point_side", "point_box", "point_arc", "fit_side", "fit_box", "fit_arc", "cover_fillet",
                 "cover_square")
     PREDICTIVES = ("box_depth", "radius")
     YEAR_FAMILIES = ("year_size",)  # the year's fields: absent from models saved before they were measured
-    YEAR_PREDICTIVES = ("free_width", "free_height")
+    YEAR_PREDICTIVES = ("free_width", "free_height", "overhang")
 
     def to_json(self) -> dict:
         d = {f: (None if getattr(self, f) is None else getattr(self, f).to_json())

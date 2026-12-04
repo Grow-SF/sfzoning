@@ -4,10 +4,12 @@ built directly as candidate lists (no images).
 
 Numbers: the year's spreads are the training frames' (Task 1 report, "Measured values"): `year_size` 2 components
 (w 0.6157 mean +0.75 sd 7.21; w 0.3843 mean -1.19 sd 162.20, px), `free_width` df 41 mean -0.1513 scale 0.1769,
-`free_height` df 43 mean -0.2217 scale 0.1126 (log share of the page's side), `exception_share` 0.5 / 52, and the
-network-off share under the coordinator's ruling 0.5 / 176. A candidate's score is `snap`'s rule or page-edge score
-(edge share x coverage x the distance mixture) with no lines inward of it, or a side score the debug-2 leads table
-measured (`.superpowers/sdd/2026-12-03-frame-year-level/debug-2-leads.md`) where a test says so."""
+`free_height` df 43 mean -0.2217 scale 0.1126 (log share of the page's side), `exception_share` 0.5 / 52, the
+network-off share under the coordinator's ruling 0.5 / 176, and `overhang` df 9 mean 3.7994 scale 1.8013 (log px;
+ruling C: the ten positive overhangs of the training labels, all 1948 sheets against its one ruled labelled sheet). A
+candidate's score is `snap`'s rule or page-edge score (edge share x coverage x the distance mixture) with no lines
+inward of it, or a side score the debug-2 leads table measured
+(`.superpowers/sdd/2026-12-03-frame-year-level/debug-2-leads.md`) where a test says so."""
 import dataclasses
 import math
 
@@ -22,6 +24,7 @@ from synthetic_frame import measured_model
 YEAR_SIZE = spreads.Family("px", (0.6157, 0.3843), (0.75, -1.19), (7.21, 162.20))
 FREE_W = spreads.Predictive("log share", 41.0, (-0.1513,), ((0.1769 ** 2,),))
 FREE_H = spreads.Predictive("log share", 43.0, (-0.2217,), ((0.1126 ** 2,),))
+OVERHANG = spreads.Predictive("log px", 9.0, (3.7994447140441316,), ((3.244549493755933,),))
 SIDE_OFF = 0.5 / 176  # the ruling's Jeffreys predictive on the real frames (~0.5 / 176 framed sides)
 SIZE = 1000.0  # the year's frame width and height (px)
 PAGE = (1250, 1160)  # (h, w): the frame's free share of the page about the measured means (0.80, 0.86)
@@ -30,7 +33,7 @@ JITTER = (0.0, 5.0, -5.0, 2.5, -2.5, 1.0)  # a tight year's sheets: within +- 5 
 
 def _model():
     return dataclasses.replace(measured_model(), side_off=SIDE_OFF, year_size=YEAR_SIZE, free_width=FREE_W,
-                               free_height=FREE_H, exception_share=0.5 / 52)
+                               free_height=FREE_H, exception_share=0.5 / 52, overhang=OVERHANG)
 
 
 def _score(model, kind, off, cov, extent):
@@ -144,6 +147,66 @@ def test_censored_page_edges_just_over_a_tight_year_take_the_ruled_pair():
     sy = y.sheets[sh.sid]
     assert sy.shares > 0.5
     assert sy.sides["left"].kind == "rule" and sy.sides["right"].kind == "rule"
+    assert abs(y.w - 5280.0) < 3
+
+
+def _short_1948(model):
+    """A 1948 sheet (ruling C's Bug A, 1948/1): the top page edge and a stray rule 462 px below it make a censored pair
+    4.6 nats ahead of the frame rules 6216 apart (scores chosen so; the page edge with the frame's bottom rule is
+    ahead too, but longer than the year)."""
+    h = float(PAGE48[0])
+    sh = _sheet(("y", "p06"), W48, H48, page=PAGE48, model=model)
+    top_f, bot_f = (h - H48) / 2, (h + H48) / 2
+    top = [snap.Candidate("rule", top_f, 1, 0.935, 0.0, -15.0), snap.Candidate("page edge", 0.0, None, 1.0, 0.0, -12.4)]
+    bottom = [snap.Candidate("rule", bot_f, 2, 0.937, 0.0, -12.0), snap.Candidate("rule", 462.0, 3, 0.3, 0.0, -10.0)]
+    return _with(sh, top=top, bottom=bottom)
+
+
+def test_a_short_page_edge_pair_does_not_take_the_year():
+    # under a survival a page-edge pair 462 px apart bounded a 6216 px frame at almost no cost and won by its score;
+    # under the overhang it must explain 5754 px cut off by the page edge, against the frame rules at the year's size
+    model = _model()
+    sh = _short_1948(model)
+    p = sh.height
+    short = p.q[np.isclose(p.d, 462.0)][0]
+    right = p.q[np.isclose(p.d, H48) & ~p.censored][0]
+    assert short - right == pytest.approx(4.6)
+    y = year.infer_year(_year_1948(model) + [sh], model)
+    sy = y.sheets[sh.sid]
+    assert sy.shares > 0.5
+    assert sy.sides["top"].line == 1 and sy.sides["bottom"].line == 2
+    assert abs(y.h - H48) < 3
+
+
+def test_a_cropped_sheet_shares_and_keeps_its_page_edge():
+    # the page cuts 45 px off the left of a 1000 px frame (about the measured overhang's median, 45 px): the page edge
+    # with the right rule shares the year and keeps the page edge; both page edges (1055 apart) are longer than the
+    # year, no overhang
+    model = _model()
+    w = 1055.0
+    sh = _sheet(("y", "p06"), SIZE, SIZE, page=(PAGE[0], int(w)), model=model)
+    sh = _with(sh, left=[_cand(model, "page edge", 0.0, 0.0, 1, w)],
+               right=[_cand(model, "rule", 955.0, 955.0, -1, w, line=0), _cand(model, "page edge", w, 955.0, -1, w)])
+    y = year.infer_year(_year_sheets(5) + [sh], model)
+    sy = y.sheets[sh.sid]
+    assert sy.shares > 0.5
+    assert sy.sides["left"].kind == "page edge" and sy.sides["right"].kind == "rule"
+    assert sy.sides["right"].position == 955.0
+    assert abs(y.w - SIZE) < 3
+
+
+def test_a_sheet_wider_than_a_tight_year_is_an_exception():
+    # 1929 p10-like: a frame 531 px wider than a tight year's 5280; its page edges, 606 px over the year, would need
+    # an overhang of -606 px, which no overhang is: the sheet is an exception and takes its own choice
+    model = _model()
+    page = (4480, 5600)
+    sheets = _year_sheets(size=(5280.0, 3587.0), page=page, jitter=JITTER)
+    sh = _sheet(("y", "p06"), 5811.0, 3587.0, page=(page[0], 5886), model=model)
+    assert sh.width.d[sh.width.censored].max() - 5280.0 == pytest.approx(606.0)
+    y = year.infer_year(sheets + [sh], model)
+    sy = y.sheets[sh.sid]
+    assert sy.shares < 0.5
+    assert sy.sides == year.own_choice(sh, model)
     assert abs(y.w - 5280.0) < 3
 
 
@@ -284,36 +347,56 @@ SMALL = spreads.Family("px", (0.6, 0.4), (0.0, 0.0), (2.0, 20.0))  # a small-sca
 
 def _small_year(model):
     """Four sheets on ~120 px pages: two ruled at 100 +- 1, one cut inside its frame on width (page edges 98 apart,
-    censored) and one 20 px off on both axes (P(shares) between 0 and 1)."""
+    censored) and one 8 px off on both axes (P(shares) between 0 and 1: under the overhang a page-edge pair longer
+    than the year is no share evidence, so 20 px off, as before ruling C, is a plain exception)."""
     return [_sheet(("s", "p0"), 100.0, 100.0, page=(125, 116), model=model),
             _sheet(("s", "p1"), 101.0, 99.0, page=(125, 116), model=model),
             _sheet(("s", "p2"), 98.0, 100.0, page=(125, 98), rules=("top", "bottom"), model=model),
-            _sheet(("s", "p3"), 120.0, 120.0, page=(150, 140), model=model)]
+            _sheet(("s", "p3"), 108.0, 108.0, page=(135, 124), model=model)]
+
+
+def _tmass(za, zb, df):
+    """P(za < T < zb) of a Student-t, from the nearer tail (scipy.stats)."""
+    return np.where(za > 0, t.sf(za, df) - t.sf(zb, df), t.cdf(zb, df) - t.cdf(za, df))
+
+
+def _hbar(d, lo, hi, hp):
+    """h's mass over the overhangs o = W - d of each cell [lo, hi] of W (o > 0 only), over the cell's width:
+    (len(d), cells)."""
+    mu, sc = hp.mean[0], math.sqrt(hp.cov[0][0])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        a, b = lo[None, :] - d[:, None], hi[None, :] - d[:, None]
+        za = np.where(a > 0, (np.log(np.maximum(a, 1e-300)) - mu) / sc, -np.inf)
+        zb = np.where(b > 0, (np.log(np.maximum(b, 1e-300)) - mu) / sc, -np.inf)
+        return np.log(np.where(b > 0, _tmass(za, zb, hp.df), 0.0)) - np.log(hi - lo)[None, :]
 
 
 def _plain_shares(sheets, model):
-    """P(shares) of each sheet from the module's formulas by plain scipy sums on an independent grid (1 px, offset
-    half a px, 5-1000 px: the prior's mass beyond is under 1e-15)."""
-    fam, e = model.year_size, model.exception_share
-    grid = np.arange(5.5, 1000.0, 1.0)
+    """P(shares) of each sheet from the module's formulas by plain scipy sums on 1 px cells centred on whole px,
+    5-1000 px (the prior's mass beyond is under 1e-15): the prior and the free size g as each cell's mass, f at the
+    cell's point, h as its mean density over the cell."""
+    fam, e, hp = model.year_size, model.exception_share, model.overhang
+    grid = np.arange(5.0, 1001.0, 1.0)
+    lo, hi = grid - 0.5, grid + 0.5
     pw, ph = np.median([s.shape[1] for s in sheets]), np.median([s.shape[0] for s in sheets])
 
-    def prior(free, pmed):
-        return t.logpdf(np.log(grid / pmed), free.df, free.mean[0], math.sqrt(free.cov[0][0])) - np.log(grid)
+    def gmass(free, page):
+        sc = math.sqrt(free.cov[0][0])
+        return np.log(_tmass((np.log(lo / page) - free.mean[0]) / sc, (np.log(hi / page) - free.mean[0]) / sc,
+                             free.df))
 
     def share(p):  # (k, grid)
-        rows = []
-        for m, s in zip(fam.means, fam.sds):
-            x = p.d[:, None] - grid[None, :]
-            rows.append(logsumexp(p.q[:, None] + np.where(p.censored[:, None], norm.logsf(x, m, s),
-                                                          norm.logpdf(x, m, s)), axis=0))
-        return np.array(rows)
+        cens = logsumexp(p.q[p.censored][:, None] + _hbar(p.d[p.censored], lo, hi, hp), axis=0)
+        return np.array([np.logaddexp(logsumexp(p.q[~p.censored][:, None]
+                                                + norm.logpdf(p.d[~p.censored][:, None] - grid[None, :], m, s),
+                                                axis=0), cens)
+                         for m, s in zip(fam.means, fam.sds)])
 
     def free(p, page, f):
-        z = np.log(p.d / page)
         sc = math.sqrt(f.cov[0][0])
-        return logsumexp(p.q + np.where(p.censored, t.logsf(z, f.df, f.mean[0], sc),
-                                        t.logpdf(z, f.df, f.mean[0], sc) - np.log(p.d)))
+        dens = t.logpdf(np.log(p.d / page), f.df, f.mean[0], sc) - np.log(p.d)
+        conv = logsumexp(gmass(f, page)[None, :] + _hbar(p.d, lo, hi, hp), axis=1)
+        return logsumexp(p.q + np.where(p.censored, conv, dens))
 
     terms = [(share(s.width), share(s.height),
               math.log(e) + free(s.width, s.shape[1], model.free_width) + free(s.height, s.shape[0], model.free_height))
@@ -321,8 +404,8 @@ def _plain_shares(sheets, model):
     lpi = np.log(fam.weights)
     T = [np.array([[np.logaddexp(math.log1p(-e) + a[kw][:, None] + b[kh][None, :], x) for kh in range(2)]
                    for kw in range(2)]) for a, b, x in terms]
-    lp = (lpi[:, None, None, None] + lpi[None, :, None, None] + prior(model.free_width, pw)[:, None]
-          + prior(model.free_height, ph)[None, :] + sum(T))
+    lp = (lpi[:, None, None, None] + lpi[None, :, None, None] + gmass(model.free_width, pw)[:, None]
+          + gmass(model.free_height, ph)[None, :] + sum(T))
     out = []
     for (a, b, x), Ts in zip(terms, T):
         loo = lp - Ts
@@ -358,10 +441,13 @@ def test_own_choice_without_a_valid_pair_takes_the_page_edges():
 
 
 def test_grid_step_halving_changes_no_choice():
+    # the cell-mass rule (ruling C): halving the lattice step refines every cell and moves no choice, and P(shares)
+    # by under 1e-6 (measured: at most 1.1e-7, on the page-edge-only width; halving again moves it under 1e-8 more)
     model = _model()
     fixtures = [
         _year_sheets(),
         _year_1948(model) + [_spilled_1948(model)],
+        _year_1948(model) + [_short_1948(model)],
         _year_sheets(5) + [_odd(model)],
         _year_sheets(5) + [_sheet(("y", "p06"), 950.0, SIZE, page=(PAGE[0], 950), rules=("top", "bottom"),
                                   model=model)],
@@ -372,21 +458,8 @@ def test_grid_step_halving_changes_no_choice():
         for sh in sheets:
             sa, sb = a.sheets[sh.sid], b.sheets[sh.sid]
             assert (sa.shares > 0.5) == (sb.shares > 0.5)
+            assert sb.shares == pytest.approx(sa.shares, abs=1e-6)
             assert _kinds(sa.sides) == _kinds(sb.sides)
-
-
-def test_family_and_predictive_logsf_match_scipy():
-    x = np.linspace(-900.0, 900.0, 181)
-    ref = logsumexp(np.stack([math.log(w) + norm.logsf(x, m, s) for w, m, s in
-                              zip(YEAR_SIZE.weights, YEAR_SIZE.means, YEAR_SIZE.sds)]), axis=0)
-    np.testing.assert_allclose(YEAR_SIZE.logsf(x), ref, rtol=1e-12, atol=1e-12)
-    g = spreads.Family.gaussian("px", 2.0, 9.5)
-    np.testing.assert_allclose(g.logsf(x), norm.logsf(x, 2.0, 9.5), rtol=1e-12, atol=1e-12)
-    assert np.ndim(YEAR_SIZE.logsf(3.0)) == 0
-    z = np.linspace(-1.5, 1.0, 51)
-    np.testing.assert_allclose(FREE_W.logsf(z), t.logsf(z, 41.0, -0.1513, 0.1769), rtol=1e-10, atol=1e-12)
-    with pytest.raises(ValueError):
-        spreads.Predictive("log share", 3.0, (0.0, 0.0), ((1.0, 0.0), (0.0, 1.0))).logsf(np.zeros((2, 2)))
 
 
 def test_component_sums_and_pruned_pair_scores_equal_the_plain_sums():
@@ -401,14 +474,14 @@ def test_component_sums_and_pruned_pair_scores_equal_the_plain_sums():
         np.testing.assert_allclose(year._lse_gauss(lw, d, grid, m, s, 1.0), plain, rtol=1e-12, atol=1e-10)
     mk = np.stack([-0.5 * ((grid - 5000.0) / 3.0) ** 2, -0.5 * ((grid - 5200.0) / 50.0) ** 2 - 4.0])
     cens = rng.random(3000) < 0.05
-    per_k = []
-    for k, (m, s) in enumerate(zip(YEAR_SIZE.means, YEAR_SIZE.sds)):
-        dens = logsumexp(mk[k][None, :] + norm.logpdf(d[:, None] - grid[None, :], m, s), axis=1)
-        surv = logsumexp(mk[k][None, :] + norm.logsf(d[:, None] - grid[None, :], m, s), axis=1)
-        per_k.append(np.where(cens, surv, dens))
-    full = lw + logsumexp(np.stack(per_k), axis=0)
+    lo, hi = grid - 1.8, grid + 1.8
+    dens = logsumexp(np.stack([logsumexp(mk[k][None, :] + norm.logpdf(d[:, None] - grid[None, :], m, s), axis=1)
+                               for k, (m, s) in enumerate(zip(YEAR_SIZE.means, YEAR_SIZE.sds))]), axis=0)
+    over = logsumexp(logsumexp(mk, axis=0)[None, :] + _hbar(d, lo, hi, OVERHANG), axis=1)
+    full = lw + np.where(cens, over, dens)
     p = year.AxisPairs(d, lw, cens, np.arange(3000), np.arange(3000))
-    r = year._pair_given_year(p, grid, mk, YEAR_SIZE)
+    cells = year._Cells(grid, np.r_[lo, hi[-1]], np.zeros(len(grid)), slice(0, len(grid)))
+    r = year._pair_given_year(p, cells, mk, YEAR_SIZE, OVERHANG)
     top = np.argsort(-full)[:2]
     assert list(np.argsort(-r)[:2]) == list(top)
     np.testing.assert_allclose(r[top], full[top], rtol=1e-12)
