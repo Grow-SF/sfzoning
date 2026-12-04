@@ -1,14 +1,15 @@
 import contextlib
 import csv
 import json
+import math
 import types
 
 import numpy as np
 import pytest
 from PIL import Image
 
-from sfzmaps.frame import calibrate, data, decide, layout, learned, rules, run, scores, shape
-from sfzmaps.frame.geometry import Frame
+from sfzmaps.frame import calibrate, data, decide, layout, learned, measure, rules, run, scores, shape, spreads
+from synthetic_frame import measured_model
 
 H, W = 40, 48
 REAL_RUN = rules.RUN
@@ -101,9 +102,9 @@ def fake_world(tmp_path, monkeypatch, tiny_backbone):
     return sorted(labelled), tmp_path / "out"
 
 
-def _pixel_shape(p, lum, params, bounds, maps=1, timing=None, labels=None):
+def _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, timing=None):
     """A fast stand-in for the shape decision (for the tests of the run's orchestration): the per-pixel cut."""
-    return decide.decide(p, lum, maps), Frame(), [], []
+    return decide.decide(p_net, lum, maps), None
 
 
 @pytest.fixture
@@ -280,7 +281,7 @@ def test_score_pool_matches_one_process(fake_world, tmp_path, monkeypatch):
     jobs = [run.PageJob(sid=sid, page=data.page_path(*sid, work=data.WORK), labels=data.LABELS,
                         zs=tuple(rng.normal(size=(3, 6, 7)).astype(np.float32) for _ in range(2)),
                         temperature=1.0, maps=1, bounds=run.blk.BlockBounds((20.0, 10.0), (10.0, 8.0)),
-                        chances=learned.Chances(rule=(-6.0, 2.0, 1.5), ink=(0.2, 1.0)))
+                        chances=learned.Chances(rule=(-6.0, 2.0, 1.5), ink=(0.2, 1.0)), border=measured_model())
             for sid in labelled[:3]]
     one = run.pool_map(run.score_page, jobs, run.PARAMS, tmp_path / "one")
     monkeypatch.setattr(run, "PROCESSES", 2)
@@ -359,6 +360,18 @@ def test_predict_cuts_every_page_with_the_fitted_model(fake_world):
     pages = json.loads((out / run.PAGES_FILE).read_text())
     assert {(p["series"], p["sheet"]) for p in pages} == every
     assert not any("held_out" in p for p in pages)
+    assert [p["rank"] for p in pages] == list(range(1, len(pages) + 1)) and pages == run.rank_pages(pages)
+    # the toy labels have no page-edge side, so the toy border model's page-edge share is 0 and a side whose only
+    # candidate is the page edge gets no posterior (NaN): those pages rank first
+    unsure = [math.isnan(p["least"]["certainty"]) for p in pages]
+    assert any(unsure) and unsure == sorted(unsure, reverse=True)
+    for p, nan in zip(pages, unsure):                           # each side and corner's choice, and the least of them
+        outline = json.loads((run.sheet_dir(out, (p["series"], p["sheet"])) / run.OUTLINE_FILE).read_text())
+        assert p["sides"] == outline["shape"]["sides"] and p["corners"] == outline["shape"]["corners"]
+        if not nan:
+            choices = [*p["sides"].values(), *p["corners"].values()]
+            assert min(shape._odds(c["log_odds"], c["certainty"]) for c in choices) == \
+                shape._odds(p["least"]["log_odds"], p["least"]["certainty"])
 
 
 def test_predict_refuses_a_full_disk(monkeypatch, fake_world):
@@ -460,7 +473,8 @@ def test_model_files_are_every_file_the_model_is_loaded_and_checked_from(fake_wo
     run.fit("cpu", out)
     d = out / run.MODEL_DIR
     files = run.model_files(out)
-    assert files == [d / "model.json", d / run.DEV_LOGITS, d / "head-0.pt", d / "head-1.pt", out / run.REDUCER_FILE]
+    assert files == [d / "model.json", d / run.DEV_LOGITS, d / "head-0.pt", d / "head-1.pt", d / run.BORDER_ROWS,
+                     out / run.REDUCER_FILE]
     only = tmp_path / "only"
     for f in files:
         (only / f.relative_to(out)).parent.mkdir(parents=True, exist_ok=True)
@@ -477,13 +491,25 @@ def test_model_files_are_every_file_the_model_is_loaded_and_checked_from(fake_wo
         gone.write_bytes(kept)
 
 
-def test_pages_rank_by_side_ink_then_dropped():
-    rows = [{"series": "s", "sheet": str(i), "side_ink_left_total": a, "dropped_ink": b}
-            for i, (a, b) in enumerate([(1.0, 5.0), (3.0, 0.0), (1.0, 9.0), (0.0, 7.0)])]
+def _row(sheet, log_odds, certainty, dropped):
+    """A pages.json row whose least certain side or corner has `log_odds` (None: a sole candidate's) and `certainty`."""
+    return {"series": "s", "sheet": sheet, "least": {"what": "top", "log_odds": log_odds, "certainty": certainty},
+            "dropped_ink": dropped}
+
+
+def test_pages_rank_by_their_least_certain_side_or_corner():
+    rows = [_row("0", -1.0, 0.9, 5.0), _row("1", 4.0, 0.99, 0.0), _row("2", -1.0, 0.9, 9.0), _row("3", None, 0.15, 7.0)]
     got = run.rank_pages(rows)
-    assert [r["sheet"] for r in got] == ["1", "2", "0", "3"]
-    assert {r["sheet"]: r["dropped_rank"] for r in got} == {"2": 1, "3": 2, "0": 3, "1": 4}
-    assert [r["side_rank"] for r in got] == [1, 2, 3, 4]
+    assert [r["sheet"] for r in got] == ["3", "2", "0", "1"]
+    assert [r["rank"] for r in got] == [1, 2, 3, 4]
+
+
+def test_a_sole_candidate_ranks_by_its_certainty_and_an_unjudged_page_first():
+    # ruling A: without log odds a side or corner ranks by logit(certainty), +inf for a sole candidate (certainty 1);
+    # a page of several maps (no cut) and one with no posterior (NaN) say nothing of how sure they are: first
+    rows = [_row("sure", None, 1.0, 0.0), _row("odds", 3.0, 0.95, 0.0), _row("nan", None, math.nan, 1.0),
+            {"series": "s", "sheet": "maps", "least": None, "dropped_ink": 0.0}]
+    assert [r["sheet"] for r in run.rank_pages(rows)] == ["nan", "maps", "odds", "sure"]
 
 
 def test_fit_adds_the_chances_to_a_current_model_without_retraining(fake_world, spy_train_head):
@@ -503,6 +529,99 @@ def test_fit_adds_the_chances_to_a_current_model_without_retraining(fake_world, 
     assert again["level"] == decide.cut_level() == 0.5
 
 
+def test_fit_adds_the_border_to_a_current_model_without_retraining(fake_world, spy_train_head):
+    labelled, out = fake_world
+    run.fit("cpu", out)
+    d = out / run.MODEL_DIR
+    first = json.loads((d / "model.json").read_text())
+    kept = {f: (d / f).read_bytes() for f in [run.DEV_LOGITS, *(f"head-{s}.pt" for s in layout.HEAD_SEEDS)]}
+    border = first.pop("border")
+    (d / "model.json").write_text(json.dumps(first))
+    assert "border" in run.model_stale(out)                      # a model without the border model is stale
+    spy_train_head.clear()
+    again = run.fit("cpu", out)
+    assert spy_train_head == []                                  # no head trained
+    assert {f: (d / f).read_bytes() for f in kept} == kept      # heads and dev logits as they were
+    assert again["border"] == border and again["chances"] == first["chances"]
+    assert again["temperature"] == first["temperature"] and run.model_stale(out) is None
+    (d / run.BORDER_ROWS).unlink()                               # its measures gone: stale, and fitted again alone
+    assert run.BORDER_ROWS in run.model_stale(out)
+    assert run.fit("cpu", out)["border"] == border and spy_train_head == []
+    assert (d / run.BORDER_ROWS).is_file()
+
+
+def test_the_border_is_measured_on_every_training_sheet_held_out(fake_world, monkeypatch):
+    """The border model is fitted on each training sheet's dev chances (the heads of the fold that did not see it),
+    its label and its fold, and the stored measures are those."""
+    labelled, out = fake_world
+    seen, real = [], measure.page_measure
+
+    def spy(sid, fold, p_net, polygon, lum):
+        seen.append((tuple(sid), fold, np.array(p_net)))
+        return real(sid, fold, p_net, polygon, lum)
+    monkeypatch.setattr(measure, "page_measure", spy)
+    fitted = run.fit("cpu", out)
+    logits = run.load_dev_logits(out)
+    folds = {tuple(s): k for k, f in enumerate(fitted["folds"]) for s in f}
+    assert [s for s, _, _ in seen] == labelled
+    for sid, fold, p in seen:
+        assert fold == folds[sid]
+        np.testing.assert_array_equal(p, run.chances(list(logits[sid]), (H, W), fitted["temperature"]))
+    stored = measure.load_measures(out / run.MODEL_DIR / run.BORDER_ROWS)
+    assert [(m.sid, m.fold) for m in stored] == [(s, f) for s, f, _ in seen]
+    assert fitted["border"] == json.loads(json.dumps(measure.fit_border_model(stored).to_json()))
+
+
+def test_the_measure_script_measures_and_fits_as_the_run_does(fake_world):
+    """`scripts/frame_border_measure.py` measures the pages with the run's functions and fits with the run's fit: on
+    the same model it gives the stored measures and the stored border model."""
+    import importlib.util
+    from pathlib import Path
+
+    labelled, out = fake_world
+    fitted = run.fit("cpu", out)
+    path = Path(__file__).resolve().parents[1] / "scripts" / "frame_border_measure.py"
+    spec = importlib.util.spec_from_file_location("frame_border_measure", path)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    got = script.measured(out, data.WORK, data.LABELS)
+    stored = measure.load_measures(out / run.MODEL_DIR / run.BORDER_ROWS)
+    assert [(m.sid, m.fold) for m in got] == [(m.sid, m.fold) for m in stored]
+    for a, b in zip(got, stored):
+        np.testing.assert_array_equal(a.points, b.points)
+        np.testing.assert_array_equal(a.resid, b.resid)
+    assert json.loads(json.dumps(measure.fit_border_model(got).to_json())) == fitted["border"]
+
+
+def test_dev_scores_use_a_border_model_without_the_scored_fold(fake_world, pixel_shape, monkeypatch):
+    """Orchestration test (the shape decision is stubbed, and records the border model each page is decided with)."""
+    labelled, out = fake_world
+    fitted = run.fit("cpu", out)
+    fits, real = [], measure.fit_border_model
+
+    def spy(measures, side_fit=None):
+        m = real(measures, side_fit)
+        fits.append(({mm.fold for mm in measures}, {mm.sid for mm in measures}, m))
+        return m
+    monkeypatch.setattr(measure, "fit_border_model", spy)
+    used = {}
+
+    def stub(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, timing=None):
+        used[len(used)] = model
+        return _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps)
+    monkeypatch.setattr(shape, "decide", stub)
+    run.score_dev(out)
+    folds = [[tuple(s) for s in f] for f in fitted["folds"]]
+    assert len(fits) == len(folds)
+    for k, (fold_ids, sids, _) in enumerate(fits):
+        assert fold_ids == set(range(len(folds))) - {k}
+        assert sids == set(labelled) - set(folds[k])
+    # each page decided with its own fold's model (pages in sorted order, `score_dev`)
+    model_of = {sid: fits[k][2] for k, f in enumerate(folds) for sid in f}
+    assert len(used) == len(labelled)
+    assert all(used[i] is model_of[sid] for i, sid in enumerate(labelled))
+
+
 @pytest.fixture
 def spy_apply(monkeypatch):
     """Every `learned.apply` call: the chances it was given, the fit, and what it returned."""
@@ -517,27 +636,31 @@ def spy_apply(monkeypatch):
 
 
 def test_dev_and_test_pages_use_the_learned_chances(fake_world, spy_apply, monkeypatch):
-    """Orchestration test (the shape decision is stubbed with the per-pixel cut, and records its chances)."""
+    """Orchestration test (the shape decision is stubbed with the per-pixel cut, and records its chances): the frame
+    is decided on the network's chances, the blocks on the learned ones, and the learned ones are written."""
     labelled, out = fake_world
     decided = []
 
-    def stub(p, lum, params, bounds, maps=1, timing=None, labels=None):
-        decided.append(np.array(p))
-        return _pixel_shape(p, lum, params, bounds, maps)
+    def stub(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, timing=None):
+        decided.append((np.array(p_net), np.array(p_learned), model))
+        return _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps)
     monkeypatch.setattr(shape, "decide", stub)
     run.fit("cpu", out)
     meta = json.loads((out / run.MODEL_DIR / "model.json").read_text())
     want = learned.Chances.from_json(meta["chances"])
+    border = spreads.BorderModel.from_json(meta["border"])
     logits = run.load_dev_logits(out)
     heads, _ = run.load_model(out)
 
-    def check(where, pages, model_p):
+    def check(where, pages, model_p, the_border=True):
         assert len(spy_apply) == len(decided) == len(pages)
-        for call, p_decided, sid in zip(spy_apply, decided, pages):
+        for call, (p_net, p_learned, model), sid in zip(spy_apply, decided, pages):
             assert call["chances"] == want
-            np.testing.assert_array_equal(call["p"], model_p(sid))          # the model's chances, corrected
-            np.testing.assert_array_equal(p_decided, call["q"])              # the corrected ones are decided
+            np.testing.assert_array_equal(call["p"], model_p(sid))           # the model's chances, corrected
+            np.testing.assert_array_equal(p_net, model_p(sid))               # the frame: the network's chances
+            np.testing.assert_array_equal(p_learned, call["q"])              # the blocks: the corrected ones
             np.testing.assert_array_equal(_q(run.sheet_dir(where, sid) / run.PROB_FILE), _written(call["q"]))
+            assert (model == border) if the_border else isinstance(model, spreads.BorderModel)
         spy_apply.clear()
         decided.clear()
 
@@ -545,7 +668,8 @@ def test_dev_and_test_pages_use_the_learned_chances(fake_world, spy_apply, monke
         return run.chances([layout.head_logits(h, _feat(out, sid)) for h in heads], (H, W), meta["temperature"])
 
     run.score_dev(out)
-    check(out / run.DEV_DIR, labelled, lambda sid: run.chances(list(logits[sid]), (H, W), meta["temperature"]))
+    check(out / run.DEV_DIR, labelled, lambda sid: run.chances(list(logits[sid]), (H, W), meta["temperature"]),
+          the_border=False)                         # each fold's own border model (test_dev_scores_use_a_border...)
     run.score_test(out)
     check(out / run.TEST_DIR, TEST, final)
     run.predict_all("cpu", out)

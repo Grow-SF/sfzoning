@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
@@ -111,7 +111,7 @@ class PageMeasure:
     outline_len: float
     pieces: dict
     outline: np.ndarray
-    strokes: dict = field(default_factory=dict)
+    strokes: dict
 
 
 # ---------------------------------------------------------------------------------------------------------------- label
@@ -1061,10 +1061,16 @@ def save_measures(path, measures: list[PageMeasure]) -> None:
 
 
 def load_measures(path) -> list[PageMeasure]:
-    """The measures `save_measures` wrote."""
+    """The measures `save_measures` wrote. Refuses (ValueError) measures saved before the printed-arc strokes were
+    measured (no `strokes` record): fitted on, they would silently leave both coverage families None. Measure the
+    pages again."""
     out = []
     with np.load(Path(path), allow_pickle=False) as z:
         meta = json.loads(str(z["meta"]))
+        old = [f"{d['sid'][0]}/{d['sid'][1]}" for d in meta if "strokes" not in d]
+        if old:
+            raise ValueError(f"{path}: {len(old)} page measure(s) without the printed-arc strokes (e.g. {old[:3]}), "
+                             "saved before they were measured: measure the pages again")
         crops = {}
         for i, d in enumerate(meta):
             pieces = {}
@@ -1077,5 +1083,5 @@ def load_measures(path) -> list[PageMeasure]:
                                    z[f"resid/{i}"],
                                    float(d["outline_len"]), pieces, z[f"outline/{i}"],
                                    {tuple(k.split(",")): (z[f"sface/{i}/{k}"], z[f"scov/{i}/{k}"])
-                                    for k in d.get("strokes", [])}))
+                                    for k in d["strokes"]}))
     return out

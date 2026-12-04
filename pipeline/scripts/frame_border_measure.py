@@ -1,9 +1,11 @@
 """Measure the frame decision's border model on the training frames (read-only; Task 5 of the frame-from-border plan).
 
 On every training page that has held-out ("dev") logits and a training label (`inputs/frame-labels`, never the test
-labels), the network's chances are `run.chances` of the dev logits at the model's temperature (no long-line curve);
-`measure.page_measure` reads the page (one per worker), and `measure.fit_border_model` fits the model on them all,
-each page's fold (`model.json` "folds") its group for the held-out choice of each family's count. Printed:
+labels), the page is measured and the model fitted by the run's own functions, as `run.fit_border` does when it fits
+the frame model: `run.border_jobs` and `run.measure_borders` (`measure.page_measure` on the network's chances,
+`run.chances` of the dev logits at the model's temperature, no long-line curve; one page per worker), then
+`measure.fit_border_model` on them all, each page's fold (`model.json` "folds") its group for the held-out choice of
+each family's count. Printed:
 
 - the border model (every family, share, count and size) and what it was fitted on, as JSON;
 - the label reading on every training label (its kinds and sizes; the labels without dev logits too): the corner
@@ -21,13 +23,16 @@ Usage (from pipeline/):
 
 PIPELINE_DIR is the pipeline folder whose frame model is measured: its `data/frame/model/` (model.json,
 dev_logits.npz) and its scans in `data/work/`. Nothing is written there; `--measures` saves the page measures
-(`measure.save_measures`) wherever it points, and `--from` fits on measures saved so (the pages are not read again).
+(`measure.save_measures`, as `run.BORDER_ROWS` keeps them) wherever it points, and `--from` fits on measures saved so
+(the pages are not read again; `measure.load_measures` refuses measures saved before the printed-arc strokes were
+measured). `--processes` sets `run.PROCESSES`.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import logging
 import math
 import os
 from multiprocessing import Pool
@@ -43,25 +48,22 @@ from sfzmaps.frame.border import fit_rectangle  # noqa: E402
 from sfzmaps.frame.geometry import SIDES  # noqa: E402
 
 
-def _page(args) -> measure.PageMeasure | None:
-    root, series, sheet, fold = args
-    polys = data.load_label(series, sheet)
-    if len(polys) != 1:
-        return None
-    model = root / "data" / "frame" / run.MODEL_DIR
-    with np.load(model / run.DEV_LOGITS) as zz:
-        z = zz[f"{series}/{sheet}"]
-    temperature = float(json.loads((model / "model.json").read_text())["temperature"])
-    lum = data.load_luminance(data.page_path(series, sheet, work=root / "data" / "work"))
-    p = run.chances([z[s] for s in range(z.shape[0])], lum.shape, temperature)
-    pm = measure.page_measure((series, sheet), fold, p, polys[0], lum)
-    print(series, sheet, "fold", fold, {"/".join(c): cl.kind for c, cl in pm.label.corners.items()}, flush=True)
-    return pm
+def measured(frame: Path, work: Path, labels: Path) -> list[measure.PageMeasure]:
+    """The border measures of every training sheet (label under `labels`) with dev logits and a fold in the frame
+    model under `frame` (its `model/`), its scan under `work`: `run.measure_borders` of `run.border_jobs`, the run's
+    own measuring (`run.fit_border`)."""
+    meta = json.loads((frame / run.MODEL_DIR / "model.json").read_text())
+    dev = run.load_dev_logits(frame)
+    train = set(data.labelled_sheets(labels))
+    folded = {tuple(s) for f in meta["folds"] for s in f}
+    todo = [sid for sid in sorted(dev) if sid in train and sid in folded]
+    print(f"{len(dev)} sheets with dev logits, {len(todo)} with a training label and a fold", flush=True)
+    return run.measure_borders(run.border_jobs(todo, dev, float(meta["temperature"]), meta["folds"], work, labels))
 
 
 def _label(args) -> dict | None:
     root, series, sheet = args
-    polys = data.load_label(series, sheet)
+    polys = data.load_label(series, sheet, root=data.LABELS)
     if len(polys) != 1:
         return None
     lum = data.load_luminance(data.page_path(series, sheet, work=root / "data" / "work"))
@@ -137,25 +139,20 @@ def main() -> None:
     ap.add_argument("--from", dest="saved", type=Path, default=None)
     a = ap.parse_args()
     root = a.pipeline_dir.resolve()
-    mdir = root / "data" / "frame" / run.MODEL_DIR
-    folds = {tuple(sid): k for k, f in enumerate(json.loads((mdir / "model.json").read_text())["folds"]) for sid in f}
-    with np.load(mdir / run.DEV_LOGITS) as zz:
-        dev = sorted(tuple(k.split("/", 1)) for k in zz.files)
-    train = sorted(data.labelled_sheets())
-    todo = [(root, s, h, folds[(s, h)]) for s, h in dev if (s, h) in set(train) and (s, h) in folds]
-    print(f"{len(dev)} sheets with dev logits, {len(todo)} with a training label and a fold", flush=True)
+    run.PROCESSES = a.processes
+    logging.basicConfig(level=logging.INFO, format="%(message)s")  # the run's one line per measured sheet
+    if a.saved is not None:
+        measures = measure.load_measures(a.saved)
+    else:
+        measures = measured(root / "data" / "frame", root / "data" / "work", data.LABELS)
+    done = {m.sid for m in measures}
+    rest = [(root, s, h) for s, h in sorted(data.labelled_sheets(data.LABELS)) if (s, h) not in done]
+    labels = [_label_row(m.sid, m.label, m.shape) for m in measures]
     with Pool(a.processes) as pool:
-        if a.saved is not None:
-            measures = measure.load_measures(a.saved)
-        else:
-            measures = [m for m in pool.map(_page, todo, chunksize=1) if m is not None]
-        measured = {m.sid for m in measures}
-        rest = [(root, s, h) for s, h in train if (s, h) not in measured]
-        labels = [_label_row(m.sid, m.label, m.shape) for m in measures]
         labels += [r for r in pool.map(_label, rest, chunksize=1) if r is not None]
     if a.measures is not None:
         measure.save_measures(a.measures, measures)
-    model = measure.fit_border_model(measures)
+    model = measure.fit_border_model(measures)  # as `run.fit_border` fits it
     print("BORDER MODEL", json.dumps(model.to_json(), indent=1, default=float))
 
     kinds = {}

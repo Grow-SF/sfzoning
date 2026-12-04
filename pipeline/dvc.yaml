@@ -1626,18 +1626,21 @@ stages:
       - src/sfzmaps/config.py
       - src/sfzmaps/frame/__init__.py
       - src/sfzmaps/frame/blocks.py
+      - src/sfzmaps/frame/border.py
       - src/sfzmaps/frame/calibrate.py
+      - src/sfzmaps/frame/corners.py
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/frame/decide.py
       - src/sfzmaps/frame/geometry.py
       - src/sfzmaps/frame/layout.py
       - src/sfzmaps/frame/learned.py
-      - src/sfzmaps/frame/notches.py
-      - src/sfzmaps/frame/paper.py
+      - src/sfzmaps/frame/measure.py
       - src/sfzmaps/frame/rules.py
       - src/sfzmaps/frame/run.py
       - src/sfzmaps/frame/scores.py
       - src/sfzmaps/frame/shape.py
+      - src/sfzmaps/frame/snap.py
+      - src/sfzmaps/frame/spreads.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/threads.py
       - pyproject.toml

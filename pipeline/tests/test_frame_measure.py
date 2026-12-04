@@ -138,7 +138,7 @@ def test_page_edge_sides_do_not_fit_the_side_points(pages12):
         edge = np.array([m.label.edge[s] for s in SIDES] + [False])
         resid = np.where((m.part == 0) & edge[m.side], np.float32(1000.0), m.resid)
         moved.append(measure.PageMeasure(m.sid, m.fold, m.shape, m.label, m.points, m.part, m.side, resid,
-                                         m.outline_len, m.pieces, m.outline))
+                                         m.outline_len, m.pieces, m.outline, m.strokes))
     assert any((m.resid != q.resid).any() for m, q in zip(ms, moved))
     assert measure.fit_border_model(moved).point_side == measure.fit_border_model(ms).point_side
 
@@ -171,3 +171,21 @@ def test_measures_round_trip(tmp_path):
     ms = [measure.page_measure(sid, 0, p, poly, lum)]
     measure.save_measures(tmp_path / "m.npz", ms)
     assert measure.fit_border_model(measure.load_measures(tmp_path / "m.npz")) == measure.fit_border_model(ms)
+
+
+def test_measures_saved_without_the_arc_strokes_are_refused(tmp_path):
+    """Measures saved before the printed-arc strokes were measured would fit both coverage families as None: an
+    error, not a silent model."""
+    import json
+
+    sid, lum, p, poly = _pages(1)[0]
+    measure.save_measures(tmp_path / "m.npz", [measure.page_measure(sid, 0, p, poly, lum)])
+    with np.load(tmp_path / "m.npz") as z:
+        arrays = {k: z[k] for k in z.files}
+    meta = json.loads(str(arrays["meta"]))
+    for d in meta:
+        del d["strokes"]                                        # as the round-1 measures were saved
+    arrays["meta"] = np.array(json.dumps(meta))
+    np.savez_compressed(tmp_path / "old.npz", **arrays)
+    with pytest.raises(ValueError, match="strokes"):
+        measure.load_measures(tmp_path / "old.npz")

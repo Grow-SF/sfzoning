@@ -7,8 +7,11 @@ starts from the network's own border (`border`): one rectangle fitted to it, eac
 the page edge (`snap`), each corner square, a legend box or a fillet (`corners`), every number measured on the
 training frames (`spreads`, `measure`); the removed blocks are rectangles or ellipses inside the cut (`blocks`); the
 per-pixel cut (`decide`) is kept for pages of several maps.  `run` orchestrates the held-out run, the final
-heads and every page; `scores`, `calibrate` and `look` score and picture it.
-Design: docs/superpowers/specs/2026-11-20-frame-crop-design.md (amendment 3)
+heads, the border model (measured on the training sheets' held-out chances, stored in the frame `model.json`) and
+every page, and ranks the pages least certain side or corner first for the eye; `scores`, `calibrate` and `look`
+score and picture it.
+Design: docs/superpowers/specs/2026-11-20-frame-crop-design.md (amendment 3) and
+docs/superpowers/specs/2026-12-03-frame-from-network-border-design.md (the frame decision)
 
 Constraints that hold everywhere in this package:
 - $0: no paid reads, no LLM output as input.
