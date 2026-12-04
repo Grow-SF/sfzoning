@@ -1,6 +1,7 @@
 """The measured families (`spreads`): one Gaussian, or a mixture whose count is chosen by held-out likelihood, with an
 estimated "elsewhere" share, and the border model that stores them. Every number below is a row of the plan's
 "Measured values the tests draw from" table."""
+import dataclasses
 import json
 
 import numpy as np
@@ -139,6 +140,15 @@ def _year_model():
 def test_border_model_json_round_trip_with_year_fields():
     m = _year_model()
     assert spreads.BorderModel.from_json(json.loads(json.dumps(m.to_json()))) == m
+
+
+def test_border_model_json_round_trips_either_overhang_form():
+    # the overhang as ruling C's Student-t (a Predictive) or as the year model's posterior mixture (a Family on log px)
+    for hp in (spreads.Predictive("log px", 9.0, (3.8,), ((3.24,),)),
+               spreads.Family("log px", (0.7, 0.3), (3.9, 4.4), (1.1, 1.6))):
+        m = dataclasses.replace(_year_model(), overhang=hp)
+        back = spreads.BorderModel.from_json(json.loads(json.dumps(m.to_json())))
+        assert back == m and type(back.overhang) is type(hp)
 
 
 def test_old_model_json_loads_without_year_fields():

@@ -338,11 +338,13 @@ class BorderModel:
     sheet-to-sheet spread of a series' frame size (px) about the series' mean (widths and heights pooled, axes with a
     page-edge side left out); `free_width`, `free_height` the predictive of a frame's log size as a share of its
     page's width, height (`Predictive`, "log share" of the page's own side); `exception_share` the chance a sheet does
-    not share its year's frame (the labelled count's Jeffreys predictive, as `edge_share`); `overhang` the predictive
-    of log o, o = W - d > 0 the px of its year's frame that a page edge cuts off a sheet (`Predictive`, "log px"):
-    on the training labels ten values, all from one series (1948) against its one uncensored labelled sheet (ruling
-    C; `fitted_on["overhang"]`). Models saved before these were measured load with `side_off` and `exception_share`
-    0 and the rest None."""
+    not share its year's frame (the labelled sheets' expected count of exceptions under the year model, its Jeffreys
+    predictive as `edge_share`: `measure.exception_share_field`; models before fix 8 hold the count typed as 0);
+    `overhang` the predictive of log o, o = W - d > 0 the px of its year's frame that a page edge cuts off a sheet,
+    in either of two forms: a `Predictive` (Student-t, "log px", ruling C: the positive values only) or a `Family` on
+    "log px" (a mixture of normals on log o: the posterior predictive of `measure.overhang_posterior` under the
+    year model; `fitted_on["overhang"]`). Models saved before these were measured load with `side_off` and
+    `exception_share` 0 and the rest None."""
 
     point_side: Family | None
     point_box: Family | None
@@ -365,13 +367,13 @@ class BorderModel:
     free_width: Predictive | None = None
     free_height: Predictive | None = None
     exception_share: float = 0.0
-    overhang: Predictive | None = None
+    overhang: Predictive | Family | None = None
 
     FAMILIES = ("point_side", "point_box", "point_arc", "fit_side", "fit_box", "fit_arc", "cover_fillet",
                 "cover_square")
     PREDICTIVES = ("box_depth", "radius")
     YEAR_FAMILIES = ("year_size",)  # the year's fields: absent from models saved before they were measured
-    YEAR_PREDICTIVES = ("free_width", "free_height", "overhang")
+    YEAR_PREDICTIVES = ("free_width", "free_height", "overhang")  # `overhang` may be a Family too (its JSON says)
 
     def to_json(self) -> dict:
         d = {f: (None if getattr(self, f) is None else getattr(self, f).to_json())
@@ -388,7 +390,8 @@ class BorderModel:
     def from_json(cls, d: dict) -> BorderModel:
         fams = {f: (None if d.get(f) is None else Family.from_json(d[f])) for f in cls.FAMILIES + cls.YEAR_FAMILIES}
         fams.update({f: (None if d[f] is None else Predictive.from_json(d[f])) for f in cls.PREDICTIVES})
-        fams.update({f: (None if d.get(f) is None else Predictive.from_json(d[f])) for f in cls.YEAR_PREDICTIVES})
+        fams.update({f: (None if d.get(f) is None else (Family if "weights" in d[f] else Predictive).from_json(d[f]))
+                     for f in cls.YEAR_PREDICTIVES})  # the overhang's mixture form is a Family (its JSON has weights)
         return cls(**fams, edge_share=float(d["edge_share"]),
                    corner_counts={k: int(v) for k, v in d["corner_counts"].items()}, fitted_on=d["fitted_on"],
                    page_counts={k: int(v) for k, v in d["page_counts"].items()},

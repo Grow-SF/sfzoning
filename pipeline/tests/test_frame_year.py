@@ -398,23 +398,42 @@ def _tmass(za, zb, df):
     return np.where(za > 0, t.sf(za, df) - t.sf(zb, df), t.cdf(zb, df) - t.cdf(za, df))
 
 
+# a mixture overhang (`Family` on log px, the form the year model's posterior predictive takes): three normals on
+# log o about the measured Student-t's centre and scale (illustrative: the tests check the arithmetic of the form)
+OVERHANG_MIX = spreads.Family("log px", (0.5, 0.3, 0.2), (3.8, 4.4, 3.0), (1.2, 0.9, 1.9))
+
+
+def _h_parts(hp):
+    """h as (weight, mean, scale, df) parts on u = log o: the Student-t one part, the mixture one per normal (df
+    None)."""
+    if isinstance(hp, spreads.Predictive):
+        return [(1.0, hp.mean[0], math.sqrt(hp.cov[0][0]), hp.df)]
+    return [(w, m, s, None) for w, m, s in zip(hp.weights, hp.means, hp.sds)]
+
+
 def _hbar(d, lo, hi, hp):
     """h's mass over the overhangs o = W - d of each cell [lo, hi] of W (o > 0 only), over the cell's width:
     (len(d), cells)."""
-    mu, sc = hp.mean[0], math.sqrt(hp.cov[0][0])
     with np.errstate(divide="ignore", invalid="ignore"):
         a, b = lo[None, :] - d[:, None], hi[None, :] - d[:, None]
-        za = np.where(a > 0, (np.log(np.maximum(a, 1e-300)) - mu) / sc, -np.inf)
-        zb = np.where(b > 0, (np.log(np.maximum(b, 1e-300)) - mu) / sc, -np.inf)
-        return np.log(np.where(b > 0, _tmass(za, zb, hp.df), 0.0)) - np.log(hi - lo)[None, :]
+        mass = 0.0
+        for w, mu, sc, df in _h_parts(hp):
+            za = np.where(a > 0, (np.log(np.maximum(a, 1e-300)) - mu) / sc, -np.inf)
+            zb = np.where(b > 0, (np.log(np.maximum(b, 1e-300)) - mu) / sc, -np.inf)
+            part = (_tmass(za, zb, df) if df is not None
+                    else np.where(za > 0, norm.sf(za) - norm.sf(zb), norm.cdf(zb) - norm.cdf(za)))
+            mass = mass + w * part
+        return np.log(np.where(b > 0, mass, 0.0)) - np.log(hi - lo)[None, :]
 
 
 def _plain_conv(x, m, s, hp):
     """log (f * h)(x) = log of the integral over o > 0 of h(o) N(o - x; m, s), by a plain sum over u = log o
-    (h(o) do = t(u) du) on a fine grid; x any shape."""
-    mu, sc = hp.mean[0], math.sqrt(hp.cov[0][0])
-    u = np.arange(mu - 40 * sc, math.log(max(float(np.max(x)) + m + 12 * s, 1.0)) + 1e-3, 2e-4)
-    lt = t.logpdf(u, hp.df, mu, sc) + math.log(2e-4)
+    (h(o) do = t(u) du, or the mixture's density on u) on a fine grid; x any shape."""
+    parts = _h_parts(hp)
+    lo_u = min(mu - 40 * sc for _, mu, sc, _ in parts)
+    u = np.arange(lo_u, math.log(max(float(np.max(x)) + m + 12 * s, 1.0)) + 1e-3, 2e-4)
+    lt = logsumexp([math.log(w) + (t.logpdf(u, df, mu, sc) if df is not None else norm.logpdf(u, mu, sc))
+                    for w, mu, sc, df in parts], axis=0) + math.log(2e-4)
     xs, inv = np.unique(np.asarray(x, float), return_inverse=True)
     out = np.empty(len(xs))
     for i0 in range(0, len(xs), 64):
@@ -487,6 +506,40 @@ def test_shares_match_a_plain_computation(monkeypatch):
     monkeypatch.setattr(year, "_TINY_SUM", math.inf)  # every leave-one-out sum redone in logs
     y = year.infer_year(sheets, model)
     np.testing.assert_allclose([y.sheets[s.sid].shares for s in sheets], got, rtol=1e-10)
+
+
+def test_shares_match_a_plain_computation_with_a_mixture_overhang():
+    # the overhang as a mixture of normals on log o (the year model's posterior predictive form): the same sums
+    model = dataclasses.replace(_model(), year_size=SMALL, overhang=OVERHANG_MIX)
+    sheets = _small_year(model)
+    plain = _plain_shares(sheets, model)
+    assert 0.01 < plain[3] < 0.99
+    y = year.infer_year(sheets, model)
+    np.testing.assert_allclose([y.sheets[s.sid].shares for s in sheets], plain, atol=1e-4)
+
+
+def test_the_mixture_overhangs_cell_masses_are_exact_in_both_tails():
+    # h's mass over spans of o, from 1e-40 px to 1e45 px (beyond float64's range of a plain tail at both ends),
+    # against plain normal distribution differences summed over the components where those are in range; spans at
+    # o <= 0 hold nothing
+    o = np.r_[-5.0, 0.0, np.geomspace(1e-40, 1e45, 600)]
+    got = year._h_log_mass(OVERHANG_MIX, o)
+    lo = np.log(np.maximum(o, 1e-300))
+    want = np.zeros(len(o) - 1)
+    for w, m, s in zip(OVERHANG_MIX.weights, OVERHANG_MIX.means, OVERHANG_MIX.sds):
+        za, zb = (lo[:-1] - m) / s, (lo[1:] - m) / s
+        want += w * np.where(za > 0, norm.sf(za) - norm.sf(zb), norm.cdf(zb) - norm.cdf(za))
+    with np.errstate(divide="ignore"):
+        want = np.where(o[1:] > 0, np.log(want), -np.inf)
+    assert np.isneginf(got[0]) and np.isneginf(want[0])
+    assert np.isfinite(got[1:]).all()  # every span of o > 0 holds mass, in logs, never rounded to 0
+    fin = np.isfinite(want) & (want > -700)
+    np.testing.assert_allclose(got[fin], want[fin], rtol=1e-12, atol=1e-9)
+    assert got[1] < -745 and got[-1] < -745  # beyond float64's range of a plain tail at both ends
+    # a Student-t overhang goes through the same helper unchanged
+    z = np.full(len(o), -np.inf)
+    z[o > 0] = (np.log(o[o > 0]) - OVERHANG.mean[0]) / math.sqrt(OVERHANG.cov[0][0])
+    assert np.array_equal(year._h_log_mass(OVERHANG, o), year._log_cell_mass(z, OVERHANG.df))
 
 
 def test_own_choice_without_a_valid_pair_takes_the_page_edges():
@@ -569,6 +622,20 @@ def test_the_convolution_table_matches_a_plain_integral_and_converges():
         np.testing.assert_allclose(got, plain, atol=0.03)
         assert np.abs(fine(k, x) - plain).max() < np.abs(got - plain).max()
         assert conv.peak[k] <= -math.log(s) - 0.5 * math.log(2 * math.pi) + 1e-9  # at most f_k's peak
+
+
+def test_the_convolution_table_with_a_mixture_overhang_matches_a_plain_integral():
+    # (f_k * h)(x) with h a mixture of normals on log o: the table against a plain sum over log o, and converging
+    x = np.r_[np.linspace(-1500.0, 3000.0, 451), -400.0, -0.5, 0.0, 0.5, 45.0]
+    conv = year._conv_table(YEAR_SIZE, OVERHANG_MIX, -1600.0, 3100.0)
+    fine = year._conv_table(YEAR_SIZE, OVERHANG_MIX, -1600.0, 3100.0, fine=2.0)
+    for k, (m, s) in enumerate(zip(YEAR_SIZE.means, YEAR_SIZE.sds)):
+        got = conv(k, x)
+        assert np.isfinite(got).all()
+        plain = _plain_conv(x, m, s, OVERHANG_MIX)
+        np.testing.assert_allclose(got, plain, atol=0.03)
+        assert np.abs(fine(k, x) - plain).max() < np.abs(got - plain).max()
+        assert conv.peak[k] <= -math.log(s) - 0.5 * math.log(2 * math.pi) + 1e-9
 
 
 def test_a_cropped_sheet_wider_than_a_loose_year_keeps_its_frame():
