@@ -4,8 +4,9 @@ edge. Every number below is a row of the plan's "Measured values the tests draw 
 otherwise."""
 import numpy as np
 import pytest
+from scipy.special import logsumexp
 
-from sfzmaps.frame import border, rules, snap
+from sfzmaps.frame import border, rules, snap, spreads
 from sfzmaps.frame.geometry import Lines
 from synthetic_frame import RULE_READING, RULE_READING_INNER_P25, SIDES, _turn, make_border_page, measured_model
 
@@ -148,3 +149,92 @@ def test_a_rule_side_beyond_the_page_edge_is_the_page_edge():
     assert ch["top"].kind == "page edge" and ch["top"].line is None and ch["top"].position == -h / 2
     assert fr.offset["top"] == 0.0 and not fr.framed("top")
     assert all(ch[s].kind == "page edge" for s in ("bottom", "left", "right"))
+
+
+def _lines_of(lum, p):
+    model = measured_model()
+    fit = border.fit_rectangle(border.border_points(border.network_kept(p)), lum.shape, model.point_side)
+    return model, fit, snap.rule_lines(rules.rule_labels(lum), lum, p, fit.rect)
+
+
+def test_candidates_reproduce_todays_choice():
+    # with the network's edge never off (off_share 0, today's model) the best of every side's candidates is the side's
+    # choice, to the last bit: the double frame rule page (rule, bar and page edge on every side) and the 1964 line
+    for lum, p, _ in (make_border_page(1800, 2400, -0.7, OFFS, border={**_drawn(2), "left": -20.4},
+                                       rule_reading=RULE_READING),
+                      make_border_page(1800, 2400, 0.4, OFFS, border=_drawn(1), inner_line=dict(
+                          share_from_edge=0.090, length_share=0.414, start_share=0.256, thick=11, reading=0.225))):
+        model, fit, lines = _lines_of(lum, p)
+        rect = fit.rect
+        for s in SIDES:
+            inward, span = snap.INWARD[s], rect.ends(s)
+            edge = snap.page_edge_across(rect, s, span)
+            args = (inward * rect.beta[s], inward, span, lines, s in ("top", "bottom"), model.fit_side, edge,
+                    model.edge_share)
+            cands = snap.side_candidates(*args, 0.0, 3300.0)
+            ch = snap.snap_edge(*args)
+            assert len(cands) >= 2 and snap.snap_edge(*args, off_share=0.0, extent=3300.0) == ch
+            score = np.array([c.score for c in cands])
+            best = int(np.argmax(score))
+            c = cands[best]
+            assert (c.kind, c.inner, c.line, c.offset, c.coverage) == (
+                ch.kind, ch.position, ch.line, ch.offset, ch.coverage)
+            assert ch.certainty == float(np.exp(score[best] - logsumexp(score)))
+            assert ch.log_odds == float(score[best] - np.max(np.delete(score, best)))
+
+
+def test_full_rule_far_from_the_network_edge_is_within_reach():
+    # the network's fitted side spilled 250 px outward of a full-length rule (trace report: 19-25 nats below the page
+    # edge with the fitted spread alone). fit_side N(0, 10), the edge off with chance 0.01 over a 3300 px page (the
+    # brief's numbers for this case); the rule covers 99% of the side, the page edge lies 294 px outward of the side
+    fam = spreads.Family.gaussian("px", 0.0, 10.0)
+    cols = np.arange(-990, 991)  # 1981 of the span's 2001 columns: 99%
+    rule = snap.RuleLine(True, cols, np.full(len(cols), 245.0), np.full(len(cols), 250.0), RULE_READING[0], 1e4)
+    edge_share = measured_model().edge_share
+    args = (0.0, 1, (-1000.0, 1000.0), [rule], True, fam, -294.0, edge_share)
+    by = {c.kind: c for c in snap.side_candidates(*args, 0.01, 3300.0)}
+    assert by["rule"].offset == -250.0 and by["page edge"].offset == 294.0
+    assert by["rule"].score > by["page edge"].score
+    assert snap.snap_edge(*args, off_share=0.01, extent=3300.0).kind == "rule"
+    # 250 px out the fitted spread is ~e^-315: the rule's score is the edge-off level, prior x coverage x 0.01 / 3300
+    # (no line inward of it), where the fitted spread alone puts it some 300 nats lower
+    off_level = np.log1p(-edge_share) + np.log(1981 / 2001) + np.log(0.01) - np.log(3300.0)
+    assert by["rule"].score == pytest.approx(off_level, abs=1e-9)
+    alone = {c.kind: c for c in snap.side_candidates(*args, 0.0, 3300.0)}
+    assert alone["rule"].score < off_level - 300
+
+
+def test_spacing_of_page_edges_is_the_page_size():
+    # an upright rect with no printed rule: each side's only candidate is the page edge, whose spacing is the page's
+    h, w = 500, 800
+    rect = border.Rect(0.0, {"top": -h / 2 + 40, "bottom": -h / 2 + 60, "left": -w / 2 + 70, "right": -w / 2 + 50},
+                       (h, w))
+    fit = border.RectFit(rect, dict.fromkeys(SIDES, 0.25), 0.0, np.zeros((0, 5)))
+    cands = snap.candidates_of(fit, [], measured_model(), (h, w))
+    assert all(len(cands[s]) == 1 and cands[s][0].kind == "page edge" for s in SIDES)
+    assert snap.spacing(cands["left"][0], cands["right"][0], "left", rect) == 800.0
+    assert snap.spacing(cands["right"][0], cands["left"][0], "right", rect) == 800.0
+    assert snap.spacing(cands["top"][0], cands["bottom"][0], "top", rect) == 500.0
+
+
+def test_snap_frame_takes_the_chosen_sides():
+    # the double frame rule page, each side given its runner-up (the outer bar or the page edge): the frame sits on it
+    lum, p, _ = make_border_page(1800, 2400, -0.7, OFFS, border={**_drawn(2), "left": -20.4},
+                                 rule_reading=RULE_READING)
+    model, fit, lines = _lines_of(lum, p)
+    cands = snap.candidates_of(fit, lines, model, lum.shape)
+    chosen = {}
+    for s in SIDES:
+        c = sorted(cands[s], key=lambda c: c.score)[-2]
+        chosen[s] = snap.EdgeChoice(c.kind, c.inner, c.line, 0.5, None, c.offset, c.coverage)
+    own, _ = snap.snap_frame(fit, lines, model, lum.shape)
+    fr, ch = snap.snap_frame(fit, lines, model, lum.shape, chosen=chosen)
+    g = Lines(fr, *lum.shape)
+    assert any(chosen[s].kind == "rule" for s in SIDES)
+    for s in SIDES:
+        assert ch[s] == chosen[s] and _side_px(fr, s) != _side_px(own, s)
+        if chosen[s].kind == "rule":
+            lo, hi = g.ends(s)
+            assert abs(snap.INWARD[s] * g.bound(s, (lo + hi) / 2.0) - chosen[s].position) <= 1
+        else:
+            assert not fr.framed(s)
