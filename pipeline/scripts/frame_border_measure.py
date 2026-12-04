@@ -65,7 +65,7 @@ def _label(args) -> dict | None:
     if len(polys) != 1:
         return None
     lum = data.load_luminance(data.page_path(series, sheet, work=root / "data" / "work"))
-    return _label_row((series, sheet), measure.label_frame(polys[0], lum.shape), lum.shape)
+    return _label_row((series, sheet), measure.label_frame(polys[0], lum.shape, lum), lum.shape)
 
 
 def _label_row(sid, lf: measure.LabelFrame, shape) -> dict:

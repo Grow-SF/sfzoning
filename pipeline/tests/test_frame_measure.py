@@ -52,6 +52,12 @@ def _pages(n):
     return out
 
 
+@pytest.fixture(scope="module")
+def pages12():
+    """12 synthetic labelled pages in 4 folds, border offsets drawn per side from N(+1.9, 9.5), measured."""
+    return [measure.page_measure(sid, k % 4, p, poly, lum) for k, (sid, lum, p, poly) in enumerate(_pages(12))]
+
+
 def _edge_sides(n):
     return sum(len(_kind(k)["edges"]) for k in range(n))
 
@@ -107,10 +113,38 @@ def test_a_box_standing_off_a_page_edge_corner_is_a_box():                 # 198
     assert abs(depth["top"] - (below + along)) <= 1 and abs(depth["right"] - deep) <= 1
 
 
-def test_border_model_recovers_the_drawn_spreads():
-    # 12 synthetic labelled pages in 4 folds, border offsets drawn per side from N(+1.9, 9.5)
-    ms = [measure.page_measure(sid, k % 4, p, poly, lum) for k, (sid, lum, p, poly) in enumerate(_pages(12))]
-    m = measure.fit_border_model(ms)
+def test_a_label_along_a_slanted_paper_edge_is_a_square_corner():         # 1948/8's top right
+    # label rule 5: with scanner background beyond the paper the outline runs along the paper's edge. 1948/8 (6204 x
+    # 4763 px): the paper's edge at the top runs from the scan's edge at x = 2480 to 8 px down at its right edge
+    # (background rows read at x = 3300, 3900, 4700: 3, 6, 8), and the hand's top side follows it 4-7 px inside it
+    # (its vertices, as written); every other side is the scan's own edge
+    h, w = 6204, 4763
+    xs = np.arange(w)
+    paper = np.ceil(np.clip((xs - 2480) / (4700 - 2480), 0, None) * 8).astype(int)
+    lum = np.full((h, w), 0.93, np.float32)
+    lum[np.arange(h)[:, None] < paper[None, :]] = 0.09
+    poly = [(0, 0), (2480, 0), (2600, 4), (2700, 6), (3300, 10), (3900, 14), (w, 15), (w, h), (0, h)]
+    lf = measure.label_frame(poly, (h, w), lum)
+    assert all(lf.edge.values())
+    assert all(c.kind == "square" for c in lf.corners.values())
+
+
+def test_page_edge_sides_do_not_fit_the_side_points(pages12):
+    # a page-edge side's border points are the network's region running out to the scan's edge, where the label puts
+    # the side: whatever they read, the point family is the framed sides'
+    ms = pages12
+    moved = []
+    for m in ms:
+        edge = np.array([m.label.edge[s] for s in SIDES] + [False])
+        resid = np.where((m.part == 0) & edge[m.side], np.float32(1000.0), m.resid)
+        moved.append(measure.PageMeasure(m.sid, m.fold, m.shape, m.label, m.points, m.part, m.side, resid,
+                                         m.outline_len, m.pieces, m.outline))
+    assert any((m.resid != q.resid).any() for m, q in zip(ms, moved))
+    assert measure.fit_border_model(moved).point_side == measure.fit_border_model(ms).point_side
+
+
+def test_border_model_recovers_the_drawn_spreads(pages12):
+    m = measure.fit_border_model(pages12)
     assert abs(m.fit_side.means[0] - 1.9) < 3 * 9.5 / np.sqrt(48) and 0.6 * 9.5 < m.fit_side.sds[0] < 1.4 * 9.5
     assert m.edge_share == pytest.approx(_edge_sides(12) / 48)
     assert m.corner_counts == _drawn_corner_counts(12)

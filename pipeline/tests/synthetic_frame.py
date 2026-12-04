@@ -31,13 +31,13 @@ RULE_READING = (0.680, 0.859)  # (innermost rule, rules further out): the median
 RULE_READING_INNER_P25 = 0.448  # the innermost rule's p25: a rule read as map at even odds
 # The runs of a labelled framed side the network's held-out border does not hold (no border point the page's fitted
 # rectangle puts on the side; runs reaching the side's ends left out): the plan's "Measured values" row "runs of a
-# framed side the border does not hold", measured by `scripts/frame_border_measure.py`. 18 runs on 175 framed sides
-# of 51 training pages: median 0.43 network patches (22.5 px), p95 4.4 patches (204 px), max 6.0.
-WOBBLE_RUN_P95 = 4.4  # network patches (the page's long side / `layout.LONG_PATCHES` each)
-# The radius the decision fits to a fillet piece's border points (`corners._fit_radius`) less the labelled radius, on
-# the 72 labelled fillets of the 51 training pages: one Gaussian, mean +27.8 px, sd 86.5 px (the plan's "Measured
-# values" row "fitted arc about the labelled arc", `scripts/frame_border_measure.py`).
-FIT_ARC = (27.77, 86.48)
+# framed side the border does not hold", measured by `scripts/frame_border_measure.py`. 16 runs on 175 framed sides
+# of 51 training pages: median 1.36 network patches (74.5 px), p95 9.4 patches (408 px), max 10.8.
+WOBBLE_RUN_P95 = 9.4  # network patches (the page's long side / `layout.LONG_PATCHES` each)
+# The radius the decision fits to a fillet piece's border points (`corners._fit_radius`) less the labelled arc's face,
+# both about the fitted rectangle, on the 72 labelled fillets of the 51 training pages: one Gaussian, mean +22.7 px,
+# sd 94.4 px (the plan's "Measured values" row "fitted arc about the labelled arc", `scripts/frame_border_measure.py`).
+FIT_ARC = (22.72, 94.38)
 
 
 def _turn(phi, X, Y, cx, cy):

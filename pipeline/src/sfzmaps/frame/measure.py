@@ -2,9 +2,10 @@
 uses, from the hand labels and the network's held-out border on the training pages.
 
 A label is read first (`label_frame`): its own rectangle, fitted by the rectangle EM (`border.fit_rectangle`, its sd
-fitted) to the outline at every px of its length, and each side's tilt and bow about it (least squares, each point
-weighted by the EM's responsibility for the side); each side is the page edge when the label runs along the page's
-own edge there (label rule 5: x = 0 or w, y = 0 or h, over the median of the side's span); each corner is square, a
+fitted) to the outline at every px of its length, and each side's tilt and bow about it (an EM of its own, each side
+its own sd: `_fit_curves`); each side is the page edge when the label runs along the edge of the paper there (label
+rule 5: the scan's own edge, or the paper's where the scan shows background beyond it, `_paper`; over the median of
+the side's span), and a page-edge side is then read as the paper's edge (`_paper_curves`); each corner is square, a
 legend box or a fillet by its marginal likelihood on the label's vertices and segment midpoints (plan decision 8 and
 Ruling E name BIC, the large-sample form of the same comparison; see `_corner_kind` for why the exact form): a hand
 puts a vertex where the outline turns, and its straight stroke between two vertices says the outline runs there.
@@ -12,14 +13,16 @@ Each kind's sizes are fitted to them by maximum likelihood: square (no size), fi
 sides: spec decision 6), box (its two depths, measured from the labelled sides), and a box standing off one of the
 corner's sides by blank paper (1980-1990-zoning p01's inset: its offset too; read as a box cut from the corner, blank
 paper included, as the decision cuts it). The points' distances to a shape are scored as independent, at the
-label's own spread (its vertices' about their rectangle, the rounding to its px grid included).
+label's own side stray (label rule 8: its vertices' about their own straight rectangle, a page-edge side's from the
+paper's edge, the rounding to its px grid included).
 
 Per training page (`page_measure`, one page per worker): the network's border points (`border`), each one's signed
 distance inward of the labelled outline and the part of the label it lies by (a side, a box edge, an arc), and for
 the labelled box and fillet corners the corner piece (the network's outside inside the label's frame that holds the
 corner px, as `corners` takes it inside the snapped frame).
 
-Then (`fit_border_model`, in the caller): pass 1 fits `point_side` to the border points about the labelled sides,
+Then (`fit_border_model`, in the caller): pass 1 fits `point_side` to the border points about the labelled framed
+sides (a page-edge side's points lie on the scan's last row or column, where the label is),
 beside a uniform "elsewhere" component (density: the outline's length over the page's area, per px of offset), the
 count of Gaussians by held-out likelihood over the page folds (`spreads.fit_family`). Pass 2 fits each page's
 rectangle with it and measures, about that FITTED rectangle (the same statistic the decision uses: `corners` scores a
@@ -27,7 +30,9 @@ corner's points about the fitted rectangle, coordinator ruling 2026-12-03): the 
 (the median over the side's span, framed sides) -> `fit_side`; the border points by a labelled box edge or arc, the
 shape placed at the label's size -> `point_box`, `point_arc`; the box fitted to the piece by region
 (`corners.fit_box_region`) less the labelled box edges -> `fit_box`; the radius under which the piece's border points
-are likeliest (`corners._fit_radius`, as the decision fits it) less the labelled radius -> `fit_arc`. From the labels:
+are likeliest (`corners._fit_radius`, the decision's own fillet likelihood: each point on the arc, on any of the
+rectangle's four sides or elsewhere) less the labelled arc's face, both about the fitted rectangle (one frame, as
+`corners._fillet` compares them) -> `fit_arc`. From the labels:
 the share of sides that are the page edge, the corners by kind, box depths and fillet radii (log shares of the page's
 long side). The point families are centred on 0 (their median taken off: where the border sits about the
 labelled sides is `fit_side`'s, not each point's); the fitted families keep their measured means. A family with no
@@ -43,14 +48,16 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
+import cv2
 import numpy as np
 from scipy import ndimage as ndi
-from scipy.optimize import brentq, minimize
+from scipy import sparse
+from scipy.optimize import brentq, linprog, minimize
 from scipy.stats import norm
 
 from sfzmaps.frame import corners
 from sfzmaps.frame.border import Rect, RectFit, border_points, fit_rectangle, network_kept
-from sfzmaps.frame.geometry import CORNERS, SIDES, Canvas, CornerBox, Frame, e_along, half
+from sfzmaps.frame.geometry import CORNERS, SIDES, Canvas, CornerBox, Frame, e_along, half, uv_of
 from sfzmaps.frame.spreads import BorderModel, Family, fit_family
 
 PARTS = ("side", "box edge", "arc")  # `PageMeasure.part` codes 0, 1, 2
@@ -84,7 +91,8 @@ class LabelFrame:
 @dataclass
 class PageMeasure:
     """What one training page's held-out border shows about its label: `points` (float32 (N, 2) page column, row) the
-    network's border points, `part` (int8) the part of the label each lies by (`PARTS`), `resid` (float32) its signed
+    network's border points, `part` (int8) the part of the label each lies by (`PARTS`), `side` (int8) for a point by
+    a side that side's index in `SIDES` (-1 otherwise), `resid` (float32) its signed
     distance inward of the labelled outline (px; + on the map side), `outline_len` the outline's length (px), `pieces`
     per labelled box or fillet corner whose corner px the network reads outside, the corner piece as ((row, column)
     origin, bool crop) (corners sharing one piece share one crop), and `outline` the label's vertices ((V, 2) page
@@ -96,6 +104,7 @@ class PageMeasure:
     label: LabelFrame
     points: np.ndarray
     part: np.ndarray
+    side: np.ndarray
     resid: np.ndarray
     outline_len: float
     pieces: dict
@@ -152,22 +161,59 @@ def _along(rect: Rect, x, y) -> dict[str, np.ndarray]:
     return {s: e_along(s, u, v)[1] for s in SIDES}
 
 
-def _fit_curves(fit: RectFit, pts: np.ndarray) -> dict[str, tuple[float, float, float]]:
-    """Each side's (c0, slope, bow) about the rectangle's side: the least squares fit to the outline's offsets from it,
-    each point weighted by its responsibility for that side (the rectangle EM's), so corner shapes (elsewhere) do not
-    bend it. Solved in the side's scaled coordinate (computational: conditioning)."""
+def _fit_curves(fit: RectFit, pts: np.ndarray, shape) -> dict[str, tuple[float, float, float]]:
+    """Each side's (c0, slope, bow) about the rectangle's side, fitted by EM as the rectangle is (`border`): each
+    point on a side (share x Gaussian of its offset from the side's curve, sd fitted, / the page's extent across the
+    side) or elsewhere (share / the page's area), each side's curve the least squares fit to the offsets weighted by
+    the responsibilities, each side's sd its own. The curves are refitted with the responsibilities: a side tilted
+    against the rectangle (1980-1990-zoning p01's bottom, 40 px over 3,300) lies mostly beyond the rectangle EM's
+    spread, and a curve fitted to the rectangle's responsibilities alone stays flat; with one sd for all sides the
+    exact page-edge sides narrow it before the tilted side's curve has turned. Solved in the side's scaled coordinate
+    (computational: conditioning); until the log likelihood stops rising at float64 resolution (computational)."""
     rect = fit.rect
+    h, w = int(shape[0]), int(shape[1])
     d = rect.distances(pts[:, 0], pts[:, 1])
     al = _along(rect, pts[:, 0], pts[:, 1])
-    out = {}
-    for k, s in enumerate(SIDES):
+    X, off = [], np.column_stack([d[s] for s in SIDES])
+    for s in SIDES:
         m, hw = _middle(rect, s)
         t = (al[s] - m) / hw
-        sw = np.sqrt(fit.resp[:, k])
-        X = np.column_stack([np.ones_like(t), t, 1.0 - t * t]) * sw[:, None]
-        c0, c1, bow = np.linalg.lstsq(X, d[s] * sw, rcond=None)[0]
-        out[s] = (float(c0), float(c1) / hw, float(bow))
-    return out
+        X.append(np.column_stack([np.ones_like(t), t, 1.0 - t * t]))
+    log_along = np.log(np.array([w, w, h, h], np.float64))
+    floor = len(pts) * np.spacing(float(max(h, w)))  # computational, as `_side_sd`
+    # start as the rectangle EM does: flat curves, equal shares, the sd at the root mean square of each point's offset
+    # from its nearest side, wide enough to hold a tilted side's points while the curves narrow onto them
+    coef = [np.zeros(3) for _ in range(4)]
+    sd = np.full(4, max(math.sqrt(float((np.abs(off).min(axis=1) ** 2).mean())), floor))
+    share = np.full(5, 0.2)
+    best, out = -math.inf, None
+    while True:
+        r = off - np.column_stack([X[k] @ coef[k] for k in range(4)])
+        with np.errstate(divide="ignore"):
+            lk = np.column_stack([np.log(share[:4]) + norm.logpdf(r, 0.0, sd) - log_along,
+                                  np.full(len(pts), math.log(share[4]) - math.log(h * w))])
+        lli = np.logaddexp.reduce(lk, axis=1)
+        ll = float(lli.sum())
+        if not ll > best:
+            break
+        best, out = ll, coef
+        resp = np.exp(lk - lli[:, None])
+        coef = []
+        for k in range(4):
+            sw = np.sqrt(resp[:, k])
+            coef.append(np.linalg.lstsq(X[k] * sw[:, None], off[:, k] * sw, rcond=None)[0])
+        r = off - np.column_stack([X[k] @ coef[k] for k in range(4)])
+        rs = resp[:, :4]
+        with np.errstate(invalid="ignore"):
+            sd = np.maximum(np.sqrt((rs * r * r).sum(axis=0) / rs.sum(axis=0)), floor)
+        sd = np.where(np.isfinite(sd), sd, floor)
+        share = resp.mean(axis=0)
+    curves = {}
+    for k, s in enumerate(SIDES):
+        _, hw = _middle(rect, s)
+        c0, c1, bow = out[k]
+        curves[s] = (float(c0), float(c1) / hw, float(bow))
+    return curves
 
 
 def _curve_at(rect: Rect, curve: dict, side: str, along):
@@ -178,21 +224,21 @@ def _curve_at(rect: Rect, curve: dict, side: str, along):
     return c0 + slope * (along - m) + bow * (1.0 - t * t)
 
 
-def _box_inner(rect: Rect, curve: dict, corner: tuple, da: float, db: float) -> dict[str, float]:
+def _box_inner(rect: Rect, offset, corner: tuple, da: float, db: float) -> dict[str, float]:
     """The straight depths (from the rectangle's sides) of a box's inner corner that lies `da`, `db` inward of the
-    labelled sides s1, s2: each depth plus its side's curve where the corner meets it, solved by fixed point (the
-    curves' slopes are far below 1; computational: until the depths stop changing at float64 resolution)."""
+    labelled sides s1, s2: each depth plus its labelled side's offset (`offset(side, along)`: a framed side's curve,
+    a page-edge side's paper edge) where the corner meets it, solved by fixed point (the sides' slopes are far below
+    1; computational: until the depths repeat at float64 resolution)."""
     s1, s2 = corner
     sign = {"top": 1.0, "bottom": -1.0, "left": 1.0, "right": -1.0}
     q1, q2 = da, db
-    while True:
+    seen = set()
+    while (q1, q2) not in seen:
+        seen.add((q1, q2))
         u = sign[s2] * (rect.beta[s2] + q2)  # the corner's u: s2's e = sign * u
         v = sign[s1] * (rect.beta[s1] + q1)
-        n1 = da + float(_curve_at(rect, curve, s1, u))
-        n2 = db + float(_curve_at(rect, curve, s2, v))
-        if n1 == q1 and n2 == q2:
-            return {s1: q1, s2: q2}
-        q1, q2 = n1, n2
+        q1, q2 = da + float(offset(s1, u)), db + float(offset(s2, v))
+    return {s1: q1, s2: q2}
 
 
 def _dists(rect: Rect, curve: dict, x, y) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
@@ -234,6 +280,69 @@ def _d_off_box(a, b, lo, hi, depth_b):
     """As `_d_box` for a box standing `lo` off the side of `a` (lo <= a < hi, b < depth_b; none when hi <= lo): the
     label's form of an inset off a corner by blank paper."""
     return np.minimum(_d_side(a, b), _box_sdf(np.maximum(lo - a, a - hi), b - depth_b))
+
+
+def _paper(lum: np.ndarray | None, shape) -> dict[str, np.ndarray]:
+    """Per side, how far in from the image's edge the paper begins, per column (top, bottom) or row (left, right):
+    the run of px from the edge no lighter than the page's own split of dark from paper (Otsu's threshold of its
+    luminance, at 1/255: the scans' own grey steps, computational), the scanner's background beyond the paper. Label
+    rule 5: where a side has no frame the outline runs along the edge of the paper, if the scan shows background
+    beyond it. 0 where the paper reaches the image's edge; all 0 with no page (`lum` None)."""
+    h, w = int(shape[0]), int(shape[1])
+    if lum is None:
+        return {"top": np.zeros(w), "bottom": np.zeros(w), "left": np.zeros(h), "right": np.zeros(h)}
+    g = np.clip(np.rint(np.asarray(lum, np.float64) * 255.0), 0, 255).astype(np.uint8)
+    t, _ = cv2.threshold(g, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    dark = g <= t
+
+    def run(a):  # a: rows in from the edge, columns along it
+        return np.where(a.all(axis=0), a.shape[0], np.argmin(a, axis=0)).astype(np.float64)
+    return {"top": run(dark), "bottom": run(dark[::-1]), "left": run(dark.T), "right": run(dark.T[::-1])}
+
+
+def _from_paper(runs: dict, shape, x, y) -> dict[str, np.ndarray]:
+    """Per side the inward distance of page points (x, y) from the paper's edge (`_paper`'s runs) at their column
+    (top, bottom) or row (left, right)."""
+    h, w = int(shape[0]), int(shape[1])
+    x, y = np.asarray(x, np.float64), np.asarray(y, np.float64)
+    cx = np.clip(np.floor(x), 0, w - 1).astype(np.int64)
+    ry = np.clip(np.floor(y), 0, h - 1).astype(np.int64)
+    return {"top": y - runs["top"][cx], "bottom": (h - y) - runs["bottom"][cx],
+            "left": x - runs["left"][ry], "right": (w - x) - runs["right"][ry]}
+
+
+def _paper_curves(rect: Rect, paper: dict) -> dict[str, tuple[float, float, float]]:
+    """Per side the paper's edge across it (`_paper`'s runs) as a curve about the rectangle's side, as a labelled
+    side's (`_curve_at`: its offset inward at each along coordinate), fitted to the runs over the side's span by least
+    absolute deviations: a map line running off the paper's edge darkens its columns far inward, and the median fit
+    passes them by (the least squares one would bend to them)."""
+    canvas = Canvas.page(rect.phi, *rect.shape)
+    h, w = rect.shape
+    out = {}
+    for s in SIDES:
+        lo, hi = rect.ends(s)
+        m, hw = _middle(rect, s)
+        al = np.arange(math.ceil(lo), math.floor(hi) + 1, dtype=np.float64)
+        u, v = uv_of(s, np.full_like(al, rect.beta[s]), al)
+        x, y = canvas.xy(u, v)
+        x, y = x - 0.5, y - 0.5  # the side's line in the label's coordinates (px index of a continuous position)
+        if s in ("top", "bottom"):
+            k = np.clip(np.floor(x), 0, w - 1).astype(np.int64)
+            from_edge = y if s == "top" else h - y
+        else:
+            k = np.clip(np.floor(y), 0, h - 1).astype(np.int64)
+            from_edge = x if s == "left" else w - x
+        y_off = paper[s][k] - from_edge  # the paper's edge inward of the side's line
+        t = (al - m) / hw
+        X = np.column_stack([np.ones_like(t), t, 1.0 - t * t])
+        n = len(al)
+        # min sum |X c - y| as a linear programme: X c + up - dn = y, up, dn >= 0
+        eye = sparse.identity(n, format="csr")
+        res = linprog(np.r_[np.zeros(3), np.ones(2 * n)], A_eq=sparse.hstack([X, eye, -eye], format="csr"), b_eq=y_off,
+                      bounds=[(None, None)] * 3 + [(0, None)] * (2 * n), method="highs")
+        c0, c1, bow = res.x[:3] if res.success else np.zeros(3)
+        out[s] = (float(c0), float(c1) / hw, float(bow))
+    return out
 
 
 def _grid(v: np.ndarray) -> float:
@@ -392,7 +501,11 @@ def _corner_kind(a, b, turn, sc: _OutlineScore, fillet_allowed: bool, ext: tuple
     long stretch, and a fillet of a few px a corner vertex's scatter (12 such strips and 13 such fillets of 4-9 px
     read on the 54 training labels)."""
     e1, e2 = ext
-    inside = turn & (a > 0) & (b > 0) & (a < e1) & (b < e2)
+    # a vertex within one integration step of a side (`_OutlineScore.step`, the finest size the evidence resolves)
+    # starts no shape: a shape that small changes no score the integral sees, and its evidence's slices, each taken
+    # with the other size at its best, would see the shape empty and charge it no Occam factor (on exact synthetic
+    # labels, corner vertices 1e-14 px inside the fitted sides read as boxes 1e-14 px deep)
+    inside = turn & (a > sc.step) & (b > sc.step) & (a < e1) & (b < e2)
     ai, bi = a[inside], b[inside]
     hyps = [(float(sc(_d_side(a, b))), ("square", 0.0, 0.0, 0.0))]
 
@@ -439,21 +552,30 @@ def _corner_kind(a, b, turn, sc: _OutlineScore, fillet_allowed: bool, ext: tuple
     return hyps[best]
 
 
-def label_frame(polygon, shape: tuple[int, int]) -> LabelFrame:
+def label_frame(polygon, shape: tuple[int, int], lum: np.ndarray | None = None) -> LabelFrame:
     """A label's own frame (see the module docstring): `polygon` its outline (page px x, y), `shape` the page's
-    (h, w)."""
+    (h, w), `lum` the page (where its paper ends: label rule 5; None reads the paper as filling the image)."""
     h, w = int(shape[0]), int(shape[1])
     v = _vertices(polygon)
     pts = _densify(v)
     fit = fit_rectangle(pts, (h, w), None)
     rect = fit.rect
     owner = np.argmax(fit.resp, axis=1)
-    from_edge = {"top": pts[:, 1], "bottom": h - pts[:, 1], "left": pts[:, 0], "right": w - pts[:, 0]}
+    runs = _paper(lum, (h, w))
+    paper = _paper_curves(rect, runs)
+    from_paper = _from_paper(runs, (h, w), pts[:, 0], pts[:, 1])
     edge = {}
     for k, s in enumerate(SIDES):
         mine = owner == k
-        edge[s] = bool(mine.any() and np.median(np.maximum(from_edge[s][mine], 0.0)) == 0.0)
-    curve = _fit_curves(fit, pts)
+        edge[s] = bool(mine.any() and np.median(np.maximum(from_paper[s][mine], 0.0)) == 0.0)
+    curve = _fit_curves(fit, pts, (h, w))
+    curve.update({s: paper[s] for s in SIDES if edge[s]})  # a page-edge side runs along the paper's edge
+
+    def dists(x, y):
+        """Per side the inward distance of page points (x, y) from the labelled side (its curve)."""
+        straight = rect.distances(x, y)
+        al = _along(rect, x, y)
+        return {s: straight[s] - _curve_at(rect, curve, s, al[s]) for s in SIDES}
     lo_t, hi_t = rect.ends("top")
     lo_l, hi_l = rect.ends("left")
     perimeter = 2.0 * ((hi_t - lo_t) + (hi_l - lo_l))
@@ -463,18 +585,26 @@ def label_frame(polygon, shape: tuple[int, int]) -> LabelFrame:
     # of its vertices.
     q = np.concatenate([v, (v + np.roll(v, -1, axis=0)) / 2.0])
     turn = np.arange(len(q)) < len(v)
-    d, _ = _dists(rect, curve, q[:, 0], q[:, 1])
+    d = dists(q[:, 0], q[:, 1])
     s1_of = np.where(d["top"] <= d["bottom"], "top", "bottom")
     s2_of = np.where(d["left"] <= d["right"], "left", "right")
-    # The label's spread: its vertices' about their own rectangle (the rectangle EM on the vertices, every corner
-    # square), with the rounding to the label's px grid. That is how far the hand's sides stray from straight lines
-    # (label rule 8 lets a side stray about 5 px from its rule between check points), the spread a corner shape must
-    # beat. The densified outline's spread cannot give it, the points between two vertices lying on their segment by
-    # construction (on a synthetic label drawn with the measured 1.1 px vertex scatter it reads 0.25 px, and every
-    # jittered square corner then fits a tiny box); a spread fitted with the kinds shrinks onto them (a correlated
-    # wander fitted with the kinds read 1 px boxes along 2,300 px of 1972 p08's wavy sides, 13 boxes on the 54
-    # training labels against 8 at this spread).
-    sd = math.hypot(_side_sd(fit_rectangle(v, (h, w), None), v, (h, w)), _grid(v) / math.sqrt(12.0))
+    # The label's spread: how far its sides stray from straight lines (label rule 8: a straight edge between check
+    # points sits up to about 5 px off a bowed rule before the hand adds a point), the spread every kind scores the
+    # points at, so a stray of the hand's sides is a side's, not a corner shape's: the vertices' root mean square
+    # distance from their own rectangle (the rectangle EM on the vertices, its sd fitted, each vertex weighted by its
+    # responsibility for each side), a page-edge side's distance taken from the paper's edge (rule 5), with the
+    # rounding to the label's px grid. The densified outline's spread cannot give it, the points between two vertices
+    # lying on their segment by construction (on a synthetic label drawn with the measured 1.1 px vertex scatter it
+    # reads 0.25 px, and every jittered square corner then fits a tiny box); nor can the vertices' spread about the
+    # curved sides (the curves take up part of the stray: it read 1-4 px boxes along 2,200-2,500 px of the 1964 p02,
+    # 1972 p08 and 1975 p02 title-strip sides); a spread fitted with the kinds shrinks onto them.
+    fv = fit_rectangle(v, (h, w), None)
+    dv, pv = fv.rect.distances(v[:, 0], v[:, 1]), dists(v[:, 0], v[:, 1])
+    ev = np.column_stack([pv[s] if edge[s] else dv[s] for s in SIDES])
+    rv = fv.resp[:, :4]
+    floor = len(v) * np.spacing(float(max(h, w)))  # computational, as `_side_sd`
+    stray = max(math.sqrt(float((rv * ev * ev).sum() / rv.sum())), floor) if rv.sum() > 0 else floor
+    sd = math.hypot(stray, _grid(v) / math.sqrt(12.0))
     chosen = {}
     for c in CORNERS:
         m = (s1_of == c[0]) & (s2_of == c[1])
@@ -486,12 +616,17 @@ def label_frame(polygon, shape: tuple[int, int]) -> LabelFrame:
         s1, s2 = corner
         kind, da, db, radius = chosen[corner][1]
         if kind == "box":
-            depth = _box_inner(rect, curve, corner, da, db)
+            depth = _box_inner(rect, lambda s, al: _curve_at(rect, curve, s, al), corner, da, db)
             box = CornerBox(corner, rect.phi, {s1: rect.beta[s1] + depth[s1], s2: rect.beta[s2] + depth[s2]})
             out[corner] = CornerLabel("box", box, 0.0)
         else:
             out[corner] = CornerLabel(kind, None, radius)
     return LabelFrame(rect, edge, out, curve)
+
+
+def _quadrant(e: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(i1, i2): the `SIDES` indices of the corner quadrant of points with distances `e` ((N, 4), `SIDES` order)."""
+    return np.where(e[:, 0] <= e[:, 1], 0, 1), np.where(e[:, 2] <= e[:, 3], 2, 3)
 
 
 def _parts(lf: LabelFrame, x, y) -> tuple[np.ndarray, np.ndarray]:
@@ -500,8 +635,7 @@ def _parts(lf: LabelFrame, x, y) -> tuple[np.ndarray, np.ndarray]:
     dc, ds = _dists(lf.rect, lf.curve, x, y)
     e = np.column_stack([dc[s] for s in SIDES])
     es = np.column_stack([ds[s] for s in SIDES])
-    i1 = np.where(e[:, 0] <= e[:, 1], 0, 1)
-    i2 = np.where(e[:, 2] <= e[:, 3], 2, 3)
+    i1, i2 = _quadrant(e)
     rows = np.arange(len(e))
     a, b = e[rows, i1], e[rows, i2]
     part = np.zeros(len(e), np.int8)
@@ -597,12 +731,12 @@ def page_measure(sid, fold: int, p_net: np.ndarray, polygon, lum: np.ndarray) ->
     if tuple(np.shape(p_net)[1:]) != shape:
         raise ValueError(f"chances of shape {np.shape(p_net)[1:]} for a page of {shape}")
     v = _vertices(polygon)
-    lf = label_frame(v, shape)
+    lf = label_frame(v, shape, lum)
     pts = border_points(network_kept(p_net))
     resid, near = _signed_distance(v, pts)
-    part, _ = _parts(lf, near[:, 0], near[:, 1])
-    return PageMeasure(tuple(sid), int(fold), shape, lf, pts.astype(np.float32), part, resid.astype(np.float32),
-                       _perimeter(v), _pieces(lf, p_net, shape), v)
+    part, side = _parts(lf, near[:, 0], near[:, 1])
+    return PageMeasure(tuple(sid), int(fold), shape, lf, pts.astype(np.float32), part, side,
+                       resid.astype(np.float32), _perimeter(v), _pieces(lf, p_net, shape), v)
 
 
 # ---------------------------------------------------------------------------------------------------------------- model
@@ -656,6 +790,33 @@ def _box_edge_mid(lf: LabelFrame, corner, side: str) -> tuple[float, float]:
     return x - 0.5, y - 0.5  # px index of a continuous position (`Canvas.uv` puts px centres at +0.5)
 
 
+def _label_arc_face(lf: LabelFrame, outline: np.ndarray, rect: Rect, corner) -> float:
+    """The labelled arc of a fillet corner as a radius about `rect`'s sides (the fitted rectangle's), as `corners`
+    measures a printed stroke's face: the median over the arc, weighted by angular extent, of the fillet radius
+    (`corners._rho`) through each point of the labelled arc (the densified outline by the arc, in the corner's
+    quadrant). NaN when none lies inward of both fitted sides."""
+    dens = _densify(outline)
+    dc, _ = _dists(lf.rect, lf.curve, dens[:, 0], dens[:, 1])
+    i1, i2 = _quadrant(np.column_stack([dc[s] for s in SIDES]))
+    part, _ = _parts(lf, dens[:, 0], dens[:, 1])
+    mine = (part == 2) & (i1 == SIDES.index(corner[0])) & (i2 == SIDES.index(corner[1]))
+    d = rect.distances(dens[mine, 0], dens[mine, 1])
+    a, b = d[corner[0]], d[corner[1]]
+    ok = (a >= 0) & (b >= 0)
+    if not ok.any():
+        return math.nan
+    rho, ang = corners._rho(a[ok], b[ok]), corners._angle(a[ok], b[ok])
+    order = np.argsort(ang, kind="stable")
+    rho, ang = rho[order], ang[order]
+    edges = np.r_[ang[0], (ang[1:] + ang[:-1]) / 2.0, ang[-1]]
+    wt = np.diff(edges)  # each point's share of the arc's angle, between its neighbours' midpoints
+    if wt.sum() <= 0:
+        return float(np.median(rho))
+    k = np.argsort(rho, kind="stable")
+    cw = np.cumsum(wt[k])
+    return float(rho[k][int(np.flatnonzero(cw >= cw[-1] / 2.0)[0])])
+
+
 def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
     """The border model of the training pages' measures (see the module docstring)."""
     if not measures:
@@ -664,8 +825,13 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
     def bg(m: PageMeasure, n: int) -> np.ndarray:
         return np.full(n, m.outline_len / (m.shape[0] * m.shape[1]))
 
-    # pass 1: border points about the labelled sides
-    on_side = [m.part == 0 for m in measures]
+    # pass 1: border points about the labelled framed sides. A page-edge side's points are the network's kept region
+    # running out to the scan's edge: its contour px lie on the image's last row or column, where the label puts the
+    # side (label rule 5), as no printed side's points do (on the training pages 127,284 of the 144,480 points of the
+    # 29 page-edge sides lie there, and they made 75% of the side points within 1 px of the median, the sharp core a
+    # pooled fit found; 5.8% of the framed sides' points lie that near).
+    framed = [np.array([not m.label.edge[s] for s in SIDES] + [False]) for m in measures]
+    on_side = [(m.part == 0) & f[m.side] for m, f in zip(measures, framed)]
     vals = np.concatenate([m.resid[s].astype(np.float64) for m, s in zip(measures, on_side)])
     groups = np.concatenate([np.full(int(s.sum()), m.fold) for m, s in zip(measures, on_side)])
     back = np.concatenate([bg(m, int(s.sum())) for m, s in zip(measures, on_side)])
@@ -715,7 +881,8 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
                 d = _d_fillet(a, b, cl.radius)
                 on = d < _d_side(a, b)
                 arc_v.append(d[on]), arc_g.append(np.full(int(on.sum()), m.fold)), arc_b.append(bg(m, int(on.sum())))
-                fillets.append((m, fit, a, b, cl.radius, 2.0 * (width + height), int(math.floor(min(width, height)))))
+                fillets.append((m, c, fit, dn, _label_arc_face(m.label, m.outline, rect, c), 2.0 * (width + height),
+                                int(math.floor(min(width, height)))))
     cat = (lambda xs: np.concatenate(xs) if xs else np.zeros(0))  # noqa: E731
     point_box, box_mean = _centred(_family(cat(box_v), cat(box_g), "px", cat(box_b))[0])
     point_arc, arc_mean = _centred(_family(cat(arc_v), cat(arc_g), "px", cat(arc_b))[0])
@@ -740,16 +907,18 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
     box_depth = _family(depth_v, depth_g, "log share")[0]
     radius = _family(rad_v, rad_g, "log share")[0]
 
-    # the radius the decision fits to a fillet piece's points (`corners._fit_radius`), less the labelled radius
+    # the radius the decision fits to a fillet piece's points (`corners._fit_radius`, the fillet hypothesis's own
+    # likelihood) less the labelled arc's face, both about the fitted rectangle (one frame, as `corners._fillet`
+    # compares them)
     fit_arc, arc_fits = None, []
     if point_arc is not None and fillets:
         so_far = BorderModel(point_side, point_box, point_arc, fit_side, fit_box, None, edge_share, counts, box_depth,
                              radius, {})
-        for m, fit, a, b, r_label, perimeter, r_max in fillets:
-            if r_max < 1:
+        for m, c, fit, dn, face, perimeter, r_max in fillets:
+            if r_max < 1 or not math.isfinite(face):
                 continue
-            sc = corners._Scorer(a, b, fit, so_far, m.shape, perimeter)
-            arc_fits.append((corners._fit_radius(sc, r_max, so_far) - r_label, m.fold))
+            sc = corners._Scorer(dn, c, fit, so_far, m.shape, perimeter)
+            arc_fits.append((corners._fit_radius(sc, r_max) - face, m.fold))
         fit_arc = _family([v for v, _ in arc_fits], [g for _, g in arc_fits], "px")[0]
 
     if point_side is None:
@@ -801,7 +970,7 @@ def save_measures(path, measures: list[PageMeasure]) -> None:
     """The measures in one compressed `.npz` (a corner piece shared by corners stored once)."""
     arrays, meta, crops = {}, [], {}
     for i, m in enumerate(measures):
-        arrays[f"points/{i}"], arrays[f"part/{i}"] = m.points, m.part
+        arrays[f"points/{i}"], arrays[f"part/{i}"], arrays[f"side/{i}"] = m.points, m.part, m.side
         arrays[f"resid/{i}"], arrays[f"outline/{i}"] = m.resid, m.outline
         pieces = {}
         for c, (origin, crop) in m.pieces.items():
@@ -829,6 +998,7 @@ def load_measures(path) -> list[PageMeasure]:
                     crops[j] = z[f"crop/{j}"]
                 pieces[tuple(key.split(","))] = ((int(y0), int(x0)), crops[j])
             out.append(PageMeasure(tuple(d["sid"]), int(d["fold"]), (int(d["shape"][0]), int(d["shape"][1])),
-                                   _label_from_json(d["label"]), z[f"points/{i}"], z[f"part/{i}"], z[f"resid/{i}"],
+                                   _label_from_json(d["label"]), z[f"points/{i}"], z[f"part/{i}"], z[f"side/{i}"],
+                                   z[f"resid/{i}"],
                                    float(d["outline_len"]), pieces, z[f"outline/{i}"]))
     return out

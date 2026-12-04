@@ -45,10 +45,26 @@ def test_a_corner_box_edge_lies_on_the_rule_nearer_the_map():             # spec
     assert all(abs(_box_edge_px(ch.box, s) - tr["box_inner"][s]) <= 1 for s in ("bottom", "right"))
 
 
+@pytest.mark.parametrize("unit", [0.1, 10.0])
+def test_kinds_compare_in_any_unit(unit):
+    # a box adds two sizes, a fillet one, the square none: measured in another unit (px / 10, px x 10: the page, the
+    # sizes and the fitted sizes' spreads all rescaled) no kind's size term moves, so no decision does. Sizes from the
+    # table rows: box depths 0.109 and 0.117, fillet radius 0.0437 of a 2400 px page; fitted spreads the side row
+    from sfzmaps.frame.spreads import Family
+    m = measured_model()
+    L, box, r = 2400.0, [0.109 * 2400, 0.117 * 2400], 0.0437 * 2400
+
+    def scaled(f, k):
+        return Family(f.scale, f.weights, tuple(k * v for v in f.means), tuple(k * v for v in f.sds))
+    for prior, fitted, sizes in ((m.box_depth, m.fit_box, box), (m.radius, m.fit_arc, [r])):
+        here = corners._size_term(prior, fitted, sizes, L)
+        there = corners._size_term(prior, scaled(fitted, unit), [unit * v for v in sizes], unit * L)
+        assert there == pytest.approx(here, abs=1e-9)
+
+
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "two causes, for the coordinator: fit_arc, now measured (Task 5, scripts/frame_border_measure.py: FIT_ARC, "
-    "72 fillets), is wide; and the generator's held-out left border makes the network's fillet about 25-30 px "
-    "smaller than the printed one. With the measured fit_arc every corner still reads square"))
+    "with fit_arc measured in one frame (Task 5 fix round 1: FIT_ARC, 72 fillets) all four corners read fillet, at "
+    "radii 105.5-106.2 px: the top left misses the 1 px bound by 0.2 px; for the coordinator"))
 def test_a_fillet_lies_on_the_innermost_printed_arc():                     # spec case 6, fillet
     # radius 0.0437 x 2400 = 105 px (p50 236 px on 5,400 px pages); a second ring 10 px nearer the corner; the rules
     # and arcs read as measured beside framed sides (RULE_READING; no arc reading is measured)
