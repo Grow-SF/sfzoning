@@ -185,7 +185,9 @@ def test_the_corner_pieces_and_arc_strokes_read_only_where_they_can_be():
 
 def test_the_fillet_likelihoods_are_the_corners_likelihood_with_each_arc():
     # `fillet_loglik` at each radius is `loglik` with that fillet's arc (perimeter shortened by it), and the page-radius
-    # integral of several corners at once is each corner's own, the Gaussian over log r about log R
+    # integral of several corners at once is each corner's own, the Gaussian over log r about log R weighing each unit
+    # cell of r by its mass (ruling B; the reference takes the CDF difference below the centre, the upper tail's
+    # difference above it)
     from types import SimpleNamespace
 
     from scipy.stats import norm
@@ -200,18 +202,25 @@ def test_the_fillet_likelihoods_are_the_corners_likelihood_with_each_arc():
     assert np.allclose(ll, want, rtol=1e-12, atol=0.0)
     lls = np.stack([ll, ll[::-1], np.zeros(len(radii))])
     got = corners._corner_given_radius(lls, radii, m.radius_within)
-    lr = np.log(radii)
+    lr, w = np.log(radii), m.radius_within
+    lo = (np.log(radii - 0.5)[None, :] - lr[:, None]) / w
+    hi = (np.log(radii + 0.5)[None, :] - lr[:, None]) / w
+    with np.errstate(divide="ignore"):
+        cells = np.where(lo > 0, np.log(norm.sf(lo) - norm.sf(hi)), np.log(norm.cdf(hi) - norm.cdf(lo)))
     for row, g in zip(lls, got, strict=True):
         assert np.array_equal(corners._corner_given_radius(row, radii, m.radius_within), g)
-        ref = logsumexp(row[None, :] + norm.logpdf(lr[None, :], lr[:, None], m.radius_within) - lr[None, :], axis=1)
+        ref = logsumexp(row[None, :] + cells, axis=1)
         assert np.allclose(g, ref, rtol=1e-12, atol=1e-12)  # float rounding (the zero row crosses 0)
 
 
 # ---- one corner style and radius per year (design section 4) ----
 
-def _page_decision_0490620(ev, radii, model, L):
-    """`corners._page_decision` as it was before the year (commit 0490620), verbatim: the oracle of the bit-equality
-    test below."""
+def _page_decision_pinned(ev, radii, model, L):
+    """`corners._page_decision` as it was before the year (commit 0490620) with ruling B's unit cells (2026-12-04: the
+    radius prior's mass over each unit cell of R, `_radius_prior_cells`, in place of its density / R) and each kind's
+    share computed directly (a box's and no box's share each from its own log term less the corner's total, averaged
+    over the radius posterior where the total is finite, the three kinds normalised; never 1 less the others): the
+    oracle of the bit-equality test below."""
     total = sum(model.corner_counts.values())
     n_box = model.corner_counts.get("box", 0)
     with np.errstate(divide="ignore"):
@@ -225,12 +234,12 @@ def _page_decision_0490620(ev, radii, model, L):
     b = {c: log_box + box[c] for c in ev}
     s_terms = {c: np.logaddexp(b[c], log_rest + e.square) for c, e in ev.items()}
     e_sq = log_sq + sum(s_terms.values())
-    p_box_sq = {c: math.exp(b[c] - s_terms[c]) if s_terms[c] > -math.inf else 0.0 for c in ev}
-    post_R, p_box_round = None, dict.fromkeys(ev, 0.0)
+    sq = {c: ((math.exp(b[c] - s_terms[c]), math.exp(log_rest + e.square - s_terms[c])) if s_terms[c] > -math.inf
+              else (0.0, 1.0)) for c, e in ev.items()}
+    post_R, rnd = None, dict.fromkeys(ev, (0.0, 1.0))
     e_round = -math.inf
     if log_round > -math.inf:
-        lr = np.log(radii)
-        prior = model.radius.logpdf(lr - math.log(L)) - lr
+        prior = corners._radius_prior_cells(model, radii, L)
         fil = [c for c, e in ev.items() if e.fillet is not None]
         given = (dict(zip(fil, corners._corner_given_radius(np.stack([ev[c].fillet for c in fil]), radii,
                                                             model.radius_within))) if fil else {})
@@ -240,19 +249,29 @@ def _page_decision_0490620(ev, radii, model, L):
         joint = prior + sum(r_terms.values())
         e_round = log_round + float(logsumexp(joint))
         post_R = np.exp(joint - logsumexp(joint))
-        p_box_round = {c: float(np.dot(post_R, np.exp(b[c] - r_terms[c]))) for c in ev}
+        for c in ev:
+            m = post_R > 0
+            r = r_terms[c][m]
+            ok = np.isfinite(r)
+            wt, r = post_R[m][ok], r[ok]
+            mass = float(wt.sum())
+            rnd[c] = ((float(np.dot(wt, np.exp(b[c] - r))) / mass, float(np.dot(wt, np.exp(f_c[c][m][ok] - r))) / mass)
+                      if mass > 0 else (0.0, 1.0))
     p_round = float(np.exp(e_round - np.logaddexp(e_round, e_sq))) if e_round > -math.inf else 0.0
     kinds = {}
     for c, e in ev.items():
-        pb = p_round * p_box_round[c] + (1 - p_round) * p_box_sq[c]
-        pf = p_round * (1 - p_box_round[c]) if e.fillet is not None else 0.0
-        kinds[c] = (1.0 - pb - pf, pb, pf)
+        pb = p_round * rnd[c][0] + (1 - p_round) * sq[c][0]
+        pf = p_round * rnd[c][1] if e.fillet is not None else 0.0
+        ps = (1 - p_round) * sq[c][1] + (0.0 if e.fillet is not None else p_round * rnd[c][1])
+        t = ps + pb + pf
+        kinds[c] = (ps / t, pb / t, pf / t)
     return p_round, post_R, kinds
 
 
-def _decide_corners_0490620(frame, fit, net_out, points, lum, p_net, lines, model, shape):
-    """`corners.decide_corners` as it was before the year (commit 0490620), verbatim but for the module prefix."""
-    from scipy.stats import norm
+def _decide_corners_pinned(frame, fit, net_out, points, lum, p_net, lines, model, shape):
+    """`corners.decide_corners` as it was before the year (commit 0490620), verbatim but for the module prefix and
+    ruling B's unit cells (the corner's own radius about the page's: the log-normal's mass over each unit cell of r,
+    `_lognormal_cells`, in place of its density / r)."""
     h, w = int(shape[0]), int(shape[1])
     lab = corners._labels(net_out, frame, shape)
     geom = corners._Geom(frame, fit.rect.phi, (h, w))
@@ -262,7 +281,7 @@ def _decide_corners_0490620(frame, fit, net_out, points, lum, p_net, lines, mode
     ink_px = corners._ink_px(lum) if any(corners._can_fillet(frame, c, model) for c in geometry.CORNERS) else None
     ev = {c: corners._evidence(c, frame, fit, points, lines, model, (h, w), lab, radii, lum, p_net, ink_px)
           for c in geometry.CORNERS}
-    p_round, post_R, kinds = _page_decision_0490620(ev, radii, model, float(max(h, w)))
+    p_round, post_R, kinds = _page_decision_pinned(ev, radii, model, float(max(h, w)))
     out = {}
     for c in geometry.CORNERS:
         probs = np.array(kinds[c])
@@ -287,9 +306,12 @@ def _decide_corners_0490620(frame, fit, net_out, points, lum, p_net, lines, mode
             if c in arc:
                 radius = arc[c]
             else:
-                R, ll, lr = float(radii[int(np.argmax(post_R))]), ev[c].fillet, np.log(radii)
-                radius = (R if model.radius_within is None else
-                          float(radii[int(np.argmax(ll + norm.logpdf(lr, math.log(R), model.radius_within) - lr))]))
+                R, ll = float(radii[int(np.argmax(post_R))]), ev[c].fillet
+                radius = R
+                if model.radius_within is not None:
+                    cells = corners._lognormal_cells(corners._unit_edges(radii), np.array([math.log(R)]),
+                                                     model.radius_within)
+                    radius = float(radii[int(np.argmax(ll + cells[0]))])
         choices[c] = corners.CornerChoice(c, kind, cert, log_odds, bxs, float(radius))
     return choices
 
@@ -311,10 +333,11 @@ def box_page():
 
 
 def test_decide_corners_without_year_is_unchanged(box_page, messy_fillet_page):
-    # bit-equal to the decision before the year on the fixtures above: a box page (the 1980 case) and the messy
-    # fillet page (square, fillet and the radius paths); the oracle is the old code, so this holds on any platform
+    # bit-equal to the decision before the year (with ruling B's unit cells) on the fixtures above: a box page (the
+    # 1980 case) and the messy fillet page (square, fillet and the radius paths); the oracle is that code, so this
+    # holds on any platform
     for args in (box_page, messy_fillet_page):
-        assert corners.decide_corners(*args, year=None) == _decide_corners_0490620(*args)
+        assert corners.decide_corners(*args, year=None) == _decide_corners_pinned(*args)
 
 
 @pytest.mark.parametrize("fixture", ["box_page", "messy_fillet_page"])
@@ -391,3 +414,45 @@ def test_year_grids_and_an_empty_year():
     empty = corners.year_corners([], m)
     assert empty.p_round == pytest.approx(m.page_counts["rounded"] / sum(m.page_counts.values()), rel=1e-12)
     assert empty.post_u is None
+
+
+# ---- ruling B: a unit cell of radius holds the density's mass, not its value (debug-3 trace, bug B) ----
+
+def _square_page(L, covers, model):
+    """A page of long side L (frame 0.75 L by L) whose four corners' points are as likely under a fillet of any
+    radius as under the square (a 1 px fillet is a square corner), each corner's printed-arc coverage ratio `covers`."""
+    radii = np.arange(1.0, math.floor(0.75 * L) + 1)
+    ev = {c: corners._CornerEvidence(-37.0, None, np.full(len(radii), -37.0), None, lr)
+          for c, lr in zip(geometry.CORNERS, covers, strict=True)}
+    return corners._page_corners(ev, radii, float(L), model, float(L))
+
+
+def test_a_one_px_fillet_gains_nothing_over_a_square_corner():
+    # bug B: the log-normal of a corner's radius about the page's (sd 0.045 in log, 0.045 px wide at R = 1 px) was
+    # read at its density on unit steps of r, 8.9 at r = 1: +2.188 nats per corner for a fillet that is a square
+    # corner. With each unit cell's mass, a page whose points cannot tell the two has rounded evidence at R = 1 px no
+    # larger than its square evidence (float rounding only; no printed-arc term)
+    m = measured_model()
+    page = _square_page(2400.0, [0.0] * 4, m)
+    k = corners._grid_k(2400.0, m)
+    assert k[0] == 1.0
+    assert page.joint_u[0] - page.e_sq <= 4 * np.finfo(np.float64).eps * abs(page.e_sq)
+    radii = page.radii
+    for c, e in page.ev.items():
+        given = corners._corner_given_radius(e.fillet, radii, m.radius_within, np.array([1.0]))
+        assert given[0] <= e.fillet.max() + 4 * np.finfo(np.float64).eps * abs(e.fillet.max())
+
+
+def test_a_year_of_square_corners_stays_square():
+    # 1996-2000-su's arithmetic (debug-3 trace): 18 pages whose corners' points cannot tell a fillet from a square,
+    # five corners with the whole quarter arc covered (the trace's five, +4.88 each) and the rest with no arc stroke.
+    # The unit-cell bonus took the year to rounded at R = 1 px (72 x 2.188 nats against the radius prior's -31 at
+    # R = 1 px); with each cell's mass, the rounded evidence is at most the coverage ratios' sum (the prior's mass and
+    # each corner's cells sum to at most 1), so the year is square, within that bound
+    m = measured_model()
+    full, none = corners._cover_lr(1.0, m), corners._cover_lr(None, m)
+    covers = [[full if 4 * i + j < 5 else none for j in range(4)] for i in range(18)]
+    year = corners.year_corners([_square_page(2400.0, cv, m) for cv in covers], m)
+    odds = m.page_counts["rounded"] / m.page_counts["square"] * math.exp(sum(map(sum, covers)))
+    assert year.p_round < 0.5
+    assert year.p_round <= odds / (1 + odds) * (1 + 1e-12)

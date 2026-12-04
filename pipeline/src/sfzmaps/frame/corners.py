@@ -56,7 +56,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 from scipy import ndimage as ndi
-from scipy.special import logsumexp, stdtrit
+from scipy.special import log_ndtr, logsumexp, stdtr, stdtrit
 from scipy.stats import norm
 from scipy.stats import t as student_t
 
@@ -64,7 +64,7 @@ from sfzmaps.frame import layout, rules
 from sfzmaps.frame.border import RectFit
 from sfzmaps.frame.geometry import CORNERS, SIDES, Canvas, CornerBox, Frame, Lines, e_along
 from sfzmaps.frame.snap import INWARD, RuleLine, open_chance, snap_edge
-from sfzmaps.frame.spreads import NORM_LOG_C, BorderModel, Family, Predictive
+from sfzmaps.frame.spreads import BorderModel, Family, Predictive
 
 KINDS = ("square", "box", "fillet")  # the order ties go in
 _FOUR = ndi.generate_binary_structure(2, 1)
@@ -565,15 +565,16 @@ def _arc_strokes(got: tuple[np.ndarray, ...] | None, r_fit: float | None,
 
 def _page_arcs(strokes: dict, radii: np.ndarray, model: BorderModel, L: float) -> tuple[float, dict]:
     """The page's printed radius and each fillet corner's chosen stroke: every corner's face is its own radius about
-    the page's, log face ~ N(log R, `radius_within`) (a density in px), with R's measured prior (`radius`, / R in
-    px); R is the likeliest over `radii` (unit steps) of prior(R) prod_c sum_k exp(score_ck) N(face_ck; R), each
+    the page's, log face ~ N(log R, `radius_within`) (a density in px of the observed face), with R's measured prior
+    (`radius`, its mass over R's unit cell, `_radius_prior_cells`); R is the likeliest over `radii` (unit steps) of
+    prior(R) prod_c sum_k exp(score_ck) N(face_ck; R), each
     corner's strokes (`strokes[c]` = (faces, scores) from `_arc_strokes`) summed, and each corner then takes its
     likeliest stroke at that R (ties: the smaller face). The faces are about the snapped sides, the printed lines, as
     the labels' radii are. With no within-page spread measured every corner takes its own likeliest stroke."""
     if model.radius_within is None:
         return math.nan, {c: float(f[np.flatnonzero(sc == sc.max())].min()) for c, (f, sc) in strokes.items()}
     lr = np.log(radii)
-    total = model.radius.logpdf(lr - math.log(L)) - lr
+    total = _radius_prior_cells(model, radii, L)
 
     def page_term(f, r_log):
         return norm.logpdf(np.log(f)[None, :], r_log[:, None], model.radius_within) - np.log(f)[None, :]
@@ -723,35 +724,84 @@ def _evidence(corner, frame: Frame, fit: RectFit, points: np.ndarray, lines, mod
     return _CornerEvidence(square, box, fillet, sc, cover, arcs)
 
 
+def _log1mexp(x: np.ndarray) -> np.ndarray:
+    """log(1 - exp(x)) for x <= 0, each branch where it keeps full precision (Maechler's split at -log 2)."""
+    x = np.asarray(x, np.float64)
+    out = np.empty(x.shape)
+    near = x > -math.log(2.0)
+    with np.errstate(divide="ignore"):
+        out[near] = np.log(-np.expm1(x[near]))
+        far = ~near
+        out[far] = np.log1p(-np.exp(x[far]))
+    return out
+
+
+def _unit_cells(radii: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """log of each radius' unit cell's ends, [r - 1/2, r + 1/2] (px): the cell a radius on a unit grid stands for."""
+    r = np.asarray(radii, np.float64)
+    return np.log(r - 0.5), np.log(r + 0.5)
+
+
+def _unit_edges(radii: np.ndarray) -> np.ndarray:
+    """log of the edges of a unit grid of radii's cells (`_unit_cells`, consecutive cells sharing an edge): r - 1/2
+    for every radius and the last one's r + 1/2."""
+    r = np.asarray(radii, np.float64)
+    return np.log(np.r_[r - 0.5, r[-1:] + 0.5])
+
+
+def _lognormal_cells(edges: np.ndarray, centre: np.ndarray, within: float) -> np.ndarray:
+    """log of the mass of N(centre_i, `within`) over each cell [edges_j, edges_j+1] (log px; consecutive cells),
+    shape (centres, cells): the normal's CDF difference (coordinator ruling B, 2026-12-04: a unit cell holds the
+    density's mass, never its value at the cell's centre, which a density narrower than the cell exceeds 1 by). Each
+    edge's tail beyond it, log Phi(-|z|), once; a cell below the centre is the difference of its edges' lower tails,
+    one above it of their upper tails, and the one across it 1 less both, so no tail loses precision."""
+    z = (edges[None, :] - np.asarray(centre, np.float64)[:, None]) / within
+    g = log_ndtr(-np.abs(z))  # the tail beyond each edge, away from the centre
+    gl, gh = g[:, :-1], g[:, 1:]
+    zl, zh = z[:, :-1], z[:, 1:]
+    low = zh <= 0
+    # Phi(zh) - Phi(zl) below the centre (both edges at or below it), Phi(-zl) - Phi(-zh) above it
+    with np.errstate(invalid="ignore"):  # the cell across the centre fits neither form: its own, below
+        out = np.where(low, gh, gl) + _log1mexp(np.where(low, gl - gh, gh - gl))
+    across = (zl <= 0) & ~low  # 1 - Phi(zl) - Phi(-zh)
+    out[across] = _log1mexp(np.logaddexp(gl[across], gh[across]))
+    return out
+
+
+def _radius_prior_cells(model: BorderModel, R: np.ndarray, L: float) -> np.ndarray:
+    """log of the measured page radius prior's mass (`radius`, a Student-t of log(R / L)) over each radius' unit
+    cell [R - 1/2, R + 1/2] (px; ruling B: the mass, not the density at R times the unit step). A cell wholly above
+    the prior's centre takes the upper tail's own CDF (by symmetry), so neither tail loses precision."""
+    lo, hi = _unit_cells(R)
+    mu, sc, df = float(model.radius.mean[0]), math.sqrt(float(model.radius.cov[0][0])), float(model.radius.df)
+    zl, zh = (lo - math.log(L) - mu) / sc, (hi - math.log(L) - mu) / sc
+    up = zl > 0
+    with np.errstate(divide="ignore"):
+        return np.log(np.where(up, stdtr(df, -zl) - stdtr(df, -zh), stdtr(df, zh) - stdtr(df, zl)))
+
+
 def _corner_given_radius(ll: np.ndarray, radii: np.ndarray, within: float | None,
                          at: np.ndarray | None = None) -> np.ndarray:
     """log of the fillet likelihood of one corner at each page radius in `radii` (px; or at each page radius in
-    `at`, px, when given): its own radius r drawn about the page's, log r ~ N(log R, `within`) (a density in px: / r),
-    its points' likelihood `ll` at r integrated out over `radii` (unit steps); with no measured within-page spread,
-    the page's radius itself (then `at` must be None: `ll` is known at `radii` only). `ll` may hold several corners'
-    likelihoods, one row each (the Gaussian over log r computed once for them all)."""
+    `at`, px, when given): its own radius r drawn about the page's, log r ~ N(log R, `within`), its points'
+    likelihood `ll` at r integrated out over `radii`, each r weighing the normal's mass over its unit cell
+    [r - 1/2, r + 1/2] (`_lognormal_cells`, ruling B); with no measured within-page spread, the page's radius itself
+    (then `at` must be None: `ll` is known at `radii` only). `ll` may hold several corners' likelihoods, one row each
+    (the cells' masses computed once for them all)."""
     if within is None:
         if at is not None:
             raise ValueError("with no within-page spread the likelihood is known at `radii` only")
         return ll
     ll = np.asarray(ll, np.float64)
-    lr = np.log(radii)
-    la = lr if at is None else np.log(np.asarray(at, np.float64))
+    edges = _unit_edges(radii)
+    la = np.log(radii) if at is None else np.log(np.asarray(at, np.float64))
     rows = np.atleast_2d(ll)
     out = np.empty((rows.shape[0], len(la)))
     step = max(1, _BLOCK // max(len(radii), 1))
     for k in range(0, len(la), step):  # computational: page radii in blocks (memory and cache only)
-        # log N(log r; log R, within) per (R, r), as `scipy.stats.norm.logpdf` computes it
-        z = lr[None, :] - la[k:k + step, None]
-        z /= within
-        z *= z
-        z *= -0.5
-        z -= NORM_LOG_C
-        z -= np.log(within)
+        z = _lognormal_cells(edges, la[k:k + step], within)
         for i, li in enumerate(rows):
-            t = li + z
-            t -= lr
-            out[i, k:k + step] = _logsumexp_rows(t)
+            out[i, k:k + step] = _logsumexp_rows(li + z)
     return out.reshape(ll.shape[:-1] + (len(la),))
 
 
@@ -798,9 +848,31 @@ def _square_terms(ev: dict, b: dict, log_rest: float) -> dict:
     return {c: np.logaddexp(b[c], log_rest + e.square) for c, e in ev.items()}
 
 
-def _box_share_square(b: dict, s_terms: dict) -> dict:
-    """Per corner P(box | square page)."""
-    return {c: math.exp(b[c] - s_terms[c]) if s_terms[c] > -math.inf else 0.0 for c in b}
+def _box_share_square(ev: dict, b: dict, s_terms: dict, log_rest: float) -> dict:
+    """Per corner (P(box | square page), P(no box | square page)), each from its own log term less the corner's
+    total (never 1 less the other, which rounding can take to 0 or below)."""
+    return {c: ((math.exp(b[c] - s_terms[c]), math.exp(log_rest + e.square - s_terms[c])) if s_terms[c] > -math.inf
+                else (0.0, 1.0)) for c, e in ev.items()}
+
+
+def _box_share_rounded(post: np.ndarray, b: dict, f_terms: dict, held: np.ndarray | None = None) -> dict:
+    """Per corner (P(box | rounded page), P(no box | rounded page)): at each radius each from its own log term (`b`,
+    `f_terms`) less the corner's total (`_rounded_terms`), averaged over the radius posterior `post`, renormalised
+    over the radii the page holds (`held`, None: all) and the corner's terms are finite at (a radius the page cannot
+    hold has no share; on the page's own posterior, or a year's of which it is a page, none is dropped)."""
+    out = {}
+    for c in b:
+        m = post > 0 if held is None else (post > 0) & held
+        r = np.logaddexp(b[c], f_terms[c][m])
+        ok = np.isfinite(r)
+        w = post[m][ok]
+        mass = float(w.sum())
+        if mass > 0:
+            out[c] = (float(np.dot(w, np.exp(b[c] - r[ok]))) / mass,
+                      float(np.dot(w, np.exp(f_terms[c][m][ok] - r[ok]))) / mass)
+        else:
+            out[c] = (0.0, 1.0)
+    return out
 
 
 def _given(ev: dict, radii: np.ndarray, model: BorderModel, at: np.ndarray | None = None) -> dict:
@@ -816,21 +888,31 @@ def _given(ev: dict, radii: np.ndarray, model: BorderModel, at: np.ndarray | Non
                                               at)))
 
 
-def _rounded_terms(ev: dict, b: dict, given: dict, log_rest: float, n: int) -> dict:
-    """Per corner log(p_box B_c + (1 - p_box) F_c(R)) at each of `n` page radii: F_c(R) its fillet likelihood
-    (`given`) times its printed-arc coverage's ratio (`_cover_lr`); a corner by the page's edge takes no fillet: S_c."""
-    f_c = {c: (log_rest + e.cover + given[c] if e.fillet is not None else np.full(n, log_rest + e.square))
-           for c, e in ev.items()}
-    return {c: np.logaddexp(b[c], f_c[c]) for c in ev}
+def _no_box_terms(ev: dict, given: dict, log_rest: float, n: int) -> dict:
+    """Per corner log((1 - p_box) F_c(R)) at each of `n` page radii: F_c(R) its fillet likelihood (`given`) times its
+    printed-arc coverage's ratio (`_cover_lr`); a corner by the page's edge takes no fillet: S_c."""
+    return {c: (log_rest + e.cover + given[c] if e.fillet is not None else np.full(n, log_rest + e.square))
+            for c, e in ev.items()}
 
 
-def _kinds(ev: dict, p_round: float, p_box_round: dict, p_box_sq: dict) -> dict:
-    """Per corner (P(square), P(box), P(fillet)) from the page's style probability and each style's box share."""
+def _rounded_terms(b: dict, f_terms: dict) -> dict:
+    """Per corner log(p_box B_c + (1 - p_box) F_c(R)): its box term and its no-box term (`_no_box_terms`)."""
+    return {c: np.logaddexp(b[c], f_terms[c]) for c in b}
+
+
+def _kinds(ev: dict, p_round: float, round_share: dict, sq_share: dict) -> dict:
+    """Per corner (P(square), P(box), P(fillet)) from the page's style probability and each style's (P(box),
+    P(no box)) (`_box_share_rounded`, `_box_share_square`): no box on a rounded page is a fillet (a square where no
+    fillet is offered), on a square page a square. Each kind's share is its own sum of products, normalised over the
+    three (none is 1 less the others, which rounding can take below 0)."""
     kinds = {}
     for c, e in ev.items():
-        pb = p_round * p_box_round[c] + (1 - p_round) * p_box_sq[c]
-        pf = p_round * (1 - p_box_round[c]) if e.fillet is not None else 0.0
-        kinds[c] = (1.0 - pb - pf, pb, pf)
+        (rb, rn), (sb, sn) = round_share[c], sq_share[c]
+        pb = p_round * rb + (1 - p_round) * sb
+        pf = p_round * rn if e.fillet is not None else 0.0
+        ps = (1 - p_round) * sn + (0.0 if e.fillet is not None else p_round * rn)
+        total = ps + pb + pf
+        kinds[c] = (ps / total, pb / total, pf / total)
     return kinds
 
 
@@ -844,8 +926,9 @@ def _page_decision(ev: dict, radii: np.ndarray, model: BorderModel, L: float):
     of legend boxes (a box is a corner's exception whatever the page's style), S_c the corner's square likelihood,
     B_c its box evidence (0 when none is offered), F_c(R) its fillet likelihood at the page's radius R
     (`_corner_given_radius`) times its printed-arc coverage's ratio (`_cover_lr`; a corner by the page's edge takes
-    no fillet: S_c) and prior(R) the measured page radius (`radius`, a density of log(R / L), / R in px; unit steps
-    of R). The year's decision (`_page_corners`, `year_corners`, `_decide_page`) sums the same terms over its pages.
+    no fillet: S_c) and prior(R) the measured page radius (`radius`, a density of log(R / L)), its mass over R's unit
+    cell [R - 1/2, R + 1/2] (`_radius_prior_cells`; unit steps of R; ruling B). The year's decision
+    (`_page_corners`, `year_corners`, `_decide_page`) sums the same terms over its pages.
     Returns (log P(rounded | page), the page radius posterior over `radii` or None, per corner (P(square), P(box),
     P(fillet)))."""
     log_box, log_rest, log_round, log_sq = _style_logs(model)
@@ -853,20 +936,19 @@ def _page_decision(ev: dict, radii: np.ndarray, model: BorderModel, L: float):
     # square page
     s_terms = _square_terms(ev, b, log_rest)
     e_sq = log_sq + sum(s_terms.values())
-    p_box_sq = _box_share_square(b, s_terms)
+    p_box_sq = _box_share_square(ev, b, s_terms, log_rest)
     # rounded page
-    post_R, p_box_round = None, dict.fromkeys(ev, 0.0)
+    post_R, round_share = None, dict.fromkeys(ev, (0.0, 1.0))
     e_round = -math.inf
     if log_round > -math.inf:
-        lr = np.log(radii)
-        prior = model.radius.logpdf(lr - math.log(L)) - lr
-        r_terms = _rounded_terms(ev, b, _given(ev, radii, model), log_rest, len(radii))
-        joint = prior + sum(r_terms.values())
+        prior = _radius_prior_cells(model, radii, L)
+        f_terms = _no_box_terms(ev, _given(ev, radii, model), log_rest, len(radii))
+        joint = prior + sum(_rounded_terms(b, f_terms).values())
         e_round = log_round + float(logsumexp(joint))
         post_R = np.exp(joint - logsumexp(joint))
-        p_box_round = {c: float(np.dot(post_R, np.exp(b[c] - r_terms[c]))) for c in ev}
+        round_share = _box_share_rounded(post_R, b, f_terms)
     p_round = float(np.exp(e_round - np.logaddexp(e_round, e_sq))) if e_round > -math.inf else 0.0
-    return p_round, post_R, _kinds(ev, p_round, p_box_round, p_box_sq)
+    return p_round, post_R, _kinds(ev, p_round, round_share, p_box_sq)
 
 
 def _grid_k(L_max: float, model: BorderModel) -> np.ndarray:
@@ -894,9 +976,10 @@ def u_grid(L_max: float, model: BorderModel) -> np.ndarray:
     - points: u_k = log(k / L_max) for the integers k in that range (coordinator ruling R9): one point per px of
       radius on the largest page, as today's unit grid of R, and R = k L / L_max spaced under 1 px on any smaller
       page, so no coarser than 1 px anywhere.
-    - cells: each point weighs the width of a unit step of k, du_k = 1 / k (log width -log k), wherever u is summed
-      or marginalised (`year_corners`): on the largest page that is today's rule, unit steps of R (`_page_decision`'s
-      prior / R), so a page alone and a one-sheet year sum the same terms (one rule for both).
+    - cells: each point stands for the unit cell of k, [k - 1/2, k + 1/2], and the radius prior weighs it by its mass
+      there (`_radius_prior_cells`, ruling B) wherever u is summed or marginalised (`year_corners`): on the largest
+      page that is the page alone's rule, the prior's mass over unit cells of R (`_page_decision`), so a page alone
+      and a one-sheet year sum the same terms (one rule for both).
     u_k is computed as log(k) - log(L_max), the page-alone path's log(R) - log(L), to the same bits."""
     return np.log(_grid_k(L_max, model)) - math.log(L_max)
 
@@ -910,17 +993,19 @@ class PageCorners:
     neither style's prior nor the radius prior added.
 
     Beyond the plan's four fields (a page is decided on its year's grid from them, nothing computed again): `u` the
-    grid; `r_terms` the per-corner terms of `joint_u` (each corner's box share given the radius); `radii` the page's
-    unit grid of R (px), its corners' `fillet` likelihoods' radii; `L_max` the long side the grid was set by;
-    `p_box_sq` each corner's P(box | square page); `frame` a copy of the snapped frame the evidence was computed on
-    (`corner_evidence`; None on a page built without one), so a caller can check it is the frame it decides."""
+    grid; `f_terms` each corner's no-box term of `joint_u`, log((1 - p_box) F_c(R)) (-inf off the page; with the box
+    term, its box share given the radius); `radii` the page's unit grid of R (px), its corners' `fillet`
+    likelihoods' radii; `L_max` the long side the grid was set by;
+    `p_box_sq` each corner's (P(box | square page), P(no box | square page)); `frame` a copy of the snapped frame
+    the evidence was computed on (`corner_evidence`; None on a page built without one), so a caller can check it is
+    the frame it decides."""
 
     ev: dict
     L: float
     e_sq: float
     joint_u: np.ndarray
     u: np.ndarray
-    r_terms: dict
+    f_terms: dict
     radii: np.ndarray
     L_max: float
     p_box_sq: dict
@@ -930,7 +1015,7 @@ class PageCorners:
 @dataclass
 class YearCorners:
     """The year's corner style and radius (`year_corners`): `p_round` P(rounded | the year's pages); `post_u` the
-    posterior over `u` (the grid) given rounded, each point's cell's mass (its density times du_k = 1 / k, `u_grid`),
+    posterior over `u` (the grid) given rounded, each point's cell's mass (over the unit cell of k, `u_grid`),
     summing to 1 (None: no page, or no rounded page possible). Beyond the plan's two fields: `u` the grid and `L_max`
     the long side it was set by (a page is checked against, and computed on, its year's grid)."""
 
@@ -960,14 +1045,15 @@ def _page_corners(ev: dict, radii: np.ndarray, L: float, model: BorderModel, L_m
     e_sq = float(sum(s_terms.values()))
     k = _grid_k(L_max, model)
     page = PageCorners(ev, float(L), e_sq, np.full(len(k), -math.inf), u_grid(L_max, model),
-                       {c: np.full(len(k), -math.inf) for c in ev}, radii, float(L_max), _box_share_square(b, s_terms))
+                       {c: np.full(len(k), -math.inf) for c in ev}, radii, float(L_max),
+                       _box_share_square(ev, b, s_terms, log_rest))
     if log_round > -math.inf and len(k):
         ok = _on_page(page, k)
         if ok.any():
-            got = _rounded_terms(ev, b, _given(ev, radii, model, _page_R(page, k[ok])), log_rest, int(ok.sum()))
+            got = _no_box_terms(ev, _given(ev, radii, model, _page_R(page, k[ok])), log_rest, int(ok.sum()))
             for c in ev:
-                page.r_terms[c][ok] = got[c]
-            page.joint_u[ok] = sum(got.values())
+                page.f_terms[c][ok] = got[c]
+            page.joint_u[ok] = sum(_rounded_terms(b, got).values())
     return page
 
 
@@ -1002,13 +1088,13 @@ def year_corners(pages: list[PageCorners], model: BorderModel) -> YearCorners:
     """One corner style and one radius for the year (design section 4) from its sharing pages (chosen by the caller):
 
         square:  log P(square) + sum_pages e_sq
-        rounded: log P(rounded) + log sum_k prior(u_k) du_k prod_pages exp(joint_u)
+        rounded: log P(rounded) + log sum_k prior_k prod_pages exp(joint_u)
 
-    the style prior the training pages' share of each style, prior(u) the measured page radius (`radius`, a density
-    of u = log(R / L)) added once, du_k = 1 / k (`u_grid`), on the pages' one grid (pages on different grids:
-    ValueError), summed over the grid points every page holds (`_on_page`; elsewhere a page's joint is -inf). The
-    radius is a share of each page's long side, so pages of one year that differ in size share it. No page: the style
-    prior alone."""
+    the style prior the training pages' share of each style, prior_k the measured page radius' mass (`radius`, a
+    density of u = log(R / L)) over the unit cell of k (`_radius_prior_cells`) added once, on the pages' one grid
+    (pages on different grids: ValueError), summed over the grid points every page holds (`_on_page`; elsewhere a
+    page's joint is -inf). The radius is a share of each page's long side, so pages of one year that differ in size
+    share it. No page: the style prior alone."""
     _, _, log_round, log_sq = _style_logs(model)
     if not pages:
         with np.errstate(divide="ignore"):
@@ -1024,8 +1110,9 @@ def year_corners(pages: list[PageCorners], model: BorderModel) -> YearCorners:
     for p in pages:
         ok &= _on_page(p, k)
     if log_round > -math.inf and ok.any():
-        # the page-alone sum's terms, in its order: prior(u) / R at unit steps of R, plus the pages' evidence
-        prior = model.radius.logpdf(u[ok]) - np.log(k[ok])
+        # the page-alone sum's terms, in its order: the prior's mass over each unit cell of k (of R on the largest
+        # page), plus the pages' evidence
+        prior = _radius_prior_cells(model, k[ok], L_max)
         joint = prior + sum(p.joint_u[ok] for p in pages)
         total = float(logsumexp(joint))
         if total > -math.inf:
@@ -1067,39 +1154,32 @@ def _choices(ev: dict, radii: np.ndarray, kinds: dict, R_page: float | None, mod
             if c in arc:
                 radius = arc[c]
             else:
-                R, ll, lr = R_page, ev[c].fillet, np.log(radii)
-                radius = (R if model.radius_within is None else
-                          float(radii[int(np.argmax(ll + norm.logpdf(lr, math.log(R), model.radius_within) - lr))]))
+                R, ll = R_page, ev[c].fillet
+                radius = (R if model.radius_within is None else float(radii[int(np.argmax(
+                    ll + _lognormal_cells(_unit_edges(radii), np.array([math.log(R)]), model.radius_within)[0]))]))
         choices[c] = CornerChoice(c, kind, cert, log_odds, bxs, float(radius))
     return choices
 
 
 def _decide_page(page: PageCorners, year: YearCorners, model: BorderModel) -> dict[tuple[str, str], CornerChoice]:
     """The page's four corners given its year: the page's style probability is the year's `p_round`, and the year's
-    radius posterior (`post_u`, R = k L / L_max = exp(u) L on this page) stands where the page's own would: each corner's box share
-    on a rounded page averaged over it, and the page radius a fillet corner with no arc stroke takes about (its
-    mode). Each corner's kinds and box are the page's own, and so are its printed arcs (`_page_arcs`, with
-    `model.radius`'s prior and the page's own stroke fit, as today): a printed arc is direct evidence of the page's
-    own radius, and the year's posterior already holds the page's border points, which the strokes' fit counts too
-    (coordinator ruling, 2026-12-03)."""
+    radius posterior (`post_u`, R = k L / L_max = exp(u) L on this page) stands where the page's own would: each
+    corner's box share on a rounded page averaged over it, and the page radius a fillet corner with no arc stroke
+    takes about (its mode). Each corner's kinds and box are the page's own, and so are its printed arcs
+    (`_page_arcs`, with `model.radius`'s prior and the page's own stroke fit, as today): a printed arc is direct
+    evidence of the page's own radius, and the year's posterior already holds the page's border points, which the
+    strokes' fit counts too (coordinator ruling, 2026-12-03)."""
     ev = page.ev
     b = _box_logs(ev, _style_logs(model)[0])
-    p_box_round, R_page = dict.fromkeys(ev, 0.0), None
+    round_share, R_page = dict.fromkeys(ev, (0.0, 1.0)), None
     if year.post_u is None and year.p_round > 0:
         raise ValueError("a year with no pages decides no page: it has no radius posterior")
     if year.post_u is not None:
         if year.L_max != page.L_max or not np.array_equal(year.u, page.u):
             raise ValueError("the page's radius grid is not its year's")
-        p_box_round = {}
-        for c in ev:
-            # the posterior over the radii the page holds, renormalised there (a radius the page cannot hold has no
-            # box share; on a page of the year the posterior is already 0 there)
-            m = (year.post_u > 0) & np.isfinite(page.r_terms[c])
-            mass = float(year.post_u[m].sum())
-            p_box_round[c] = (float(np.dot(year.post_u[m], np.exp(b[c] - page.r_terms[c][m]))) / mass
-                              if mass > 0 else 0.0)
+        round_share = _box_share_rounded(year.post_u, b, page.f_terms, _on_page(page, _grid_k(page.L_max, model)))
         R_page = _year_radius(page, year, model)
-    return _choices(ev, page.radii, _kinds(ev, year.p_round, p_box_round, page.p_box_sq), R_page, model, page.L)
+    return _choices(ev, page.radii, _kinds(ev, year.p_round, round_share, page.p_box_sq), R_page, model, page.L)
 
 
 def _year_radius(page: PageCorners, year: YearCorners, model: BorderModel) -> float:
