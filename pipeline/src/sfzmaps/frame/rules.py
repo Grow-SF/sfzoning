@@ -19,7 +19,7 @@ import numpy as np
 
 RUN = 201  # px: ink must run at least this far along a rule (trial setting; 101 measured the same, 401 lost a gain)
 ACROSS = 61  # px: ... and be thinner than this across it (trial setting; the thickest labelled bars are ~30 px)
-ANGLE_MAX = 2.5  # degrees: the labels' 95% tilt widened by half and rounded: a typed bound, to be measured
+ANGLE_MAX = 2.5  # degrees, typed: the labels' 95% tilt x 1.5, rounded
 ANGLE_STEP = 0.5  # degrees: the directions tried, every this much over +-ANGLE_MAX (trial setting)
 INK = 0.5  # ink (1 - lum) above this is a stroke (trial setting)
 

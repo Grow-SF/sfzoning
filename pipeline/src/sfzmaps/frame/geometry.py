@@ -1,18 +1,15 @@
-"""What the frame decision's parts share: the cost field, the turned frame's coordinates (`Canvas`), the frame itself
-(`Frame`, drawn by `Lines`), the corner legend boxes (`CornerBox`) and a pooling helper.  `shape` chains the decision;
-`border`, `snap` and `corners` fit the frame, `blocks` the removed blocks.
+"""Shared frame geometry: the cost field, turned coordinates (`Canvas`), the frame (`Frame`, drawn by `Lines`) and
+corner legend boxes (`CornerBox`).
 
-**Sign.** `cost_field` gives, per pixel, D = ink x (COST_MAP p0 - COST_FRAME (p1 + p2)): the expected cost of deleting
-the pixel less the expected cost of keeping it, so D > 0 means "cheaper kept" (map ink), D < 0 "cheaper deleted"
-(frame or block ink), and paper (no ink) costs nothing either way.
+Cost: D = ink x (COST_MAP p0 - COST_FRAME (p1 + p2)), the cost of deleting a px less that of keeping it; D > 0 cheaper
+kept, D < 0 cheaper deleted, paper 0.
 
-**Geometry.**  The frame is turned by `phi` degrees about the page centre.  With (u, v) the turned coordinates of a
-pixel's centre, each side measures e, the distance inward from it (top: v, bottom: -v, left: u, right: -u), and
-"along", the coordinate along it.  A side keeps the pixels with e >= its line, beta + tilt x (along - m) + bow x
-(1 - t^2), where m is the middle of the side between its neighbours and t runs from -1 to 1 along it.  A side's
-`offset` is its line's distance inward from the page edge's midpoint (beta = offset - cos(phi) x half the page across
-it).  **An offset of 0 means the side has no frame: it is the page's own edge** (label rule 5), not turned by phi,
-tilted or bowed, and it cuts nothing.
+Frame: turned `phi` degrees about the page centre; (u, v) are a px centre's turned coordinates. Each side has e, the
+distance inward (top v, bottom -v, left u, right -u), and along. A side keeps e >= its line:
+    beta + tilt (along - m) + bow (1 - t^2)
+m the side's middle between its neighbours, t in [-1, 1] along it. `offset` is the line's distance inward from the
+page edge's midpoint: beta = offset - cos(phi) half(side). Offset 0: no frame, the side is the page edge and cuts
+nothing.
 """
 
 from __future__ import annotations
@@ -197,9 +194,8 @@ class Lines:
 
 @dataclass(frozen=True)
 class CornerBox:
-    """A legend box cut from a corner of the frame: on `Canvas.page(phi, h, w)`, the px whose inward coordinate `e`
-    (`e_along`) is below `inner[s]` for both of the corner's sides s are cut.  `inner[s]` is the box's edge parallel
-    to s, on its map side; a page-edge side's box reaches the page's own edge."""
+    """A legend box cut from a frame corner: on `Canvas.page(phi, h, w)` it cuts the px with e_s < inner[s] for both
+    corner sides s; `inner[s]` is the box's map-side edge parallel to s."""
 
     corner: tuple[str, str]
     phi: float
@@ -207,8 +203,7 @@ class CornerBox:
 
 
 def boxes_mask(boxes: list[CornerBox], shape: tuple[int, int], chunk: int = 1024) -> np.ndarray:
-    """Bool, True = cut by one of the corner `boxes`, by the pixel-centre rule (`chunk` rows at a time,
-    computational)."""
+    """Bool, True = cut by any of `boxes`, by the pixel-centre rule; `chunk` rows at a time."""
     h, w = shape
     out = np.zeros((h, w), bool)
     for bx in boxes:

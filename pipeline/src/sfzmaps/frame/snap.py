@@ -1,45 +1,18 @@
-"""Each side of the fitted rectangle onto a printed rule or the page edge (design spec section 3).
+"""Snap each side of the fitted rectangle onto a printed rule or the page edge.
 
-A side is a printed line or the page edge: blank paper never moves it. The candidates for a side
-are the straight rule lines of its family (`rules.rule_labels`' pieces seen in the rectangle's frame, the pieces
-lying on one line pooled) and the page edge. Each gets a score from measured numbers only:
+Candidates for a side: the rule lines of its family (`rules.rule_labels` pieces pooled per line) and the page edge.
+Score of rule k:  (1 - e) * cov_k * f(off_k) * prod_j (1 - cov_j * r_j)
+Score of the edge:      e * f(off_edge) * prod_j (1 - cov_j * r_j)
+  e: share of sides on the page edge (`edge_share`); cov: share of the side's span the line covers; off: fitted
+  side's offset inward of the candidate's inner face; f(off) = (1 - s) fit_side(off) + s / extent, with s = `side_off`
+  (the network's edge says nothing) and extent the page's size across the side; r_j: line j's reading on the learned
+  chances (`learned.apply`); j runs over the same-family lines between the candidate and the map (inward of it and
+  short of the opposite side). e, fit_side and s: `measure.fit_border_model`.
+`year` pairs opposite sides from these scores; a box edge takes its best candidate (`snap_edge`). A side on a rule
+follows the rule's inner face as a quadratic (`snap_frame`); a side on the page edge has offset 0.
 
-- a rule k: (1 - edge share) x cov_k x family(off_k) x prod_j (1 - cov_j r_j);
-- the page edge: edge share x family(off_edge) x prod_j (1 - cov_j r_j);
-
-with `cov` the share of the side's span its ink covers, `off` the fitted side's offset inward of the candidate's
-inner edge, `family` the measured spread of the fitted side about the labelled side (with the measured chance
-`side_off` that the network's edge says nothing here, the mixture (1 - side_off) family(off) + side_off / the page's
-size across the side, design 1b), the edge share the measured
-share of sides that are the page edge, and the product over the same-family lines j that overlap the span and lie
-between the candidate and the map, `r_j` j's reading as outside: the chance that the rules the candidate would keep
-between itself and the map are map (label rule 1, "the edge lies between the innermost rule and the first map ink",
-as a probability: "nearly tied, the one nearer the map wins", with no cut-off). "Between the candidate and the map"
-is inward of the candidate and short of the opposite side: the map ends there, so the opposite side's own rules and
-anything beyond them are never charged (a frame rule read on the learned chances reads about 1). For a side the
-opposite side is the fitted rectangle's (`_side_args`), the one place the side step knows it before the sides are
-paired; for a box edge it is the frame's (`corners._box`, which also offers a box edge only the lines lying between
-its corner's side and that opposite side: a box lies inside the frame). The sides are chosen in opposite pairs from
-these scores (`year.own_choice`, `year.infer_year`); a box edge takes its best candidate (`snap_edge`), its posterior
-the score over the sum (probabilities with measured spreads, no thresholds, windows or limits).
-
-A line's reading is taken from the learned chances (`learned.apply`), not from the network's raw chances: the
-network under-reads whole printed rules, and `learned` measured how far on the training sheets (its rule curve, a
-logistic on the rule's raw reading and length fitted to the share of the rule's ink the labels call frame or box).
-`learned.apply` gives every px of a `rules.rule_labels` piece its piece's calibrated chance, so a line pooled from
-those pieces reads as the ink-weighted mean over its pieces of the chance that the piece's ink is frame or box: the
-quantity that curve was fitted to predict.
-
-The side then follows the chosen rule's inner edge (toward the map), fitted from that rule's own ink as a straight
-line with a bow; a page-edge side is the page's own edge (offset 0). The side has no tilt or bow bound of its own and
-no slide: the printed rule decides (the rules themselves are found within `rules.ANGLE_MAX` of square, a typed
-bound).
-
-Coordinates are the rectangle's (`Canvas.page(rect.phi, h, w)`): for top and bottom the along coordinate is u and
-the across coordinate v, for left and right along is v and across u; `inward` is +1 for top and left (across grows
-toward the map) and -1 for bottom and right. A px of ink covers its centre +- 1/2 across (the pixel-centre rule of
-`Canvas.uv`), so a rule's inner edge is its innermost ink px's inner face, and a side on it keeps the first px
-inward of the rule and none of the rule's own.
+Coordinates: the rectangle's frame (`Canvas.page(rect.phi, h, w)`); for top/bottom along = u, across = v, for
+left/right along = v, across = u; inward = +1 top/left, -1 bottom/right. A px of ink covers its centre +- 1/2 across.
 """
 from __future__ import annotations
 
@@ -62,11 +35,11 @@ OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
 
 @dataclass(frozen=True)
 class RuleLine:
-    """One printed straight line in the rectangle's frame: `horizontal` (top/bottom family) or not; per along column
-    `cols` (int px, ascending, each once) the least and greatest across coordinate of its ink (`inner_min`,
-    `inner_max`: the ink px's outer and inner faces); `reading` the ink-weighted mean of p1 + p2 of the chances it was
-    read from (`rule_lines`' `p_read`: the learned chances) over its px (each strictly between 0 and 1,
-    `open_chance`); `ink` its summed ink (1 - lum)."""
+    """One printed straight line in the rectangle's frame.
+
+    `horizontal`: top/bottom family. Per along column `cols` (int, ascending, unique): `inner_min`, `inner_max` the
+    least and greatest across coordinate of its ink faces. `reading`: ink-weighted mean of p1 + p2 over its px,
+    strictly inside (0, 1). `ink`: summed 1 - lum."""
 
     horizontal: bool
     cols: np.ndarray
@@ -78,11 +51,12 @@ class RuleLine:
 
 @dataclass(frozen=True)
 class EdgeChoice:
-    """A side's (or a box edge's) chosen candidate: `kind` "rule" or "page edge"; `position` its inner edge's across
-    coordinate (median over the span); `line` its index in the lines given (None for the page edge); `certainty` its
-    posterior; `log_odds` its log score less the runner-up's (None with one candidate: consumers then use
-    logit(certainty), +inf for the sole candidate, which had nothing to be weighed against); `offset` the fitted
-    side's offset inward of it (px); `coverage` the share of the span its ink covers (1 for the page edge)."""
+    """The chosen candidate of a side or box edge.
+
+    `kind`: "rule" or "page edge". `position`: inner face's across coordinate (median over the span). `line`: index
+    in the lines given, None for the page edge. `certainty`: posterior. `log_odds`: log score less the runner-up's;
+    None with one candidate (consumers use logit(certainty)). `offset`: fitted side's px inward of it. `coverage`:
+    share of the span its ink covers (1 for the page edge)."""
 
     kind: str
     position: float
@@ -96,16 +70,10 @@ class EdgeChoice:
 def rule_lines(labels: tuple[np.ndarray, int], lum: np.ndarray, p_read: np.ndarray, rect: Rect) -> list[RuleLine]:
     """The rule pieces of `labels` (`rules.rule_labels(lum)`) in `rect`'s frame, pooled into lines.
 
-    A piece's family is the direction its stroke runs: horizontal when the ink runs through its px (ink as
-    `rules.rule_labels` takes it) are longer, in the median, along the page's rows than along its columns (a tie:
-    horizontal, as `rule_labels` numbers a px of both families). Its own extent cannot tell: where two rules cross
-    a double rule, `rule_labels` leaves the crossing rule's piece between the two (as long across as the gap, as
-    thick as the rule), and taken by its extent that piece would join the double rule's two lines into one. Per
-    family, pieces whose across ranges (the medians of their per-column outer and inner faces) overlap, taken in
-    across order, are one line. `p_read` (3, h, w): the chances each line's reading is taken from, the learned
-    chances (`learned.apply` with these `labels`: every px of a piece its piece's calibrated chance of being frame
-    or box, see the module), not the network's raw chances. Order: horizontal lines then vertical, each by across
-    position."""
+    A piece is horizontal when the median ink run through its px is at least as long along rows as along columns (its
+    extent would merge a double rule through the crossing rule's piece between them). Per family, pieces whose across
+    ranges (medians of their per-column faces) overlap, in across order, form one line. `p_read` (3, h, w): the learned
+    chances (`learned.apply` with these `labels`). Returns horizontal lines then vertical, each in across order."""
     lab, _ = labels
     ink_all = 1.0 - np.asarray(lum, np.float64)
     out_all = open_chance(np.asarray(p_read[1], np.float64) + np.asarray(p_read[2], np.float64),
@@ -150,20 +118,17 @@ def rule_lines(labels: tuple[np.ndarray, int], lum: np.ndarray, p_read: np.ndarr
 
 
 def open_chance(q: np.ndarray, dtype) -> np.ndarray:
-    """The chances `q` (held in float type `dtype`) clipped to the open interval (0, 1) as that type represents it:
-    [epsneg, 1 - epsneg], epsneg the gap below 1 in `dtype` (float64 for a non-float type). Computational: a chance
-    stored as exactly 0 or 1 is one rounded there from within that gap, so this moves no chance by more than the
-    rounding that made it; it keeps every reading strictly between 0 and 1, so that no single reading vetoes a
-    candidate (a factor 1 - cov r of exactly 0 in `side_candidates` or the arc strokes would make every candidate
-    outward of that rule impossible, whatever the rest of the evidence)."""
+    """`q` clipped to [epsneg, 1 - epsneg] of float type `dtype` (float64 for a non-float type).
+
+    Keeps every reading strictly inside (0, 1) so no factor 1 - cov r is exactly 0 and no single rule vetoes every
+    candidate beyond it; moves no chance by more than its rounding."""
     dt = np.dtype(dtype) if np.issubdtype(np.dtype(dtype), np.floating) else np.dtype(np.float64)
     tol = float(np.finfo(dt).epsneg)
     return np.clip(q, tol, 1.0 - tol)
 
 
 def _run_lengths(mask: np.ndarray, axis: int) -> np.ndarray:
-    """Int32, per px of `mask` the length of the run of True px through it along `axis` (1: along a row, 0: along a
-    column); 0 off the mask."""
+    """Int32 per px: length of the run of True through it along `axis` (1: rows, 0: columns); 0 off the mask."""
     m = mask if axis == 1 else mask.T
     h, w = m.shape
     padded = np.zeros((h, w + 1), bool)  # a False column ends every row's last run
@@ -190,10 +155,8 @@ def _in_span(cols: np.ndarray, span: tuple[float, float]) -> np.ndarray:
 
 @dataclass(frozen=True)
 class Candidate:
-    """One candidate of a side (or an edge), as `side_candidates` scores it: `kind` "rule" or "page edge"; `inner`
-    its inner edge's across coordinate (as `EdgeChoice.position`); `line` its index in the lines given (None for the
-    page edge); `coverage` the share of the span its ink covers (1 for the page edge); `offset` the fitted side's
-    offset inward of it (px); `score` its log score (module docstring, with the network's edge allowed to be off)."""
+    """One scored candidate of a side or box edge: fields as `EdgeChoice` (`inner` is its `position`), and `score`
+    its log score (module docstring)."""
 
     kind: str
     inner: float
@@ -204,9 +167,7 @@ class Candidate:
 
 
 def _distance(family: Family, off: float, off_share: float, extent: float) -> float:
-    """The log density of the fitted side lying `off` px inward of a candidate (design 1b): the measured `family`
-    (the network's edge is right) beside, with chance `off_share`, the uniform over the page's `extent` px across the
-    side (the network's edge says nothing here). With `off_share` 0 exactly `family.logpdf(off)`."""
+    """log f(off): log((1 - off_share) family(off) + off_share / extent)."""
     with np.errstate(divide="ignore"):
         return float(np.logaddexp(math.log1p(-off_share) + float(family.logpdf(off)),
                                   float(np.log(off_share)) - math.log(extent)))
@@ -215,14 +176,12 @@ def _distance(family: Family, off: float, off_share: float, extent: float) -> fl
 def side_candidates(fitted: float, inward: int, span: tuple[float, float], lines: list[RuleLine], horizontal: bool,
                     family: Family, edge: float | None, edge_share: float, off_share: float, extent: float, *,
                     opposite: float) -> list[Candidate]:
-    """Every candidate a side (or an edge) at across coordinate `fitted` may snap to, over the along `span` (lo, hi),
-    each with its log score: every line of the `horizontal` family with ink in the span (in the lines' order), then
-    the page edge at across coordinate `edge` when given. Scores as in the module docstring, the distance term
-    `_distance` (the network's edge off with chance `off_share`, uniform over `extent` px). `opposite`: the across
-    coordinate of the opposite side (a side's: the fitted rectangle's; a box edge's: the frame's); a candidate is
-    charged only for the lines strictly inward of it and strictly short of `opposite` (between it and the map), a
-    line's position its inner edge as seen from this side (the median over the span). Empty when there is no
-    candidate."""
+    """Every candidate for a side at across coordinate `fitted` over the along `span` (lo, hi), scored as in the
+    module docstring.
+
+    Candidates: each `horizontal`-family line with ink in the span (in `lines` order), then the page edge at `edge`
+    if given. `opposite`: across coordinate of the opposite side; only lines strictly between a candidate and it are
+    charged. Empty when there is no candidate."""
     n_span = math.floor(span[1]) - math.ceil(span[0]) + 1
     cands = []  # (kind, inner, line index, coverage, offset, log prior x coverage x likelihood)
     if n_span > 0:
@@ -246,8 +205,6 @@ def side_candidates(fitted: float, inward: int, span: tuple[float, float], lines
     rules_ = [(c[1], c[3], lines[c[2]].reading) for c in cands if c[0] == "rule"]
     out = []
     for kind, inner, line, cov, off, base in cands:
-        # the same-family lines between this candidate and the map (inward of it, short of the opposite side): the
-        # chance that each, kept between it and the map, is map
         keep = sum(math.log1p(-c * r) if c * r < 1 else -math.inf
                    for pos, c, r in rules_ if inward * (pos - inner) > 0 and inward * (opposite - pos) > 0)
         out.append(Candidate(kind, inner, line, cov, off, float(base + keep)))
@@ -255,20 +212,16 @@ def side_candidates(fitted: float, inward: int, span: tuple[float, float], lines
 
 
 def spacing(a: Candidate, b: Candidate, side_a: str) -> float:
-    """The distance (px) between the frame lines of `a`, a candidate of `side_a`, and `b`, one of the opposite side
-    (left/right or top/bottom), along the fitted rectangle's own axis: positive when the frame between them is open.
-    Both inner positions are across coordinates of that rectangle's frame (`Canvas.page(rect.phi, ...)`, as
-    `candidates_of` gives them), and a side keeps e - beta >= 0 with e = inward x across, so the size
-    -(beta_a + beta_b) is inward_a x (b - a)."""
+    """Px between candidate `a` of `side_a` and candidate `b` of the opposite side, positive when the frame between
+    them is open: INWARD[side_a] * (b.inner - a.inner)."""
     return INWARD[side_a] * (b.inner - a.inner)
 
 
 def snap_edge(fitted: float, inward: int, span: tuple[float, float], lines: list[RuleLine], horizontal: bool,
               family: Family, edge_share: float, *, opposite: float) -> EdgeChoice | None:
-    """The rule a box edge at across coordinate `fitted` snaps to, over the along `span` (lo, hi): the best of
-    `side_candidates` with no page edge offered (a box edge is a printed rule) and the network's edge never off
-    (`opposite` as there). Ties go to the first, in the lines' order. None when there is no candidate, or when every
-    candidate is impossible under the model (all scores -inf: no posterior)."""
+    """A box edge's best rule: `side_candidates` with no page edge and `side_off` 0; ties go to the first line.
+
+    None when there is no candidate or every score is -inf."""
     cands = side_candidates(fitted, inward, span, lines, horizontal, family, None, edge_share, 0.0, 1.0,
                             opposite=opposite)
     if not cands:
@@ -287,17 +240,17 @@ def snap_edge(fitted: float, inward: int, span: tuple[float, float], lines: list
 
 
 def fit_rule_edge(line: RuleLine, inward: int, span: tuple[float, float]) -> tuple[float, float, float]:
-    """(c0, c1, c2): the least-squares quadratic across = c0 + c1 a + c2 a^2 in the along coordinate a of the line's
-    per-column inner edge (`inner_max` for inward +1, `inner_min` for -1) over its columns in `span` (all its columns
-    if none lie in it). Solved in a centred, scaled coordinate and expanded exactly (computational: conditioning);
-    fewer than three columns give the least-norm solution there (a flat or straight edge)."""
+    """(c0, c1, c2) of the least-squares fit across = c0 + c1 a + c2 a^2 to the line's inner face.
+
+    Inner face: `inner_max` for inward +1, `inner_min` for -1, over its columns in `span` (all columns if none are).
+    Solved in a centred, scaled coordinate for conditioning; under three columns gives the least-norm solution."""
     m = _in_span(line.cols, span)
     if not m.any():
         m = np.ones(len(line.cols), bool)
     a = line.cols[m].astype(np.float64)
     y = (line.inner_max if inward > 0 else line.inner_min)[m].astype(np.float64)
     a0 = float(a.mean())
-    s = max(float(np.abs(a - a0).max()), 1.0)  # computational: the scale of the centred coordinate (any > 0)
+    s = max(float(np.abs(a - a0).max()), 1.0)
     t = (a - a0) / s
     d0, d1, d2 = np.linalg.lstsq(np.column_stack([np.ones_like(t), t, t * t]), y, rcond=None)[0]
     c2 = d2 / s ** 2
@@ -307,9 +260,8 @@ def fit_rule_edge(line: RuleLine, inward: int, span: tuple[float, float]) -> tup
 
 
 def page_edge_across(rect: Rect, side: str, span: tuple[float, float]) -> float:
-    """The page edge's across coordinate behind `side`: per integer column of the span, where the across line through
-    it leaves the page (faces 0..w, 0..h) on the side's outward end; the median over the span (the span's middle if
-    it holds no integer column)."""
+    """Across coordinate where the page (faces 0..w, 0..h) ends behind `side`: median over the span's integer
+    columns (its middle if it has none)."""
     h, w = rect.shape
     cv = Canvas.page(rect.phi, h, w)
     lo_c, hi_c = math.ceil(span[0]), math.floor(span[1])
@@ -333,12 +285,9 @@ def page_edge_across(rect: Rect, side: str, span: tuple[float, float]) -> float:
 
 def _side_args(fit: RectFit, lines: list[RuleLine], model: BorderModel, shape: tuple[int, int],
                s: str) -> tuple[tuple, dict]:
-    """`side_candidates`' arguments for side `s` of the fitted rectangle, (positional, keyword): the side's span
-    between its neighbours, the page edge behind it, the measured `fit_side`, `edge_share` and `side_off`, the page's
-    size across the side (its height for top and bottom, its width for left and right: the
-    extent of `side_off`'s uniform as `measure` fitted it), and the opposite side: the fitted rectangle's (each
-    side's candidates are scored before the sides are paired, so the fitted rectangle is where the side step knows
-    the opposite side to lie), its across coordinate in this side's frame as `spacing` takes a pair's."""
+    """`side_candidates`' (args, kwargs) for side `s`: span between its neighbours, page edge behind it, the model's
+    `fit_side`, `edge_share`, `side_off`, extent (page height for top/bottom, width for left/right) and the fitted
+    rectangle's opposite side."""
     rect = fit.rect
     inward, span = INWARD[s], rect.ends(s)
     edge = page_edge_across(rect, s, span)
@@ -350,8 +299,7 @@ def _side_args(fit: RectFit, lines: list[RuleLine], model: BorderModel, shape: t
 
 def candidates_of(fit: RectFit, lines: list[RuleLine], model: BorderModel,
                   shape: tuple[int, int]) -> dict[str, list[Candidate]]:
-    """Each side's candidates with their log scores (`side_candidates`): every rule line of its family with ink in
-    its span and the page edge, scored with the measured `fit_side`, `edge_share` and `side_off`."""
+    """Each side's scored candidates (`side_candidates`)."""
     out = {}
     for s in SIDES:
         args, kw = _side_args(fit, lines, model, shape, s)
@@ -361,14 +309,14 @@ def candidates_of(fit: RectFit, lines: list[RuleLine], model: BorderModel,
 
 def snap_frame(fit: RectFit, lines: list[RuleLine], shape: tuple[int, int],
                chosen: dict[str, EdgeChoice]) -> tuple[Frame, dict[str, EdgeChoice]]:
-    """The frame of the fitted rectangle with each side on its choice in `chosen` (one of its `candidates_of`, a rule
-    line of `lines` or the page edge) and, on a rule, following that rule's inner edge (`fit_rule_edge`) converted
-    exactly to the `Frame` side: with m, hw the middle and half length of the side between its neighbours'
-    lines (`Lines.ends`, as `Lines.bound` takes them), bow = -c2 hw^2, slope = c1 + 2 c2 m, beta = q(m) - bow in the
-    side's inward coordinate. The ends move with the neighbours' betas, so this repeats until the betas repeat
-    exactly (computational). A page-edge side has offset 0. `phi` is the rectangle's, or 0 when no side is on a
-    rule. A rule side whose offset comes out at or beyond the page edge is the page edge (offset 0, its choice's kind
-    "page edge", at the page edge's position, with the rule's posterior); with no side left on a rule, `phi` is 0."""
+    """The `Frame` with each side on its choice in `chosen`, and the choices as applied.
+
+    A rule side follows `fit_rule_edge` q(a), converted with m, hw the middle and half length between the
+    neighbours' lines (`Lines.ends`):
+        bow = -c2 hw^2,  slope = c1 + 2 c2 m,  beta = q(m) - bow
+    repeated until the betas repeat, as the ends move with the neighbours. A page-edge side has offset 0. A rule side
+    that lands at or beyond the page edge becomes "page edge" (keeping the rule's certainty). `phi` is the
+    rectangle's, or 0 when no side is on a rule."""
     h, w = shape
     rect = fit.rect
     choices, quad = {}, {}
@@ -405,8 +353,6 @@ def snap_frame(fit: RectFit, lines: list[RuleLine], shape: tuple[int, int],
     for s in quad:
         if fr.framed(s):
             continue
-        # the rule's inner edge lies at or beyond the page edge: `Frame` cuts nothing there (offset 0), so the side is
-        # the page edge, and its choice says so (its posterior is the rule's: the chance of this cut)
         fr.offset[s], fr.tilt[s], fr.bow[s] = 0.0, 0.0, 0.0
         inward, span = INWARD[s], rect.ends(s)
         edge = page_edge_across(rect, s, span)
