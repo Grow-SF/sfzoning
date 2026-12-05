@@ -34,7 +34,7 @@ B = RULE + 2        # the label's edge: map is [B, W - B] x [B, H - B], outlines
 
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
-    """Few resamples and head steps, two head seeds, no process pool: the real counts are for real pages."""
+    """Few resamples and head steps, two head seeds, no process pool."""
     monkeypatch.setattr(calibrate, "N_CAL", 2_000)
     monkeypatch.setattr(calibrate, "CAL_BOOT", 5)
     monkeypatch.setattr(layout, "COMPONENTS", 5)
@@ -75,10 +75,9 @@ TEST_BOX = [[2, 4], [11, 4], [11, 10], [2, 10]]   # over a/u0's printed block
 
 @pytest.fixture
 def fake_world(tmp_path, monkeypatch, tiny_backbone):
-    """Two series, each with three labelled map pages (s0..s2; each s1 has a removed block), unlabelled map pages
-    (a/u0, b/u0, b/u1; a/u0 and b/u1 are the test sheets, labelled in their own folder, a/u0 with a box) and a cover
-    (c0), under tmp_path; the stand-in backbone; plenty of free disk.  The data paths point there.  Returns (training
-    sheets, out dir)."""
+    """Under tmp_path: series a and b, each with labelled map pages s0..s2 (s1 with a removed block), unlabelled map
+    pages `UNLABELLED` (test sheets `TEST`, a/u0's label with a box) and a cover a/c0; the stand-in backbone; ample
+    disk. Returns (training sheets, out dir)."""
     work, labels, kinds = tmp_path / "work", tmp_path / "labels", tmp_path / "page_kinds.csv"
     monkeypatch.setattr(data, "WORK", work)
     monkeypatch.setattr(data, "LABELS", labels)
@@ -118,8 +117,7 @@ def fake_world(tmp_path, monkeypatch, tiny_backbone):
 
 
 def _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, **year_):
-    """A fast stand-in for the shape decision (for the tests of the run's orchestration): the per-pixel cut (the
-    year's arguments, `year_`, ignored)."""
+    """Stand-in for `shape.decide` in orchestration tests: the per-pixel cut, year arguments ignored."""
     return decide.decide(p_net, lum, maps), None
 
 
@@ -138,7 +136,7 @@ def _files(root):
 
 @pytest.fixture
 def spy_train_head(monkeypatch):
-    """Every head trained (the real training): the features of the pages it trained on, its seed and the head."""
+    """Records each real `layout.train_head` call: its features, seed and head."""
     calls, real = [], layout.train_head
 
     def spy(feats, targets, seed, device="cpu"):
@@ -167,7 +165,7 @@ def test_fit_refuses_a_test_sheet_that_is_also_trained_on(fake_world):
     (data.TEST_LABELS / "a" / "s0.json").write_text((data.LABELS / "a" / "s0.json").read_text())
     with pytest.raises(ValueError, match="a/s0"):
         run.fit("cpu", out)
-    assert not out.exists()                                     # before any features or heads
+    assert not out.exists()
 
 
 def test_no_test_sheet_reaches_training(fake_world, spy_train_head, monkeypatch):
@@ -184,13 +182,13 @@ def test_no_test_sheet_reaches_training(fake_world, spy_train_head, monkeypatch)
     for call in spy_train_head:
         seen = _trained_on(call, feats)
         assert not seen & set(TEST) and len(seen) == len(call["feats"])
-    assert sampled and all(n == len(labelled) for n in sampled)      # the temperature: the training sheets only
+    assert sampled and all(n == len(labelled) for n in sampled)      # temperature on training sheets only
     meta = json.loads((out / run.MODEL_DIR / "model.json").read_text())
     assert meta["sheets"] == [list(s) for s in labelled]
 
 
 def test_dev_sheets_are_cut_by_heads_that_did_not_train_on_them(fake_world, spy_train_head, pixel_shape):
-    """Orchestration test (the shape decision is stubbed with the per-pixel cut)."""
+    """`shape.decide` stubbed with the per-pixel cut."""
     labelled, out = fake_world
     marks = []
 
@@ -201,7 +199,7 @@ def test_dev_sheets_are_cut_by_heads_that_did_not_train_on_them(fake_world, spy_
         marks.append(len(spy_train_head))
     fitted = run.fit("cpu", out, turn=turn)
     total = (run.TEMPERATURE_FOLDS + 1) * len(layout.HEAD_SEEDS)
-    assert marks == [0, total]                                   # every head inside the one GPU turn
+    assert marks == [0, total]                                   # every head inside one GPU turn
 
     feats = {sid: _feat(out, sid) for sid in labelled}
     folds = [labelled[k::run.TEMPERATURE_FOLDS] for k in range(run.TEMPERATURE_FOLDS)]
@@ -211,7 +209,7 @@ def test_dev_sheets_are_cut_by_heads_that_did_not_train_on_them(fake_world, spy_
         if not left_out:
             final.append(c["seed"])
             continue
-        k = next(k for k, f in enumerate(folds) if set(f) == left_out)    # a fold, held out whole
+        k = next(k for k, f in enumerate(folds) if set(f) == left_out)    # one whole fold held out
         heads.setdefault(k, {})[c["seed"]] = c["head"]
     assert sorted(heads) == list(range(run.TEMPERATURE_FOLDS))
     assert all(sorted(h) == list(layout.HEAD_SEEDS) for h in heads.values())
@@ -222,7 +220,7 @@ def test_dev_sheets_are_cut_by_heads_that_did_not_train_on_them(fake_world, spy_
         for k, fold in enumerate(folds):
             for sid in fold:
                 want = np.stack([layout.head_logits(heads[k][s], feats[sid]) for s in layout.HEAD_SEEDS])
-                np.testing.assert_array_equal(z[f"{sid[0]}/{sid[1]}"], want)   # exact: the follow-up fits on them
+                np.testing.assert_array_equal(z[f"{sid[0]}/{sid[1]}"], want)   # exact: later fits read them
 
     result = run.score_dev(out)
     written = json.loads((out / run.DEV_DIR / run.SCORES_FILE).read_text())
@@ -231,11 +229,11 @@ def test_dev_sheets_are_cut_by_heads_that_did_not_train_on_them(fake_world, spy_
     assert written["pooled"] == pytest.approx(scores.pooled_split([r["split"] for r in written["sheets"]]),
                                               nan_ok=True)
     boxes = {(r["series"], r["sheet"]): len(r["split"]["boxes"]) for r in written["sheets"]}
-    assert boxes == {sid: int(sid[1] == "s1") for sid in labelled}       # scored against each label's removes
+    assert boxes == {sid: int(sid[1] == "s1") for sid in labelled}       # each label's removed blocks
 
 
 def test_test_sheets_are_cut_by_the_final_heads(fake_world):
-    """The real shape decision on the toy pages."""
+    """The real `shape.decide` on the toy pages."""
     labelled, out = fake_world
     run.fit("cpu", out)
     result = run.score_test(out)
@@ -244,7 +242,7 @@ def test_test_sheets_are_cut_by_the_final_heads(fake_world):
         d = run.sheet_dir(out / run.TEST_DIR, sid)
         assert json.loads((d / run.OUTLINE_FILE).read_text())["shape"] is not None
     row = result["sheets"][0]
-    assert len(row["split"]["boxes"]) == 1 and row["split"]["box_ink"] > 0     # scored on the test folder's label
+    assert len(row["split"]["boxes"]) == 1 and row["split"]["box_ink"] > 0     # the test folder's label
     assert json.loads((out / run.TEST_DIR / run.SCORES_FILE).read_text())["sheets"] == result["sheets"]
 
 
@@ -290,9 +288,9 @@ def test_a_fit_that_stops_part_way_leaves_no_model(fake_world, monkeypatch):
 
 
 def test_score_pool_matches_one_process(fake_world, tmp_path, monkeypatch):
-    """The process pool (spawned workers, the real shape decision) gives what one process gives."""
+    """Spawned workers (real `shape.decide`) give what one process gives."""
     labelled, out = fake_world
-    monkeypatch.setattr(rules, "RUN", REAL_RUN)                  # what the spawned workers import
+    monkeypatch.setattr(rules, "RUN", REAL_RUN)                  # as the spawned workers import it
     rng = np.random.default_rng(0)
     jobs = [run.PageJob(sid=sid, page=data.page_path(*sid, work=data.WORK), labels=data.LABELS,
                         zs=tuple(rng.normal(size=(3, 6, 7)).astype(np.float32) for _ in range(2)),
@@ -354,11 +352,11 @@ def test_write_outputs_keeps_colour(tmp_path, monkeypatch, mode):
 
 
 def test_predict_cuts_every_page_with_the_fitted_model(fake_world):
-    """Every map page, the training sheets too, is decided by the final heads; nothing is taken from a dev run."""
+    """Every map page, training sheets included, is cut by the final heads; dev outputs are never read."""
     labelled, out = fake_world
     run.fit("cpu", out)
 
-    for sid in labelled:                                        # the outputs a dev run left: never used
+    for sid in labelled:                                        # decoy dev outputs
         d = run.sheet_dir(out / run.DEV_DIR, sid)
         d.mkdir(parents=True)
         for name in run.PAGE_FILES:
@@ -377,11 +375,11 @@ def test_predict_cuts_every_page_with_the_fitted_model(fake_world):
     assert {(p["series"], p["sheet"]) for p in pages} == every
     assert not any("held_out" in p for p in pages)
     assert [p["rank"] for p in pages] == list(range(1, len(pages) + 1)) and pages == run.rank_pages(pages)
-    # the toy labels have no page-edge side: the page edge stays possible (the share's Jeffreys predictive, 0.5 of 24
-    # sides + 1), so a side whose only candidate is the page edge still has a posterior
+    # no toy side is on the page edge, yet its share stays positive (Jeffreys: 0.5 / (24 sides + 1)), so a side
+    # whose only candidate is the page edge still has a posterior
     border = json.loads((out / run.MODEL_DIR / "model.json").read_text())["border"]
     assert border["fitted_on"]["page_edge_sides"] == 0 and border["edge_share"] == 0.5 / 25
-    for p in pages:                                             # each side and corner's choice, and the least of them
+    for p in pages:
         outline = json.loads((run.sheet_dir(out, (p["series"], p["sheet"])) / run.OUTLINE_FILE).read_text())
         assert p["sides"] == outline["shape"]["sides"] and p["corners"] == outline["shape"]["corners"]
         choices = [*p["sides"].values(), *p["corners"].values()]
@@ -402,7 +400,7 @@ def test_a_new_page_after_the_fit_is_refused_not_refitted(fake_world):
     labelled, out = fake_world
     run.fit("cpu", out)
     stamp = (out / "reducer.npz").stat().st_mtime_ns
-    _save(_unlabelled_lum(9), data.page_path("b", "u9", data.WORK))       # a page added since
+    _save(_unlabelled_lum(9), data.page_path("b", "u9", data.WORK))       # a page added after the fit
     with open(data.PAGE_KINDS, "a", newline="") as f:
         f.write("b,u9,map,test,\n")
     assert "reducer" in run.model_stale(out) or "pages" in run.model_stale(out)
@@ -410,7 +408,7 @@ def test_a_new_page_after_the_fit_is_refused_not_refitted(fake_world):
         run.predict_all("cpu", out)
     with pytest.raises(run.StaleFeatures, match="refit"):
         run.score_test(out)
-    assert (out / "reducer.npz").stat().st_mtime_ns == stamp                 # never refitted
+    assert (out / "reducer.npz").stat().st_mtime_ns == stamp
     assert not (layout.features_dir(out) / "b" / "u9.npy").exists()
 
 
@@ -420,7 +418,7 @@ def test_predict_series_reads_only_the_named_series_and_refuses_a_stale_model(fa
     fdir = layout.features_dir(out)
     reducer = (out / run.REDUCER_FILE).read_bytes()
     b_feats = {f.name: f.read_bytes() for f in (fdir / "b").iterdir()}
-    for sid in (("a", "u0"), ("b", "u0")):                    # features missing on one page of each series
+    for sid in (("a", "u0"), ("b", "u0")):                    # features missing on one page per series
         (fdir / sid[0] / f"{sid[1]}.npy").unlink()
     turns = []
 
@@ -432,17 +430,17 @@ def test_predict_series_reads_only_the_named_series_and_refuses_a_stale_model(fa
     b_pages = {sid for sid in set(UNLABELLED) | set(labelled) if sid[0] == "b"}
     assert {(d.parent.name, d.name) for d in out.glob("b/*") if d.is_dir()} == b_pages
     assert not (out / "a").exists() and not (out / run.PAGES_FILE).exists()
-    # every page of b extracted again: each file as the reducer's own extraction made it (today's output unchanged)
+    # every page of b re-extracted, byte-identical to the fit's extraction
     assert {f.name: f.read_bytes() for f in (fdir / "b").iterdir()} == b_feats
-    assert not (fdir / "a" / "u0.npy").exists()                            # another series' features: not touched
+    assert not (fdir / "a" / "u0.npy").exists()                            # series a untouched
     assert (out / run.REDUCER_FILE).read_bytes() == reducer and turns == ["in"]
     got = {p: p.read_bytes() for sid in b_pages for p in run.sheet_dir(out, sid).iterdir()}
-    run.predict_all("cpu", out)                                            # the same cut as every page's prediction
+    run.predict_all("cpu", out)                                            # same bytes as predict_all
     assert {p: p.read_bytes() for p in got} == got
     with pytest.raises(run.NoMapPage, match="zz"):
         run.predict_series("cpu", ["b", "zz"], out)
     (fdir / "b" / "u0.npy").unlink()
-    new = data.LABELS / "b" / "u0.json"                                    # a training label added: the model is stale
+    new = data.LABELS / "b" / "u0.json"                                    # a training label added: stale
     new.write_text((data.LABELS / "b" / "s0.json").read_text())
     with pytest.raises(run.StaleFeatures, match="training sheets.*sfzmaps pull.*sfzmaps build --force frame-model"):
         run.predict_series("cpu", ["b"], out)
@@ -450,16 +448,15 @@ def test_predict_series_reads_only_the_named_series_and_refuses_a_stale_model(fa
 
 
 def test_predict_series_cuts_a_changed_page_from_its_new_content(fake_world):
-    """The stage reads the pages' content (data/work): a page changed under the same name is extracted again and cut
-    from what it shows now, not from the features of what it showed before."""
+    """A page whose content changed under the same name is re-extracted and cut from its new content."""
     labelled, out = fake_world
     run.fit("cpu", out)
     run.predict_series("cpu", ["b"], out)
     f = layout.features_dir(out) / "b" / "u0.npy"
     before = f.read_bytes()
-    lum = _unlabelled_lum(9)                    # new content, the same size (b/u0 was drawn as _unlabelled_lum(7))
+    lum = _unlabelled_lum(9)                    # new content, same size (b/u0 was _unlabelled_lum(7))
     _save(lum, data.page_path("b", "u0", data.WORK))
-    assert run.model_stale(out) is None                                    # the same page list: the model is current
+    assert run.model_stale(out) is None                                    # same page list: still current
     run.predict_series("cpu", ["b"], out)
     want = layout.Reducer.load(out / run.REDUCER_FILE).transform(
         layout.raw_features(layout.load_backbone("cpu"), run._lum(("b", "u0")), "cpu"))
@@ -474,16 +471,15 @@ def test_predict_series_removes_what_a_page_that_left_the_series_left_behind(fak
     assert (out / "b" / "u0").is_dir() and (fdir / "b" / "u0.npy").exists()
     rows = data.PAGE_KINDS.read_text().replace("b,u0,map,", "b,u0,cover,")  # b/u0 is no longer a map page
     data.PAGE_KINDS.write_text(rows)
-    run.fit("cpu", out)                                                    # the deliberate refit the change needs
+    run.fit("cpu", out)                                                    # the change needs a refit
     run.predict_series("cpu", ["b"], out)
     assert not (out / "b" / "u0").exists() and not (fdir / "b" / "u0.npy").exists()
-    assert (out / "b" / "u1").is_dir() and (fdir / "b" / "u1.npy").exists()      # (a test sheet: still featured)
-    assert (out / "a" / "u0").is_dir()                                     # another series: never touched
+    assert (out / "b" / "u1").is_dir() and (fdir / "b" / "u1.npy").exists()      # a test sheet: still featured
+    assert (out / "a" / "u0").is_dir()                                     # series a untouched
 
 
 def test_model_files_are_every_file_the_model_is_loaded_and_checked_from(fake_world, tmp_path):
-    """The recorded model (stage frame-model) is these files: alone they make a current, loadable model, and without
-    any one of them it is not."""
+    """`model_files` alone make a current, loadable model; without any one of them it is stale."""
     import shutil
     labelled, out = fake_world
     run.fit("cpu", out)
@@ -508,7 +504,7 @@ def test_model_files_are_every_file_the_model_is_loaded_and_checked_from(fake_wo
 
 
 def _row(sheet, log_odds, certainty, dropped):
-    """A pages.json row whose least certain side or corner has `log_odds` (None: a sole candidate's) and `certainty`."""
+    """A `PAGES_FILE` row whose least certain choice has `log_odds` (None: sole candidate) and `certainty`."""
     return {"series": "s", "sheet": sheet, "least": {"what": "top", "log_odds": log_odds, "certainty": certainty},
             "dropped_ink": dropped}
 
@@ -521,8 +517,7 @@ def test_pages_rank_by_their_least_certain_side_or_corner():
 
 
 def test_a_sole_candidate_ranks_by_its_certainty_and_an_unjudged_page_first():
-    # without log odds a side or corner ranks by logit(certainty), +inf for a sole candidate (certainty 1);
-    # a page of several maps (no cut) and one with no posterior (NaN) say nothing of how sure they are: first
+    # no log odds: ranked by logit(certainty), +inf at certainty 1; several maps (no cut) or a NaN: first
     rows = [_row("sure", None, 1.0, 0.0), _row("odds", 3.0, 0.95, 0.0), _row("nan", None, math.nan, 1.0),
             {"series": "s", "sheet": "maps", "least": None, "dropped_ink": 0.0}, _row("nan odds", math.nan, 0.9, 0.5)]
     assert [r["sheet"] for r in run.rank_pages(rows)] == ["nan", "nan odds", "maps", "odds", "sure"]
@@ -536,11 +531,11 @@ def test_fit_adds_the_chances_to_a_current_model_without_retraining(fake_world, 
     kept = {f: (d / f).read_bytes() for f in [run.DEV_LOGITS, *(f"head-{s}.pt" for s in layout.HEAD_SEEDS)]}
     del first["chances"]
     (d / "model.json").write_text(json.dumps(first))
-    assert "chances" in run.model_stale(out)                     # a model without chances is stale
+    assert "chances" in run.model_stale(out)
     spy_train_head.clear()
     again = run.fit("cpu", out)
-    assert spy_train_head == []                                  # no head trained
-    assert {f: (d / f).read_bytes() for f in kept} == kept      # heads and dev logits as they were
+    assert spy_train_head == []
+    assert {f: (d / f).read_bytes() for f in kept} == kept      # heads and dev logits unchanged
     assert again["temperature"] == first["temperature"] and run.model_stale(out) is None
     assert again["level"] == decide.cut_level() == 0.5
 
@@ -553,22 +548,21 @@ def test_fit_adds_the_border_to_a_current_model_without_retraining(fake_world, s
     kept = {f: (d / f).read_bytes() for f in [run.DEV_LOGITS, *(f"head-{s}.pt" for s in layout.HEAD_SEEDS)]}
     border = first.pop("border")
     (d / "model.json").write_text(json.dumps(first))
-    assert "border" in run.model_stale(out)                      # a model without the border model is stale
+    assert "border" in run.model_stale(out)
     spy_train_head.clear()
     again = run.fit("cpu", out)
-    assert spy_train_head == []                                  # no head trained
-    assert {f: (d / f).read_bytes() for f in kept} == kept      # heads and dev logits as they were
+    assert spy_train_head == []
+    assert {f: (d / f).read_bytes() for f in kept} == kept      # heads and dev logits unchanged
     assert again["border"] == border and again["chances"] == first["chances"]
     assert again["temperature"] == first["temperature"] and run.model_stale(out) is None
-    (d / run.BORDER_ROWS).unlink()                               # its measures gone: stale, and fitted again alone
+    (d / run.BORDER_ROWS).unlink()                               # measures gone: stale, refitted alone
     assert run.BORDER_ROWS in run.model_stale(out)
     assert run.fit("cpu", out)["border"] == border and spy_train_head == []
     assert (d / run.BORDER_ROWS).is_file()
 
 
 def test_the_border_is_measured_on_every_training_sheet_held_out(fake_world, monkeypatch):
-    """The border model is fitted on each training sheet's dev chances (the heads of the fold that did not see it),
-    its label and its fold, and the stored measures are those."""
+    """The border model is fitted on each training sheet's dev chances, label and fold, and those are stored."""
     labelled, out = fake_world
     seen, real = [], measure.page_measure
 
@@ -589,7 +583,7 @@ def test_the_border_is_measured_on_every_training_sheet_held_out(fake_world, mon
 
 
 def test_dev_scores_use_a_border_model_without_the_scored_fold(fake_world, pixel_shape, monkeypatch):
-    """Orchestration test (the shape decision is stubbed, and records the border model each page is decided with)."""
+    """`shape.decide` stubbed, recording each page's border model."""
     labelled, out = fake_world
     fitted = run.fit("cpu", out)
     fits, real = [], measure.fit_border_model
@@ -611,7 +605,7 @@ def test_dev_scores_use_a_border_model_without_the_scored_fold(fake_world, pixel
     for k, (fold_ids, sids, _) in enumerate(fits):
         assert fold_ids == set(range(len(folds))) - {k}
         assert sids == set(labelled) - set(folds[k])
-    # each page decided with its own fold's model (pages in sorted order, `score_dev`)
+    # each page decided with its fold's model (pages in sorted order)
     model_of = {sid: fits[k][2] for k, f in enumerate(folds) for sid in f}
     assert len(used) == len(labelled)
     assert all(used[i] is model_of[sid] for i, sid in enumerate(labelled))
@@ -619,7 +613,7 @@ def test_dev_scores_use_a_border_model_without_the_scored_fold(fake_world, pixel
 
 @pytest.fixture
 def spy_apply(monkeypatch):
-    """Every `learned.apply` call: the chances it was given, the fit, and what it returned."""
+    """Records each real `learned.apply` call: its input chances, fit and result."""
     calls, real = [], learned.apply
 
     def spy(p, lum, chances, labels=None):
@@ -631,16 +625,13 @@ def spy_apply(monkeypatch):
 
 
 def test_dev_and_test_pages_use_the_learned_chances(fake_world, spy_apply, monkeypatch):
-    """Orchestration test (the shape decision is stubbed with the per-pixel cut, and records its chances): the frame
-    is decided on the network's chances, the blocks on the learned ones, and the learned ones are written. The year's
-    sides and corners passes read their rule lines and arc strokes on the learned chances too (`run._load`), with the
-    same fit."""
+    """`shape.decide` stubbed, recording its chances: the frame gets the network's chances, the blocks the learned
+    ones, and the learned ones are written; every `learned.apply` call uses the model's fit."""
     labelled, out = fake_world
     decided = []
 
     def stub(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, **year_):
-        decided.append((np.array(p_net), p_learned, model))         # the learned chances themselves: `check` finds
-        # the `learned.apply` call that made them
+        decided.append((np.array(p_net), p_learned, model))         # by identity: `check` finds its apply call
         return _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps)
     monkeypatch.setattr(shape, "decide", stub)
     run.fit("cpu", out)
@@ -651,14 +642,14 @@ def test_dev_and_test_pages_use_the_learned_chances(fake_world, spy_apply, monke
     heads, _ = run.load_model(out)
 
     def check(where, pages, model_p, the_border=True):
-        assert all(call["chances"] == want for call in spy_apply)       # the passes' calls as well as the decision's
+        assert all(call["chances"] == want for call in spy_apply)       # the passes' calls too
         ours = [call for call in spy_apply if any(call["q"] is q for _, q, _ in decided)]
         assert len(ours) == len(decided) == len(pages)
         for call, (p_net, p_learned, model), sid in zip(ours, decided, pages):
             assert call["chances"] == want
-            np.testing.assert_array_equal(call["p"], model_p(sid))           # the model's chances, corrected
-            np.testing.assert_array_equal(p_net, model_p(sid))               # the frame: the network's chances
-            np.testing.assert_array_equal(p_learned, call["q"])              # the blocks: the corrected ones
+            np.testing.assert_array_equal(call["p"], model_p(sid))
+            np.testing.assert_array_equal(p_net, model_p(sid))
+            np.testing.assert_array_equal(p_learned, call["q"])
             np.testing.assert_array_equal(_q(run.sheet_dir(where, sid) / run.PROB_FILE), _written(call["q"]))
             assert (model == border) if the_border else isinstance(model, spreads.BorderModel)
         spy_apply.clear()
@@ -669,15 +660,15 @@ def test_dev_and_test_pages_use_the_learned_chances(fake_world, spy_apply, monke
 
     run.score_dev(out)
     check(out / run.DEV_DIR, labelled, lambda sid: run.chances(list(logits[sid]), (H, W), meta["temperature"]),
-          the_border=False)                         # each fold's own border model (test_dev_scores_use_a_border...)
+          the_border=False)                         # per-fold border models
     run.score_test(out)
     check(out / run.TEST_DIR, TEST, final)
     run.predict_all("cpu", out)
-    check(out, sorted(set(UNLABELLED) | set(labelled)), final)          # every map page, the training sheets too
+    check(out, sorted(set(UNLABELLED) | set(labelled)), final)
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# The year (design spec 2026-12-03-frame-year-level, section 5)
+# The year
 # ---------------------------------------------------------------------------------------------------------------
 
 D = [("d", f"p{j}") for j in range(4)]       # `stub_pages`' series
@@ -685,8 +676,7 @@ D = [("d", f"p{j}") for j in range(4)]       # `stub_pages`' series
 
 @pytest.fixture
 def stub_pages(fake_world):
-    """`fake_world` and a series "d" of four unlabelled map pages (`D`), each with the toy frame rule
-    (`_labelled_lum`).  Returns (training sheets, out dir)."""
+    """`fake_world` plus series d: four unlabelled map pages `D` with the toy frame rule. Returns `fake_world`'s."""
     labelled, out = fake_world
     with open(data.PAGE_KINDS, "a", newline="") as f:
         for j, sid in enumerate(D):
@@ -697,8 +687,7 @@ def stub_pages(fake_world):
 
 @pytest.fixture
 def spy_infer_year(monkeypatch):
-    """Every `year.infer_year` call (the real inference): its sheets' ids, in the order given, the year and the
-    border model it was inferred with."""
+    """Records each real `year.infer_year` call: (sheet ids in order, year, border model)."""
     calls, real = [], year.infer_year
 
     def spy(sheets, model, *args, **kwargs):
@@ -715,9 +704,8 @@ def _outline(out, sid) -> dict:
 
 @pytest.fixture
 def sharing(monkeypatch):
-    """A plumbing stand-in for a year the toy pages share (the toy labels measure no spread, so on its own every toy
-    sheet is an exception): `sharing(sids)` makes `year.infer_year` (as it is then, spies included) return P(shares)
-    1 for those sheets, their sides unchanged (their own choice)."""
+    """`sharing(sids)`: `year.infer_year` (spies kept) returns P(shares) 1 for `sids`, sides unchanged. Without it
+    every toy sheet is an exception (the toy labels measure no spread)."""
     def set_sharing(sids):
         real = year.infer_year
 
@@ -732,9 +720,9 @@ def sharing(monkeypatch):
 
 @pytest.fixture
 def spy_corners(monkeypatch):
-    """The corner passes, the real ones: `pages` each `shape.corners_pass` result's sheet by its id(), `years` each
-    `corners.year_corners` call's sheets (in the order given, by `pages`) and result, `decided` each
-    `corners.decide_corners` call's year (None: the page decided its corners alone)."""
+    """Records the real corner passes: `pages` id(result) -> sheet of each `shape.corners_pass`; `years` (sheets in
+    order, result) of each `corners.year_corners`; `decided` the year given each `corners.decide_corners` (None:
+    alone)."""
     got = {"pages": {}, "years": [], "decided": []}
     real_pass, real_year, real_decide = shape.corners_pass, corners.year_corners, corners.decide_corners
 
@@ -758,7 +746,7 @@ def spy_corners(monkeypatch):
 
 
 def test_series_pages_share_the_year(stub_pages, spy_infer_year):
-    """The stage infers one year over the series' pages, sorted by sheet, and every page's outline records it."""
+    """One year over the series' pages, sorted by sheet; every page's outline records it."""
     labelled, out = stub_pages
     run.fit("cpu", out)
     run.predict_series("cpu", ["d"], out)
@@ -772,8 +760,8 @@ def test_series_pages_share_the_year(stub_pages, spy_infer_year):
 
 
 def test_sharing_pages_take_the_years_corners(stub_pages, spy_infer_year, sharing, spy_corners):
-    """The year's corner style is weighed over the sheets that share (P(shares) > 1/2) in sheet order, and those
-    sheets decide their corners with it; an exception decides its own."""
+    """The year's corners are weighed over the sharing sheets in sheet order and used by them; an exception
+    decides its own."""
     labelled, out = stub_pages
     sharing([("d", "p0"), ("d", "p2"), ("d", "p3")])
     run.fit("cpu", out)
@@ -787,8 +775,7 @@ def test_sharing_pages_take_the_years_corners(stub_pages, spy_infer_year, sharin
 
 
 def test_several_map_pages_stay_out_of_the_year(stub_pages, spy_infer_year):
-    """A page of several maps is decided alone (the per-pixel cut) and never enters its series' year; a series whose
-    every page is left out has no year at all."""
+    """Pages of several maps get the per-pixel cut and stay out of the year; a series of only those has no year."""
     labelled, out = stub_pages
     a_pages = [("a", h) for h in ("s0", "s1", "s2", "u0")]
     rows = data.PAGE_KINDS.read_text().replace("d,p1,map,test,", "d,p1,map,test,2")
@@ -806,8 +793,7 @@ def test_several_map_pages_stay_out_of_the_year(stub_pages, spy_infer_year):
 
 
 def test_pool_order_does_not_change_the_result(stub_pages, spy_infer_year, sharing, spy_corners, monkeypatch):
-    """The pages given in another order and the pool's items run in another order give the same years, the same
-    corner years over the same sheets in sheet order, and the same bytes (sheets sharing their year)."""
+    """Reversed page and pool order give the same years, corner years and output bytes."""
     labelled, out = stub_pages
     sharing([("b", "s0"), ("b", "s2"), ("d", "p0"), ("d", "p2"), ("d", "p3")])
     run.fit("cpu", out)
@@ -822,7 +808,7 @@ def test_pool_order_does_not_change_the_result(stub_pages, spy_infer_year, shari
     real_pages, real_pool = data.map_pages, run.pool_map
     monkeypatch.setattr(data, "map_pages", lambda *a, **k: real_pages(*a, **k)[::-1])
 
-    def backwards(fn, items, *args, **kwargs):            # the items run last to first; the results back in order
+    def backwards(fn, items, *args, **kwargs):            # run last to first, results back in order
         return real_pool(fn, list(items)[::-1], *args, **kwargs)[::-1]
     monkeypatch.setattr(run, "pool_map", backwards)
     run.predict_series("cpu", ["b", "d"], out)
@@ -833,15 +819,14 @@ def test_pool_order_does_not_change_the_result(stub_pages, spy_infer_year, shari
 
 
 def test_dev_scoring_leaves_the_fold_out_of_the_year(fake_world, spy_infer_year, monkeypatch):
-    """Each held-out sheet's year is inferred from its series' pages with every other sheet of its fold left out and
-    the held-out sheet itself in; fits.json records each sheet's P(shares) and year."""
+    """A held-out sheet's year: its series' pages less its fold's other sheets; `FITS_FILE` records shares and
+    year."""
     labelled, out = fake_world
-    monkeypatch.setattr(run, "TEMPERATURE_FOLDS", 2)              # folds holding two sheets of one series
+    monkeypatch.setattr(run, "TEMPERATURE_FOLDS", 2)              # so a fold holds two sheets of one series
     fitted = run.fit("cpu", out)
     folds = [[tuple(s) for s in f] for f in fitted["folds"]]
     assert {("a", "s0"), ("a", "s2")} <= set(folds[0])
-    # three toy sheets measure no spread: each fold's border model is a copy of the final one here, told apart by
-    # identity (the folds' own fits are `test_dev_scores_use_a_border_model_without_the_scored_fold`'s)
+    # fold models: copies of the final one, told apart by identity (the toy sheets measure no spread)
     border, fold_models = spreads.BorderModel.from_json(fitted["border"]), []
 
     def fold_fit(measures):
@@ -863,7 +848,7 @@ def test_dev_scoring_leaves_the_fold_out_of_the_year(fake_world, spy_infer_year,
         return got
     monkeypatch.setattr(shape, "sides_pass", spy)
     run.score_dev(out)
-    assert not no_region & set(labelled)                         # (the toy's blank pages have no map region)
+    assert not no_region & set(labelled)                         # only the toy's blank pages lack a map region
     pages = [p for p in data.map_pages(data.PAGE_KINDS, data.WORK) if p not in no_region]
     want = sorted(sorted({p for p in pages if p[0] == s[0] and p not in fold} | {s}) for fold in folds for s in fold)
     assert sorted(sids for sids, *_ in spy_infer_year) == want
@@ -873,8 +858,8 @@ def test_dev_scoring_leaves_the_fold_out_of_the_year(fake_world, spy_infer_year,
     assert [p for p in a if p != ("a", "s2")] in calls and [p for p in a if p != ("a", "s0")] in calls   # fold 0's
     fits = json.loads((out / run.DEV_DIR / run.FITS_FILE).read_text())
     assert all(fits[f"{s}/{h}"]["shares"] is not None and fits[f"{s}/{h}"]["year"] is not None for s, h in labelled)
-    # the held-out sheet's sides on its dev chances and its fold's border model, every other page's (each once) on
-    # the final heads and the model's; each year inferred with the held-out sheet's fold model
+    # held-out sheet: dev chances and fold model; other pages once each on the final model; each year inferred with
+    # the held-out sheet's fold model
     fold_of = {s: k for k, f in enumerate(folds) for s in f}
     logits = run.load_dev_logits(out)
     dev = [j for j in sides_jobs if j.sid in fold_of and np.array_equal(j.zs[0], logits[j.sid][0])]

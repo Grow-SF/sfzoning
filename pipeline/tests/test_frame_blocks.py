@@ -180,8 +180,7 @@ def test_a_box_is_square_to_the_frame_when_the_blob_is_diagonal(phi):
 
 
 def test_ink_read_mostly_map_is_not_a_box():
-    # a legend-sized blob of ink the chances read as 34% label box and 62% map: at even odds it is map, so the box
-    # step finds no block there and the whole decision keeps its ink
+    # a legend-sized blob read 62% map, 34% removed block: map at even odds, so no block and the decision keeps it
     h, w = 400, 400
     rng = np.random.default_rng(3)
     lum, p = _blank_page(h, w)
