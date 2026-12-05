@@ -166,7 +166,9 @@ whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, 
   (`data/find/runs/all-pieces/model.pt`) are frozen: a build never refits them, it only reads them. To change one,
   refit it deliberately (`sfzmaps frame`, or `sfzmaps find train --run all-pieces`), then record it with `sfzmaps
   build --force frame-model find-model`, which only checks that the files are there. A page added anywhere, or new
-  frame labels, make the model stale: `frame` then refuses, naming that refit.
+  frame labels, make the model stale: `frame` then refuses, naming that refit. The frame model also holds the border
+  model (the cut's measured spreads and year model, fitted on the training pages); a model without it is stale, so
+  `frame` refuses until `sfzmaps frame` refits it.
 - **Stale** means a stage's code (`src/sfzmaps`, except the editor), its inputs
   (`inputs/<series>`), the scans, the reference data or its own outputs changed. Inside a
   stage, the pipeline's own checks decide what is recomputed: sheets whose placement is
