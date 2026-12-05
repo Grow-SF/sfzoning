@@ -42,10 +42,6 @@ class Family:
         if not all(s > 0 for s in self.sds):
             raise ValueError("a family's sds must be positive")
 
-    @classmethod
-    def gaussian(cls, scale: str, mean: float, sd: float) -> Family:
-        return cls(scale, (1.0,), (float(mean),), (float(sd),))
-
     def logpdf(self, x: np.ndarray) -> np.ndarray:
         """Log density of each value of `x` (on the family's scale): log sum_j w_j N(x; mean_j, sd_j), the sum taken
         about its largest term (log-sum-exp).

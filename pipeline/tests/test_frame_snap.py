@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 from scipy.special import logsumexp
 
-from sfzmaps.frame import border, learned, rules, shape, snap, spreads, year
+from sfzmaps.frame import border, learned, rules, shape, snap, year
 from sfzmaps.frame.geometry import Lines, half
-from synthetic_frame import RULE_READING, SIDES, _turn, make_border_page, measured_model
+from synthetic_frame import RULE_READING, SIDES, _turn, gaussian, make_border_page, measured_model
 
 # frame offsets: top 81 px (0.045 of 1800, the 1964 frame rule), bottom 140, left 180, right 150
 OFFS = {"top": 81.0, "bottom": 140.0, "left": 180.0, "right": 150.0}
@@ -98,7 +98,7 @@ def test_a_wobbly_border_over_blank_paper_keeps_the_side_on_its_rule():  # spec 
 
 
 def test_side_follows_its_rule_bow():
-    lum, p, tr = make_border_page(1800, 2400, 0.3, OFFS, border=_drawn(8), bow_top=6.5)   # frame-facts |bow| p95
+    lum, p, tr = make_border_page(1800, 2400, 0.3, OFFS, border=_drawn(8), bow_top=6.5)   # a chosen synthetic bow
     fr, _, _ = _snap(lum, p)
     assert abs(fr.bow["top"] - 6.5) <= 1
 
@@ -167,7 +167,7 @@ def test_full_rule_far_from_the_network_edge_is_within_reach():
     # the network's fitted side spilled 250 px outward of a full-length rule (with the fitted spread alone, 19-25 nats
     # below the page edge). fit_side N(0, 10), the edge off with chance 0.01 over a 3300 px page; the rule covers 99%
     # of the side, the page edge lies 294 px outward of the side
-    fam = spreads.Family.gaussian("px", 0.0, 10.0)
+    fam = gaussian("px", 0.0, 10.0)
     cols = np.arange(-990, 991)  # 1981 of the span's 2001 columns: 99%
     rule = snap.RuleLine(True, cols, np.full(len(cols), 245.0), np.full(len(cols), 250.0), RULE_READING[0], 1e4)
     edge_share = measured_model().edge_share
@@ -248,7 +248,7 @@ def test_a_long_rule_read_low_charges_the_candidates_outward_of_it_by_its_learne
     assert snap.rule_lines(labels, lum, p, rect)[1].reading == pytest.approx(0.3, abs=1e-6)   # the raw reading
     # the top side, fitted on the long rule's inner face: the frame rule's score with the long rule inward of it, less
     # its score with no line inward of it, is the long rule's charge
-    fam = spreads.Family.gaussian("px", 0.0, 10.0)
+    fam = gaussian("px", 0.0, 10.0)
     args = (float(np.median(long_rule.inner_max)), 1, rect.ends("top"))
     rest = (True, fam, snap.page_edge_across(rect, "top", rect.ends("top")), measured_model().edge_share, 0.0, 1.0)
     kw = dict(opposite=-rect.beta["bottom"])  # the bottom side, at the page's bottom edge

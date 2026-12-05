@@ -159,8 +159,8 @@ def measured_model():
     the box families rest on three boxes, see the plan's rows)."""
     from sfzmaps.frame import spreads
 
-    side = spreads.Family.gaussian("px", 1.9, 9.5)
-    point = spreads.Family.gaussian("px", 0.0, 9.5)
+    side = gaussian("px", 1.9, 9.5)
+    point = gaussian("px", 0.0, 9.5)
     w, mu, sd = zip(*FIT_ARC)
     fit_arc = spreads.Family("px", tuple(v / sum(w) for v in w), mu, sd)
     return spreads.BorderModel(
@@ -173,6 +173,13 @@ def measured_model():
         page_counts={"rounded": 18, "square": 33}, radius_within=RADIUS_WITHIN,
         cover_fillet=_family("log share", COVER_FILLET), cover_square=_family("log share", COVER_SQUARE),
         cover_counts=dict(COVER_COUNTS))
+
+
+def gaussian(scale, mean, sd):
+    """A one-Gaussian `spreads.Family` on `scale`."""
+    from sfzmaps.frame import spreads
+
+    return spreads.Family(scale, (1.0,), (float(mean),), (float(sd),))
 
 
 def _family(scale, rows):
@@ -381,8 +388,7 @@ def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=Non
     return lum.astype(np.float32), p.astype(np.float32), truth
 
 
-# How far a hand-placed label vertex sits from the line it was put on: frame-facts 4b, "the labelled edge scatters
-# about its fit by a robust sd of p50 1.1 px" (the training labels).
+# How far a hand-placed label vertex sits from the line it was put on (px sd): a chosen synthetic value, about a pixel.
 LABEL_SCATTER = 1.1
 ARC_STEP = 30.0  # px between label vertices along a corner arc: label rule 2 ("points every ~30 px along it")
 BOW_STEP = 350.0  # px between label vertices along a bowed side: label rule 8 ("every 300-400 px")

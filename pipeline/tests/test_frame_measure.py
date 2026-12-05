@@ -87,7 +87,7 @@ def test_label_frame_reads_square_box_fillet_and_page_edges():
 
 @pytest.mark.parametrize("seed", range(3))
 def test_label_kinds_hold_under_a_hands_vertex_scatter(seed):
-    # vertices moved by the measured hand scatter (LABEL_SCATTER, frame-facts 4b): a jittered square corner is not a
+    # vertices moved by a hand's scatter (LABEL_SCATTER, a chosen synthetic value): a jittered square corner is not a
     # tiny box or fillet, and the box and the fillet are still read (the radius is not asserted: at mid-arc the
     # fitted radius moves ~2.4x a vertex's radial error)
     poly = synthetic_label(1200, 900, phi=0.5, offsets=SMALL_OFFS, top_left="fillet", r=RADIUS,

@@ -25,9 +25,9 @@ determine what is frame and what is not frame and then, starting from that borde
 6. the kept region is one piece, the removed blocks its only holes.
 
 Each side and corner keeps its posterior (`Cut`), so the least certain pages can be listed for the eye (spec section
-7). No threshold, window, bound or price is typed here; `Params.lam_block` and the blocks' bounds belong to the block
-step (spec "Known remainder"). A page listed with several maps keeps the per-pixel decision (`decide.decide`) on the
-network's chances.
+7). No threshold, window or price is typed here. Two bounds are typed elsewhere, to be measured: the block step's
+(`Params.lam_block` and the blocks' bounds) and the printed-rule finder's tilt range (`rules.ANGLE_MAX`). A page
+listed with several maps keeps the per-pixel decision (`decide.decide`) on the network's chances.
 
 The year (design spec 2026-12-03-frame-year-level, section 5) runs the chain in passes over a series' pages:
 `sides_pass` (steps 1-3's candidates, a `SidesRecord`) on every page, `year.infer_year` over the records' sheets,
@@ -62,9 +62,6 @@ from sfzmaps.frame.geometry import (
 from sfzmaps.frame.spreads import BorderModel
 
 log = logging.getLogger(__name__)
-
-ANGLE_MAX = 2.5  # degrees: read only by `rules._angles` (issue 72), the rule finder's trial setting
-
 
 @dataclass(frozen=True)
 class Params:

@@ -8,7 +8,7 @@ import math
 import numpy as np
 
 from sfzmaps.frame import spreads
-from synthetic_frame import measured_model
+from synthetic_frame import gaussian, measured_model
 
 # table row "fitted side about the labelled side": median +1.9 px (inward), robust sd 9.5 px, 174 rule sides
 SIDE_MEAN, SIDE_SD, SIDES = 1.9, 9.5, 174
@@ -65,7 +65,7 @@ def test_the_measured_tails_take_a_second_component():
     rng = np.random.default_rng(0)
     x = np.r_[rng.normal(SIDE_MEAN, SIDE_SD, 166), rng.normal(0.0, 60.0, 8)]
     fam, _ = spreads.fit_family(x, np.arange(SIDES) % 4, "px")
-    one = spreads.Family.gaussian("px", SIDE_MEAN, SIDE_SD)
+    one = gaussian("px", SIDE_MEAN, SIDE_SD)
     assert len(fam.weights) >= 2
     assert fam.logpdf(np.array([75.0]))[0] > one.logpdf(np.array([75.0]))[0] + 10
 

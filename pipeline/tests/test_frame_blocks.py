@@ -65,7 +65,8 @@ def test_blocks_are_bounded_by_the_labels():
     lum[disc] = 0.5
     p[:, disc] = BLOCK_P[:, None]
     D = cost_field(p, lum)
-    got = blocks.block_shapes(p, D, np.ones((h, w), bool), Frame(), bounds, Params(lam_block=0.0))
+    kept = np.ones((h, w), bool)
+    _, got = blocks.accept(blocks.candidates(p, D, kept, Frame(), bounds), D, kept, 0.0)
     assert got
     for b in got:
         if b.kind == "ellipse":
@@ -102,8 +103,8 @@ def test_map_shaped_false_block_is_refused():
     lam = 1.5 * arm  # between one arm's gain and the whole L's
     assert -D[L].sum() > lam
     bounds = blocks.BlockBounds(rect_max=(600.0, 100.0), ellipse_max=(300.0, 300.0))
-    got = blocks.block_shapes(p, D, np.ones((h, w), bool), Frame(), bounds, Params(lam_block=lam))
-    removed = blocks.blocks_mask(got, (h, w))
+    kept = np.ones((h, w), bool)
+    removed, _ = blocks.accept(blocks.candidates(p, D, kept, Frame(), bounds), D, kept, lam)
     assert not (removed & L).any()
     assert (removed & R).sum() >= 0.95 * R.sum()
 

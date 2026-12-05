@@ -256,7 +256,8 @@ def _d_side(a, b):
 
 
 def _d_fillet(a, b, r):
-    """Signed distance inward of a fillet of radius r with the corner's sides (as `corners._fillet_distance`)."""
+    """Signed distance inward of a fillet of radius r with the corner's sides: the arc's (r less the distance to its
+    centre, inf where a or b is at least r) or the nearer side's, whichever is less."""
     near = (a < r) & (b < r)
     with np.errstate(invalid="ignore"):
         arc = np.where(near, r - np.hypot(a - r, b - r), np.inf)

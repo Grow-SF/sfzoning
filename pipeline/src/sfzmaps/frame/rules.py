@@ -1,7 +1,7 @@
 """A printed rule is one thing (design spec, amendment 5: every rule takes its mean reading).
 
-A *rule* is a connected stroke of ink that runs straight for a long way along the page (within the frame search's
-angle range) and is thin across: frame rules and legend bars are rules; hatching, lettering, corner arcs and solid
+A *rule* is a connected stroke of ink that runs straight for a long way along the page (within ANGLE_MAX of square)
+and is thin across: frame rules and legend bars are rules; hatching, lettering, corner arcs and solid
 blocks are not.  Every px of a rule shares one set of chances, the ink-weighted mean of the model's chances along it,
 so a stroke the model read two ways (on 2000-digital-su p11, half of the top frame rule as map) is decided whole by
 the straight-line cut.  The mean keeps each rule's expected ink in each class as the model gave it, so the cut's cost
@@ -19,13 +19,12 @@ import numpy as np
 
 RUN = 201  # px: ink must run at least this far along a rule (trial setting; 101 measured the same, 401 lost a gain)
 ACROSS = 61  # px: ... and be thinner than this across it (trial setting; the thickest labelled bars are ~30 px)
-ANGLE_STEP = 0.5  # degrees: the directions tried, every this much over +-shape.ANGLE_MAX (trial setting)
+ANGLE_MAX = 2.5  # degrees: the labels' 95% tilt widened by half and rounded: a typed bound, to be measured
+ANGLE_STEP = 0.5  # degrees: the directions tried, every this much over +-ANGLE_MAX (trial setting)
 INK = 0.5  # ink (1 - lum) above this is a stroke (trial setting)
 
 
 def _angles() -> np.ndarray:
-    from sfzmaps.frame.shape import ANGLE_MAX  # here, not at the top: shape imports this module
-
     return np.arange(-ANGLE_MAX, ANGLE_MAX + 1e-9, ANGLE_STEP)
 
 

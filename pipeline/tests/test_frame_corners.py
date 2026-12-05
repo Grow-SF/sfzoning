@@ -8,7 +8,7 @@ import pytest
 from scipy.special import logsumexp
 
 from sfzmaps.frame import corners, geometry, shape, snap
-from synthetic_frame import COVER_SQUARE, RULE_READING, SIDES, make_border_page, measured_model
+from synthetic_frame import COVER_SQUARE, RULE_READING, SIDES, gaussian, make_border_page, measured_model
 
 # frame offsets: top 81 px (0.045 of 1800, the 1964 frame rule), bottom 140, left 180, right 150
 OFFS = {"top": 81.0, "bottom": 140.0, "left": 180.0, "right": 150.0}
@@ -177,6 +177,13 @@ def test_the_corner_pieces_and_arc_strokes_read_only_where_they_can_be():
         assert alone is not None and all(np.array_equal(x, y) for x, y in zip(alone, paged, strict=True))
 
 
+def _fillet_distance(a, b, r):
+    """Signed inward distance to the arc of a fillet of radius r, inf where a point is beyond the arc's square (a or b
+    at least r): the corner's sides are nearer there."""
+    near = (a < r) & (b < r)
+    return np.where(near, r - np.hypot(a - r, b - r), np.inf)
+
+
 def test_the_fillet_likelihoods_are_the_corners_likelihood_with_each_arc():
     # `fillet_loglik` at each radius is `loglik` with that fillet's arc (perimeter shortened by it), and the page-radius
     # integral of several corners at once is each corner's own, the Gaussian over log r about log R weighing each unit
@@ -191,7 +198,7 @@ def test_the_fillet_likelihoods_are_the_corners_likelihood_with_each_arc():
     sc = corners._Scorer(d, ("top", "left"), SimpleNamespace(elsewhere_share=0.2), m, (1800, 2400), 8000.0)
     radii = np.arange(1.0, 801.0)
     ll = sc.fillet_loglik(radii)
-    want = [sc.loglik(corners._fillet_distance(sc.a, sc.b, r), m.point_arc, 8000.0 + (np.pi / 2 - 2.0) * r)
+    want = [sc.loglik(_fillet_distance(sc.a, sc.b, r), m.point_arc, 8000.0 + (np.pi / 2 - 2.0) * r)
             for r in radii]
     assert np.allclose(ll, want, rtol=1e-12, atol=0.0)
     lls = np.stack([ll, ll[::-1], np.zeros(len(radii))])
@@ -371,9 +378,8 @@ def _wide_box_chain(lum, p):
     """`_chain` with the measured box-edge spread (fit_box, wide enough that a rule across the page is in reach)."""
     import dataclasses
 
-    from sfzmaps.frame.spreads import Family
     fr, fit, net_out, pts, lum, p, lines, model, shape = _chain(lum, p)
-    model = dataclasses.replace(model, fit_box=Family.gaussian("px", *FIT_BOX_MEASURED))
+    model = dataclasses.replace(model, fit_box=gaussian("px", *FIT_BOX_MEASURED))
     return fr, fit, net_out, pts, lum, p, lines, model, shape
 
 

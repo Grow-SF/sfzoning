@@ -31,8 +31,9 @@ those pieces reads as the ink-weighted mean over its pieces of the chance that t
 quantity that curve was fitted to predict.
 
 The side then follows the chosen rule's inner edge (toward the map), fitted from that rule's own ink as a straight
-line with a bow; a page-edge side is the page's own edge (offset 0). No tilt or bow bound and no slide: the printed
-rule decides.
+line with a bow; a page-edge side is the page's own edge (offset 0). The side has no tilt or bow bound of its own and
+no slide: the printed rule decides (the rules themselves are found within `rules.ANGLE_MAX` of square, a typed
+bound).
 
 Coordinates are the rectangle's (`Canvas.page(rect.phi, h, w)`): for top and bottom the along coordinate is u and
 the across coordinate v, for left and right along is v and across u; `inward` is +1 for top and left (across grows

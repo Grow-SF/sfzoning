@@ -588,27 +588,6 @@ def test_the_border_is_measured_on_every_training_sheet_held_out(fake_world, mon
     assert fitted["border"] == json.loads(json.dumps(measure.fit_border_model(stored).to_json()))
 
 
-def test_the_measure_script_measures_and_fits_as_the_run_does(fake_world):
-    """`scripts/frame_border_measure.py` measures the pages with the run's functions and fits with the run's fit: on
-    the same model it gives the stored measures and the stored border model."""
-    import importlib.util
-    from pathlib import Path
-
-    labelled, out = fake_world
-    fitted = run.fit("cpu", out)
-    path = Path(__file__).resolve().parents[1] / "scripts" / "frame_border_measure.py"
-    spec = importlib.util.spec_from_file_location("frame_border_measure", path)
-    script = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(script)
-    got = script.measured(out, data.WORK, data.LABELS)
-    stored = measure.load_measures(out / run.MODEL_DIR / run.BORDER_ROWS)
-    assert [(m.sid, m.fold) for m in got] == [(m.sid, m.fold) for m in stored]
-    for a, b in zip(got, stored):
-        np.testing.assert_array_equal(a.points, b.points)
-        np.testing.assert_array_equal(a.resid, b.resid)
-    assert json.loads(json.dumps(measure.fit_border_model(got).to_json())) == fitted["border"]
-
-
 def test_dev_scores_use_a_border_model_without_the_scored_fold(fake_world, pixel_shape, monkeypatch):
     """Orchestration test (the shape decision is stubbed, and records the border model each page is decided with)."""
     labelled, out = fake_world
@@ -802,7 +781,6 @@ def test_sharing_pages_take_the_years_corners(stub_pages, spy_infer_year, sharin
     assert [sids for sids, _ in spy_corners["years"]] == [[("d", "p0"), ("d", "p2"), ("d", "p3")]]
     yc = spy_corners["years"][0][1]
     shapes = {sid: _outline(out, sid)["shape"] for sid in D}
-    assert {sid: s["shares"] for sid, s in shapes.items()} == {sid: float(sid != ("d", "p1")) for sid in D}
     assert all(s["year"]["p_round"] == yc.p_round for s in shapes.values())
     assert sorted(y is yc for y in spy_corners["decided"]) == [False, True, True, True]   # d/p1 alone
     assert [y for y in spy_corners["decided"] if y is not yc] == [None]

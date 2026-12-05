@@ -30,7 +30,7 @@ OVERHANG = measure.overhang_table(OVERHANG_MIX, YEAR_SIZE, 8000.0)  # on cells p
 SIDE_OFF = 0.5 / 176  # the Jeffreys predictive of no count over ~176 framed sides
 SIZE = 1000.0  # the year's frame width and height (px)
 PAGE = (1250, 1160)  # (h, w): the frame's free share of the page about the measured means (0.80, 0.86)
-JITTER = (0.0, 5.0, -5.0, 2.5, -2.5, 1.0)  # a tight year's sheets: within +- 5 px (the debug-2 table's 6216 +- 5)
+JITTER = (0.0, 5.0, -5.0, 2.5, -2.5, 1.0)  # a tight year's sheets: within +- 5 px (a chosen synthetic spread)
 
 
 def _model():

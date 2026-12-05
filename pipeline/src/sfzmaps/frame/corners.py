@@ -322,12 +322,12 @@ class _Scorer:
         R = np.atleast_1d(np.asarray(R, np.float64))
         ls = self.model.point_side.logpdf(self.side)[:, None]
         a, b, side = self.a[:, None], self.b[:, None], self.side[:, None]
-        far = np.maximum(a, b)  # a point is beyond the arc's square (`_fillet_distance`) at radii up to this
+        far = np.maximum(a, b)  # a point is beyond the arc's square (a or b at least r) at radii up to this
         out = np.empty(len(R))
         step = max(1, _BLOCK // max(len(self.a), 1))
         for k in range(0, len(R), step):
             r = R[k:k + step]
-            d_arc = np.hypot(a - r, b - r)  # `_fillet_distance` where the point is in the arc's square
+            d_arc = np.hypot(a - r, b - r)  # the arc's inward distance is r less this, in its square
             np.subtract(r, d_arc, out=d_arc)
             on = far < r
             on &= d_arc < side
@@ -352,15 +352,6 @@ def _logaddexp_into(x: np.ndarray, c: float) -> np.ndarray:
     np.log1p(x, out=x)
     x += top
     return x
-
-
-def _fillet_distance(a: np.ndarray, b: np.ndarray, R) -> np.ndarray:
-    """Signed inward distance to the arc of a fillet of radius R (columns of R broadcast against points), inf where
-    a point is beyond the arc's square (a or b at least R): the corner's sides are nearer there."""
-    R = np.asarray(R, np.float64)
-    a, b = a[:, None] if R.ndim else a, b[:, None] if R.ndim else b
-    near = (a < R) & (b < R)
-    return np.where(near, R - np.hypot(a - R, b - R), np.inf)
 
 
 def _span_cols(span: tuple[float, float]) -> np.ndarray:
