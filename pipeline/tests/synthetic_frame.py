@@ -28,7 +28,6 @@ _BASE = np.array([[0.95, 0.04, 0.01], [0.04, 0.95, 0.01], [0.08, 0.02, 0.90]], n
 # 0.933; n 177 sides of 48 pages, 27% at or below even odds), the rules further out median 0.859 (robust sd 0.180;
 # n 137); the innermost rule sits a median 2 px (max 8) outside the labelled edge.
 RULE_READING = (0.680, 0.859)  # (innermost rule, rules further out): the medians
-RULE_READING_INNER_P25 = 0.448  # the innermost rule's p25: a rule read as map at even odds
 # The runs of a labelled framed side the network's held-out border does not hold (no border point the page's fitted
 # rectangle puts on the side; runs reaching the side's ends left out): the plan's "Measured values" row "runs of a
 # framed side the border does not hold", measured by `scripts/frame_border_measure.py`. 16 runs on 175 framed sides
@@ -37,15 +36,15 @@ WOBBLE_RUN_P95 = 9.4  # network patches (the page's long side / `layout.LONG_PAT
 # The radius the decision fits to a fillet piece's border points (`corners._fit_radius`) less the labelled arc's face,
 # both about the fitted rectangle, on the 72 labelled fillets of the 51 training pages: two Gaussians (weight, mean px,
 # sd px), the count by held-out likelihood with a collapsing fold scored by its best smaller fit (the plan's
-# "Measured values" row "fitted arc about the labelled arc", `scripts/frame_border_measure.py`, fix round 2).
+# "Measured values" row "fitted arc about the labelled arc", `scripts/frame_border_measure.py`).
 FIT_ARC = ((0.9249, 3.21, 37.16), (0.0751, 262.88, 197.97))
-# The border points about a labelled framed side, as measured (`point_side` of `scripts/frame_border_measure.py`,
-# Task 5 fix round 1: 651,826 points of the framed sides of 51 training pages, the median +0.76 px taken off): four
-# Gaussians (weight, mean px, sd px), the heavy tails included.
+# The border points about a labelled framed side, as measured (`point_side` of `scripts/frame_border_measure.py`:
+# 651,826 points of the framed sides of 51 training pages, the median +0.76 px taken off): four Gaussians (weight,
+# mean px, sd px), the heavy tails included.
 POINT_SIDE = ((0.0585, 99.32, 141.39), (0.1373, -7.86, 31.29), (0.5870, 3.63, 8.52), (0.2171, -11.31, 6.74))
 
 
-# The sizes of the training labels (`measure.fit_border_model`, Task 5 fix round 2): the three labelled legend boxes'
+# The sizes of the training labels (`measure.fit_border_model`): the three labelled legend boxes'
 # depths as shares of the page's long side (across the box's top/bottom side, across its left/right side: 1960/1,
 # 1975 p02, 1980-1990-zoning p01), and the 18 rounded pages' radii: (pages, the mean of their log shares, the
 # predictive's scale sd sqrt(1 + 1 / n)), a fillet's log share about its page's mean: the pooled within-page sd
@@ -54,8 +53,8 @@ BOX_DEPTHS = ((0.1860, 0.2075), (0.2074, 0.1867), (0.2690, 0.2421))
 PAGE_RADII = (18, -3.1855, 0.1914)
 RADIUS_WITHIN = 0.0448
 # The printed-arc coverage (`corners.arc_cover`) at the 72 labelled fillets and the 94 labelled square corners between
-# two framed sides of the training pages (`measure.fit_border_model`, Task 5 fix round 2): corners with no arc stroke,
-# with the whole quarter arc covered, and the log coverage of the rest (weight, mean, sd).
+# two framed sides of the training pages (`measure.fit_border_model`): corners with no arc stroke, with the whole
+# quarter arc covered, and the log coverage of the rest (weight, mean, sd).
 COVER_COUNTS = {"fillet": 72, "fillet_none": 0, "fillet_full": 50, "square": 94, "square_none": 2, "square_full": 0}
 COVER_FILLET = ((0.4709, -1.8127, 1.3098), (0.5291, -0.0417, 0.0301))
 COVER_SQUARE = ((1.0, -4.1099, 1.5054),)
@@ -81,20 +80,12 @@ def _turn(phi, X, Y, cx, cy):
     return math.cos(t) * dx + math.sin(t) * dy, -math.sin(t) * dx + math.cos(t) * dy
 
 
-def make_page(h=900, w=1200, phi=1.2, offset=None, bow_top=0.0, arc=0.0, notch=None, blocks=False,
-              blank_strip=0, gap=0, seed=0):
+def make_page(h=900, w=1200, phi=1.2, offset=None, blocks=False, seed=0):
     """(lum, p, truth) of a synthetic page.
 
     offset: side -> px inward of the page edge (None: no frame on that side); default a frame on all four sides.
-    bow_top: the top side's inward bow at its middle (a parabola, zero where it meets the left and right sides).
-    arc: the fillet radius at every corner between two framed sides (tangent to both).
-    notch: dict(side="bottom", psi, a0, a1, d): a ruled box cut from the kept region at angle psi, along in [a0, a1)
-        and inward distance e < d in the psi-turned frame (the spike's form); `ruled=False` leaves out the rule
-        along its three inner sides; `ink` is the share of the box's inside that is ink (default 0.15).
     blocks: a ruled legend (rectangle) and a badge (circle) inside, called "removed block".
-    blank_strip: a strip this wide just inside the left side with no ink, which the chances call "outside".
-    gap: blank paper this wide (called map) just inside every framed side, between the rule and the map's ink.
-    truth: phi, offset, beta, bow_top, arc, K (the kept region), cls (0 map, 1 outside, 2 removed block)."""
+    truth: phi, offset, beta, K (the kept region), cls (0 map, 1 outside, 2 removed block)."""
     rng = np.random.default_rng(seed)
     if offset is None:
         offset = {"top": 80.0, "bottom": 70.0, "left": 90.0, "right": 75.0}
@@ -108,12 +99,7 @@ def make_page(h=900, w=1200, phi=1.2, offset=None, bow_top=0.0, arc=0.0, notch=N
     inf = np.full((h, w), np.inf)
     dist = {s: inf for s in SIDES}
     if framed["top"]:
-        bow = 0.0
-        if bow_top:
-            lo, hi = beta["left"], -beta["right"]
-            m, hw = (lo + hi) / 2, (hi - lo) / 2
-            bow = bow_top * (1 - ((u - m) / hw) ** 2)
-        dist["top"] = v - (beta["top"] + bow)
+        dist["top"] = v - beta["top"]
     if framed["bottom"]:
         dist["bottom"] = -v - beta["bottom"]
     if framed["left"]:
@@ -134,27 +120,7 @@ def make_page(h=900, w=1200, phi=1.2, offset=None, bow_top=0.0, arc=0.0, notch=N
         d = dist[s]
         ink[span & (d < 0) & (d >= -5)] = 1
         ink[span & (d < -15) & (d >= -30)] = 1
-    cut_arc = np.zeros((h, w), bool)
-    if arc > 0:
-        for s1, s2 in CORNERS:
-            if not (framed[s1] and framed[s2]):
-                continue
-            a, b = dist[s1], dist[s2]
-            near = (a >= 0) & (b >= 0) & (a < arc) & (b < arc)
-            delta = np.hypot(a - arc, b - arc)
-            cut_arc |= near & (delta > arc)
-            ink[near & (delta > arc) & (delta < arc + 4)] = 1
-    K = inside & ~cut_arc
-    if notch:
-        un, vn = _turn(notch["psi"], X, Y, cx, cy)
-        e, al = {"top": (vn, un), "bottom": (-vn, un), "left": (un, vn), "right": (-un, vn)}[notch["side"]]
-        N = (al >= notch["a0"]) & (al < notch["a1"]) & (e < notch["d"]) & K
-        strip = N & ((e >= notch["d"] - 4) | (al < notch["a0"] + 4) | (al >= notch["a1"] - 4))
-        if not notch.get("ruled", True):  # no rule: the strip gets the box's own 15% ink
-            strip = np.zeros((h, w), bool)
-        ink[strip] = 1
-        ink[N & ~strip & (rng.random((h, w)) < notch.get("ink", 0.15))] = 1
-        K &= ~N
+    K = inside
     B = np.zeros((h, w), bool)
     if blocks:
         r = (u >= -410) & (u < -260) & (v >= 190) & (v < 300)
@@ -166,25 +132,14 @@ def make_page(h=900, w=1200, phi=1.2, offset=None, bow_top=0.0, arc=0.0, notch=N
         ink[circ & (e_ > 26)] = 1
         ink[circ & (e_ <= 26) & (rng.random((h, w)) < 0.25)] = 1
         B = (r | circ) & K
-    strip = np.zeros((h, w), bool)
-    if blank_strip:
-        strip = K & (dist["left"] < blank_strip)
-    if gap:
-        for s in SIDES:
-            if framed[s]:
-                strip |= K & (dist[s] < gap)
-    mapink = K & ~B & ~strip
+    mapink = K & ~B
     ink[mapink] = (rng.random((h, w)) < 0.2)[mapink]
     cls = np.where(K & ~B, 0, 1).astype(np.uint8)
     cls[B] = 2
-    called = cls.copy()
-    if blank_strip:
-        called[K & (dist["left"] < blank_strip)] = 1
-    p = _BASE[called].transpose(2, 0, 1) * rng.uniform(0.8, 1.2, (3, h, w)).astype(np.float32)
+    p = _BASE[cls].transpose(2, 0, 1) * rng.uniform(0.8, 1.2, (3, h, w)).astype(np.float32)
     p /= p.sum(0, keepdims=True)
     lum = 1.0 - ink
-    truth = dict(phi=phi, offset={s: (offset[s] if framed[s] else 0.0) for s in SIDES}, beta=beta,
-                 bow_top=bow_top, arc=arc, K=K, cls=cls)
+    truth = dict(phi=phi, offset={s: (offset[s] if framed[s] else 0.0) for s in SIDES}, beta=beta, K=K, cls=cls)
     return lum.astype(np.float32), p.astype(np.float32), truth
 
 
@@ -193,7 +148,7 @@ def measured_model():
     inward, robust sd 9.5 px, 174 rule sides of 51 training pages) for the fitted side and box edge, the measured
     `FIT_ARC` for the fitted arc; 30 of 204 sides the page edge; corners 129 square, 3 box,
     72 fillet; pages 18 rounded, 33 square; the sizes as `measure.fit_border_model` reads them from the training
-    labels (Task 5 fix round 2): `BOX_DEPTHS`, the three training boxes' two depths, jointly (`spreads.Predictive`),
+    labels: `BOX_DEPTHS`, the three training boxes' two depths, jointly (`spreads.Predictive`),
     `PAGE_RADII` the 18 rounded pages' radii (each the mean of its four fillets' log shares, `spreads.Predictive`)
     and `RADIUS_WITHIN` a fillet's log share about its page's; the printed-arc coverage `COVER_*`.
 
@@ -260,9 +215,10 @@ def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=Non
         box's other rules and the outer arcs (outer); `called` its class at even odds; None: the frame's ink reads as
         the region it lies in.  Measured on the training pages beside framed sides (`RULE_READING`); the box's and
         the arcs' rules take the same readings, as no reading of them is measured.
-    truth: make_page's keys (phi, offset, beta, bow_top, arc, K, cls) and `called` (the network's class per px:
-        0 map, 1 outside, 2 removed block), `inner_line` (mask), `wobble_strip` (mask), `box_inner` (side -> the
-        box edge's offset px inward of the page edge), `map_ink` (mask: map ink of the kept map)."""
+    truth: make_page's keys (phi, offset, beta, K, cls), `bow_top`, `arc` (the fillet radius, 0 without one),
+        `called` (the network's class per px: 0 map, 1 outside, 2 removed block), `inner_line` (mask),
+        `wobble_strip` (mask), `box_inner` (side -> the box edge's offset px inward of the page edge), `map_ink`
+        (mask: map ink of the kept map)."""
     rng = np.random.default_rng(seed)
     framed = {s: offset.get(s) is not None for s in SIDES}
     border = dict.fromkeys(SIDES, 0.0) | dict(border or {})

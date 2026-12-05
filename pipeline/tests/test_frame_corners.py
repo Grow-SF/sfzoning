@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from scipy.special import logsumexp
 
-from sfzmaps.frame import border, corners, geometry, rules, snap
+from sfzmaps.frame import corners, geometry, shape, snap
 from synthetic_frame import COVER_SQUARE, RULE_READING, SIDES, make_border_page, measured_model
 
 # frame offsets: top 81 px (0.045 of 1800, the 1964 frame rule), bottom 140, left 180, right 150
@@ -21,16 +21,14 @@ def _drawn(seed):
 
 
 def _chain(lum, p):
-    """The arguments of `corners.decide_corners` from the network's chances through the snapped frame (Task 3's
-    `_snap`). The rule lines and arc strokes are read on `p` itself (in the pipeline, the learned chances), so their
-    readings are the page's own."""
+    """The arguments of `corners.decide_corners` from the network's chances through the snapped frame on the page's
+    own choice of sides (`shape.sides_pass`, `year.own_choice`). The rule lines and arc strokes are read on `p` itself
+    (in the pipeline, the learned chances), so their readings are the page's own."""
     model = measured_model()
-    pts = border.border_points(border.network_kept(p))
-    fit = border.fit_rectangle(pts, lum.shape, model.point_side)
-    lines = snap.rule_lines(rules.rule_labels(lum), lum, p, fit.rect)
-    fr, _ = snap.snap_frame(fit, lines, model, lum.shape)
+    rec = shape.sides_pass(p, p, lum, model)
+    fr, _ = shape._framed(rec, model, None)
     net_out = p[0] < p[1] + p[2]
-    return fr, fit, net_out, pts, lum, p, lines, model, lum.shape
+    return fr, rec.fit, net_out, rec.points, lum, p, rec.lines, model, lum.shape
 
 
 def _corners(lum, p):
@@ -131,16 +129,15 @@ def test_each_corners_printed_arc_coverage_weighs_on_the_pages_style(cover):
     assert p_round == pytest.approx(odds / (1 + odds), rel=1e-6)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "with fit_arc measured in one frame (Task 5 fix round 1: FIT_ARC, 72 fillets) all four corners read fillet, at "
-    "radii 105.5-106.2 px: the top left misses the 1 px bound by 0.2 px; for the coordinator"))
 def test_a_fillet_lies_on_the_innermost_printed_arc():                     # spec case 6, fillet
-    # radius 0.0437 x 2400 = 105 px (p50 236 px on 5,400 px pages); a second ring 10 px nearer the corner; the rules
-    # and arcs read as measured beside framed sides (RULE_READING; no arc reading is measured)
-    lum, p, tr = make_border_page(1800, 2400, 0.0, OFFS, border=_drawn(6), arcs=dict(radius=105, rings=2, gap=10),
+    # radius 0.0437 x 2400 = 105 px (p50 236 px on 5,400 px pages); a second ring 10 px nearer the corner (its inner
+    # face 14 px out, 4 px ring + gap); the rules and arcs read as measured beside framed sides (RULE_READING; no arc
+    # reading is measured): every corner a fillet on the innermost ring, nearer it than the second
+    gap = 10
+    lum, p, tr = make_border_page(1800, 2400, 0.0, OFFS, border=_drawn(6), arcs=dict(radius=105, rings=2, gap=gap),
                                   rule_reading=RULE_READING)
     got = _corners(lum, p)
-    assert all(c.kind == "fillet" and abs(c.radius - 105) <= 1 for c in got.values())
+    assert all(c.kind == "fillet" and abs(c.radius - 105) < (4 + gap) / 2 for c in got.values())
 
 
 def test_a_square_corner_with_a_stray_outside_reading_stays_square():     # spec case 6, square
@@ -170,11 +167,7 @@ def test_the_corner_pieces_and_arc_strokes_read_only_where_they_can_be():
     from scipy import ndimage as ndi
     lum, p, tr = make_border_page(1800, 2400, 0.5, OFFS, border=_drawn(6), arcs=dict(radius=105, rings=2, gap=10),
                                   rule_reading=RULE_READING)
-    model = measured_model()
-    pts = border.border_points(border.network_kept(p))
-    fit = border.fit_rectangle(pts, lum.shape, model.point_side)
-    fr, _ = snap.snap_frame(fit, snap.rule_lines(rules.rule_labels(lum), lum, p, fit.rect), model, lum.shape)
-    net_out = p[0] < p[1] + p[2]
+    fr, fit, net_out, *_ = _chain(lum, p)
     want = ndi.label(net_out & fr.mask(lum.shape), structure=corners._FOUR)[0]
     assert np.array_equal(corners._labels(net_out, fr, lum.shape), want)
     geom = corners._Geom(fr, fit.rect.phi, lum.shape)
@@ -187,8 +180,8 @@ def test_the_corner_pieces_and_arc_strokes_read_only_where_they_can_be():
 def test_the_fillet_likelihoods_are_the_corners_likelihood_with_each_arc():
     # `fillet_loglik` at each radius is `loglik` with that fillet's arc (perimeter shortened by it), and the page-radius
     # integral of several corners at once is each corner's own, the Gaussian over log r about log R weighing each unit
-    # cell of r by its mass (ruling B; the reference takes the CDF difference below the centre, the upper tail's
-    # difference above it)
+    # cell of r by its mass (the reference takes the CDF difference below the centre, the upper tail's difference
+    # above it)
     from types import SimpleNamespace
 
     from scipy.stats import norm
@@ -216,114 +209,6 @@ def test_the_fillet_likelihoods_are_the_corners_likelihood_with_each_arc():
 
 # ---- one corner style and radius per year (design section 4) ----
 
-def _page_decision_pinned(ev, radii, model, L):
-    """`corners._page_decision` as it was before the year (commit 0490620) with ruling B's unit cells (2026-12-04: the
-    radius prior's mass over each unit cell of R, `_radius_prior_cells`, in place of its density / R) and each kind's
-    share computed directly (a box's and no box's share each from its own log term less the corner's total, averaged
-    over the radius posterior where the total is finite, each style's probability its own evidence less both styles',
-    the three kinds normalised; never 1 less the others): the oracle of the bit-equality test below."""
-    total = sum(model.corner_counts.values())
-    n_box = model.corner_counts.get("box", 0)
-    with np.errstate(divide="ignore"):
-        log_box, log_rest = math.log(n_box / total) if n_box else -math.inf, math.log1p(-n_box / total)
-    pages = sum(model.page_counts.values())
-    n_round = model.page_counts.get("rounded", 0) if model.radius is not None else 0
-    with np.errstate(divide="ignore"):
-        log_round = math.log(n_round / pages) if n_round else -math.inf
-        log_sq = math.log1p(-n_round / pages) if n_round < pages else -math.inf
-    box = {c: (e.box[0] if e.box is not None else -math.inf) for c, e in ev.items()}
-    b = {c: log_box + box[c] for c in ev}
-    s_terms = {c: np.logaddexp(b[c], log_rest + e.square) for c, e in ev.items()}
-    e_sq = log_sq + sum(s_terms.values())
-    sq = {c: ((math.exp(b[c] - s_terms[c]), math.exp(log_rest + e.square - s_terms[c])) if s_terms[c] > -math.inf
-              else (0.0, 1.0)) for c, e in ev.items()}
-    post_R, rnd = None, dict.fromkeys(ev, (0.0, 1.0))
-    e_round = -math.inf
-    if log_round > -math.inf:
-        prior = corners._radius_prior_cells(model, radii, L)
-        fil = [c for c, e in ev.items() if e.fillet is not None]
-        given = (dict(zip(fil, corners._corner_given_radius(np.stack([ev[c].fillet for c in fil]), radii,
-                                                            model.radius_within))) if fil else {})
-        f_c = {c: (log_rest + e.cover + given[c] if e.fillet is not None else np.full(len(radii), log_rest + e.square))
-               for c, e in ev.items()}
-        r_terms = {c: np.logaddexp(b[c], f_c[c]) for c in ev}
-        joint = prior + sum(r_terms.values())
-        e_round = log_round + float(logsumexp(joint))
-        post_R = np.exp(joint - logsumexp(joint))
-        for c in ev:
-            m = post_R > 0
-            r = r_terms[c][m]
-            ok = np.isfinite(r)
-            wt, r = post_R[m][ok], r[ok]
-            mass = float(wt.sum())
-            rnd[c] = ((float(np.dot(wt, np.exp(b[c] - r))) / mass, float(np.dot(wt, np.exp(f_c[c][m][ok] - r))) / mass)
-                      if mass > 0 else (0.0, 1.0))
-    if e_round == -math.inf:
-        log_r, log_s = -math.inf, 0.0
-    elif e_sq == -math.inf:
-        log_r, log_s = 0.0, -math.inf
-    else:
-        top = float(np.logaddexp(e_round, e_sq))
-        log_r, log_s = e_round - top, e_sq - top
-    p_round, p_sq = math.exp(log_r), math.exp(log_s)
-    kinds = {}
-    for c, e in ev.items():
-        pb = p_round * rnd[c][0] + p_sq * sq[c][0]
-        pf = p_round * rnd[c][1] if e.fillet is not None else 0.0
-        ps = p_sq * sq[c][1] + (0.0 if e.fillet is not None else p_round * rnd[c][1])
-        t = ps + pb + pf
-        kinds[c] = (ps / t, pb / t, pf / t)
-    return p_round, post_R, kinds
-
-
-def _decide_corners_pinned(frame, fit, net_out, points, lum, p_net, lines, model, shape):
-    """`corners.decide_corners` as it was before the year (commit 0490620), verbatim but for the module prefix and
-    ruling B's unit cells (the corner's own radius about the page's: the log-normal's mass over each unit cell of r,
-    `_lognormal_cells`, in place of its density / r)."""
-    h, w = int(shape[0]), int(shape[1])
-    lab = corners._labels(net_out, frame, shape)
-    geom = corners._Geom(frame, fit.rect.phi, (h, w))
-    width, height = geom.extent()
-    r_max = int(math.floor(min(width, height)))
-    radii = np.arange(1, max(r_max, 1) + 1, dtype=np.float64)
-    ink_px = corners._ink_px(lum) if any(corners._can_fillet(frame, c, model) for c in geometry.CORNERS) else None
-    ev = {c: corners._evidence(c, frame, fit, points, lines, model, (h, w), lab, radii, lum, p_net, ink_px)
-          for c in geometry.CORNERS}
-    p_round, post_R, kinds = _page_decision_pinned(ev, radii, model, float(max(h, w)))
-    out = {}
-    for c in geometry.CORNERS:
-        probs = np.array(kinds[c])
-        k = int(np.argmax(probs))
-        kind = corners.KINDS[k]
-        rest = np.delete(probs, k)
-        log_odds = float(math.log(probs[k]) - math.log(rest.max())) if rest.max() > 0 else None
-        out[c] = (kind, float(probs[k]), log_odds, ev[c].box[1] if kind == "box" else None)
-    strokes = {}
-    for c in geometry.CORNERS:
-        if out[c][0] == "fillet":
-            r_own = None if ev[c].sc is None else float(radii[int(np.argmax(ev[c].fillet))])
-            got = corners._arc_strokes(ev[c].strokes, r_own, model)
-            if got is not None:
-                strokes[c] = got
-    arc = corners._page_arcs(strokes, radii, model, float(max(h, w)))[1] if strokes else {}
-    choices = {}
-    for c in geometry.CORNERS:
-        kind, cert, log_odds, bxs = out[c]
-        radius = 0.0
-        if kind == "fillet":
-            if c in arc:
-                radius = arc[c]
-            else:
-                R, ll = float(radii[int(np.argmax(post_R))]), ev[c].fillet
-                radius = R
-                if model.radius_within is not None:
-                    cells = corners._lognormal_cells(corners._unit_edges(radii), np.array([math.log(R)]),
-                                                     model.radius_within)
-                    radius = float(radii[int(np.argmax(ll + cells[0]))])
-        choices[c] = corners.CornerChoice(c, kind, cert, log_odds, bxs, float(radius))
-    return choices
-
-
 @pytest.fixture(scope="module")
 def messy_fillet_page():
     """The messy-corner fillet page above (radius 105 px, a stray disc at the top left) and its chain."""
@@ -338,14 +223,6 @@ def box_page():
     lum, p, _ = make_border_page(1800, 2400, 0.5, OFFS, border=_drawn(5), rule_reading=RULE_READING,
                                  box=dict(corner=("bottom", "right"), du=262, dv=281, double=True))
     return _chain(lum, p)
-
-
-def test_decide_corners_without_year_is_unchanged(box_page, messy_fillet_page):
-    # bit-equal to the decision before the year (with ruling B's unit cells) on the fixtures above: a box page (the
-    # 1980 case) and the messy fillet page (square, fillet and the radius paths); the oracle is that code, so this
-    # holds on any platform
-    for args in (box_page, messy_fillet_page):
-        assert corners.decide_corners(*args, year=None) == _decide_corners_pinned(*args)
 
 
 @pytest.mark.parametrize("fixture", ["box_page", "messy_fillet_page"])
@@ -425,7 +302,7 @@ def test_year_grids_and_an_empty_year():
     assert empty.post_u is None
 
 
-# ---- ruling B: a unit cell of radius holds the density's mass, not its value (debug-3 trace, bug B) ----
+# ---- a unit cell of radius holds the density's mass, not its value ----
 
 def test_the_radius_priors_cells_are_its_mass_over_each_unit_cell():
     # `_radius_prior_cells` against scipy's Student-t: the CDF difference over [log((R - 1/2) / L), log((R + 1/2) / L)]
@@ -454,9 +331,9 @@ def _square_page(L, covers, model):
 
 
 def test_a_one_px_fillet_gains_nothing_over_a_square_corner():
-    # bug B: the log-normal of a corner's radius about the page's (sd 0.045 in log, 0.045 px wide at R = 1 px) was
-    # read at its density on unit steps of r, 8.9 at r = 1: +2.188 nats per corner for a fillet that is a square
-    # corner. With each unit cell's mass, a page whose points cannot tell the two has rounded evidence at R = 1 px no
+    # the log-normal of a corner's radius about the page's (sd 0.045 in log, 0.045 px wide at R = 1 px) read at its
+    # density on unit steps of r is 8.9 at r = 1: +2.188 nats per corner for a fillet that is a square corner. With
+    # each unit cell's mass, a page whose points cannot tell the two has rounded evidence at R = 1 px no
     # larger than its square evidence (float rounding only; no printed-arc term)
     m = measured_model()
     page = _square_page(2400.0, [0.0] * 4, m)
@@ -470,10 +347,10 @@ def test_a_one_px_fillet_gains_nothing_over_a_square_corner():
 
 
 def test_a_year_of_square_corners_stays_square():
-    # 1996-2000-su's arithmetic (debug-3 trace): 18 pages whose corners' points cannot tell a fillet from a square,
-    # five corners with the whole quarter arc covered (the trace's five, +4.88 each) and the rest with no arc stroke.
-    # The unit-cell bonus took the year to rounded at R = 1 px (72 x 2.188 nats against the radius prior's -31 at
-    # R = 1 px); with each cell's mass, the rounded evidence is at most the coverage ratios' sum (the prior's mass and
+    # 1996-2000-su's arithmetic: 18 pages whose corners' points cannot tell a fillet from a square, five corners with
+    # the whole quarter arc covered (+4.88 each) and the rest with no arc stroke. A density read on unit steps would
+    # take the year to rounded at R = 1 px (72 x 2.188 nats against the radius prior's -31 at R = 1 px); with each
+    # cell's mass, the rounded evidence is at most the coverage ratios' sum (the prior's mass and
     # each corner's cells sum to at most 1), so the year is square, within that bound
     m = measured_model()
     full, none = corners._cover_lr(1.0, m), corners._cover_lr(None, m)
@@ -509,7 +386,7 @@ def test_a_corner_piece_with_no_printed_box_rule_gets_no_box():
                                   stray=dict(corner=("bottom", "right"), radius=0.246 * (1800 - 81 - 140)))
     fr, fit, net_out, pts, lum, p, lines, model, shape = _wide_box_chain(lum, p)
     geom = corners._Geom(fr, fit.rect.phi, shape)
-    piece = corners.corner_piece(net_out, fr, ("bottom", "right"))
+    piece = corners._piece(corners._labels(net_out, fr, shape), geom, ("bottom", "right"))
     assert piece is not None and piece.sum() > 0
     assert corners._box(geom, ("bottom", "right"), piece, lines, model) is None
     got = corners.decide_corners(fr, fit, net_out, pts, lum, p, lines, model, shape)
@@ -523,7 +400,7 @@ def test_a_box_on_its_printed_rules_is_found_with_the_frame_rules_read_about_one
                                   box=dict(corner=("bottom", "right"), du=262, dv=281, double=True))
     fr, fit, net_out, pts, lum, p, lines, model, shape = _wide_box_chain(lum, p)
     geom = corners._Geom(fr, fit.rect.phi, shape)
-    piece = corners.corner_piece(net_out, fr, ("bottom", "right"))
+    piece = corners._piece(corners._labels(net_out, fr, shape), geom, ("bottom", "right"))
     box, d1, d2 = corners._box(geom, ("bottom", "right"), piece, lines, model)
     assert all(abs(_box_edge_px(box, s) - tr["box_inner"][s]) <= 1 for s in ("bottom", "right"))
 

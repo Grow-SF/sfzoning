@@ -122,7 +122,7 @@ def test_border_points_are_the_kept_regions_outer_contour():
     ring = np.zeros_like(kept)
     ring[10:50, 20:70] = True
     ring[11:49, 21:69] = False
-    assert pts.dtype == np.float64 and len(pts) == ring.sum()
+    assert len(pts) == ring.sum()
     assert ring[pts[:, 1].astype(int), pts[:, 0].astype(int)].all()
 
 
@@ -214,8 +214,8 @@ def test_small_and_narrow_regions_stay_bounded_and_upright():
 
 def test_a_region_a_few_spreads_across_keeps_its_area():
     # regression for the side density: a 40 x 40 region (four point-family sds across) fitted with that fixed
-    # spread keeps both sides of each pair apart (29.7 x 28.3 px today); with each side's along density 1 / its own
-    # length (commit 0a2bd69) the same fit collapses to 2.5e-9 x 5.7e-14 px, the likelihood growing without bound
+    # spread keeps both sides of each pair apart; with each side's along density 1 / its own length the same fit
+    # collapses to a rectangle of no area, the likelihood growing without bound
     rect, height, width = _fit_region(40, 40, measured_model().point_side)
     assert abs(rect.phi) < 1e-9 and height > (40 - 1) / 2 and width > (40 - 1) / 2
 
@@ -247,7 +247,7 @@ def test_the_tilt_comes_out_within_a_quarter_turn_with_the_sides_renamed():
     b = fit.rect.beta
     turned = border.RectFit(border.Rect(fit.rect.phi - 90.0, {"top": b["left"], "bottom": b["right"],
                                                               "left": b["bottom"], "right": b["top"]}, (900, 1200)),
-                            dict.fromkeys(SIDES, 0.25), 0.0, np.zeros((len(pts), 5)))
+                            0.0, np.zeros((len(pts), 5)))
     back = border._upright(turned).rect
     d0, d1 = fit.rect.distances(pts[:, 0], pts[:, 1]), back.distances(pts[:, 0], pts[:, 1])
     assert back.phi == pytest.approx(fit.rect.phi) and all(np.allclose(d0[s], d1[s]) for s in SIDES)

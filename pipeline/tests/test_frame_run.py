@@ -117,7 +117,7 @@ def fake_world(tmp_path, monkeypatch, tiny_backbone):
     return sorted(labelled), tmp_path / "out"
 
 
-def _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, timing=None, **year_):
+def _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, **year_):
     """A fast stand-in for the shape decision (for the tests of the run's orchestration): the per-pixel cut (the
     year's arguments, `year_`, ignored)."""
     return decide.decide(p_net, lum, maps), None
@@ -521,7 +521,7 @@ def test_pages_rank_by_their_least_certain_side_or_corner():
 
 
 def test_a_sole_candidate_ranks_by_its_certainty_and_an_unjudged_page_first():
-    # ruling A: without log odds a side or corner ranks by logit(certainty), +inf for a sole candidate (certainty 1);
+    # without log odds a side or corner ranks by logit(certainty), +inf for a sole candidate (certainty 1);
     # a page of several maps (no cut) and one with no posterior (NaN) say nothing of how sure they are: first
     rows = [_row("sure", None, 1.0, 0.0), _row("odds", 3.0, 0.95, 0.0), _row("nan", None, math.nan, 1.0),
             {"series": "s", "sheet": "maps", "least": None, "dropped_ink": 0.0}, _row("nan odds", math.nan, 0.9, 0.5)]
@@ -622,7 +622,7 @@ def test_dev_scores_use_a_border_model_without_the_scored_fold(fake_world, pixel
     monkeypatch.setattr(measure, "fit_border_model", spy)
     used = {}
 
-    def stub(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, timing=None, **year_):
+    def stub(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, **year_):
         used[len(used)] = model
         return _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps)
     monkeypatch.setattr(shape, "decide", stub)
@@ -659,7 +659,7 @@ def test_dev_and_test_pages_use_the_learned_chances(fake_world, spy_apply, monke
     labelled, out = fake_world
     decided = []
 
-    def stub(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, timing=None, **year_):
+    def stub(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, **year_):
         decided.append((np.array(p_net), p_learned, model))         # the learned chances themselves: `check` finds
         # the `learned.apply` call that made them
         return _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps)
@@ -879,8 +879,8 @@ def test_dev_scoring_leaves_the_fold_out_of_the_year(fake_world, spy_infer_year,
     monkeypatch.setattr(run, "sides_page", spy_sides)
     no_region, real = set(), shape.sides_pass
 
-    def spy(p_net, p_read, lum, model, labels=None, sid=(), timing=None):
-        got = real(p_net, p_read, lum, model, labels, sid, timing)
+    def spy(p_net, p_read, lum, model, labels=None, sid=()):
+        got = real(p_net, p_read, lum, model, labels, sid)
         if got is None:
             no_region.add(sid)
         return got

@@ -1,5 +1,5 @@
 """The whole frame decision (`shape.decide`): the network's border, the rectangle, the sides on printed rules or the
-page edge, the corners, then today's removed blocks inside the cut. Every number below is a row of the plan's
+page edge, the corners, then the removed blocks inside the cut. Every number below is a row of the plan's
 "Measured values the tests draw from" table unless a comment says otherwise."""
 import dataclasses
 import math
@@ -18,12 +18,11 @@ OFFS = {"top": 81.0, "bottom": 140.0, "left": 180.0, "right": 150.0}
 SIDE_MEAN, SIDE_SD = 1.9, 9.5  # table row "fitted side about the labelled side": median +1.9 px inward, sd 9.5 px
 # the generators' legend is 150 x 110 px and their badge 60 across: the labels' largest, widened by half
 BOUNDS = BlockBounds(rect_max=(225.0, 165.0), ellipse_max=(90.0, 90.0))
-PARAMS = shape.Params(lam_block=1e3)  # today's block cost (`run.PARAMS`)
+PARAMS = shape.Params(lam_block=1e3)  # the block cost (`run.PARAMS`)
 # the learned long-line curve as measured (amendment 6), which the block step still reads
 MEASURED_CURVE = learned.Chances(rule=(-6.03, 2.17, 1.46), ink=(0.16, 1.0))
-# the year's measured numbers (the Task 1 report's "Measured values", as `test_frame_year` takes them): `year_size`'s
-# two components, the free sizes (log share of the page's side), the exception share 0.5 / 52 and the network-off
-# share 0.5 / 176 (the coordinator's Jeffreys ruling)
+# the year's measured numbers, as `test_frame_year` takes them: `year_size`'s two components, the free sizes (log
+# share of the page's side), the exception share 0.5 / 52 and the network-off share 0.5 / 176 (Jeffreys predictives)
 YEAR_MODEL = dataclasses.replace(
     measured_model(), side_off=0.5 / 176, exception_share=0.5 / 52,
     year_size=spreads.Family("px", (0.6157, 0.3843), (0.75, -1.19), (7.21, 162.20)),
@@ -130,7 +129,7 @@ def test_a_page_read_all_outside_keeps_the_page_and_ranks_first():  # Review Foc
     assert what in SIDES and log_odds is None and certainty == model.edge_share
 
 
-def test_the_least_certain_is_by_log_odds_else_logit():          # coordinator ruling A
+def test_the_least_certain_is_by_log_odds_else_logit():
     # a side won by log odds 0.5 and a corner with no runner-up at certainty 0.6 (logit 0.41): the corner is less
     # certain; sole candidates (certainty 1, no log odds) never are
     def side(log_odds, certainty):
@@ -141,7 +140,7 @@ def test_the_least_certain_is_by_log_odds_else_logit():          # coordinator r
 
     sides = {"top": side(0.5, 0.62), "bottom": side(None, 1.0), "left": side(3.0, 0.95), "right": side(None, 1.0)}
     cs = {k: corner(k, 1.0) for k in shape.CORNERS} | {("bottom", "left"): corner(("bottom", "left"), 0.6)}
-    cut = shape.Cut(shape.Frame(), [], [], sides, cs, None, 0.0)
+    cut = shape.Cut(shape.Frame(), [], [], sides, cs)
     assert cut.least() == ("bottom left", None, 0.6)
     cs[("bottom", "left")] = corner(("bottom", "left"), 1.0)
     assert cut.least() == ("top", 0.5, 0.62)
@@ -154,7 +153,7 @@ def test_a_side_or_corner_with_no_posterior_is_the_least_certain():
 
     sides = {"top": side(0.5, 0.62), "bottom": side(None, 1.0), "left": side(3.0, 0.95), "right": side(None, math.nan)}
     cs = {k: corners.CornerChoice(k, "square", 1.0, None, None, 0.0) for k in shape.CORNERS}
-    cut = shape.Cut(shape.Frame(), [], [], sides, cs, None, 0.0)
+    cut = shape.Cut(shape.Frame(), [], [], sides, cs)
     what, log_odds, certainty = cut.least()
     assert what == "right" and log_odds is None and math.isnan(certainty)
     sides["right"] = side(None, 1.0)
@@ -213,7 +212,7 @@ def test_decide_in_passes_with_a_one_sheet_year_equals_decide_alone(synthetic_pa
                             page_corners=page, year_frame=yr)
     dec0, cut0 = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS)
     assert (dec.outside == dec0.outside).all() and (dec.removed == dec0.removed).all()
-    assert cut.sides == cut0.sides == year.own_choice(rec.sheet, YEAR_MODEL)  # ruling R1: the best pair, alone too
+    assert cut.sides == cut0.sides == year.own_choice(rec.sheet, YEAR_MODEL)  # the best pair, alone too
     assert {c: (g.kind, g.box, g.radius) for c, g in cut.corners.items()} == {
         c: (g.kind, g.box, g.radius) for c, g in cut0.corners.items()}
     assert all(g.kind == "fillet" for g in cut.corners.values())
@@ -256,7 +255,7 @@ def test_an_exception_sheet_decides_its_corners_alone(synthetic_page):
     # (L_max 3000 > its 2400), and a year unlike the page: square (P(rounded) 0) with its radius posterior at 300 px
     # on this page (the page's fillets are 105 px): its cut is the page alone's (the corners on its own evidence
     # whatever the grid); the same sheet sharing that year cuts otherwise. (Its fillets have printed arcs, which set
-    # their radii from the page's own strokes, ruling R8, so the year's style, not its radius, is what shows here)
+    # their radii from the page's own strokes, so the year's style, not its radius, is what shows here)
     lum, p = synthetic_page
     rec = shape.sides_pass(p, p, lum, YEAR_MODEL, sid=("synthetic", 1))
     own = year.own_choice(rec.sheet, YEAR_MODEL)

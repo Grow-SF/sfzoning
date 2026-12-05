@@ -76,11 +76,10 @@ class Rect:
 
 @dataclass(frozen=True)
 class RectFit:
-    """The fitted rectangle, each side's share of the border points, the elsewhere share, and `resp`: (N, 5) each
-    point's responsibilities (top, bottom, left, right, elsewhere)."""
+    """The fitted rectangle, the share of the border points elsewhere than on a side, and `resp`: (N, 5) each point's
+    responsibilities (top, bottom, left, right, elsewhere)."""
 
     rect: Rect
-    side_share: dict[str, float]
     elsewhere_share: float
     resp: np.ndarray
 
@@ -225,18 +224,16 @@ def _upright(fit: RectFit) -> RectFit:
     right the old bottom), so this moves no side and adds no bound; it names each side by the page edge it faces, as
     `snap` and `corners` read them. The EM leaves the tilt beyond 45 degrees only on a border too small to have a
     shape (the speckle of a page read all but outside)."""
-    phi, beta = fit.rect.phi, [fit.rect.beta[s] for s in SIDES]
-    share, resp = [fit.side_share[s] for s in SIDES], fit.resp
+    phi, beta, resp = fit.rect.phi, [fit.rect.beta[s] for s in SIDES], fit.resp
     if -45.0 < phi <= 45.0:
         return fit
     while not -45.0 < phi <= 45.0:
         turn = 1 if phi <= -45.0 else -1
         idx = _QUARTER[turn]
         phi += 90.0 * turn
-        beta, share = [beta[i] for i in idx], [share[i] for i in idx]
+        beta = [beta[i] for i in idx]
         resp = resp[:, list(idx) + [4]]
-    return RectFit(Rect(float(phi), dict(zip(SIDES, beta)), fit.rect.shape), dict(zip(SIDES, share)),
-                   fit.elsewhere_share, resp)
+    return RectFit(Rect(float(phi), dict(zip(SIDES, beta)), fit.rect.shape), fit.elsewhere_share, resp)
 
 
 def _em(pb: _Problem, phi: float, beta: np.ndarray, floor: float, shape: tuple[int, int]) -> RectFit:
@@ -259,4 +256,4 @@ def _em(pb: _Problem, phi: float, beta: np.ndarray, floor: float, shape: tuple[i
             break
         phi, beta, share, state = phi1, beta1, share1, nxt
     rect = Rect(float(phi), {s: float(b) for s, b in zip(SIDES, beta)}, (int(shape[0]), int(shape[1])))
-    return RectFit(rect, {s: float(v) for s, v in zip(SIDES, share[:4])}, float(share[4]), state[0])
+    return RectFit(rect, float(share[4]), state[0])

@@ -125,8 +125,8 @@ from sfzmaps.solver import threads
 log = logging.getLogger(__name__)
 
 TEMPERATURE_FOLDS = 4   # computational: folds of the training sheets for the dev logits and the temperature
-# the removed-block step's price, today's (spec section 5: that step is unchanged until its own work); the frame
-# decision's numbers are the border model's, measured
+# the removed-block step's price (spec section 5: that step has its own work to come); the frame decision's numbers
+# are the border model's, measured
 PARAMS = shape.Params(lam_block=1e3)
 PROCESSES = 4           # computational: worker processes for the page decisions
 THREADS = 4             # computational: torch threads in this process (upsampling, head logits)
@@ -1078,7 +1078,7 @@ def _rank_key(row: dict) -> tuple:
     """A page's place in `rank_pages`: first a page with no least certain side or corner (the per-pixel cut, several
     maps) or one whose least certain side or corner has a NaN certainty or log odds (no posterior, as
     `shape.Cut.least` takes it), as nothing says how sure their cut is; then by the least certain one's log odds, or
-    logit(certainty) without them (`shape._odds`, coordinator ruling A: one measure for every side and corner),
+    logit(certainty) without them (`shape._odds`: one measure for every side and corner),
     lowest first; then its certainty; then more dropped ink first."""
     least = row["least"]
     odds = None if least is None else shape._odds(least["log_odds"], least["certainty"])
