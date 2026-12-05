@@ -213,7 +213,7 @@ def test_a_sheet_wider_than_a_tight_year_is_an_exception():
 
 
 def _odd(model):
-    # the brief's case: a frame 1300 x 1300 (no pair within 300 px of the year's 1000 on either axis) on a page sized
+    # an odd sheet: a frame 1300 x 1300 (no pair within 300 px of the year's 1000 on either axis) on a page sized
     # to the free shares
     return _sheet(("y", "p06"), 1300.0, 1300.0, page=(1625, 1512), model=model)
 
@@ -241,7 +241,7 @@ def test_censored_pairs_bound_from_below_only():
 
 
 def test_a_page_edge_only_axis_with_no_free_size_shares():
-    # the review's case: with no free predictive on the width no exception is possible (x = -inf), and the cut sheet's
+    # with no free predictive on the width no exception is possible (x = -inf), and the cut sheet's
     # width terms are impossible wherever W <= 950: its leave-one-out takes those terms out without -inf - -inf, and
     # it shares (P(shares) 1: the exception branch is impossible), with no float warning
     model = dataclasses.replace(_model(), free_width=None)

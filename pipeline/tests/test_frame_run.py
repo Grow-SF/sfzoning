@@ -787,8 +787,8 @@ def test_sharing_pages_take_the_years_corners(stub_pages, spy_infer_year, sharin
 
 
 def test_several_map_pages_stay_out_of_the_year(stub_pages, spy_infer_year):
-    """Review Focus 4: a page of several maps is decided alone (the per-pixel cut) and never enters its series' year;
-    a series whose every page is left out has no year at all."""
+    """A page of several maps is decided alone (the per-pixel cut) and never enters its series' year; a series whose
+    every page is left out has no year at all."""
     labelled, out = stub_pages
     a_pages = [("a", h) for h in ("s0", "s1", "s2", "u0")]
     rows = data.PAGE_KINDS.read_text().replace("d,p1,map,test,", "d,p1,map,test,2")
@@ -806,9 +806,8 @@ def test_several_map_pages_stay_out_of_the_year(stub_pages, spy_infer_year):
 
 
 def test_pool_order_does_not_change_the_result(stub_pages, spy_infer_year, sharing, spy_corners, monkeypatch):
-    """Review Focus 5: the pages given in another order and the pool's items run in another order give the same
-    years, the same corner years over the same sheets in sheet order, and the same bytes (sheets sharing their
-    year)."""
+    """The pages given in another order and the pool's items run in another order give the same years, the same
+    corner years over the same sheets in sheet order, and the same bytes (sheets sharing their year)."""
     labelled, out = stub_pages
     sharing([("b", "s0"), ("b", "s2"), ("d", "p0"), ("d", "p2"), ("d", "p3")])
     run.fit("cpu", out)

@@ -106,7 +106,7 @@ def test_side_follows_its_rule_bow():
 def test_rules_read_exactly_outside_still_snap_onto_the_frame():
     # every frame rule and bar read exactly 1.0 (p = (0, 1, 0), as a float32 chance rounds there): the bottom rule,
     # inward of every top candidate and covering the top's whole span, must not veto them all (a factor 1 - cov r of
-    # exactly 0 made a side jump to the opposite rule and the page grey, Task 5's pictures)
+    # exactly 0 would make a side jump to the opposite rule and the page grey)
     lum, p, tr = make_border_page(1800, 2400, 0.3, OFFS, border=_drawn(11), rule_reading=(1.0, 1.0))
     assert (p[1][lum < 0.5] == 1.0).any()
     fr, ch, _ = _snap(lum, p)
@@ -223,8 +223,8 @@ def test_snap_frame_takes_the_chosen_sides():
 def test_a_long_rule_read_low_charges_the_candidates_outward_of_it_by_its_learned_chance():
     # the network under-reads whole printed rules (`learned`): a long rule it reads at 0.3 is frame or box nearly nine
     # times in ten. The rule lines are read on the learned chances, so a frame rule outward of that long rule is
-    # charged log(1 - cov x the learned chance), not log(1 - cov x 0.3). The test's curve is the measured fit
-    # (amendment 6, as `test_frame_learned`'s MEASURED), chosen for this test; the page is a blank 200 x 1001 px with
+    # charged log(1 - cov x the learned chance), not log(1 - cov x 0.3). The test's curve is `test_frame_learned`'s
+    # MEASURED; the page is a blank 200 x 1001 px with
     # two 3-px rules 800 px long, the frame rule (read 0.9) above the long rule (read 0.3), the rest read as map (an
     # odd width, so that the level rectangle's px centres fall on whole along coordinates)
     curve = learned.Chances(rule=(-6.03, 2.17, 1.46), ink=(0.16, 1.0))

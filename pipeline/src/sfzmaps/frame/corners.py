@@ -1,11 +1,10 @@
 """The corners of the snapped frame: square, a legend box, or a fillet (design spec section 4), decided per page.
 
-The frame of a map is one rectangle whose corners are square, filleted, or occasionally cut by a legend box (owner,
-2026-12-03). A page's corners are rounded or square together, at one radius (owner, 2026-12-03: the 72 labelled
-fillets are on 18 pages, four on each); a legend box is a corner's exception whatever the page's style. For each
-corner of the snapped frame, the **corner piece** is the network's outside region inside the frame (4-connected) that
-holds the frame's corner px; the network's border points next to it (none without a piece) are scored under each
-shape, from measured numbers only, as
+The frame of a map is one rectangle whose corners are square, filleted, or occasionally cut by a legend box. A page's
+corners are rounded or square together, at one radius (the 72 labelled fillets are on 18 pages, four on each); a legend
+box is a corner's exception whatever the page's style. For each corner of the snapped frame, the **corner piece** is the
+network's outside region inside the frame (4-connected) that holds the frame's corner px; the network's border points
+next to it (none without a piece) are scored under each shape, from measured numbers only, as
 
     sum_b w log(pi_on f(d_b) / perimeter + pi_else / (h w))
 
@@ -43,7 +42,7 @@ radius posterior in place of its own; the same terms as the page alone (`_page_d
 The border points are scored about the fitted rectangle's sides (the border's own), each kind's shape placed on them
 at its snapped size; the snapped frame places the corner, its piece and the printed edges (see `_evidence`).
 
-No typed threshold, window, bound or price (owner rule: probabilities with measured spreads).
+No typed threshold, window, bound or price: probabilities with measured spreads.
 
 Coordinates are the fitted rectangle's (`Canvas.page(rect.phi, h, w)`, as `snap`'s rule lines): for each side its
 inward coordinate `e` and along coordinate (`geometry.e_along`), and a px's inward distance from a framed side is

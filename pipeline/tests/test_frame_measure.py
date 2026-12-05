@@ -21,7 +21,7 @@ SIDE_MEAN, SIDE_SD = 1.9, 9.5  # table row "fitted side about the labelled side"
 SMALL = (900, 1200)
 SMALL_OFFS = {"top": 40.0, "bottom": 70.0, "left": 90.0, "right": 75.0}
 RADIUS = round(0.0437 * 1200)                       # table row "fillet radius": share 0.0437 of the long side
-BOX = (round(0.109 * 1200), round(0.117 * 1200))    # table row "box depths": 0.109 and 0.117 of the long side
+BOX = (round(0.109 * 1200), round(0.117 * 1200))    # a synthetic box, smaller than the labelled ones (BOX_DEPTHS)
 
 # the pages' kinds, each drawn on pages of several folds: 0 four fillets; 1 a box at the bottom right; 2 the right side
 # the page edge; 3 the top side the page edge, with a box at the top right
@@ -105,8 +105,9 @@ def test_label_bow_points_are_not_a_fillet():
 
 def test_a_box_standing_off_a_page_edge_corner_is_a_box():                 # 1980-1990-zoning p01's inset
     # an inset touching the right page edge, 0.079 of the page (403 / 5100) below the top page edge, 0.195 x 0.243 of
-    # the long side (996 x 1237 / 5100), with the blank paper above it kept as map (the label as drawn): its corner
-    # box takes that paper too (the decision cuts the box from the corner, spec section 4)
+    # the long side (996 x 1237 / 5100; from the top page edge 0.27 deep, BOX_DEPTHS' third row), with the blank paper
+    # above it kept as map (the label as drawn): its corner box takes that paper too (the decision cuts the box from
+    # the corner, spec section 4)
     h, w = 1800, 2400
     below, along, deep = round(0.079 * w), round(0.195 * w), round(0.243 * w)   # written on whole px, as the label
     poly = [(0.0, 0.0), (w, 0.0), (w, below), (w - deep, below), (w - deep, below + along), (w, below + along),
@@ -160,9 +161,9 @@ def test_border_model_recovers_the_drawn_spreads(pages12):
 
 
 def test_a_heavy_tailed_point_family_is_centred_on_its_core():
-    # the training pages' side points (scripts/frame_border_measure.py, 2026-12-03): a sharp core of sd 0.58 px holding
-    # 17% of the points, and 3.6% of them in a component 210 px inside the map; the mean of such a mixture lies about
-    # 8 px off the core, its median on it
+    # a synthetic heavy-tailed family of five components (the measured side points' family is `POINT_SIDE`): a sharp
+    # core of sd 0.58 px holding 17% of the points, and 3.6% of them in a component 219 px inside the map; the mean of
+    # this mixture lies about 12 px off the core, its median within 0.3 px of it
     fam = measure.Family("px", (0.167, 0.42, 0.21, 0.036, 0.167), (0.45, 5.3, -10.1, 218.7, 27.2),
                          (0.58, 7.97, 6.67, 152.33, 90.98))
     got, m = measure._centred(fam)
@@ -383,9 +384,8 @@ def test_overhang_posterior_recovers_the_drawn_overhang(drawn_fit):
 
 def test_overhang_posterior_grid_refinement_and_padding_move_nothing(drawn_fit):
     # computational: halving every step (o-cells, x-cells, the locating grids, the final grid) moves h's quantiles by
-    # under 1e-4 of their value (measured: 4.9e-5, and 1.4e-5 at the next halving; on the real labels each of the
-    # x-cells and o-cells moved them ~5e-4 a halving), and padding the final grid by three sds each side (a superset
-    # of its points) by nothing
+    # under 1e-4 of their value, and padding the final grid by three sds each side (a superset of its points) by
+    # nothing
     vals, (h, info, _, _) = drawn_fit
     q = np.array(info["o_quantiles (10, 50, 90)"])
     _, fine, _, _ = measure.overhang_posterior(vals, OH_YEAR, OH_FREE, 0.02, fine=2.0)

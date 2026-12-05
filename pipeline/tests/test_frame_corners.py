@@ -41,9 +41,10 @@ def _box_edge_px(box, side, shape=(1800, 2400)):
     return box.inner[side] + math.cos(math.radians(box.phi)) * geometry.half(side, *shape)
 
 
-def test_a_corner_box_edge_lies_on_the_rule_nearer_the_map():             # spec case 5, the 1980 case
-    # 0.109 x 2400 = 262 px by 0.117 x 2400 = 281 px (1960/1's inset); double rule on its map side. The frame's and
-    # the box's rules read as measured beside framed sides (RULE_READING; no box-rule reading is measured)
+def test_a_corner_box_edge_lies_on_the_rule_nearer_the_map():
+    # a legend box at the bottom right, 0.109 x 2400 = 262 px by 0.117 x 2400 = 281 px (a synthetic box, smaller than
+    # the labelled ones), a double rule on its map side. The frame's and the box's rules read as measured beside
+    # framed sides (RULE_READING; no box-rule reading is measured)
     lum, p, tr = make_border_page(1800, 2400, 0.5, OFFS, border=_drawn(5), rule_reading=RULE_READING,
                                   box=dict(corner=("bottom", "right"), du=262, dv=281, double=True))
     ch = _corners(lum, p)[("bottom", "right")]
@@ -55,7 +56,7 @@ def test_a_corner_box_edge_lies_on_the_rule_nearer_the_map():             # spec
 def test_the_size_factor_is_a_probability_in_any_unit(unit):
     # a box's two fitted depths integrated out under the measured joint prior: the factor is at most 1 (no bonus for
     # adding sizes), and measured in another unit (px / 10, px x 10: the page, the sizes and the fitted sizes'
-    # spread all rescaled) it does not move. Depths 0.109 and 0.117 of a 2400 px page (table row "box depths")
+    # spread all rescaled) it does not move. Depths 0.109 and 0.117 of a 2400 px page (a synthetic box)
     from sfzmaps.frame.spreads import Family
     m = measured_model()
     L, box = 2400.0, [0.109 * 2400, 0.117 * 2400]
@@ -81,9 +82,10 @@ def _size_factor_on_a_dense_grid(prior, fitted, sizes, L):
 @pytest.mark.parametrize("shares", [(0.186, 0.2075), (0.109, 0.117), (0.27, 0.24)])
 def test_the_size_factor_matches_a_dense_grid(fit, shares):
     # a box's two depths on a 6,600 px page (the scans' long side; 2,400 px pages are the synthetic ones): shares of
-    # the measured boxes (BOX_DEPTHS rows; 0.109/0.117 is 1960/1's inset), under the measured joint prior. The fitted
-    # depth's spread narrow (the side row, +1.9 sd 9.5 px: the likelihood a spike a few px wide on a 1,200 px depth)
-    # and as measured (fit_box, -472 sd 547 in this table, wide enough that depths of no px count)
+    # 1960/1's labelled box (BOX_DEPTHS' first row), a smaller synthetic box and one about 1980-1990-zoning p01's,
+    # under the measured joint prior. The fitted depth's spread narrow (the side row, +1.9 sd 9.5 px: the likelihood a
+    # spike a few px wide on a 1,200 px depth) and as measured (fit_box, -472 sd 547 in this table, wide enough that
+    # depths of no px count)
     from sfzmaps.frame.spreads import Family
     m = measured_model()
     f = m.fit_box if fit == "narrow" else Family("px", (1.0,), (-472.0,), (547.0,))
@@ -105,9 +107,9 @@ def test_a_fillet_the_points_cannot_tell_from_a_square_adds_nothing():
 
 
 def test_one_messy_corner_takes_the_pages_rounded_style_and_radius():
-    # the four corners of a page are filleted alike (owner, 2026-12-03: all 72 labelled fillets are on 18 pages, four
-    # on each): radius 0.0437 x 2400 = 105 px; at the top left the network calls a disc of 22.5 px (the side row's
-    # p95) beyond the arc outside too, a messy corner whose own points do not give the arc
+    # the four corners of a page are filleted alike (all 72 labelled fillets are on 18 pages, four on each): radius
+    # 0.0437 x 2400 = 105 px; at the top left the network calls a disc of 22.5 px (the side row's p95) beyond the arc
+    # outside too, a messy corner whose own points do not give the arc
     lum, p, tr = make_border_page(1800, 2400, 0.0, OFFS, border=_drawn(6), arcs=dict(radius=105, rings=1, gap=10),
                                   rule_reading=RULE_READING, stray=dict(corner=("top", "left"), radius=105 + 22.5))
     got = _corners(lum, p)
@@ -146,12 +148,12 @@ def test_a_square_corner_with_a_stray_outside_reading_stays_square():     # spec
     assert _corners(lum, p)[("top", "left")].kind == "square"
 
 
-def test_side_strips_are_not_a_corner_box():                               # Review Focus 3
+def test_side_strips_are_not_a_corner_box():
     lum, p, tr = make_border_page(1800, 2400, 0.2, OFFS, border=dict.fromkeys(SIDES, 22.5))
     assert all(c.kind == "square" for c in _corners(lum, p).values())
 
 
-def test_box_off_a_page_edge_corner_by_blank_paper():                      # Review Focus 4, 1980-1990-zoning p01
+def test_box_off_a_page_edge_corner_by_blank_paper():                      # 1980-1990-zoning p01
     # top and right page edges; the inset 0.195 x 2400 by 0.243 x 2400 px, 0.079 of the page (403 / 5100) below
     # the top edge, blank paper between
     lum, p, tr = make_border_page(1800, 2400, 0.0, {**OFFS, "top": None, "right": None}, border=_drawn(10),
@@ -226,14 +228,14 @@ def messy_fillet_page():
 
 @pytest.fixture(scope="module")
 def box_page():
-    """The legend-box page above (the 1980 case) and its chain."""
+    """The legend-box page of `test_a_corner_box_edge_lies_on_the_rule_nearer_the_map` and its chain."""
     lum, p, _ = make_border_page(1800, 2400, 0.5, OFFS, border=_drawn(5), rule_reading=RULE_READING,
                                  box=dict(corner=("bottom", "right"), du=262, dv=281, double=True))
     return _chain(lum, p)
 
 
 @pytest.mark.parametrize("fixture", ["box_page", "messy_fillet_page"])
-def test_a_one_sheet_year_decides_its_page_as_alone(fixture, request):       # Review Focus 1
+def test_a_one_sheet_year_decides_its_page_as_alone(fixture, request):
     # one page through `year_corners` (its own grid) takes the kinds, boxes and radii it takes alone, and the same
     # style probability: on its own grid (u_k = log(k / L), each point the unit cell of k, the prior's mass over it)
     # the year sums the page alone's terms, unit cells of R (bit-equal on both pages here; rel 1e-12 leaves room for
@@ -280,7 +282,7 @@ def _flat_page(L, u0, model, L_max):
     return corners._page_corners(ev, radii, float(L), model, L_max)
 
 
-def test_year_radius_is_a_share_of_each_page():                            # Review Focus 3
+def test_year_radius_is_a_share_of_each_page():
     # pages 4,000 and 6,000 px long whose points give one share of their long side, 0.06: the year's one u gives each
     # page a radius in px that scales with its L (within a px of rounding on the smaller page)
     m = measured_model()
@@ -368,7 +370,7 @@ def test_a_year_of_square_corners_stays_square():
     assert year.p_round <= odds / (1 + odds) * (1 + 1e-12)
 
 
-# ---- a box lies inside the frame (1935 p06's bottom right, 2026-12-04) ----
+# ---- a box lies inside the frame (1935 p06's bottom right) ----
 
 P06_READING = (0.9996, 0.99996)  # 1935 p06's top frame rule and the rule outward of it, read on the learned chances
 FIT_BOX_MEASURED = (-472.0, 547.0)  # the measured box-edge spread (fit_box), as in the size factor's tests
@@ -400,7 +402,8 @@ def test_a_corner_piece_with_no_printed_box_rule_gets_no_box():
 
 
 def test_a_box_on_its_printed_rules_is_found_with_the_frame_rules_read_about_one():
-    # spec case 5's box (0.109 x 2400 by 0.117 x 2400 px, double rule on its map side), every rule read as 1935 p06's
+    # the legend box of `test_a_corner_box_edge_lies_on_the_rule_nearer_the_map` (262 x 281 px, double rule on its map
+    # side), every rule read as 1935 p06's
     # frame rules are: the box's edges still land on its own inner rules, not on the frame's far rules
     lum, p, tr = make_border_page(1800, 2400, 0.5, OFFS, border=_drawn(5), rule_reading=P06_READING,
                                   box=dict(corner=("bottom", "right"), du=262, dv=281, double=True))

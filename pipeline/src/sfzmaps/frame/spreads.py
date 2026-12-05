@@ -5,8 +5,8 @@ or "log share" of the page's long side, the caller taking the log). `fit_family`
 training frames by EM, optionally beside a uniform "elsewhere" component whose density each value brings with it and
 whose share the fit estimates. The number of Gaussians is chosen by held-out likelihood: it grows from one while the
 summed log likelihood of each page fold, under a mixture fitted on the other folds, rises. Nothing is typed: no count,
-no maximum count, no share, no floor on a spread (owner rule: probabilities with measured spreads, mixtures whose
-count is chosen by held-out likelihood, every number measured on the training frames).
+no maximum count, no share, no floor on a spread: probabilities with measured spreads, mixtures whose count is
+chosen by held-out likelihood, every number measured on the training frames.
 
 `BorderModel` holds every measured number of the frame decision (border offsets about sides, box edges and arcs, the
 share of sides that are the page edge, the corner kinds' counts, box depths and fillet radii) and its JSON form, stored

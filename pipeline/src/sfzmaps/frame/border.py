@@ -5,10 +5,10 @@ The kept region is the largest 8-connected region the network calls map at even 
 P(removed block), no long-line curve); its outer contour, every px, is the **border**. One rectangle (one tilt, four
 side offsets) is fitted to the border points by EM: each point is on one of the four sides (offset from that side
 spread by the measured family, uniform along the page's own extent across that side: its width for top and bottom,
-its height for left and right) or **elsewhere** (a corner piece, a wobble over blank paper: uniform over the page), and the share of each is estimated per page. So corner pieces and wobbles do not pull
-the sides, and nothing is cut off at a typed number of sds; the tilt comes out of the fit, with no bound and no
-search over angles (owner, 2026-12-03: "starting from that border, drawing a straight line"; probabilities with
-measured spreads, never cut-offs).
+its height for left and right) or **elsewhere** (a corner piece, a wobble over blank paper: uniform over the page),
+and the share of each is estimated per page. So corner pieces and wobbles do not pull the sides, and nothing is cut
+off at a typed number of sds; the tilt comes out of the fit, with no bound and no search over angles: probabilities
+with measured spreads, never cut-offs.
 
 The rectangle uses `geometry`'s conventions: turned by `phi` degrees about the page centre (`Canvas.page`), each
 side's inward coordinate `e` from `geometry.e_along`, and per side `beta` as in `geometry.Lines` (kept where

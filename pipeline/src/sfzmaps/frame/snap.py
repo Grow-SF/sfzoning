@@ -1,6 +1,6 @@
 """Each side of the fitted rectangle onto a printed rule or the page edge (design spec section 3).
 
-A side is a printed line or the page edge: blank paper never moves it (owner, 2026-12-03). The candidates for a side
+A side is a printed line or the page edge: blank paper never moves it. The candidates for a side
 are the straight rule lines of its family (`rules.rule_labels`' pieces seen in the rectangle's frame, the pieces
 lying on one line pooled) and the page edge. Each gets a score from measured numbers only:
 
@@ -21,7 +21,7 @@ opposite side is the fitted rectangle's (`_side_args`), the one place the side s
 paired; for a box edge it is the frame's (`corners._box`, which also offers a box edge only the lines lying between
 its corner's side and that opposite side: a box lies inside the frame). The sides are chosen in opposite pairs from
 these scores (`year.own_choice`, `year.infer_year`); a box edge takes its best candidate (`snap_edge`), its posterior
-the score over the sum (owner rule: probabilities with measured spreads, no thresholds, windows or limits).
+the score over the sum (probabilities with measured spreads, no thresholds, windows or limits).
 
 A line's reading is taken from the learned chances (`learned.apply`), not from the network's raw chances: the
 network under-reads whole printed rules, and `learned` measured how far on the training sheets (its rule curve, a

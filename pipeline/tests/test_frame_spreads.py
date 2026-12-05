@@ -16,7 +16,7 @@ SIDE_MEAN, SIDE_SD, SIDES = 1.9, 9.5, 174
 
 def test_one_gaussian_is_recovered_from_the_measured_side_spread():
     rng = np.random.default_rng(0)
-    x = rng.normal(SIDE_MEAN, SIDE_SD, SIDES)                      # quick try: 174 rule sides
+    x = rng.normal(SIDE_MEAN, SIDE_SD, SIDES)                      # 174 rule sides
     fam, share = spreads.fit_family(x, np.arange(SIDES) % 4, "px")
     # held-out selection may add a spike on another draw: the dominant component must carry the spread, any other
     # component no more than a few values' worth of weight
@@ -61,7 +61,7 @@ def test_tied_values_take_fewer_components_not_a_crash():
 
 
 def test_the_measured_tails_take_a_second_component():
-    # quick try: p5 -20.4 / p95 +22.5 but p1 -74.0 / p99 +75.1
+    # heavy tails: 166 sides from the side spread and 8 from N(0, 60 px)
     rng = np.random.default_rng(0)
     x = np.r_[rng.normal(SIDE_MEAN, SIDE_SD, 166), rng.normal(0.0, 60.0, 8)]
     fam, _ = spreads.fit_family(x, np.arange(SIDES) % 4, "px")
@@ -92,7 +92,7 @@ def test_a_fold_whose_fit_collapses_is_scored_with_fewer_components():
 def test_the_predictive_of_few_sizes_is_the_student_t():
     # the next of n sizes measured (log shares): a Student-t with n - d degrees of freedom about their mean, scale
     # matrix S (n + 1) / (n (n - d)), S their scatter (d = 1: n - 1 df, scale sd sqrt(1 + 1 / n)); the depths are
-    # the table row "box depths" (shares 0.109 / 0.117, 0.195 / 0.243 and 0.214 / 0.214 of the long side)
+    # four synthetic boxes' depths (shares of the long side)
     from scipy import stats
     two = np.log([[0.109, 0.117], [0.195, 0.243], [0.214, 0.214], [0.214, 0.195]])
     one = two[:3, 0]

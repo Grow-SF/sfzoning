@@ -1,7 +1,6 @@
-"""The frame finder's run (issue #71; design spec amendments 3 to 6 and "The frame from the network's border",
-2026-12-03): the model fit, the dev and test scores, and every map page's outputs.  It orchestrates only: the layout
-is `layout`, the decision `shape` (per-pixel: `decide`), the border model's measurements `measure`, the scores
-`scores` and the temperature `calibrate`.
+"""The frame finder's run (design spec "The frame from the network's border"): the model fit, the dev and test
+scores, and every map page's outputs.  It orchestrates only: the layout is `layout`, the decision `shape` (per-pixel:
+`decide`), the border model's measurements `measure`, the scores `scores` and the temperature `calibrate`.
 
 The training sheets are the labels under `data.LABELS`; the test sheets, under `data.TEST_LABELS`, are never trained
 on and never used to fit a number (`data.check_split` refuses a sheet in both, before anything else runs).
@@ -16,7 +15,7 @@ on and never used to fit a number (`data.check_split` refuses a sheet in both, b
    turn);
 4. one temperature fitted on ink-weighted samples of the dev logits upsampled to each page (`calibrate`), with its
    sheet-bootstrap interval;
-5. the learned chances (`learned`, amendment 6): each training sheet's dev chances and label give its rule and ink
+5. the learned chances (`learned`): each training sheet's dev chances and label give its rule and ink
    rows (on the workers), and `learned.fit` on all of them the two curves;
 6. the border model (`fit_border`, spec section 6): each training sheet's dev chances (no long-line curve) and its
    label measured (`measure.page_measure`, on the workers; a label of other than one map outline is not measured),
@@ -26,22 +25,21 @@ on and never used to fit a number (`data.check_split` refuses a sheet in both, b
    label, the reducer record (sha256 and page list) and the training sheets.  A fit deletes it first, so one that
    stops part way leaves no model.
 A model whose heads, dev logits, training sheets and reducer record are current but which lacks the learned chances or
-the border model (an older model's) gets the missing ones only (steps 5 to 7): the heads, dev logits and temperature
+the border model gets the missing ones only (steps 5 to 7): the heads, dev logits and temperature
 are kept.
 
 The model is stale (`model_stale`) when `model.json` is missing, has no learned chances or no border model (or its
 `BORDER_ROWS` is missing), or its training sheets or reducer record are not the current ones.  Every number of the
-frame decision is the border model's; the block step's price is the constant `PARAMS` (spec section 5, unchanged).
+frame decision is the border model's; the block step's price is the constant `PARAMS` (spec section 5).
 
 Every page's decision (`shape.decide`, or the per-pixel one on a page of several maps) takes the network's chances
 (`chances`, no long-line curve) for the frame and the learned chances (`learned.apply`) for the rule lines' and arc
 strokes' readings and the removed blocks; the learned chances are the ones written.  `score_dev` cuts each training
-sheet from its dev logits, with block bounds and a border model from its fold's other sheets (as its heads; plan
-decision 11, from the stored `BORDER_ROWS`);
-`score_test` cuts each test sheet with the final heads and the model's border model.  Both score the cuts against the
-labels apart by what is deleted (`scores.split_scores`: frame ink, label-box ink, map ink cut by the frame and by
-boxes), and write under `out/dev/` or `out/test/` the sheets' outputs, `scores.json` (per sheet and pooled) and
-`fits.json` (each sheet's frame, corner boxes, blocks and each side's and corner's choice, `fit_json`).
+sheet from its dev logits, with block bounds and a border model from its fold's other sheets (as its heads, from the
+stored `BORDER_ROWS`); `score_test` cuts each test sheet with the final heads and the model's border model.  Both score
+the cuts against the labels apart by what is deleted (`scores.split_scores`: frame ink, label-box ink, map ink cut by
+the frame and by boxes), and write under `out/dev/` or `out/test/` the sheets' outputs, `scores.json` (per sheet and
+pooled) and `fits.json` (each sheet's frame, corner boxes, blocks and each side's and corner's choice, `fit_json`).
 `format_split` is the table for the owner.
 
 `predict_all` decides every map page with the final heads and the model's border model, the training sheets too.  The
@@ -997,15 +995,14 @@ FINAL = "final"   # `_with_years`' source of a page on the final heads and the m
 
 def score_dev(out: Path = OUT) -> dict:
     """Each training sheet cut from its dev logits at the model's temperature, with block bounds and a border model
-    (`measure.fit_border_model` on the stored `BORDER_ROWS`) from its fold's other sheets (as its heads: plan decision
-    11), and scored against its label; written under `out/dev/` (see the module).  Each sheet's year (`_with_years`)
-    is inferred from its series' map pages with every other sheet of its fold left out and the sheet itself in, as a
-    new page would be: the sheet on its dev chances and its fold's border model, the other pages on the final heads'
-    chances and the model's border model (each page's sides computed once for all the folds), the year and the
-    corners weighed with the fold's border model.  The final heads and border model saw the fold's sheets: that
-    reaches the held-out sheet only at second order, through the other pages' evidence in its year; its own evidence
-    is its fold's (design section 5 puts the other pages on the final model).  Refuses (`StaleFeatures`) a stale
-    model."""
+    (`measure.fit_border_model` on the stored `BORDER_ROWS`) from its fold's other sheets (as its heads), and scored
+    against its label; written under `out/dev/` (see the module).  Each sheet's year (`_with_years`) is inferred from
+    its series' map pages with every other sheet of its fold left out and the sheet itself in, as a new page would be:
+    the sheet on its dev chances and its fold's border model, the other pages on the final heads' chances and the
+    model's border model (each page's sides computed once for all the folds), the year and the corners weighed with the
+    fold's border model.  The final heads and border model saw the fold's sheets: that reaches the held-out sheet only
+    at second order, through the other pages' evidence in its year; its own evidence is its fold's (design section 5
+    puts the other pages on the final model).  Refuses (`StaleFeatures`) a stale model."""
     _require_current(out)
     heads, meta = load_model(out)
     torch.set_num_threads(THREADS)

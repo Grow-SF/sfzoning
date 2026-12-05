@@ -32,10 +32,11 @@ def _xy(phi, h, w, side, e, along):
 
 def synthetic_points(phi, h, w, rng, family=None):
     """Border points of a known rectangle (`OFFSETS`), one per px of each side, each offset inward from its side by a
-    draw from the point `family` (default N(POINT_MEAN, POINT_SD)); a corner box piece at the bottom right whose two inner edges (262 px along
-    the bottom, 281 px up the right: box depth shares 0.109 and 0.117 of the 2400 px long side, 1960/1's inset)
-    replace the sides' points there, their points offset from the box edges by the same spread; and a wobble on the
-    left: a stretch whose offsets gain a sinusoidal depth from 0 to 22.5 px (the side row's p95) and back.
+    draw from the point `family` (default N(POINT_MEAN, POINT_SD)); a corner box piece at the bottom right whose two
+    inner edges (262 px along the bottom, 281 px up the right: shares 0.109 and 0.117 of the 2400 px long side, a
+    synthetic box smaller than the labelled ones) replace the sides' points there, their points offset from the box
+    edges by the same spread; and a wobble on the left: a stretch whose offsets gain a sinusoidal depth from 0 to
+    22.5 px (the side row's p95) and back.
 
     The wobble's length is the measured p95 run of a framed side the network's border does not hold
     (`WOBBLE_RUN_P95` network patches, page long side / `LONG_PATCHES` each; table row "runs of a framed side the
@@ -143,8 +144,8 @@ def _location_se(family, n):
 
 def test_the_rectangle_comes_through_corner_pieces_and_wobbles():
     # border offsets per point drawn from the measured point family (`POINT_SIDE`, heavy tails included); a
-    # 262 x 281 px box piece at one corner (box depth shares 0.109 / 0.117 of a 2400 px page) and a wobble of depth
-    # 22.5 px (p95) on the left, the measured p95 run long. Each side is held to K_SE standard errors of its
+    # 262 x 281 px box piece at one corner (shares 0.109 / 0.117 of a 2400 px page, a synthetic box) and a wobble of
+    # depth 22.5 px (p95) on the left, the measured p95 run long. Each side is held to K_SE standard errors of its
     # position at one independent reading per network patch (the page's long side / LONG_PATCHES px)
     fam = point_side_family()
     rng = np.random.default_rng(0)
@@ -195,8 +196,8 @@ def _fit_region(rows, cols, family, shape=(1800, 2400)):
 
 
 def test_small_and_narrow_regions_stay_bounded_and_upright():
-    # a side's along density must not grow as the side shrinks: that made every page's likelihood unbounded at a
-    # rectangle of no area (5 x 5 to 40 x 40 regions came out 1e-14 px tall, turned by up to 120 degrees)
+    # a side's along density must not grow as the side shrinks: if it did, every page's likelihood would be unbounded
+    # at a rectangle of no area (small regions would come out with no height, turned at any angle)
     for rows, cols in ((5, 5), (20, 20), (8, 400), (400, 8)):
         rect, height, width = _fit_region(rows, cols, None)
         # one Gaussian with its own sd: the sides on the contour px centres
@@ -213,9 +214,9 @@ def test_small_and_narrow_regions_stay_bounded_and_upright():
 
 
 def test_a_region_a_few_spreads_across_keeps_its_area():
-    # regression for the side density: a 40 x 40 region (four point-family sds across) fitted with that fixed
-    # spread keeps both sides of each pair apart; with each side's along density 1 / its own length the same fit
-    # collapses to a rectangle of no area, the likelihood growing without bound
+    # a 40 x 40 region (four point-family sds across) fitted with that fixed spread keeps both sides of each pair
+    # apart; with each side's along density 1 / its own length the same fit would collapse to a rectangle of no area,
+    # the likelihood growing without bound
     rect, height, width = _fit_region(40, 40, measured_model().point_side)
     assert abs(rect.phi) < 1e-9 and height > (40 - 1) / 2 and width > (40 - 1) / 2
 
@@ -236,9 +237,9 @@ def test_no_points_is_an_error():
 
 
 def test_the_tilt_comes_out_within_a_quarter_turn_with_the_sides_renamed():
-    # a speckle border (a page read all but outside: Dirichlet(1, 1, 1) chances, the largest map region 115 px) let
-    # the EM turn the rectangle to -53 degrees, its "top" facing the page's left: the same rectangle comes out at
-    # +37 degrees with each side named by the page edge it faces
+    # a speckle border (a page read all but outside: Dirichlet(1, 1, 1) chances, the largest map region 115 px): the
+    # EM's rectangle comes out within a quarter turn (here +37 degrees rather than -53, its "top" facing the page's
+    # left), each side named by the page edge it faces
     rng = np.random.default_rng(4)
     p = rng.dirichlet((1.0, 1.0, 1.0), (900, 1200)).transpose(2, 0, 1)
     pts = border.border_points(border.network_kept(p))

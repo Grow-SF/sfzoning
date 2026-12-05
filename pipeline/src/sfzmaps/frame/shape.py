@@ -2,9 +2,8 @@
 frame from the network's border").
 
 The frame of a map is one rectangle near the paper's edges, each side a printed rule or the page edge, each corner
-square, a legend box or a fillet (owner, 2026-12-03: "shouldn't the first step be using your neural network to
-determine what is frame and what is not frame and then, starting from that border, drawing a straight line?").
-`decide` chains the parts, each from measured numbers only (`spreads.BorderModel`):
+square, a legend box or a fillet. The network decides what is frame and what is not, and from that border the
+sides are drawn as straight lines. `decide` chains the parts, each from measured numbers only (`spreads.BorderModel`):
 
 1. the network's own border (`border.network_kept`, `border.border_points`): the largest region the network's
    calibrated chances, without the long-line curve, read as map at even odds, and its outer contour;
@@ -21,7 +20,7 @@ determine what is frame and what is not frame and then, starting from that borde
    or, on a sheet that shares its year's frame, the year's style and radius (`corners.year_corners`); the arc
    strokes' readings, as the rule lines', from the learned chances;
 5. the removed blocks (compass roses, badges, floating legends): the block step (`blocks`) inside the cut, on the
-   learned chances (spec section 5: a separate detection problem, owner 2026-12-03);
+   learned chances (spec section 5: a separate detection problem);
 6. the kept region is one piece, the removed blocks its only holes.
 
 Each side and corner keeps its posterior (`Cut`), so the least certain pages can be listed for the eye (spec section
@@ -131,7 +130,7 @@ def _page(shape: tuple[int, int], model: BorderModel) -> tuple[Frame, dict, dict
     """The cut of a page with no map region (the network reads every px outside or block, or its map region spans
     no rectangle): the four page edges, each
     side the page edge at the measured prior share of page-edge sides and no runner-up (it ranks the page first for
-    the eye, spec Review Focus 2), the page's own corners square, the sole kind (no border point, so no corner
+    the eye), the page's own corners square, the sole kind (no border point, so no corner
     piece)."""
     h, w = shape
     rect = border.Rect(0.0, {s: -half(s, h, w) for s in SIDES}, (int(h), int(w)))

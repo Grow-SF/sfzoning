@@ -45,8 +45,8 @@ The point families are centred on 0 (their median taken off: where the border si
 `fit_side`'s, not each point's); the fitted families keep their measured means. A family with no data is None and
 its corner kind's count 0 (never offered).
 
-Owner rules: every number of the frame decision measured on the training frames (the test frames never fit
-anything), families Gaussian or mixtures counted by held-out likelihood, nothing typed; one method for every map.
+Every number of the frame decision is measured on the training frames (the test frames never fit anything),
+families Gaussian or mixtures counted by held-out likelihood, nothing typed; one method for every map.
 """
 from __future__ import annotations
 

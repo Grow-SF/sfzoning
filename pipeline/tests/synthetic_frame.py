@@ -1,5 +1,5 @@
-"""Synthetic map pages with a known frame, for the shape decision's tests (ported from the issue #71 spike's
-`make_synth`, scaled down so a page fits in about a second on the cpu).
+"""Synthetic map pages with a known frame, for the shape decision's tests (scaled down so a page fits in about a
+second on the cpu).
 
 The truth geometry is written out here independently of `sfzmaps.frame.shape`: the frame is turned by `phi` degrees
 about the page centre; with (u, v) the turned coordinates of a pixel's centre, each framed side keeps the pixels whose
@@ -44,11 +44,11 @@ FIT_ARC = ((0.9249, 3.21, 37.16), (0.0751, 262.88, 197.97))
 POINT_SIDE = ((0.0585, 99.32, 141.39), (0.1373, -7.86, 31.29), (0.5870, 3.63, 8.52), (0.2171, -11.31, 6.74))
 
 
-# The sizes of the training labels (`measure.fit_border_model`): the three labelled legend boxes'
-# depths as shares of the page's long side (across the box's top/bottom side, across its left/right side: 1960/1,
-# 1975 p02, 1980-1990-zoning p01), and the 18 rounded pages' radii: (pages, the mean of their log shares, the
-# predictive's scale sd sqrt(1 + 1 / n)), a fillet's log share about its page's mean: the pooled within-page sd
-# (72 fillets, 54 degrees of freedom).
+# The sizes of the training labels (`measure.fit_border_model`): the three labelled legend boxes' depths from the
+# frame's sides as shares of the page's long side (across the box's top/bottom side, across its left/right side:
+# 1960/1, 1975 p02, 1980-1990-zoning p01, whose inset stands 0.079 below the top page edge), and the 18 rounded pages'
+# radii: (pages, the mean of their log shares, the predictive's scale sd sqrt(1 + 1 / n)), a fillet's log share about
+# its page's mean: the pooled within-page sd (72 fillets, 54 degrees of freedom).
 BOX_DEPTHS = ((0.1860, 0.2075), (0.2074, 0.1867), (0.2690, 0.2421))
 PAGE_RADII = (18, -3.1855, 0.1914)
 RADIUS_WITHIN = 0.0448
