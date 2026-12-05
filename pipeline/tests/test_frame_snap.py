@@ -192,9 +192,9 @@ def test_spacing_of_page_edges_is_the_page_size():
     fit = border.RectFit(rect, 0.0, np.zeros((0, 5)))
     cands = snap.candidates_of(fit, [], measured_model(), (h, w))
     assert all(len(cands[s]) == 1 and cands[s][0].kind == "page edge" for s in SIDES)
-    assert snap.spacing(cands["left"][0], cands["right"][0], "left", rect) == 800.0
-    assert snap.spacing(cands["right"][0], cands["left"][0], "right", rect) == 800.0
-    assert snap.spacing(cands["top"][0], cands["bottom"][0], "top", rect) == 500.0
+    assert snap.spacing(cands["left"][0], cands["right"][0], "left") == 800.0
+    assert snap.spacing(cands["right"][0], cands["left"][0], "right") == 800.0
+    assert snap.spacing(cands["top"][0], cands["bottom"][0], "top") == 500.0
 
 
 def test_snap_frame_takes_the_chosen_sides():

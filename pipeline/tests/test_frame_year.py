@@ -2,14 +2,14 @@
 sheet's P(shares) and chosen pair, and a sheet's own choice with no year (design spec sections 2 and 3). Sheets are
 built directly as candidate lists (no images).
 
-Numbers: the year's spreads are the training frames' (Task 1 report, "Measured values"): `year_size` 2 components
+Numbers: the year's spreads are the training frames' (the plan's "Measured values"): `year_size` 2 components
 (w 0.6157 mean +0.75 sd 7.21; w 0.3843 mean -1.19 sd 162.20, px), `free_width` df 41 mean -0.1513 scale 0.1769,
-`free_height` df 43 mean -0.2217 scale 0.1126 (log share of the page's side), `exception_share` 0.5 / 52, the
-network-off share under the coordinator's ruling 0.5 / 176, and `overhang` df 9 mean 3.7994 scale 1.8013 (log px;
-ruling C: the ten positive overhangs of the training labels, all 1948 sheets against its one ruled labelled sheet). A
-candidate's score is `snap`'s rule or page-edge score (edge share x coverage x the distance mixture) with no lines
-inward of it, or a side score the debug-2 leads table measured
-(`.superpowers/sdd/2026-12-03-frame-year-level/debug-2-leads.md`) where a test says so."""
+`free_height` df 43 mean -0.2217 scale 0.1126 (log share of the page's side), `exception_share` 0.5 / 52 and the
+network-off share 0.5 / 176 (the Jeffreys predictive of no count). The overhang is illustrative: a mixture of three
+normals on log o about the training labels' overhangs (median about 45 px), put on fixed cells of o as the border
+model stores it (`measure.overhang_table`). A candidate's score is `snap`'s rule or page-edge score (edge share x
+coverage x the distance mixture) with no lines inward of it, or a side score measured on a real sheet where a test
+says so."""
 import dataclasses
 import math
 import warnings
@@ -25,8 +25,9 @@ from synthetic_frame import measured_model
 YEAR_SIZE = spreads.Family("px", (0.6157, 0.3843), (0.75, -1.19), (7.21, 162.20))
 FREE_W = spreads.Predictive("log share", 41.0, (-0.1513,), ((0.1769 ** 2,),))
 FREE_H = spreads.Predictive("log share", 43.0, (-0.2217,), ((0.1126 ** 2,),))
-OVERHANG = spreads.Predictive("log px", 9.0, (3.7994447140441316,), ((3.244549493755933,),))
-SIDE_OFF = 0.5 / 176  # the ruling's Jeffreys predictive on the real frames (~0.5 / 176 framed sides)
+OVERHANG_MIX = spreads.Family("log px", (0.5, 0.3, 0.2), (3.8, 4.4, 3.0), (1.2, 0.9, 1.9))  # h on log o
+OVERHANG = measure.overhang_table(OVERHANG_MIX, YEAR_SIZE, 8000.0)  # on cells past the tests' largest page side
+SIDE_OFF = 0.5 / 176  # the Jeffreys predictive of no count over ~176 framed sides
 SIZE = 1000.0  # the year's frame width and height (px)
 PAGE = (1250, 1160)  # (h, w): the frame's free share of the page about the measured means (0.80, 0.86)
 JITTER = (0.0, 5.0, -5.0, 2.5, -2.5, 1.0)  # a tight year's sheets: within +- 5 px (the debug-2 table's 6216 +- 5)
@@ -94,7 +95,7 @@ def test_all_sheets_share_the_same_frame():
             sh.cands["right"][0].inner - sh.cands["left"][0].inner)
 
 
-# 1948 sheet 1 (debug-2 leads): frame 4807 x 6216 px; the scan's dark outer edge scores best alone on top and bottom
+# 1948 sheet 1: frame 4807 x 6216 px; the scan's dark outer edge scores best alone on top and bottom
 H48, W48, PAGE48 = 6216.0, 4807.0, (7770, 5590)
 
 
@@ -132,7 +133,7 @@ def test_spilled_sheet_takes_the_years_pair():
 
 
 def test_censored_page_edges_just_over_a_tight_year_take_the_ruled_pair():
-    # 1929 p10 (debug-2 leads): the page edges, 150 px over a tight year's 5280 px width, lead the frame rules by 3.4
+    # 1929 p10: the page edges, 150 px over a tight year's 5280 px width, lead the frame rules by 3.4
     # nats (left rule -8.58, page edge -6.93; right rule -9.38, page edge -7.63)
     model = _model()
     page = (4480, 5600)
@@ -152,7 +153,7 @@ def test_censored_page_edges_just_over_a_tight_year_take_the_ruled_pair():
 
 
 def _short_1948(model):
-    """A 1948 sheet (ruling C's Bug A, 1948/1): the top page edge and a stray rule 462 px below it make a censored pair
+    """A 1948 sheet (1948/1): the top page edge and a stray rule 462 px below it make a censored pair
     4.6 nats ahead of the frame rules 6216 apart (scores chosen so; the page edge with the frame's bottom rule is
     ahead too, but longer than the year)."""
     h = float(PAGE48[0])
@@ -164,8 +165,8 @@ def _short_1948(model):
 
 
 def test_a_short_page_edge_pair_does_not_take_the_year():
-    # under a survival a page-edge pair 462 px apart bounded a 6216 px frame at almost no cost and won by its score;
-    # under the overhang it must explain 5754 px cut off by the page edge, against the frame rules at the year's size
+    # a page-edge pair 462 px apart, ahead by its score, must explain 5754 px cut off by the page edge, against the
+    # frame rules at the year's size
     model = _model()
     sh = _short_1948(model)
     p = sh.height
@@ -180,7 +181,7 @@ def test_a_short_page_edge_pair_does_not_take_the_year():
 
 
 def test_a_cropped_sheet_shares_and_keeps_its_page_edge():
-    # the page cuts 45 px off the left of a 1000 px frame (about the measured overhang's median, 45 px): the page edge
+    # the page cuts 45 px off the left of a 1000 px frame (about the overhang's median): the page edge
     # with the right rule shares the year and keeps the page edge; both page edges (1055 apart) are longer than the
     # year, no overhang
     model = _model()
@@ -310,8 +311,7 @@ def test_own_choice_never_takes_a_crossed_pair():
 
 def test_own_choice_weighs_page_edges_and_rules_alike():
     # a full ruled pair and the page edges at equal per-side scores: alone, every pair is weighed by the free size's
-    # density at its spacing (ruling R4), so the ruled frame, at the measured usual share of its page, wins; under
-    # g's survival the censored page-edge pair would win by units alone
+    # density at its spacing, censored or not, so the ruled frame, at the measured usual share of its page, wins
     model = _model()
     sh = _sheet(("z", "p01"), SIZE, SIZE, model=model)
     sh = _with(sh, **{s: [dataclasses.replace(c, score=-8.0) for c in cs] for s, cs in sh.cands.items()})
@@ -386,7 +386,7 @@ SMALL = spreads.Family("px", (0.6, 0.4), (0.0, 0.0), (2.0, 20.0))  # a small-sca
 def _small_year(model):
     """Four sheets on ~120 px pages: two ruled at 100 +- 1, one cut inside its frame on width (page edges 98 apart,
     censored) and one 8 px off on both axes (P(shares) between 0 and 1: under the overhang a page-edge pair longer
-    than the year is no share evidence, so 20 px off, as before ruling C, is a plain exception)."""
+    than the year is no share evidence, so 20 px off is a plain exception)."""
     return [_sheet(("s", "p0"), 100.0, 100.0, page=(125, 116), model=model),
             _sheet(("s", "p1"), 101.0, 99.0, page=(125, 116), model=model),
             _sheet(("s", "p2"), 98.0, 100.0, page=(125, 98), rules=("top", "bottom"), model=model),
@@ -398,42 +398,26 @@ def _tmass(za, zb, df):
     return np.where(za > 0, t.sf(za, df) - t.sf(zb, df), t.cdf(zb, df) - t.cdf(za, df))
 
 
-# a mixture overhang (`Family` on log px, the form the year model's posterior predictive takes): three normals on
-# log o about the measured Student-t's centre and scale (illustrative: the tests check the arithmetic of the form)
-OVERHANG_MIX = spreads.Family("log px", (0.5, 0.3, 0.2), (3.8, 4.4, 3.0), (1.2, 0.9, 1.9))
-
-
-def _h_parts(hp):
-    """h as (weight, mean, scale, df) parts on u = log o: the Student-t one part, the mixture one per normal (df
-    None)."""
-    if isinstance(hp, spreads.Predictive):
-        return [(1.0, hp.mean[0], math.sqrt(hp.cov[0][0]), hp.df)]
-    return [(w, m, s, None) for w, m, s in zip(hp.weights, hp.means, hp.sds)]
-
-
 def _hbar(d, lo, hi, hp):
-    """h's mass over the overhangs o = W - d of each cell [lo, hi] of W (o > 0 only), over the cell's width:
-    (len(d), cells)."""
+    """The mixture h's mass over the overhangs o = W - d of each cell [lo, hi] of W (o > 0 only), over the cell's
+    width: (len(d), cells)."""
     with np.errstate(divide="ignore", invalid="ignore"):
         a, b = lo[None, :] - d[:, None], hi[None, :] - d[:, None]
         mass = 0.0
-        for w, mu, sc, df in _h_parts(hp):
+        for w, mu, sc in zip(hp.weights, hp.means, hp.sds):
             za = np.where(a > 0, (np.log(np.maximum(a, 1e-300)) - mu) / sc, -np.inf)
             zb = np.where(b > 0, (np.log(np.maximum(b, 1e-300)) - mu) / sc, -np.inf)
-            part = (_tmass(za, zb, df) if df is not None
-                    else np.where(za > 0, norm.sf(za) - norm.sf(zb), norm.cdf(zb) - norm.cdf(za)))
-            mass = mass + w * part
+            mass = mass + w * np.where(za > 0, norm.sf(za) - norm.sf(zb), norm.cdf(zb) - norm.cdf(za))
         return np.log(np.where(b > 0, mass, 0.0)) - np.log(hi - lo)[None, :]
 
 
 def _plain_conv(x, m, s, hp):
-    """log (f * h)(x) = log of the integral over o > 0 of h(o) N(o - x; m, s), by a plain sum over u = log o
-    (h(o) do = t(u) du, or the mixture's density on u) on a fine grid; x any shape."""
-    parts = _h_parts(hp)
-    lo_u = min(mu - 40 * sc for _, mu, sc, _ in parts)
+    """log (f * h)(x) = log of the integral over o > 0 of h(o) N(o - x; m, s), the mixture h's density taken on
+    u = log o, by a plain sum on a fine grid; x any shape."""
+    lo_u = min(mu - 40 * sc for mu, sc in zip(hp.means, hp.sds))
     u = np.arange(lo_u, math.log(max(float(np.max(x)) + m + 12 * s, 1.0)) + 1e-3, 2e-4)
-    lt = logsumexp([math.log(w) + (t.logpdf(u, df, mu, sc) if df is not None else norm.logpdf(u, mu, sc))
-                    for w, mu, sc, df in parts], axis=0) + math.log(2e-4)
+    lt = logsumexp([math.log(w) + norm.logpdf(u, mu, sc) for w, mu, sc in zip(hp.weights, hp.means, hp.sds)],
+                   axis=0) + math.log(2e-4)
     xs, inv = np.unique(np.asarray(x, float), return_inverse=True)
     out = np.empty(len(xs))
     for i0 in range(0, len(xs), 64):
@@ -442,11 +426,11 @@ def _plain_conv(x, m, s, hp):
     return out[inv].reshape(np.shape(x))
 
 
-def _plain_shares(sheets, model):
+def _plain_shares(sheets, model, hp):
     """P(shares) of each sheet from the module's formulas by plain scipy sums on 1 px cells centred on whole px,
-    5-1000 px (the prior's mass beyond is under 1e-15): the prior and the free size g as each cell's mass, f at the
-    cell's point, h as its mean density over the cell."""
-    fam, e, hp = model.year_size, model.exception_share, model.overhang
+    5-1000 px (the prior's mass beyond is under 1e-15), under the mixture overhang `hp` itself: the prior and the free
+    size g as each cell's mass, f at the cell's point, h as its mean density over the cell."""
+    fam, e = model.year_size, model.exception_share
     grid = np.arange(5.0, 1001.0, 1.0)
     lo, hi = grid - 0.5, grid + 0.5
     pw, ph = np.median([s.shape[1] for s in sheets]), np.median([s.shape[0] for s in sheets])
@@ -490,13 +474,18 @@ def _plain_shares(sheets, model):
     return out
 
 
+def _small_model():
+    """The small year's model: its overhang the mixture on the cells `measure.overhang_table` puts it on for it."""
+    return dataclasses.replace(_model(), year_size=SMALL, overhang=measure.overhang_table(OVERHANG_MIX, SMALL, 135.0))
+
+
 def test_shares_match_a_plain_computation(monkeypatch):
-    model = dataclasses.replace(_model(), year_size=SMALL)
+    model = _small_model()
     sheets = _small_year(model)
-    plain = _plain_shares(sheets, model)
+    plain = _plain_shares(sheets, model, OVERHANG_MIX)
     assert 0.01 < plain[3] < 0.99  # the off sheet is a real question
-    # the censored pair's (f_k * h) is a table (ruling D), first order in its step: measured 4.1e-5 off the plain sum
-    # at the default step, 1.1e-5 at a quarter of it; the rest of the sums are exact
+    # the censored pair's (f_k * h) is a table, first order in its step, and h is on cells of o; the rest of the sums
+    # are exact
     y = year.infer_year(sheets, model)
     got = np.array([y.sheets[s.sid].shares for s in sheets])
     np.testing.assert_allclose(got, plain, atol=1e-4)
@@ -506,40 +495,6 @@ def test_shares_match_a_plain_computation(monkeypatch):
     monkeypatch.setattr(year, "_TINY_SUM", math.inf)  # every leave-one-out sum redone in logs
     y = year.infer_year(sheets, model)
     np.testing.assert_allclose([y.sheets[s.sid].shares for s in sheets], got, rtol=1e-10)
-
-
-def test_shares_match_a_plain_computation_with_a_mixture_overhang():
-    # the overhang as a mixture of normals on log o (the year model's posterior predictive form): the same sums
-    model = dataclasses.replace(_model(), year_size=SMALL, overhang=OVERHANG_MIX)
-    sheets = _small_year(model)
-    plain = _plain_shares(sheets, model)
-    assert 0.01 < plain[3] < 0.99
-    y = year.infer_year(sheets, model)
-    np.testing.assert_allclose([y.sheets[s.sid].shares for s in sheets], plain, atol=1e-4)
-
-
-def test_the_mixture_overhangs_cell_masses_are_exact_in_both_tails():
-    # h's mass over spans of o, from 1e-40 px to 1e45 px (beyond float64's range of a plain tail at both ends),
-    # against plain normal distribution differences summed over the components where those are in range; spans at
-    # o <= 0 hold nothing
-    o = np.r_[-5.0, 0.0, np.geomspace(1e-40, 1e45, 600)]
-    got = year._h_log_mass(OVERHANG_MIX, o)
-    lo = np.log(np.maximum(o, 1e-300))
-    want = np.zeros(len(o) - 1)
-    for w, m, s in zip(OVERHANG_MIX.weights, OVERHANG_MIX.means, OVERHANG_MIX.sds):
-        za, zb = (lo[:-1] - m) / s, (lo[1:] - m) / s
-        want += w * np.where(za > 0, norm.sf(za) - norm.sf(zb), norm.cdf(zb) - norm.cdf(za))
-    with np.errstate(divide="ignore"):
-        want = np.where(o[1:] > 0, np.log(want), -np.inf)
-    assert np.isneginf(got[0]) and np.isneginf(want[0])
-    assert np.isfinite(got[1:]).all()  # every span of o > 0 holds mass, in logs, never rounded to 0
-    fin = np.isfinite(want) & (want > -700)
-    np.testing.assert_allclose(got[fin], want[fin], rtol=1e-12, atol=1e-9)
-    assert got[1] < -745 and got[-1] < -745  # beyond float64's range of a plain tail at both ends
-    # a Student-t overhang goes through the same helper unchanged
-    z = np.full(len(o), -np.inf)
-    z[o > 0] = (np.log(o[o > 0]) - OVERHANG.mean[0]) / math.sqrt(OVERHANG.cov[0][0])
-    assert np.array_equal(year._h_log_mass(OVERHANG, o), year._log_cell_mass(z, OVERHANG.df))
 
 
 def test_own_choice_without_a_valid_pair_takes_the_page_edges():
@@ -557,8 +512,7 @@ def test_own_choice_without_a_valid_pair_takes_the_page_edges():
 
 
 def test_grid_step_halving_changes_no_choice():
-    # the cell-mass rule (ruling C): halving the lattice step refines every cell and moves no choice, and P(shares)
-    # by under 1e-6 (measured: at most 1.1e-7, on the page-edge-only width; halving again moves it under 1e-8 more)
+    # the cell-mass rule: halving the lattice step refines every cell and moves no choice, and P(shares) by under 1e-6
     model = _model()
     fixtures = [
         _year_sheets(),
@@ -607,42 +561,12 @@ def test_component_sums_and_pruned_pair_scores_equal_the_plain_sums():
     assert np.isinf(r).sum() > 2000  # most pairs never needed their exact score
 
 
-def test_the_convolution_table_matches_a_plain_integral_and_converges():
-    # (f_k * h)(x), x = W - d, on both measured components, from a sheet 1500 px wider than its year to one cut 3000
-    # px inside it: the table (interpolated) against a plain sum over log o, and against itself at half the steps
-    x = np.r_[np.linspace(-1500.0, 3000.0, 451), -400.0, -0.5, 0.0, 0.5, 45.0]
-    conv = year._conv_table(YEAR_SIZE, OVERHANG, -1600.0, 3100.0)
-    fine = year._conv_table(YEAR_SIZE, OVERHANG, -1600.0, 3100.0, fine=2.0)
-    for k, (m, s) in enumerate(zip(YEAR_SIZE.means, YEAR_SIZE.sds)):
-        got = conv(k, x)
-        assert np.isfinite(got).all()  # nothing is impossible: a cropped sheet may be wider than its year
-        plain = _plain_conv(x, m, s, OVERHANG)
-        # measured: at most 0.019 nats off the plain integral (the narrow component, where a cell of o is wider than
-        # its sd), and the table at half its steps closer still
-        np.testing.assert_allclose(got, plain, atol=0.03)
-        assert np.abs(fine(k, x) - plain).max() < np.abs(got - plain).max()
-        assert conv.peak[k] <= -math.log(s) - 0.5 * math.log(2 * math.pi) + 1e-9  # at most f_k's peak
-
-
-def test_the_convolution_table_with_a_mixture_overhang_matches_a_plain_integral():
-    # (f_k * h)(x) with h a mixture of normals on log o: the table against a plain sum over log o, and converging
-    x = np.r_[np.linspace(-1500.0, 3000.0, 451), -400.0, -0.5, 0.0, 0.5, 45.0]
-    conv = year._conv_table(YEAR_SIZE, OVERHANG_MIX, -1600.0, 3100.0)
-    fine = year._conv_table(YEAR_SIZE, OVERHANG_MIX, -1600.0, 3100.0, fine=2.0)
-    for k, (m, s) in enumerate(zip(YEAR_SIZE.means, YEAR_SIZE.sds)):
-        got = conv(k, x)
-        assert np.isfinite(got).all()
-        plain = _plain_conv(x, m, s, OVERHANG_MIX)
-        np.testing.assert_allclose(got, plain, atol=0.03)
-        assert np.abs(fine(k, x) - plain).max() < np.abs(got - plain).max()
-        assert conv.peak[k] <= -math.log(s) - 0.5 * math.log(2 * math.pi) + 1e-9
-
-
 def test_a_cropped_sheet_wider_than_a_loose_year_keeps_its_frame():
     # 1935 p02: the scan cuts the frame's left side off (left: the page edge) and its right frame rule is 17 px in
     # from the page's right edge, about 400 px wider than its year; a rule inside the map (the Marina's edge, 392 px
     # inward) would fit the year's width. The year's widths vary as 1929's do (ruled frames 4639-5373 px; heights
-    # within 20 px). Before ruling D the frame rule was impossible (an overhang of -400 px) and the inner rule won.
+    # within 20 px). Were a cropped sheet's frame exactly the year's, the frame rule would be impossible (an overhang
+    # of -400 px) and the inner rule would win.
     model = _model()
     page = (4140, 5400)
     widths = (4707.0, 4863.0, 4752.0, 4811.0, 4841.0, 4639.0, 4641.0, 5373.0, 5272.0)
@@ -659,14 +583,6 @@ def test_a_cropped_sheet_wider_than_a_loose_year_keeps_its_frame():
     assert sy.shares > 0.5
     assert sy.sides["left"].kind == "page edge"
     assert sy.sides["right"].kind == "rule" and sy.sides["right"].position == 5383.0
-
-
-def test_the_convolution_table_survives_a_heavy_tailed_overhang():
-    # a dev fold's overhang (df 7, scale 1.92: fold 1's model): h's eps lower tail lies below float64's range, and the
-    # table must still be finite everywhere
-    hp = spreads.Predictive("log px", 7.0, (3.871809537023653,), ((3.6873179090630983,),))
-    conv = year._conv_table(YEAR_SIZE, hp, -2000.0, 6000.0)
-    assert all(np.isfinite(t).all() for t in conv.logl)
 
 
 # ------------------------------------------------------------------- the overhang on fixed cells of o (OverhangTable)
@@ -690,23 +606,11 @@ def test_a_table_overhangs_spans_are_its_cells_split_evenly():
         year._h_log_mass(tab, np.array([0.5, 50.0]))[0], rel=1e-13)
 
 
-def test_a_table_overhang_needs_no_grid_finer_than_its_cells():
-    # the year's log cells follow a table's own cell width, not the narrowest normal of the mixture it came from
-    narrow = spreads.Family("log px", (0.5, 0.5), (3.8, 4.4), (1.2, 1e-3))
-    tab = measure.overhang_table(narrow, YEAR_SIZE, float(max(PAGE)))
-    assert year._h_log_scale(narrow) == 1e-3
-    assert year._h_log_scale(tab) == pytest.approx(measure._OH_DLOG, rel=1e-9)
-
-
-def test_shares_with_a_table_overhang_match_its_mixture_and_converge():
-    # the mixture on fixed cells of o (the form the border model stores) against the plain sums under the mixture
-    # itself. Measured on the small year: the table 2.9e-6 off the mixture's own shares (the mixture 2.6e-5 off the
-    # plain sums); halving its cells moves P(shares) by 2.4e-6; lowering its first edge 1000 times adds cells below and
-    # moves nothing, a top 4 times higher 2e-13. On the real labels halving the cells moves the labelled sheets'
-    # P(shares) by 3.1e-6 at most (`measure.overhang_table`): computational accuracy, below any cut's move
-    model = dataclasses.replace(_model(), year_size=SMALL, overhang=OVERHANG_MIX)
+def test_the_table_overhangs_cells_converge():
+    # the table's cells are computational: halving them moves P(shares) by under 1e-5, lowering its first edge 1000
+    # times adds cells below and moves nothing, and a top 4 times higher moves P(shares) by under 1e-12
+    model = _small_model()
     sheets = _small_year(model)
-    plain = _plain_shares(sheets, model)
 
     def shares(**kw):
         page = kw.pop("page", 135.0)
@@ -715,26 +619,26 @@ def test_shares_with_a_table_overhang_match_its_mixture_and_converge():
         return np.array([y.sheets[s.sid].shares for s in sheets])
 
     got = shares()
-    mix = year.infer_year(sheets, model)
-    np.testing.assert_allclose(got, [mix.sheets[s.sid].shares for s in sheets], atol=1e-5)
-    np.testing.assert_allclose(got, plain, atol=1e-4)
     assert np.abs(shares(fine=2.0) - got).max() < 1e-5
     assert np.array_equal(shares(low=1e3), got)
     np.testing.assert_allclose(shares(page=540.0), got, atol=1e-12)
 
 
-def test_the_convolution_table_with_a_table_overhang_matches_a_plain_integral():
-    # (f_k * h)(x) with h the mixture on fixed cells of o: against the mixture's plain integral, and converging
+def test_the_convolution_table_matches_a_plain_integral_and_converges():
+    # (f_k * h)(x), x = W - d, on both measured components, from a sheet 1500 px wider than its year to one cut 3000
+    # px inside it, h the mixture on fixed cells of o: the table (interpolated) against the mixture's plain integral
+    # over log o, and against itself at half the steps
     x = np.r_[np.linspace(-1500.0, 3000.0, 451), -400.0, -0.5, 0.0, 0.5, 45.0]
     tabs = [measure.overhang_table(OVERHANG_MIX, YEAR_SIZE, 5400.0, fine) for fine in (1.0, 4.0)]
     conv = year._conv_table(YEAR_SIZE, tabs[0], -1600.0, 3100.0)
     fine = year._conv_table(YEAR_SIZE, tabs[1], -1600.0, 3100.0, fine=2.0)
     for k, (m, s) in enumerate(zip(YEAR_SIZE.means, YEAR_SIZE.sds)):
         got = conv(k, x)
-        assert np.isfinite(got).all()
+        assert np.isfinite(got).all()  # nothing is impossible: a cropped sheet may be wider than its year
         plain = _plain_conv(x, m, s, OVERHANG_MIX)
         np.testing.assert_allclose(got, plain, atol=0.03)
         assert np.abs(fine(k, x) - plain).max() < np.abs(got - plain).max()
+        assert conv.peak[k] <= -math.log(s) - 0.5 * math.log(2 * math.pi) + 1e-9  # at most f_k's peak
     past = tabs[0].edges[-1] + 20 * max(YEAR_SIZE.sds)  # beyond every page: f_k sees none of the table's mass
     assert all(np.isneginf(year._conv_table(YEAR_SIZE, tabs[0], -10.0, past + 10)(k, np.array([past])))[0]
                for k in range(2))

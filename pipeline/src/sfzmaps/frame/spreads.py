@@ -201,8 +201,7 @@ def _log_lik(fam: Family, share: float, x: np.ndarray, bg: np.ndarray | None) ->
 def _fold_fit(x: np.ndarray, bg: np.ndarray | None, k: int) -> tuple[Family, float, float] | None:
     """The fit a held-out fold is scored with at `k` components: the `k`-component fit, or, when that one collapses
     (`_em` None: the training values cannot carry `k`), the valid fit of fewer components with the highest training
-    log likelihood (owner ruling, 2026-12-03: a fold whose fit collapses is scored with its best valid fit of at most
-    `k` components, not dropped); None when no count fits."""
+    log likelihood (a fold whose fit collapses is scored, not dropped); None when no count fits."""
     fit = _em(x, bg, k)
     if fit is not None:
         return fit
@@ -260,7 +259,7 @@ def fit_family(values: np.ndarray, groups: np.ndarray, scale: str,
 
 @dataclass(frozen=True)
 class Predictive:
-    """The posterior predictive of a size measured on few samples (owner ruling, 2026-12-03): `n` values of a
+    """The posterior predictive of a size measured on few samples: `n` values of a
     `d`-dimensional Gaussian with unknown mean and covariance (Jeffreys prior) predict the next one as a Student-t
     with `df` = n - d degrees of freedom about the values' mean, scale matrix `cov` = S (n + 1) / (n df), S the
     values' scatter matrix (d = 1: n - 1 df about the mean, scale sd sqrt(1 + 1 / n)). Values on `scale`."""
@@ -334,21 +333,6 @@ class OverhangTable:
         if e[0] != 0.0 or not np.all(np.diff(e) > 0):
             raise ValueError("an overhang table's edges start at 0 and increase")
 
-    def total(self) -> float:
-        """h's total mass (1 up to rounding: the cells and the mass beyond them)."""
-        return float(np.exp(np.logaddexp(logsumexp(np.asarray(self.log_masses)), self.log_beyond)))
-
-    def quantile(self, q: float) -> float:
-        """The `q` quantile of o (px), each cell's mass spread as the table spreads it (inf where q falls beyond)."""
-        m = np.exp(np.asarray(self.log_masses, np.float64))
-        c = np.cumsum(m)
-        k = int(np.searchsorted(c, q, side="left"))
-        if k >= len(m):
-            return math.inf
-        f = (q - (c[k] - m[k])) / m[k]
-        a, b = self.edges[k], self.edges[k + 1]
-        return float(a + f * (b - a)) if k == 0 else float(math.exp(math.log(a) + f * math.log(b / a)))
-
     def to_json(self) -> dict:
         lm = [None if math.isinf(v) else float(v) for v in self.log_masses]  # JSON has no -inf: null is no mass
         return {"form": "table", "edges": [float(v) for v in self.edges], "log_masses": lm,
@@ -359,11 +343,6 @@ class OverhangTable:
         return cls(tuple(float(v) for v in d["edges"]),
                    tuple(-math.inf if v is None else float(v) for v in d["log_masses"]),
                    -math.inf if d["log_beyond"] is None else float(d["log_beyond"]))
-
-
-def _overhang_from_json(d: dict) -> Predictive | Family | OverhangTable:
-    """The overhang in the form its JSON says: a table (`edges`), a mixture (`weights`) or a Student-t."""
-    return (OverhangTable if "edges" in d else Family if "weights" in d else Predictive).from_json(d)
 
 
 @dataclass(frozen=True)
@@ -391,12 +370,9 @@ class BorderModel:
     page-edge side left out); `free_width`, `free_height` the predictive of a frame's log size as a share of its
     page's width, height (`Predictive`, "log share" of the page's own side); `exception_share` the chance a sheet does
     not share its year's frame (the labelled sheets' expected count of exceptions under the year model, its Jeffreys
-    predictive as `edge_share`: `measure.exception_share_field`; models before fix 8 hold the count typed as 0);
-    `overhang` the predictive of o = W - d > 0, the px of its year's frame that a page edge cuts off a sheet, in one
-    of three forms: a `Predictive` (Student-t on log o, "log px", ruling C: the positive values only), a `Family` on
-    "log px" (a mixture of normals on log o), or an `OverhangTable` (its distribution on fixed cells of o: the form
-    `measure.overhang_posterior` gives the posterior predictive under the year model; `fitted_on["overhang"]`).
-    Models saved before these were measured load with `side_off` and `exception_share` 0 and the rest None."""
+    predictive as `edge_share`: `measure.exception_share_field`); `overhang` the distribution of o, the px of its
+    year's frame that a page edge cuts off a sheet, on fixed cells of o (`OverhangTable`: the posterior predictive
+    under the year model, `measure.year_share_fit`; `fitted_on["overhang"]`)."""
 
     point_side: Family | None
     point_box: Family | None
@@ -419,17 +395,15 @@ class BorderModel:
     free_width: Predictive | None = None
     free_height: Predictive | None = None
     exception_share: float = 0.0
-    overhang: Predictive | Family | OverhangTable | None = None
+    overhang: OverhangTable | None = None
 
     FAMILIES = ("point_side", "point_box", "point_arc", "fit_side", "fit_box", "fit_arc", "cover_fillet",
-                "cover_square")
-    PREDICTIVES = ("box_depth", "radius")
-    YEAR_FAMILIES = ("year_size",)  # the year's fields: absent from models saved before they were measured
-    YEAR_PREDICTIVES = ("free_width", "free_height", "overhang")  # `overhang` may be a Family or a table too
+                "cover_square", "year_size")
+    PREDICTIVES = ("box_depth", "radius", "free_width", "free_height")
 
     def to_json(self) -> dict:
         d = {f: (None if getattr(self, f) is None else getattr(self, f).to_json())
-             for f in self.FAMILIES + self.PREDICTIVES + self.YEAR_FAMILIES + self.YEAR_PREDICTIVES}
+             for f in self.FAMILIES + self.PREDICTIVES + ("overhang",)}
         d.update(edge_share=float(self.edge_share), corner_counts={k: int(v) for k, v in self.corner_counts.items()},
                  page_counts={k: int(v) for k, v in self.page_counts.items()},
                  radius_within=None if self.radius_within is None else float(self.radius_within),
@@ -440,14 +414,13 @@ class BorderModel:
 
     @classmethod
     def from_json(cls, d: dict) -> BorderModel:
-        fams = {f: (None if d.get(f) is None else Family.from_json(d[f])) for f in cls.FAMILIES + cls.YEAR_FAMILIES}
+        fams = {f: (None if d[f] is None else Family.from_json(d[f])) for f in cls.FAMILIES}
         fams.update({f: (None if d[f] is None else Predictive.from_json(d[f])) for f in cls.PREDICTIVES})
-        fams.update({f: (None if d.get(f) is None else _overhang_from_json(d[f]))
-                     for f in cls.YEAR_PREDICTIVES})  # the overhang's form is as its JSON says
+        fams["overhang"] = None if d["overhang"] is None else OverhangTable.from_json(d["overhang"])
         return cls(**fams, edge_share=float(d["edge_share"]),
                    corner_counts={k: int(v) for k, v in d["corner_counts"].items()}, fitted_on=d["fitted_on"],
                    page_counts={k: int(v) for k, v in d["page_counts"].items()},
                    radius_within=None if d["radius_within"] is None else float(d["radius_within"]),
-                   cover_counts=None if d.get("cover_counts") is None else {k: int(v) for k, v in
-                                                                         d["cover_counts"].items()},
-                   side_off=float(d.get("side_off", 0.0)), exception_share=float(d.get("exception_share", 0.0)))
+                   cover_counts=None if d["cover_counts"] is None else {k: int(v)
+                                                                        for k, v in d["cover_counts"].items()},
+                   side_off=float(d["side_off"]), exception_share=float(d["exception_share"]))

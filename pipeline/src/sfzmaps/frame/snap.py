@@ -253,13 +253,12 @@ def side_candidates(fitted: float, inward: int, span: tuple[float, float], lines
     return out
 
 
-def spacing(a: Candidate, b: Candidate, side_a: str, rect: Rect) -> float:
+def spacing(a: Candidate, b: Candidate, side_a: str) -> float:
     """The distance (px) between the frame lines of `a`, a candidate of `side_a`, and `b`, one of the opposite side
-    (left/right or top/bottom), along `rect`'s own axis: positive when the frame between them is open. Both inner
-    positions are across coordinates of `rect`'s frame (`Canvas.page(rect.phi, ...)`, as `candidates_of` gives
-    them), and a side keeps e - beta >= 0 with e = inward x across, so the size -(beta_a + beta_b) is
-    inward_a x (b - a)."""
-    del rect  # the positions are already in its frame
+    (left/right or top/bottom), along the fitted rectangle's own axis: positive when the frame between them is open.
+    Both inner positions are across coordinates of that rectangle's frame (`Canvas.page(rect.phi, ...)`, as
+    `candidates_of` gives them), and a side keeps e - beta >= 0 with e = inward x across, so the size
+    -(beta_a + beta_b) is inward_a x (b - a)."""
     return INWARD[side_a] * (b.inner - a.inner)
 
 

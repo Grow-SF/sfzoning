@@ -6,9 +6,8 @@ fitted) to the outline at every px of its length, and each side's tilt and bow a
 its own sd: `_fit_curves`); each side is the page edge when the label runs along the edge of the paper there (label
 rule 5: the scan's own edge, or the paper's where the scan shows background beyond it, `_paper`; over the median of
 the side's span), and a page-edge side is then read as the paper's edge (`_paper_curves`); each corner is square, a
-legend box or a fillet by its marginal likelihood on the label's vertices and segment midpoints (plan decision 8 and
-Ruling E name BIC, the large-sample form of the same comparison; see `_corner_kind` for why the exact form): a hand
-puts a vertex where the outline turns, and its straight stroke between two vertices says the outline runs there.
+legend box or a fillet by its marginal likelihood on the label's vertices and segment midpoints (`_corner_kind`): a
+hand puts a vertex where the outline turns, and its straight stroke between two vertices says the outline runs there.
 Each kind's sizes are fitted to them by maximum likelihood: square (no size), fillet (its radius, between two framed
 sides: spec decision 6), box (its two depths, measured from the labelled sides), and a box standing off one of the
 corner's sides by blank paper (1980-1990-zoning p01's inset: its offset too; read as a box cut from the corner, blank
@@ -26,7 +25,7 @@ sides (a page-edge side's points lie on the scan's last row or column, where the
 beside a uniform "elsewhere" component (density: the outline's length over the page's area, per px of offset), the
 count of Gaussians by held-out likelihood over the page folds (`spreads.fit_family`). Pass 2 fits each page's
 rectangle with it and measures, about that FITTED rectangle (the same statistic the decision uses: `corners` scores a
-corner's points about the fitted rectangle, coordinator ruling 2026-12-03): the fitted side less the labelled side
+corner's points about the fitted rectangle): the fitted side less the labelled side
 (the median over the side's span, framed sides) -> `fit_side`, beside a uniform "the network's edge says nothing here"
 component over the page's size across the side, whose count's Jeffreys predictive is `side_off` (design 1b,
 `_off_share`); the border points by a
@@ -151,17 +150,6 @@ def _perimeter(v: np.ndarray) -> float:
     return float(np.hypot(seg[:, 0], seg[:, 1]).sum())
 
 
-def _side_sd(fit: RectFit, pts: np.ndarray, shape) -> float:
-    """The fitted spread of the outline about its rectangle's sides: the rectangle EM's M step for the sd at its fixed
-    point (responsibility-weighted root mean square offset), no smaller than the rounding of the points' coordinates
-    (computational, as `border.fit_rectangle` bounds it)."""
-    d = fit.rect.distances(pts[:, 0], pts[:, 1])
-    e = np.column_stack([d[s] for s in SIDES])
-    r = fit.resp[:, :4]
-    floor = len(pts) * np.spacing(float(max(shape)))
-    return max(math.sqrt(float((r * e * e).sum() / r.sum())), floor)
-
-
 def _middle(rect: Rect, side: str) -> tuple[float, float]:
     """(m, hw): the side's middle and half length between its neighbours' lines (as `Lines.bound` takes them)."""
     lo, hi = rect.ends(side)
@@ -192,7 +180,7 @@ def _fit_curves(fit: RectFit, pts: np.ndarray, shape) -> dict[str, tuple[float, 
         t = (al[s] - m) / hw
         X.append(np.column_stack([np.ones_like(t), t, 1.0 - t * t]))
     log_along = np.log(np.array([w, w, h, h], np.float64))
-    floor = len(pts) * np.spacing(float(max(h, w)))  # computational, as `_side_sd`
+    floor = len(pts) * np.spacing(float(max(h, w)))  # computational: coordinate rounding (`border`)
     # start as the rectangle EM does: flat curves, equal shares, the sd at the root mean square of each point's offset
     # from its nearest side, wide enough to hold a tilted side's points while the curves narrow onto them
     coef = [np.zeros(3) for _ in range(4)]
@@ -284,7 +272,7 @@ def _box_sdf(qa, qb):
 def _d_box(a, b, depth_a, depth_b):
     """Signed distance inward of a corner box {a < depth_a, b < depth_b} with the corner's sides (as `corners`), a and
     b the distances from the labelled sides: the box's edges follow the sides' tilt and bow, so a box cannot stand
-    in for a side's own curve (measured straight, a box 0.5 px deep did that along 2,300 px of 1975 p02's top)."""
+    in for a side's own curve (a box measured straight could: a strip a fraction of a px deep along a bowed side)."""
     return np.minimum(_d_side(a, b), _box_sdf(a - depth_a, b - depth_b))
 
 
@@ -507,11 +495,10 @@ def _corner_kind(a, b, turn, sc: _OutlineScore, fillet_allowed: bool, ext: tuple
     size (a box or an arc lies inside the frame).
 
     Each kind's sizes are fitted by maximum likelihood (starts at the vertices: a hand puts a vertex where the outline
-    turns) and the kinds compared by their marginal likelihood (`_evidence`): plan decision 8 named BIC, the
-    large-sample form of the same comparison, but here a size is fixed by one or two vertices, and BIC's charge of
-    half the log of the vertex count per size let a box 1 px deep fit the 1-2 px stray of a labelled side over a
-    long stretch, and a fillet of a few px a corner vertex's scatter (12 such strips and 13 such fillets of 4-9 px
-    read on the 54 training labels)."""
+    turns) and the kinds compared by their marginal likelihood (`_evidence`), not by BIC, its large-sample form: here a
+    size is fixed by one or two vertices, and BIC's charge of half the log of the vertex count per size lets a box
+    1 px deep fit the 1-2 px stray of a labelled side over a long stretch, and a fillet of a few px a corner vertex's
+    scatter."""
     e1, e2 = ext
     # a vertex within one integration step of a side (`_OutlineScore.step`, the finest size the evidence resolves)
     # starts no shape: a shape that small changes no score the integral sees, and its evidence's slices, each taken
@@ -606,15 +593,14 @@ def label_frame(polygon, shape: tuple[int, int], lum: np.ndarray | None = None) 
     # distance from their own rectangle (the rectangle EM on the vertices, its sd fitted, each vertex weighted by its
     # responsibility for each side), a page-edge side's distance taken from the paper's edge (rule 5), with the
     # rounding to the label's px grid. The densified outline's spread cannot give it, the points between two vertices
-    # lying on their segment by construction (on a synthetic label drawn with the measured 1.1 px vertex scatter it
-    # reads 0.25 px, and every jittered square corner then fits a tiny box); nor can the vertices' spread about the
-    # curved sides (the curves take up part of the stray: it read 1-4 px boxes along 2,200-2,500 px of the 1964 p02,
-    # 1972 p08 and 1975 p02 title-strip sides); a spread fitted with the kinds shrinks onto them.
+    # lying on their segment by construction (too narrow: every jittered square corner would fit a tiny box); nor can
+    # the vertices' spread about the curved sides (the curves take up part of the stray, and long title-strip sides
+    # would read as boxes a few px deep); a spread fitted with the kinds shrinks onto them.
     fv = fit_rectangle(v, (h, w), None)
     dv, pv = fv.rect.distances(v[:, 0], v[:, 1]), dists(v[:, 0], v[:, 1])
     ev = np.column_stack([pv[s] if edge[s] else dv[s] for s in SIDES])
     rv = fv.resp[:, :4]
-    floor = len(v) * np.spacing(float(max(h, w)))  # computational, as `_side_sd`
+    floor = len(v) * np.spacing(float(max(h, w)))  # computational: coordinate rounding (`border`)
     stray = max(math.sqrt(float((rv * ev * ev).sum() / rv.sum())), floor) if rv.sum() > 0 else floor
     sd = math.hypot(stray, _grid(v) / math.sqrt(12.0))
     chosen = {}
@@ -780,8 +766,8 @@ def _family(values, groups, scale: str, background=None) -> tuple[Family | None,
 
 def _centred(fam: Family | None) -> tuple[Family | None, float]:
     """The family with its median taken off every component, and that median. The median, not the mixture mean: the
-    border points' families have heavy tails (on the training pages a component of 3.6% of the side points sits
-    210 px inside the map), and the mean taken off moved the points' sharp core 8 px off the side."""
+    border points' families have heavy tails (a component of a few percent of the side points far inside the map),
+    and the mean taken off would move the points' sharp core off the side."""
     if fam is None:
         return None, 0.0
     w, mu, sd = (np.asarray(t, np.float64) for t in (fam.weights, fam.means, fam.sds))
@@ -859,9 +845,8 @@ class SideFit:
 def fit_point_side(measures: list[PageMeasure]) -> SideFit:
     """Pass 1: `point_side` from the border points about the labelled framed sides. A page-edge side's points are the
     network's kept region running out to the scan's edge: its contour px lie on the image's last row or column, where
-    the label puts the side (label rule 5), as no printed side's points do (on the training pages 127,284 of the
-    144,480 points of the 29 page-edge sides lie there, and they made 75% of the side points within 1 px of the
-    median, the sharp core a pooled fit found; 5.8% of the framed sides' points lie that near)."""
+    the label puts the side (label rule 5), as no printed side's points do: pooled in, they would make the family's
+    sharp core."""
     if not measures:
         raise ValueError("no measured pages: nothing to fit a border model on")
     framed = [np.array([not m.label.edge[s] for s in SIDES] + [False]) for m in measures]
@@ -886,7 +871,7 @@ def _off_share(fam: Family | None, share: float, values, background) -> float:
     component's count (Jeffreys prior, as `edge_share`): (sum_i r_i + 1/2) / (n + 1), r_i value i's responsibility
     for the uniform under the fitted family (weight 1 - share) beside the uniform (weight share, density
     `background[i]`), n the number of values. The maximum likelihood share alone falls to 0 when the family's tails
-    take every value (2e-23 on the training sides), which would make the edge being off impossible."""
+    take every value, which would make the edge being off impossible."""
     x, bg = np.asarray(values, np.float64), np.asarray(background, np.float64)
     r = np.zeros(len(x))
     if fam is not None and share > 0:
@@ -897,7 +882,7 @@ def _off_share(fam: Family | None, share: float, values, background) -> float:
     return float((r.sum() + 0.5) / (len(x) + 1))
 
 
-AXES = {"width": ("left", "right", 1), "height": ("top", "bottom", 0)}  # an axis's two sides, its page-shape index
+AXES = year.AXES  # an axis's two sides, its page-shape index
 
 
 def _frame_sizes(m: PageMeasure) -> dict[str, float]:
@@ -937,7 +922,7 @@ def _year_fields(measures: list[PageMeasure]) -> tuple[Family | None, dict, dict
     return year_size, free, {"series": series, "values": len(res)}, {a: len(v) for a, v in free_v.items()}
 
 
-# ------------------------------------------------------------------------------- the year model on the labels (fix 8)
+# ------------------------------------------------------------------------------------- the year model on the labels
 
 _FIXED_POINT_TOL = 1e-12  # computational: a fixed point's iterate moving by under this (absolute) has stopped
 _FIXED_POINT_CAP = 200  # computational: steps before an iteration that has not stopped raises
@@ -999,9 +984,9 @@ def _share_step(series: dict, n: int, year_size, free: dict, overhang, e: float)
 
 def exception_share_field(measures: list[PageMeasure], year_size: Family | None, free: dict,
                           overhang) -> tuple[float, dict]:
-    """(exception_share, fitted_on["exception_share"]) of the labelled frames under a given overhang (fix 8): the
-    labelled sheets' posterior expected count of exceptions under the year model itself, with `edge_share`'s
-    Jeffreys predictive,
+    """(exception_share, fitted_on["exception_share"]) of the labelled frames under a given overhang: the labelled
+    sheets' posterior expected count of exceptions under the year model itself, with `edge_share`'s Jeffreys
+    predictive,
 
         e = (sum_s (1 - P_s(shares)) + 1/2) / (n + 1),
 
@@ -1018,8 +1003,8 @@ def exception_share_field(measures: list[PageMeasure], year_size: Family | None,
     whether it shares: those sheets are left out like lone ones (the year model would read their censored spacing as
     impossible for a sharing sheet and count each as an exception), and the count is over the rest.
 
-    f_k (`year_size`) is still measured assuming every labelled sheet shares its year's frame (`_year_fields`): a
-    known remainder."""
+    f_k (`year_size`) is measured assuming every labelled sheet shares its year's frame (`_year_fields`): a known
+    remainder."""
     series = _labelled_series(measures, uncensored=overhang is None)
     n = sum(len(v) for v in series.values())
     if year_size is None or n == 0:
@@ -1060,7 +1045,8 @@ class OverhangValue:
 
 def _overhang_values(measures: list[PageMeasure]) -> tuple[list[OverhangValue], list]:
     """Every labelled axis with a page-edge side whose series has another labelled sheet ruled on both sides of that
-    axis (`OverhangValue`; none dropped: x <= 0 is data under ruling D), and those with no such sheet."""
+    axis (`OverhangValue`; none dropped: x <= 0 is data, a sheet a little wider than its reference or an exception),
+    and those with no such sheet."""
     sizes = {}
     for m in measures:
         for a, size in _frame_sizes(m).items():
@@ -1466,10 +1452,69 @@ def _oh_locate(lik: _OhLik, e: float, fine: float, pad: float) -> _OhGrid:
                                                         float(ls.max())), lj)
 
 
+def _mix_log_tails(hp: Family, lo: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """log F and log S (the mass below and above) of the mixture `hp` at log o values `lo` (-inf: o <= 0), summed over
+    the components in logs (`log_ndtr`; computational: exact however far into either tail)."""
+    low = np.full(lo.shape, -np.inf)
+    up = np.full(lo.shape, -np.inf)
+    with np.errstate(divide="ignore"):
+        for w, m, s in zip(hp.weights, hp.means, hp.sds):
+            z = (lo - m) / s
+            lw = math.log(w)
+            np.logaddexp(low, lw + log_ndtr(z), out=low)
+            np.logaddexp(up, lw + log_ndtr(-z), out=up)
+    return low, up
+
+
+def _log_span(fa, fb, sa, sb, log: bool) -> np.ndarray:
+    """log of the mass between two edges from their tails (F below, S above; in logs when `log`): the difference of
+    the nearer tails, the smaller of F(b) and S(a), so no mass near 1 is subtracted from 1 (computational)."""
+    use_low = fb <= sa
+    with np.errstate(divide="ignore", invalid="ignore"):
+        if log:
+            out = np.where(use_low, fb + np.log1p(-np.exp(fa - fb)), sa + np.log1p(-np.exp(sb - sa)))
+            empty = np.where(use_low, fa >= fb, sb >= sa)
+        else:
+            mass = np.where(use_low, fb - fa, sa - sb)
+            out, empty = np.log(np.maximum(mass, 0.0)), ~(mass > 0)
+    return np.where(empty | np.isnan(out), -np.inf, out)
+
+
+def _mix_log_mass(hp: Family, o: np.ndarray) -> np.ndarray:
+    """log of the mixture h's (a `Family` on "log px", normals on log o) mass over each span of o between consecutive
+    values of `o` (last axis, increasing; o <= 0 holds nothing): (..., n - 1). Each edge's lower and upper tails are
+    summed over the components, each component's nearer tail from `ndtr` at -|z| (its other tail 1 less it, never
+    needed small: a mixture tail is small only where every component's is its nearer one), and each span's mass is
+    the difference of its edges' nearer mixture tails (`_log_span`); a span whose nearer tail is under 1e-290
+    (`year._TINY_SUM`) is redone in logs (`_mix_log_tails`). Computational: exact far into either tail."""
+    pos = o > 0
+    lo = np.full(o.shape, -np.inf)
+    lo[pos] = np.log(o[pos])
+    low = np.zeros(o.shape)  # F(o): the mixture's mass below each edge (0 at o <= 0)
+    up = np.ones(o.shape)  # S(o): its mass above (1 at o <= 0)
+    lp = lo[pos]
+    fp, sp = np.zeros(len(lp)), np.zeros(len(lp))
+    for w, m, s in zip(hp.weights, hp.means, hp.sds):
+        z = (lp - m) / s
+        t = ndtr(-np.abs(z))  # the component's nearer tail
+        below = z <= 0
+        fp += w * np.where(below, t, 1.0 - t)
+        sp += w * np.where(below, 1.0 - t, t)
+    low[pos], up[pos] = fp, sp
+    fa, fb, sa, sb = low[..., :-1], low[..., 1:], up[..., :-1], up[..., 1:]
+    out = _log_span(fa, fb, sa, sb, log=False)
+    tiny = (np.minimum(fb, sa) < year._TINY_SUM) & pos[..., 1:]  # (a span at o <= 0 holds nothing: no redo)
+    if tiny.any():  # redone in logs: the edges of those spans only
+        la, ua = _mix_log_tails(hp, lo[..., :-1][tiny])
+        lb, ub = _mix_log_tails(hp, lo[..., 1:][tiny])
+        out[tiny] = _log_span(la, lb, ua, ub, log=True)
+    return out
+
+
 def overhang_table(h: Family, year_size: Family, page_top: float, fine: float = 1.0,
                    low: float = 1.0) -> OverhangTable:
     """The mixture h on log o (a `Family` on "log px") as its distribution on fixed cells of o (`OverhangTable`), the
-    form the border model stores and `year` reads: each cell's mass is h's exact mass there (`year._h_log_mass`:
+    form the border model stores and `year` reads: each cell's mass is h's exact mass there (`_mix_log_mass`:
     normal distribution differences in logs, from the nearer tails, summed over the components).
 
     The cells are fixed: edges at the multiples of `_OH_DLOG` / `fine` in log o (px), from `year_size` and the pages
@@ -1482,18 +1527,17 @@ def overhang_table(h: Family, year_size: Family, page_top: float, fine: float = 
     mass beyond the page (it counts in h's total; no term sees it).
 
     Computational: the cells' log width, o_1 and the top. Within a cell `year` spreads its mass evenly in log o (the
-    first cell's in o). Halving the width moves the labelled sheets' P(shares) by 3.1e-6 at most on the real labels
-    (the all-labels model and folds 1-3, `year_share_fit`'s `table_halving_move`; 2.4e-6 on the tests' small year,
-    bounded there by 1e-5), and the table stays within 2.9e-6 of the mixture itself there: computational accuracy,
-    far below anything that moves a cut. Lowering o_1 adds cells below and moves nothing; raising the top moves
-    P(shares) by 2e-13 (tests)."""
+    first cell's in o). Halving the width moves the labelled sheets' P(shares) by `table_halving_move` (recorded in
+    `fitted_on["overhang"]`; on the tests' small year under 1e-5): computational accuracy, far below anything that
+    moves a cut. Lowering o_1 adds cells below and moves nothing; raising the top moves P(shares) by under 1e-12
+    (tests)."""
     s_min = float(min(year_size.sds))
     reach = max(abs(m) + sd * year._Z_EPS for m, sd in zip(year_size.means, year_size.sds))
     dlog = _OH_DLOG / fine
     k0 = math.floor(math.log(year._EPS * s_min / year._Z_EPS / low) / dlog)
     k1 = max(k0 + 1, math.ceil(math.log(page_top + reach) / dlog))
     edges = np.r_[0.0, np.exp(dlog * np.arange(k0, k1 + 1, dtype=np.float64))]  # on log o's multiples of dlog
-    lm = year._h_log_mass(h, edges)
+    lm = _mix_log_mass(h, edges)
     w, m, sd = (np.asarray(v, np.float64) for v in (h.weights, h.means, h.sds))
     beyond = float(logsumexp(np.log(w) + log_ndtr((m - math.log(edges[-1])) / sd)))
     return OverhangTable(tuple(map(float, edges)), tuple(map(float, lm)), beyond)
@@ -1501,7 +1545,7 @@ def overhang_table(h: Family, year_size: Family, page_top: float, fine: float = 
 
 def overhang_posterior(values: list[OverhangValue], year_size: Family, free: dict, e: float, fine: float = 1.0,
                        pad: float = 0.0, grid: _OhGrid | None = None, lik: _OhLik | None = None):
-    """The overhang h under the year model (ruling D), fitted on the labelled page-edge axes `values`: (h, info,
+    """The overhang h under the year model, fitted on the labelled page-edge axes `values`: (h, info,
     grid, lik), h the posterior predictive, a `Family` on "log px" (a mixture of normals on log o; `overhang_table`
     puts it on the fixed cells of o the border model stores).
 
@@ -1528,9 +1572,8 @@ def overhang_posterior(values: list[OverhangValue], year_size: Family, free: dic
     under eps of the largest (`pad` sds more each side). Each point is one normal on log o in h, its
     weight the point's posterior mass (density times its cell's area), components under eps of the total pruned.
     Grid, cells and zoom are computational: `fine` divides every step. Padding moves nothing; halving every step moves
-    h's quantiles by 4.9e-5 of their value on the tests' drawn overhang (a test bounds it by 1e-4) and by ~5e-4 on the
-    real labels (each of the x-cells and the o-cells), accepted as computational accuracy: far below anything that
-    moves a cut.
+    h's quantiles by under 1e-4 of their value on the tests' drawn overhang (a test): computational accuracy, far
+    below anything that moves a cut.
 
     The likelihood keeps a plateau where h degenerates (sigma -> 0, mu -> -inf, sigma -> inf: `_plateau`); the
     Jeffreys prior of the observation vanishes there (h's moves change the x values' distribution less and less), and
@@ -1578,8 +1621,8 @@ def mix_quantile(h: Family, q: float) -> float:
 
 
 def year_share_fit(measures: list[PageMeasure], year_size: Family | None, free: dict, fine: float = 1.0):
-    """(exception_share, overhang, fitted_on["exception_share"], fitted_on["overhang"]) fitted jointly (fixes 8 and
-    1): e enters h's posterior (`overhang_posterior`) and h each labelled sheet's P(shares) (`exception_share_field`),
+    """(exception_share, overhang, fitted_on["exception_share"], fitted_on["overhang"]) fitted jointly: e enters h's
+    posterior (`overhang_posterior`) and h each labelled sheet's P(shares) (`exception_share_field`),
     so they are iterated in turn, one step of each, from e's zero-count value 1/2 / (n + 1), to their joint fixed
     point (computational stop: e moving under `_FIXED_POINT_TOL`, h a function of e on the grid fixed at the first
     step, whose edges are checked under eps of the final posterior's peak; raises after `_FIXED_POINT_CAP` steps).
@@ -1763,8 +1806,7 @@ def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = Non
     }
 
     # the year's frame (design section 2): the sheet-to-sheet spread of a series' frame size, the free size, and,
-    # fitted jointly (fixes 8 and 1), the chance a sheet does not share its year's frame and the overhang a page edge
-    # cuts off
+    # fitted jointly, the chance a sheet does not share its year's frame and the overhang a page edge cuts off
     year_size, free, year_on, free_on = _year_fields(measures)
     exception_share, overhang, share_on, overhang_on = year_share_fit(measures, year_size, free)
     fitted_on.update(year_size=year_on, free_size=free_on, exception_share=share_on, overhang=overhang_on)
@@ -1821,16 +1863,10 @@ def save_measures(path, measures: list[PageMeasure]) -> None:
 
 
 def load_measures(path) -> list[PageMeasure]:
-    """The measures `save_measures` wrote. Refuses (ValueError) measures saved before the printed-arc strokes were
-    measured (no `strokes` record): fitted on, they would silently leave both coverage families None. Measure the
-    pages again."""
+    """The measures `save_measures` wrote."""
     out = []
     with np.load(Path(path), allow_pickle=False) as z:
         meta = json.loads(str(z["meta"]))
-        old = [f"{d['sid'][0]}/{d['sid'][1]}" for d in meta if "strokes" not in d]
-        if old:
-            raise ValueError(f"{path}: {len(old)} page measure(s) without the printed-arc strokes (e.g. {old[:3]}), "
-                             "saved before they were measured: measure the pages again")
         crops = {}
         for i, d in enumerate(meta):
             pieces = {}

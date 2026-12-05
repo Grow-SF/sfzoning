@@ -178,24 +178,6 @@ def test_measures_round_trip(tmp_path):
     assert measure.fit_border_model(measure.load_measures(tmp_path / "m.npz")) == measure.fit_border_model(ms)
 
 
-def test_measures_saved_without_the_arc_strokes_are_refused(tmp_path):
-    """Measures saved before the printed-arc strokes were measured would fit both coverage families as None: an
-    error, not a silent model."""
-    import json
-
-    sid, lum, p, poly = _pages(1)[0]
-    measure.save_measures(tmp_path / "m.npz", [measure.page_measure(sid, 0, p, poly, lum)])
-    with np.load(tmp_path / "m.npz") as z:
-        arrays = {k: z[k] for k in z.files}
-    meta = json.loads(str(arrays["meta"]))
-    for d in meta:
-        del d["strokes"]                                        # as the round-1 measures were saved
-    arrays["meta"] = np.array(json.dumps(meta))
-    np.savez_compressed(tmp_path / "old.npz", **arrays)
-    with pytest.raises(ValueError, match="strokes"):
-        measure.load_measures(tmp_path / "old.npz")
-
-
 # ----------------------------------------------------------------------------------------------- the year's frame size
 
 # three series' frames on pages of make_page's size: A the measured pages' frame (1035 x 790 px), B 400 px narrower
@@ -271,9 +253,9 @@ def test_year_size_leaves_out_page_edge_axes(synthetic_series_measures_with_edge
 
 def test_free_size_and_exception_share(synthetic_series_measures_with_edge):
     # the free size: log(frame / page side) over the frames ruled on both sides of the axis. The exception share and
-    # the overhang are the year model's joint fit (fixes 8 and 1): here the three page-edge sheets run their frame
-    # out to the page edge, 70-180 px past their series' frame (x = W_ref - d < 0, data under ruling D), so h is fitted
-    # on them and they are exceptions, as is C's other sheet (its year seen only through the far-off p08); A's and B's
+    # the overhang are the year model's joint fit: here the three page-edge sheets run their frame out to the page
+    # edge, 70-180 px past their series' frame (x = W_ref - d < 0, kept as data), so h is fitted on them and they
+    # are exceptions, as is C's other sheet (its year seen only through the far-off p08); A's and B's
     # ruled sheets share, and e is the expected count's Jeffreys predictive at its fixed point
     ms = synthetic_series_measures_with_edge
     m = measure.fit_border_model(ms)
@@ -347,10 +329,10 @@ def test_exception_share_where_all_share_and_a_lone_sheet_changes_nothing():
     assert on2["sheets"] == len(ms) and e2 == e  # a lone sheet is left out: it would leave the fixed point as it is
 
 
-# ------------------------------------------------------------------------- the overhang under the year model (ruling D)
+# ------------------------------------------------------------------------------------ the overhang under the year model
 
 def test_overhang_values_keep_every_page_edge_axis():
-    # ruling D: x = W_ref - d is data however it falls; 1100 px is 95 px wider than S's ruled sheets (x <= 0), kept
+    # x = W_ref - d is data however it falls; 1100 px is 95 px wider than S's ruled sheets (x <= 0), kept
     ms = [_axes_measure(("S", "p0"), 1000.0), _axes_measure(("S", "p1"), 1010.0),
           _axes_measure(("S", "p2"), 960.0, True), _axes_measure(("S", "p3"), 900.0, True),
           _axes_measure(("S", "p4"), 1100.0, True), _axes_measure(("T", "p0"), 700.0, True)]
@@ -483,6 +465,11 @@ def test_overhang_posterior_is_proper_as_its_grid_widens(drawn_fit, case):
     assert _grid_log_mass(lik, wide, 0.02) - _grid_log_mass(lik, grid, 0.02) < 1e-12
 
 
+def _total(tab):
+    """A table's total mass: its cells' and the mass beyond them."""
+    return math.exp(np.logaddexp(logsumexp(tab.log_masses), tab.log_beyond))
+
+
 def test_year_share_fit_reaches_the_joint_fixed_point():
     # three series of ruled sheets and page-edge sheets cropped 20-120 px inside their year's frame: e and h together
     jit = (0.0, 2.0, -2.0, 1.0)
@@ -492,7 +479,7 @@ def test_year_share_fit_reaches_the_joint_fixed_point():
     ms += [_axes_measure((s, f"c{k}"), 1000.0 - o, True) for s in crops for k, o in enumerate(crops[s])]
     e, h, on_e, on_h = measure.year_share_fit(ms, TIGHT, FREE)
     assert isinstance(h, spreads.OverhangTable) and on_h["values"] == 15
-    assert h.total() == pytest.approx(1.0, abs=1e-12) and on_h["table_halving_move"] < 1e-5
+    assert _total(h) == pytest.approx(1.0, abs=1e-12) and on_h["table_halving_move"] < 1e-5
     assert on_e["exceptions (P(shares) < 1/2)"] == [] and on_e["steps"] < measure._FIXED_POINT_CAP
     step, _ = measure._share_step(measure._labelled_series(ms), len(ms), TIGHT, FREE, h, e)
     assert e == pytest.approx(step, abs=1e-11)  # e is its own step's value given h
@@ -515,9 +502,30 @@ def test_the_overhang_table_holds_the_mixtures_exact_masses_on_fixed_cells(drawn
     want[0] = sum(w * norm.cdf((lo[1] - m) / s) for w, m, s in zip(h.weights, h.means, h.sds))
     fin = want > 1e-300
     np.testing.assert_allclose(np.asarray(tab.log_masses)[fin], np.log(want[fin]), rtol=1e-10, atol=1e-10)
-    assert tab.total() == pytest.approx(1.0, abs=1e-12)
+    assert _total(tab) == pytest.approx(1.0, abs=1e-12)
     other = measure.overhang_table(spreads.Family("log px", (1.0,), (2.0,), (0.3,)), OH_YEAR, 5000.0)
     assert other.edges == tab.edges
     reach = max(abs(m) + s * year._Z_EPS for m, s in zip(OH_YEAR.means, OH_YEAR.sds))
     assert e[1] < 1e-12 and e[-1] >= 5000.0 + reach
     assert np.allclose(np.diff(np.log(e[1:])), measure._OH_DLOG, rtol=1e-9)
+
+
+def test_the_mixtures_masses_are_exact_in_both_tails():
+    # h's mass over spans of o, from 1e-40 px to 1e45 px (beyond float64's range of a plain tail at both ends),
+    # against plain normal distribution differences summed over the components where those are in range; spans at
+    # o <= 0 hold nothing
+    h = spreads.Family("log px", (0.5, 0.3, 0.2), (3.8, 4.4, 3.0), (1.2, 0.9, 1.9))
+    o = np.r_[-5.0, 0.0, np.geomspace(1e-40, 1e45, 600)]
+    got = measure._mix_log_mass(h, o)
+    lo = np.log(np.maximum(o, 1e-300))
+    want = np.zeros(len(o) - 1)
+    for w, m, s in zip(h.weights, h.means, h.sds):
+        za, zb = (lo[:-1] - m) / s, (lo[1:] - m) / s
+        want += w * np.where(za > 0, norm.sf(za) - norm.sf(zb), norm.cdf(zb) - norm.cdf(za))
+    with np.errstate(divide="ignore"):
+        want = np.where(o[1:] > 0, np.log(want), -np.inf)
+    assert np.isneginf(got[0]) and np.isneginf(want[0])
+    assert np.isfinite(got[1:]).all()  # every span of o > 0 holds mass, in logs, never rounded to 0
+    fin = np.isfinite(want) & (want > -700)
+    np.testing.assert_allclose(got[fin], want[fin], rtol=1e-12, atol=1e-9)
+    assert got[1] < -745 and got[-1] < -745  # beyond float64's range of a plain tail at both ends
