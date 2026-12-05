@@ -26,8 +26,10 @@ radius posterior in place of its own; the same terms as the page alone (`_page_d
 
 - **legend box**: the box fitted to the piece by region (+1 on piece px, -1 on the frame's other px), then each of its
   two inner edges snapped to a printed rule as a side is (`snap.snap_edge` with the measured box-edge spread; no page
-  edge: a box edge is a printed rule), so between close rules the one nearer the map wins (label rule 3). Offered
-  only when both edges land on a rule inward of the corner's sides: a box edge never lies on blank paper.
+  edge: a box edge is a printed rule), so between close rules the one nearer the map wins (label rule 3). Each edge's
+  candidates are only the rules strictly between the corner's side and the frame's opposite side (a box lies inside
+  the frame), each charged only for the rules between it and that opposite side. Offered only when both edges land on
+  such a rule: a box edge never lies on blank paper.
 - **fillet**: offered only between two framed sides (every labelled arc is). The radius is the inner face of the
   printed arc ink nearest the map (label rule 2): each stroke of ink in the corner (one connected piece, pooled across
   every radius it covers, as rule pieces on one line pool) is a candidate, scored as a side's rule is: the share of
@@ -65,7 +67,7 @@ from scipy.stats import t as student_t
 from sfzmaps.frame import layout, rules
 from sfzmaps.frame.border import RectFit
 from sfzmaps.frame.geometry import CORNERS, SIDES, Canvas, CornerBox, Frame, Lines, e_along
-from sfzmaps.frame.snap import INWARD, RuleLine, open_chance, snap_edge
+from sfzmaps.frame.snap import INWARD, OPPOSITE, RuleLine, open_chance, snap_edge
 from sfzmaps.frame.spreads import BorderModel, Family, Predictive
 
 KINDS = ("square", "box", "fillet")  # the order ties go in
@@ -374,7 +376,8 @@ def _span_cols(span: tuple[float, float]) -> np.ndarray:
 
 def _box(geom: _Geom, corner, piece: np.ndarray, lines: list[RuleLine], model: BorderModel):
     """(CornerBox, depth across s1, depth across s2) of the corner's legend box, or None when either fitted edge has
-    no rule to snap to or lands at or outward of its side."""
+    no rule to snap to strictly between its corner's side and the frame's opposite side (a box lies inside the frame;
+    a rule on or beyond the opposite side is that side's, not a box edge), or lands at or outward of its side."""
     s1, s2 = corner
     i1, i2 = INWARD[s1], INWARD[s2]
     # the piece's extent in u and v: u and v run monotonically along a row of px, so each row's first and last px of
@@ -397,8 +400,15 @@ def _box(geom: _Geom, corner, piece: np.ndarray, lines: list[RuleLine], model: B
     c1, c2 = _span_cols(span1), _span_cols(span2)
     fitted1 = float(np.median(i1 * (geom.side_e(s1, c1) + A)))
     fitted2 = float(np.median(i2 * (geom.side_e(s2, c2) + B)))
-    ch1 = snap_edge(fitted1, i1, span1, lines, True, model.fit_box, None, model.edge_share)
-    ch2 = snap_edge(fitted2, i2, span2, lines, False, model.fit_box, None, model.edge_share)
+    # each edge's candidates lie strictly between its corner's side and the frame's opposite side, and are charged
+    # only for the lines between them and that opposite side (`snap.side_candidates`): across coordinates as `fitted`
+    o1, o2 = OPPOSITE[s1], OPPOSITE[s2]
+    ch1 = snap_edge(fitted1, i1, span1, lines, True, model.fit_box, None, model.edge_share,
+                    own=i1 * float(np.median(geom.side_e(s1, c1))),
+                    opposite=INWARD[o1] * float(np.median(geom.side_e(o1, c1))))
+    ch2 = snap_edge(fitted2, i2, span2, lines, False, model.fit_box, None, model.edge_share,
+                    own=i2 * float(np.median(geom.side_e(s2, c2))),
+                    opposite=INWARD[o2] * float(np.median(geom.side_e(o2, c2))))
     if ch1 is None or ch2 is None:
         return None
     inner = {s1: i1 * ch1.position, s2: i2 * ch2.position}

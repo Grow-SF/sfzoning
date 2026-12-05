@@ -93,7 +93,7 @@ def test_every_candidate_impossible_is_the_page_edge_at_its_share_not_nan():
     # side with no rule in its span: the page edge, its only candidate, is impossible; the choice must still be a
     # number, the page edge at its share with nothing weighed against it
     fam = measured_model().fit_side
-    ch = snap.snap_edge(-880.0, 1, (-1000.0, 1000.0), [], True, fam, -900.0, 0.0)
+    ch = snap.snap_edge(-880.0, 1, (-1000.0, 1000.0), [], True, fam, -900.0, 0.0, opposite=900.0)  # 1800 px page
     assert ch.kind == "page edge" and ch.position == -900.0 and ch.line is None
     assert ch.certainty == 0.0 and ch.log_odds is None and ch.offset == 20.0
     # a box edge (no page edge offered) whose only rule is impossible (so far off that its likelihood underflows to
@@ -101,7 +101,7 @@ def test_every_candidate_impossible_is_the_page_edge_at_its_share_not_nan():
     cols = np.arange(-1000, 1001)
     rule = snap.RuleLine(True, cols, np.full(len(cols), -890.0), np.full(len(cols), -885.0), 0.5, 1e4)
     with np.errstate(over="ignore"):
-        assert snap.snap_edge(1e200, 1, (-1000.0, 1000.0), [rule], True, fam, None, 30 / 204) is None
+        assert snap.snap_edge(1e200, 1, (-1000.0, 1000.0), [rule], True, fam, None, 30 / 204, opposite=900.0) is None
 
 
 def test_a_frameless_page_is_four_page_edges():                         # spec case 4
@@ -172,9 +172,11 @@ def test_candidates_reproduce_todays_choice():
             edge = snap.page_edge_across(rect, s, span)
             args = (inward * rect.beta[s], inward, span, lines, s in ("top", "bottom"), model.fit_side, edge,
                     model.edge_share)
-            cands = snap.side_candidates(*args, 0.0, 3300.0)
-            ch = snap.snap_edge(*args)
-            assert len(cands) >= 2 and snap.snap_edge(*args, off_share=0.0, extent=3300.0) == ch
+            o = snap.OPPOSITE[s]
+            kw = dict(opposite=snap.INWARD[o] * rect.beta[o])  # the fitted rectangle's opposite side
+            cands = snap.side_candidates(*args, 0.0, 3300.0, **kw)
+            ch = snap.snap_edge(*args, **kw)
+            assert len(cands) >= 2 and snap.snap_edge(*args, off_share=0.0, extent=3300.0, **kw) == ch
             score = np.array([c.score for c in cands])
             best = int(np.argmax(score))
             c = cands[best]
@@ -193,15 +195,16 @@ def test_full_rule_far_from_the_network_edge_is_within_reach():
     rule = snap.RuleLine(True, cols, np.full(len(cols), 245.0), np.full(len(cols), 250.0), RULE_READING[0], 1e4)
     edge_share = measured_model().edge_share
     args = (0.0, 1, (-1000.0, 1000.0), [rule], True, fam, -294.0, edge_share)
-    by = {c.kind: c for c in snap.side_candidates(*args, 0.01, 3300.0)}
+    kw = dict(opposite=3300.0 - 294.0)  # the page's far edge
+    by = {c.kind: c for c in snap.side_candidates(*args, 0.01, 3300.0, **kw)}
     assert by["rule"].offset == -250.0 and by["page edge"].offset == 294.0
     assert by["rule"].score > by["page edge"].score
-    assert snap.snap_edge(*args, off_share=0.01, extent=3300.0).kind == "rule"
+    assert snap.snap_edge(*args, off_share=0.01, extent=3300.0, **kw).kind == "rule"
     # 250 px out the fitted spread is ~e^-315: the rule's score is the edge-off level, prior x coverage x 0.01 / 3300
     # (no line inward of it), where the fitted spread alone puts it some 300 nats lower
     off_level = np.log1p(-edge_share) + np.log(1981 / 2001) + np.log(0.01) - np.log(3300.0)
     assert by["rule"].score == pytest.approx(off_level, abs=1e-9)
-    alone = {c.kind: c for c in snap.side_candidates(*args, 0.0, 3300.0)}
+    alone = {c.kind: c for c in snap.side_candidates(*args, 0.0, 3300.0, **kw)}
     assert alone["rule"].score < off_level - 300
 
 
@@ -272,10 +275,43 @@ def test_a_long_rule_read_low_charges_the_candidates_outward_of_it_by_its_learne
     fam = spreads.Family.gaussian("px", 0.0, 10.0)
     args = (float(np.median(long_rule.inner_max)), 1, rect.ends("top"))
     rest = (True, fam, snap.page_edge_across(rect, "top", rect.ends("top")), measured_model().edge_share, 0.0, 1.0)
-    both = snap.side_candidates(*args, lines, *rest)
-    alone = snap.side_candidates(*args, [frame_rule], *rest)
+    kw = dict(opposite=-rect.beta["bottom"])  # the bottom side, at the page's bottom edge
+    both = snap.side_candidates(*args, lines, *rest, **kw)
+    alone = snap.side_candidates(*args, [frame_rule], *rest, **kw)
     cov = next(c.coverage for c in both if c.kind == "rule" and c.line == 1)
     charge = next(c.score for c in both if c.line == 0) - next(c.score for c in alone if c.line == 0)
     assert cov == pytest.approx(800 / 1001)
     assert charge == pytest.approx(np.log1p(-cov * chance), abs=1e-9)
     assert charge < np.log1p(-cov * 0.3) - 0.5                       # -1.19 nats, the raw reading's -0.27
+
+
+def test_the_opposite_sides_frame_rule_does_not_charge_a_side():
+    # 1935 p06: with the learned chances a frame rule reads about 1 (its outer top rule 0.99996), and a top candidate
+    # charged for the bottom frame rule paid about 10 nats for it. The map ends at the opposite side, so a rule there
+    # or beyond is not between the candidate and the map: adding the bottom frame rule read as outside to the float's
+    # last bit leaves every top candidate's score as it was, while a long line inside the map (read as the 1964 line,
+    # 0.225) still charges the top frame rule outward of it. Offsets as OFFS; the fitted rectangle on the rules' inner
+    # faces
+    h, w = 1800, 2400
+    beta = {s: OFFS[s] - half(s, h, w) for s in SIDES}
+    rect = border.Rect(0.0, beta, (h, w))
+    fit = border.RectFit(rect, dict.fromkeys(SIDES, 0.25), 0.0, np.zeros((0, 5)))
+    cols = np.arange(-w // 2 + 180, w // 2 - 150)
+    one = float(snap.open_chance(np.array(1.0), np.float64))
+
+    def rule(v_inner, thick, reading, inward):
+        """A horizontal rule `thick` px across whose inner face (toward the map, `inward`) lies at `v_inner`."""
+        lo, hi = (v_inner - thick, v_inner) if inward > 0 else (v_inner, v_inner + thick)
+        return snap.RuleLine(True, cols, np.full(len(cols), lo), np.full(len(cols), hi), reading, 1e4)
+
+    top = rule(-h / 2 + OFFS["top"], 5, 0.9996, 1)              # p06's top frame rule
+    bottom = rule(h / 2 - OFFS["bottom"], 5, one, -1)            # the bottom frame rule, read 1
+    inner = rule(-h / 2 + 0.090 * h, 11, 0.225, -1)              # the 1964 line, inside the map
+    model = measured_model()
+    alone = snap.candidates_of(fit, [top], model, (h, w))["top"]
+    with_bottom = snap.candidates_of(fit, [top, bottom], model, (h, w))["top"]
+    near = [c for c in with_bottom if c.kind == "page edge" or c.line == 0]
+    assert [c.score for c in near] == [c.score for c in alone]
+    with_line = snap.candidates_of(fit, [top, bottom, inner], model, (h, w))["top"]
+    charge = with_line[0].score - alone[0].score
+    assert charge == pytest.approx(np.log1p(-with_line[2].coverage * 0.225), abs=1e-12) and charge < 0

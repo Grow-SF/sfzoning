@@ -482,3 +482,47 @@ def test_a_year_of_square_corners_stays_square():
     odds = m.page_counts["rounded"] / m.page_counts["square"] * math.exp(sum(map(sum, covers)))
     assert year.p_round < 0.5
     assert year.p_round <= odds / (1 + odds) * (1 + 1e-12)
+
+
+# ---- a box lies inside the frame (1935 p06's bottom right, 2026-12-04) ----
+
+P06_READING = (0.9996, 0.99996)  # 1935 p06's top frame rule and the rule outward of it, read on the learned chances
+FIT_BOX_MEASURED = (-472.0, 547.0)  # the measured box-edge spread (fit_box), as in the size factor's tests
+
+
+def _wide_box_chain(lum, p):
+    """`_chain` with the measured box-edge spread (fit_box, wide enough that a rule across the page is in reach)."""
+    import dataclasses
+
+    from sfzmaps.frame.spreads import Family
+    fr, fit, net_out, pts, lum, p, lines, model, shape = _chain(lum, p)
+    model = dataclasses.replace(model, fit_box=Family.gaussian("px", *FIT_BOX_MEASURED))
+    return fr, fit, net_out, pts, lum, p, lines, model, shape
+
+
+def test_a_corner_piece_with_no_printed_box_rule_gets_no_box():
+    # 1935 p06's bottom right: the legend sits in the corner with no rule on its top or left, so the network's outside
+    # there (a disc reaching 0.246 of the frame's height, as p06's piece reaches 887 of 3,612 px) has no box rule to
+    # snap to, while the frame rules at the top and the left read about 1. A box edge's only candidates inside the frame
+    # are none: no box is offered (the far frame rules on the opposite sides are no box edge)
+    lum, p, tr = make_border_page(1800, 2400, 0.5, OFFS, border=_drawn(5), rule_reading=P06_READING,
+                                  stray=dict(corner=("bottom", "right"), radius=0.246 * (1800 - 81 - 140)))
+    fr, fit, net_out, pts, lum, p, lines, model, shape = _wide_box_chain(lum, p)
+    geom = corners._Geom(fr, fit.rect.phi, shape)
+    piece = corners.corner_piece(net_out, fr, ("bottom", "right"))
+    assert piece is not None and piece.sum() > 0
+    assert corners._box(geom, ("bottom", "right"), piece, lines, model) is None
+    got = corners.decide_corners(fr, fit, net_out, pts, lum, p, lines, model, shape)
+    assert got[("bottom", "right")].kind != "box"
+
+
+def test_a_box_on_its_printed_rules_is_found_with_the_frame_rules_read_about_one():
+    # spec case 5's box (0.109 x 2400 by 0.117 x 2400 px, double rule on its map side), every rule read as 1935 p06's
+    # frame rules are: the box's edges still land on its own inner rules, not on the frame's far rules
+    lum, p, tr = make_border_page(1800, 2400, 0.5, OFFS, border=_drawn(5), rule_reading=P06_READING,
+                                  box=dict(corner=("bottom", "right"), du=262, dv=281, double=True))
+    fr, fit, net_out, pts, lum, p, lines, model, shape = _wide_box_chain(lum, p)
+    geom = corners._Geom(fr, fit.rect.phi, shape)
+    piece = corners.corner_piece(net_out, fr, ("bottom", "right"))
+    box, d1, d2 = corners._box(geom, ("bottom", "right"), piece, lines, model)
+    assert all(abs(_box_edge_px(box, s) - tr["box_inner"][s]) <= 1 for s in ("bottom", "right"))
