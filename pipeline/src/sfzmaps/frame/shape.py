@@ -186,7 +186,7 @@ def sides_pass(p_net: np.ndarray, p_read: np.ndarray, lum: np.ndarray, model: Bo
     fit = border.fit_rectangle(pts, shape, model.point_side)
     lines = snap.rule_lines(labels, lum, p_read, fit.rect)
     cands = snap.candidates_of(fit, lines, model, shape)
-    return SidesRecord(pts, fit, lines, cands, shape, year.sheet_sides(sid, shape, cands, fit.rect), labels)
+    return SidesRecord(pts, fit, lines, cands, shape, year.sheet_sides(sid, shape, cands), labels)
 
 
 def _framed(record: SidesRecord, model: BorderModel,

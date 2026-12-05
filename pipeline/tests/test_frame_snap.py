@@ -31,7 +31,7 @@ def _snap(lum, p):
 
 def _own(fit, lines, model, shape_):
     """The page's own choice of sides (`year.own_choice`) on the fitted rectangle `fit` and the rule `lines`."""
-    return year.own_choice(year.sheet_sides((), shape_, snap.candidates_of(fit, lines, model, shape_), fit.rect),
+    return year.own_choice(year.sheet_sides((), shape_, snap.candidates_of(fit, lines, model, shape_)),
                            model)
 
 

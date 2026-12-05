@@ -101,7 +101,6 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.special import log_ndtr, stdtr, stdtrit
 
-from sfzmaps.frame.border import Rect
 from sfzmaps.frame.snap import Candidate, EdgeChoice, spacing
 from sfzmaps.frame.spreads import BorderModel, Family, OverhangTable, Predictive
 
@@ -196,8 +195,8 @@ def _pairs(ca: list[Candidate], cb: list[Candidate], side_a: str) -> AxisPairs:
     return AxisPairs(d[keep], q[keep], cens[keep], a[keep], b[keep])
 
 
-def sheet_sides(sid: tuple, shape: tuple[int, int], cands: dict[str, list[Candidate]], rect: Rect | None) -> SheetSides:
-    """The sheet's pair options on each axis from its sides' candidates (positions in `rect`'s frame)."""
+def sheet_sides(sid: tuple, shape: tuple[int, int], cands: dict[str, list[Candidate]]) -> SheetSides:
+    """The sheet's pair options on each axis from its sides' candidates (positions in the fitted rectangle's frame)."""
     width = _pairs(cands["left"], cands["right"], "left")
     height = _pairs(cands["top"], cands["bottom"], "top")
     return SheetSides(sid, (int(shape[0]), int(shape[1])), cands, width, height)

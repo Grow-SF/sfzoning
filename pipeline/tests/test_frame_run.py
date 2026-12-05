@@ -615,8 +615,8 @@ def test_dev_scores_use_a_border_model_without_the_scored_fold(fake_world, pixel
     fitted = run.fit("cpu", out)
     fits, real = [], measure.fit_border_model
 
-    def spy(measures, side_fit=None):
-        m = real(measures, side_fit)
+    def spy(measures):
+        m = real(measures)
         fits.append(({mm.fold for mm in measures}, {mm.sid for mm in measures}, m))
         return m
     monkeypatch.setattr(measure, "fit_border_model", spy)
@@ -867,7 +867,7 @@ def test_dev_scoring_leaves_the_fold_out_of_the_year(fake_world, spy_infer_year,
     # identity (the folds' own fits are `test_dev_scores_use_a_border_model_without_the_scored_fold`'s)
     border, fold_models = spreads.BorderModel.from_json(fitted["border"]), []
 
-    def fold_fit(measures, side_fit=None):
+    def fold_fit(measures):
         fold_models.append(dataclasses.replace(border))
         return fold_models[-1]
     monkeypatch.setattr(measure, "fit_border_model", fold_fit)

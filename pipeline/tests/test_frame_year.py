@@ -65,7 +65,7 @@ def _sheet(sid, width, height, page=PAGE, rules=True, model=None):
             cs.append(_cand(model, "rule", p, p, inward, extent, line=0))
         cs.append(_cand(model, "page edge", edge[s], p, inward, extent))
         cands[s] = cs
-    return year.sheet_sides(sid, page, cands, None)
+    return year.sheet_sides(sid, page, cands)
 
 
 def _year_sheets(n=6, jitter=(0.0, 2.0, -2.0, 1.0, -1.0, 0.5), size=(SIZE, SIZE), page=PAGE):
@@ -78,7 +78,7 @@ def _kinds(sides):
 
 def _with(sh, **cands):
     """The sheet with some sides' candidates replaced."""
-    return year.sheet_sides(sh.sid, sh.shape, {**sh.cands, **cands}, None)
+    return year.sheet_sides(sh.sid, sh.shape, {**sh.cands, **cands})
 
 
 def test_all_sheets_share_the_same_frame():

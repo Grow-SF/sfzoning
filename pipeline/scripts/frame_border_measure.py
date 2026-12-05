@@ -24,8 +24,7 @@ Usage (from pipeline/):
 PIPELINE_DIR is the pipeline folder whose frame model is measured: its `data/frame/model/` (model.json,
 dev_logits.npz) and its scans in `data/work/`. Nothing is written there; `--measures` saves the page measures
 (`measure.save_measures`, as `run.BORDER_ROWS` keeps them) wherever it points, and `--from` fits on measures saved so
-(the pages are not read again; `measure.load_measures` refuses measures saved before the printed-arc strokes were
-measured). `--processes` sets `run.PROCESSES`.
+(the pages are not read again). `--processes` sets `run.PROCESSES`.
 """
 
 from __future__ import annotations

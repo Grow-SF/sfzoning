@@ -1660,12 +1660,11 @@ def year_share_fit(measures: list[PageMeasure], year_size: Family | None, free: 
     return float(e), tab, _share_on(series, p, n, it), info
 
 
-def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = None) -> BorderModel:
-    """The border model of the training pages' measures (see the module docstring). `side_fit`: pass 1's result when
-    already fitted on these same measures (`fit_point_side`), else it is fitted here."""
+def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
+    """The border model of the training pages' measures (see the module docstring)."""
     if not measures:
         raise ValueError("no measured pages: nothing to fit a border model on")
-    sf = fit_point_side(measures) if side_fit is None else side_fit
+    sf = fit_point_side(measures)
     point_side = sf.point_side
     bg = _bg
 

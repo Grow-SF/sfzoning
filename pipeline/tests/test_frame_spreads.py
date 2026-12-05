@@ -31,7 +31,7 @@ def _plain_em(x, k):
     n = len(x)
     floor = n * np.spacing(np.abs(x).max())
     theta = np.r_[np.full(k, 1.0 / k), np.quantile(x, (np.arange(k) + 0.5) / k), np.full(k, spreads._robust_sd(x))]
-    prev = -np.inf
+    prev, theta_prev = -np.inf, theta
     while True:
         nxt, ll = spreads._em_step(theta, x, None, k, floor)
         if not ll > prev:
