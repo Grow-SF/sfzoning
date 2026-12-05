@@ -1,53 +1,16 @@
-"""The corners of the snapped frame: square, a legend box, or a fillet (design spec section 4), decided per page.
+"""Decide each corner of the snapped frame: square, legend box, or fillet.
 
-The frame of a map is one rectangle whose corners are square, filleted, or occasionally cut by a legend box. A page's
-corners are rounded or square together, at one radius (the 72 labelled fillets are on 18 pages, four on each); a legend
-box is a corner's exception whatever the page's style. For each corner of the snapped frame, the **corner piece** is the
-network's outside region inside the frame (4-connected) that holds the frame's corner px; the network's border points
-next to it (none without a piece) are scored under each shape, from measured numbers only, as
-
+Corner piece: the network's outside inside the frame (4-connected) holding the frame's corner px. The border points
+8-adjacent to it, each weighted w = 1 / patch px, are scored under each shape about the fitted rectangle's sides:
     sum_b w log(pi_on f(d_b) / perimeter + pi_else / (h w))
-
-with `pi_on` and `pi_else` the page's own shares of border points on the outline and elsewhere (the rectangle EM's);
-`d_b` a point's inward distance to the shape's outline (the nearer of the rectangle's four sides and the shape, the
-box's two inner edges or the arc); `f` the measured spread of border points about a side (`point_side`) or about the
-corner shape (`point_box`, `point_arc`); and each point weighted 1 / patch px (one network patch is one independent
-reading). The page's style and each corner's kind then follow from all four corners together (`_page_decision`): the
-style prior the training pages' share of each style, a box the labelled corners' share of boxes, a fillet's radius
-integrated out against the measured page radius (`radius`) and a corner's spread about it (`radius_within`), a box's
-two depths by their Occam factor (`_size_factor`, at most 1). Each corner's posterior over its kinds is kept as its
-certainty.
-
-A year's sheets share one corner style and one radius as a share of each page's long side (design section 4): each
-page's evidence by style and radius (`corner_evidence`, `PageCorners`) is summed over the year's sharing sheets
-(`year_corners`), and a page given its year (`decide_corners(..., year=)`) takes the year's style probability and
-radius posterior in place of its own; the same terms as the page alone (`_page_decision`).
-
-- **legend box**: the box fitted to the piece by region (+1 on piece px, -1 on the frame's other px), then each of its
-  two inner edges snapped to a printed rule as a side is (`snap.snap_edge` with the measured box-edge spread; no page
-  edge: a box edge is a printed rule), so between close rules the one nearer the map wins (label rule 3). Each edge's
-  candidates are only the rules lying between the corner's side and the frame's opposite side (`_inside`: a box lies
-  inside the frame), each charged only for the rules between it and that opposite side. Offered only when both edges land on
-  such a rule: a box edge never lies on blank paper.
-- **fillet**: offered only between two framed sides (every labelled arc is). The radius is the inner face of the
-  printed arc ink nearest the map (label rule 2): each stroke of ink in the corner (one connected piece, pooled across
-  every radius it covers, as rule pieces on one line pool) is a candidate, scored as a side's rule is: the share of
-  the arc's angular span it covers, the measured spread of the radius the corner's own border points give
-  (`_fit_radius`'s statistic) about the stroke's face, both in the fitted rectangle's frame as `fit_arc` was
-  measured, the face about the page's radius (`radius_within`), and the chance that the strokes it would keep
-  between itself and the map are map, each stroke's reading taken, as a rule line's is (`snap`), from the learned
-  chances (`learned.apply`: the px of a printed rule piece its piece's calibrated chance of being frame or box,
-  other ink the ink curve's), not from the network's raw chances.
-
-The border points are scored about the fitted rectangle's sides (the border's own), each kind's shape placed on them
-at its snapped size; the snapped frame places the corner, its piece and the printed edges (see `_evidence`).
-
-No typed threshold, window, bound or price: probabilities with measured spreads.
-
-Coordinates are the fitted rectangle's (`Canvas.page(rect.phi, h, w)`, as `snap`'s rule lines): for each side its
-inward coordinate `e` and along coordinate (`geometry.e_along`), and a px's inward distance from a framed side is
-e less the side's line (`Lines.bound`, tilt and bow included); from a page-edge side it is the distance in from the
-page's own edge along the same inward direction.
+  pi_on, pi_else: the rectangle EM's shares on the outline and elsewhere; d_b: inward distance to the nearer of the
+  rectangle's sides (f = `point_side`) and the shape (box's inner edges: `point_box`; arc: `point_arc`).
+A box's inner edges snap to printed rules inside the frame (`_box`); a fillet's radius is a printed arc stroke's inner
+face (`_arc_strokes`). A page's corners share one style (square or rounded) and one radius, a box being any corner's
+exception (`_page_decision`); a year's sheets share them, the radius as a share of each page's long side
+(`year_corners`). Every number is measured (`BorderModel`) except the computational constants below.
+Coordinates: the fitted rectangle's frame (`Canvas.page(rect.phi, h, w)`); per side inward e and along
+(`geometry.e_along`); a px's inward distance from a side is e less the side's line (`Lines.bound`) or the page edge.
 """
 from __future__ import annotations
 
@@ -70,19 +33,16 @@ from sfzmaps.frame.spreads import BorderModel, Family, Predictive
 
 KINDS = ("square", "box", "fillet")  # the order ties go in
 _FOUR = ndi.generate_binary_structure(2, 1)
-_R_CHUNK = 256  # computational: page radii scored at a time when choosing the printed arcs (memory only)
-# computational: entries of a (point or radius) x radius block computed at a time (`_Scorer.fillet_loglik`,
-# `_corner_given_radius`), a block that stays in the CPU's cache (speed only: each sum runs over the same terms in the
-# same order whatever the block)
-_BLOCK = 1 << 16
-_EPS = float(np.finfo(np.float64).eps)  # float64 resolution: the year's radius grid drops prior mass below it
+_R_CHUNK = 256  # typed: page radii scored at a time in `_page_arcs` (memory only)
+_BLOCK = 1 << 16  # typed: array entries per block in `_Scorer.fillet_loglik`, `_corner_given_radius` (speed only)
+_EPS = float(np.finfo(np.float64).eps)  # the year grid drops radius-prior tails below this
 
 
 @dataclass(frozen=True)
 class CornerChoice:
-    """A corner's kind ("square", "box" or "fillet"), its posterior `certainty`, `log_odds` (its log score less the
-    runner-up's; None with one kind offered: consumers use logit(certainty), +inf for a sole kind), the `box` cut
-    (kind "box") and the fillet `radius` in px (kind "fillet"; else 0)."""
+    """A corner's decision: `kind` ("square", "box", "fillet") and its posterior `certainty`; `log_odds` its log
+    score less the runner-up's (None when no other kind has any probability); `box` the cut (kind "box"); `radius` the
+    fillet radius in px (kind "fillet", else 0)."""
 
     corner: tuple[str, str]
     kind: str
@@ -93,7 +53,7 @@ class CornerChoice:
 
 
 class _Geom:
-    """The frame's corner geometry on a page of `shape`, in the coordinates of `Canvas.page(phi, h, w)`."""
+    """The frame's corner geometry on a page of `shape`, in `Canvas.page(phi, h, w)` coordinates."""
 
     def __init__(self, frame: Frame, phi: float, shape: tuple[int, int]):
         self.h, self.w = int(shape[0]), int(shape[1])
@@ -101,17 +61,17 @@ class _Geom:
         self.cv = Canvas.page(phi, self.h, self.w)
         self.phi = float(phi)
         framed = any(frame.framed(s) for s in SIDES)
-        # a framed frame's phi is the rectangle's (`snap.snap_frame`), so its lines share these coordinates
+        # `snap.snap_frame` gives a framed frame the rectangle's phi, so its lines share these coordinates
         self.g = Lines(frame, self.h, self.w) if framed else None
 
     def side_e(self, side: str, al) -> np.ndarray:
-        """The inward coordinate e of `side`'s line at along coordinate(s) `al`: the framed side's bound, or where the
-        page's own edge lies."""
+        """Inward coordinate e of `side`'s line at along coordinate(s) `al`: the framed side's bound, else the page
+        edge."""
         al = np.asarray(al, np.float64)
         if self.frame.framed(side):
             return np.asarray(self.g.bound(side, al), np.float64)
         c, sn, cx, cy = self.cv.c, self.cv.sn, self.cv.cx, self.cv.cy
-        if side == "top":  # the page face y = 0
+        if side == "top":  # y = 0
             return (-cy - sn * al) / c
         if side == "bottom":  # y = h
             return -(self.h - cy - sn * al) / c
@@ -120,17 +80,17 @@ class _Geom:
         return -(self.w - cx + sn * al) / c  # x = w
 
     def e(self, side: str, x, y):
-        """(e, along) of page px (x, y) (column, row; at their centres) seen from `side`."""
+        """(e, along) of page px (x, y) = (column, row), at px centres, seen from `side`."""
         u, v = self.cv.uv(x, y)
         return e_along(side, u, v)
 
     def dist(self, side: str, x, y) -> np.ndarray:
-        """Inward distance of page px (x, y) from `side`'s line (or the page's own edge)."""
+        """Inward distance of page px (x, y) from `side`'s line (or the page edge)."""
         e, al = self.e(side, x, y)
         return e - self.side_e(side, al)
 
     def corner_uv(self, corner: tuple[str, str]) -> tuple[float, float]:
-        """(u, v) where the corner's two lines meet; repeated until (u, v) repeats exactly (computational)."""
+        """(u, v) where the corner's two lines meet, iterated until (u, v) repeats exactly."""
         s1, s2 = corner
         u = v = 0.0
         seen = set()
@@ -141,9 +101,8 @@ class _Geom:
         return u, v
 
     def pad(self, corner: tuple[str, str]) -> int:
-        """Px by which a region's page box is widened so it holds every px of that region in the corner's (a, b): how
-        far each side's line moves across over the page (tilt, bow, the page edge's turn), plus 2 for the px centres
-        (computational: it only bounds where px are looked for)."""
+        """Px to widen a page box by so it holds every px of a region given in the corner's (a, b): how far each side's
+        line moves across over the page (tilt, bow, page-edge turn), plus 2 for px centres."""
         D = math.ceil(math.hypot(self.h, self.w) / 2.0)
         al = np.arange(-D, D + 1, dtype=np.float64)
         return int(math.ceil(sum(float(np.ptp(self.side_e(s, al))) for s in corner))) + 2
@@ -156,14 +115,14 @@ class _Geom:
         return y0, max(y0, y1), x0, max(x0, x1)
 
     def inside(self, x, y) -> np.ndarray:
-        """Kept by the frame (`Lines.kept`) at page px (x, y)."""
+        """Whether the frame keeps page px (x, y) (`Lines.kept`); all True with no framed side."""
         if self.g is None:
             return np.ones(np.shape(x), bool)
         return self.g.kept(*self.g.cv.uv(x, y))
 
     def corner_px(self, corner: tuple[str, str]) -> tuple[int, int] | None:
-        """(row, column) of the frame's px nearest the corner's meeting point (ties: first in raster order); None if
-        no px of the frame lies within 2 px of it (computational: the nearest px of a right-angled corner is closer)."""
+        """(row, column) of the frame's px nearest the corner's meeting point (ties: raster order); None if none lies
+        within 2 px (typed: a right-angled corner's nearest px is closer)."""
         x, y = self.cv.xy(*self.corner_uv(corner))
         y0, y1 = max(0, math.floor(y) - 2), min(self.h, math.floor(y) + 3)
         x0, x1 = max(0, math.floor(x) - 2), min(self.w, math.floor(x) + 3)
@@ -178,13 +137,13 @@ class _Geom:
         return int(yy.ravel()[k]), int(xx.ravel()[k])
 
     def extent(self) -> tuple[float, float]:
-        """(width, height) of the frame (page-edge sides at the page's edge), at the middle of each side."""
+        """(width, height) of the frame at the middle of each side; page-edge sides at the page edge."""
         e = {s: float(self.side_e(s, 0.0)) for s in SIDES}
         return -e["right"] - e["left"], -e["bottom"] - e["top"]
 
 
 def _labels(net_out: np.ndarray, frame: Frame, shape) -> np.ndarray:
-    """The 4-connected components of the network's outside inside the frame."""
+    """Labels of the 4-connected components of the network's outside `net_out` inside the frame."""
     h, w = int(shape[0]), int(shape[1])
     ys, xs = np.nonzero(np.asarray(net_out, bool))
     g = Lines(frame, h, w)
@@ -196,8 +155,8 @@ def _labels(net_out: np.ndarray, frame: Frame, shape) -> np.ndarray:
 
 
 def _piece(lab: np.ndarray, geom: _Geom, corner) -> np.ndarray | None:
-    """Bool page mask of the corner piece: the component of `lab` (`_labels`: the network's outside inside the frame)
-    that holds the frame's corner px; None when that px is not outside."""
+    """Bool page mask of the corner piece: the `_labels` component holding the frame's corner px; None when that px is
+    not outside."""
     at = geom.corner_px(corner)
     if at is None or lab[at] == 0:
         return None
@@ -205,10 +164,10 @@ def _piece(lab: np.ndarray, geom: _Geom, corner) -> np.ndarray | None:
 
 
 def fit_box_region(piece: np.ndarray, a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
-    """(A, B): the corner box {a < A, b < B} maximising the sum over its px of +1 on piece px and -1 on the frame's
-    other px (even odds), over the given px of the frame (`piece` bool, `a`, `b` their inward distances from the
-    corner's two sides). Full resolution, one bin per px (computational), over the piece's own extent: a box reaching
-    past it only adds -1 px. Ties: the smallest A, then B. (0, 0) when the piece has no px in the corner."""
+    """(A, B): the corner box {a < A, b < B} maximising the sum of +1 per piece px and -1 per other frame px.
+
+    Inputs per frame px: `piece` (bool) and `a`, `b` (px inward of the corner's two sides). One bin per px, over the
+    piece's extent. Ties: the smallest A, then B. (0, 0) when the piece has no px with a, b >= 0."""
     piece = np.asarray(piece, bool).ravel()
     a, b = np.asarray(a, np.float64).ravel(), np.asarray(b, np.float64).ravel()
     ok = (a >= 0) & (b >= 0)
@@ -224,34 +183,27 @@ def fit_box_region(piece: np.ndarray, a: np.ndarray, b: np.ndarray) -> tuple[flo
 
 
 def _rho(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """The radius of the fillet (tangent to both sides) whose arc passes through inward distances (a, b) >= 0."""
+    """Radius of the fillet tangent to both sides whose arc passes through inward distances (a, b) >= 0:
+        rho = a + b + sqrt(2 a b)"""
     return a + b + np.sqrt(2.0 * a * b)
 
 
 def _angle(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """The fillet angle of (a, b) >= 0 about its own fillet's centre (rho, rho): 0 where the arc meets the corner's
-    first side (a = 0), pi/2 at the second (b = 0). rho is homogeneous of degree 1, so the angle is one value along
-    each ray from the corner: over a px it runs between its values at the px's four corners."""
+    """Angle of (a, b) >= 0 about its own fillet's centre (rho, rho): 0 on the first side (a = 0), pi/2 on the second
+    (b = 0). Constant along each ray from the corner, so a px spans the angles of its four corners."""
     r = _rho(a, b)
     return np.arctan2(r - b, r - a)
 
 
 def arc_strokes(lab: np.ndarray, angle_lo: np.ndarray, angle_hi: np.ndarray, rho: np.ndarray,
                 rho_next: np.ndarray, ink: np.ndarray, out: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(face, cov, reading), one entry per stroke 0..max(lab): the printed arcs of a corner, each stroke one connected
-    piece of arc ink whose px (given flat, `lab` its stroke) pool across every radius they cover, as rule pieces on
-    one line pool.
+    """(face, cov, reading) per stroke 0..max(lab) of a corner's arc ink; inputs are flat per px, `lab` the stroke.
 
-    - `cov`: the share of the quarter arc's angular span (pi / 2) where the stroke has ink: the length of the union of
-      its px's angular intervals [`angle_lo`, `angle_hi`] (`_angle` at each px's corners), exact, no angle grid.
-    - `face`: the stroke's inner face (toward the map), as a fillet radius: on the px of the stroke whose next px
-      outward along its ray from the corner is not ink of the stroke (`rho_next` finite: that px's fillet radius),
-      the midpoint of the two px centres' radii, the median over those px weighted by their angular extent (the
-      inner face's median over the arc, as a side's inner face is its median over the side's columns; NaN: none).
-      A fillet of that radius cuts the stroke's px (the pixel-centre rule of `Lines.kept`, rho < radius) and keeps
-      the px beyond it.
-    - `reading`: the ink-weighted mean of `out` (p1 + p2 of the chances read: the learned ones, `strokes`) over the
-      stroke's px."""
+    - cov: share of the quarter arc (pi/2) in the union of the stroke's px intervals [angle_lo, angle_hi]; exact.
+    - face: the inner face as a fillet radius: over px whose next px outward along the ray is not this stroke's ink
+      (`rho_next` finite: its radius), the median of (rho + rho_next) / 2 weighted by angular extent; NaN if none.
+      A fillet of that radius cuts the stroke's px (`Lines.kept`: rho < radius).
+    - reading: ink-weighted mean of `out` (p1 + p2 of the learned chances) over the stroke."""
     lab = np.asarray(lab, np.int64).ravel()
     n = int(lab.max()) + 1 if len(lab) else 0
     lo, hi = np.asarray(angle_lo, np.float64).ravel(), np.asarray(angle_hi, np.float64).ravel()
@@ -287,14 +239,13 @@ def arc_strokes(lab: np.ndarray, angle_lo: np.ndarray, angle_hi: np.ndarray, rho
 
 
 class _Scorer:
-    """The border points next to a corner piece and the page's numbers they are scored with: `d` per side the points'
-    inward distances from the fitted rectangle's side, `corner` the corner's two sides (a, b)."""
+    """A corner piece's border points and the page numbers they are scored with (module formula). `d`: per side, the
+    points' inward distances from the fitted rectangle's side; `corner`: the two sides giving (a, b)."""
 
     def __init__(self, d: dict, corner: tuple[str, str], fit: RectFit, model: BorderModel, shape, perimeter: float):
         h, w = shape
         self.a, self.b = np.asarray(d[corner[0]], np.float64), np.asarray(d[corner[1]], np.float64)
-        # each point's distance from the rectangle's outline, all four sides: a piece that rings the frame holds the
-        # other sides' points too, and they are those sides', not this corner's shape's
+        # distance to the outline over all four sides: a piece that rings the frame holds other sides' points too
         self.side = np.min(np.stack([np.asarray(d[s], np.float64) for s in SIDES]), axis=0)
         self.model = model
         self.weight = layout.LONG_PATCHES / max(h, w)  # 1 / patch px
@@ -305,8 +256,8 @@ class _Scorer:
         self.perimeter = perimeter
 
     def loglik(self, d_shape: np.ndarray, shape_family: Family | None, perimeter: float) -> float:
-        """Summed weighted log likelihood of the points with distance `d_shape` to the corner shape (inf: none):
-        each point is on the outline (by the nearer of the shape and the rectangle's sides) or elsewhere."""
+        """Weighted log likelihood of the points, each at the nearer of the shape (`d_shape`, scored by
+        `shape_family`; inf: no shape) and the rectangle's sides (`point_side`)."""
         on_shape = d_shape < self.side
         d = np.where(on_shape, d_shape, self.side)
         lf = self.model.point_side.logpdf(d)
@@ -316,8 +267,7 @@ class _Scorer:
         return self.weight * float(ll.sum())
 
     def fillet_loglik(self, R) -> np.ndarray:
-        """`loglik` of a fillet of each radius in `R` (its arc's distances scored by `point_arc`, the outline's
-        perimeter shortened by the arc), every point of the piece (computational: in blocks of `_BLOCK`)."""
+        """`loglik` for a fillet of each radius in `R`: arc distances by `point_arc`, perimeter + (pi/2 - 2) r."""
         R = np.atleast_1d(np.asarray(R, np.float64))
         ls = self.model.point_side.logpdf(self.side)[:, None]
         a, b, side = self.a[:, None], self.b[:, None], self.side[:, None]
@@ -339,8 +289,8 @@ class _Scorer:
 
 
 def _logaddexp_into(x: np.ndarray, c: float) -> np.ndarray:
-    """`np.logaddexp(x, c)` for a constant c, written into `x`: the larger of the two plus log1p(exp(-|x - c|)),
-    numpy's own formula, in whole-array steps (computational: about twice as fast as the ufunc here)."""
+    """`np.logaddexp(x, c)` for a scalar c, written into `x`, by numpy's formula max + log1p(exp(-|x - c|)) (about
+    twice as fast as the ufunc here)."""
     if c == -math.inf:
         return x
     top = np.maximum(x, c)
@@ -354,19 +304,19 @@ def _logaddexp_into(x: np.ndarray, c: float) -> np.ndarray:
 
 
 def _span_cols(span: tuple[float, float]) -> np.ndarray:
+    """The integer along coordinates in `span`; its midpoint when it holds none."""
     lo, hi = math.ceil(span[0]), math.floor(span[1])
     return np.arange(lo, hi + 1, dtype=np.float64) if hi >= lo else np.array([(span[0] + span[1]) / 2.0])
 
 
 def _inside(geom: _Geom, side: str, lines: list[RuleLine]) -> list[RuleLine]:
-    """The rule lines of `side`'s family that lie inside the frame between `side` and its opposite side, the lines a
-    box edge parallel to `side` may lie on (a box lies inside the frame): a line whose face toward `side` lies inward
-    of `side`'s line and whose face toward the opposite side lies short of that side's line, each over the line's own
-    columns (the median of the per-column differences, the side's line taken at each column). Each side was fitted
-    to its rule's inner face over the rule's whole length (`snap.snap_frame`), so over that length the side lies
-    between the rule's two faces in the median, and the rule's far face beyond it by the rule's thickness, whatever
-    the rule's local wobble about the fitted line (a printed rule can wobble a few px about it, 1935 p06's right
-    rule). A side on the page edge has no rule of its own; its line is the page's edge."""
+    """The rule lines of `side`'s family inside the frame between `side` and its opposite: where a box edge parallel
+    to `side` may lie.
+
+    Kept when, in the median over the line's own columns, its face toward `side` is inward of `side`'s line and its
+    face toward the opposite side is short of that side's line. Judged over the line's own length because each side
+    was fitted to its rule there (`snap.snap_frame`), so a frame rule straddles its side even where it wobbles locally
+    (1935 p06's right rule)."""
     o = OPPOSITE[side]
     i = INWARD[side]
     out = []
@@ -382,13 +332,14 @@ def _inside(geom: _Geom, side: str, lines: list[RuleLine]) -> list[RuleLine]:
 
 
 def _box(geom: _Geom, corner, piece: np.ndarray, lines: list[RuleLine], model: BorderModel):
-    """(CornerBox, depth across s1, depth across s2) of the corner's legend box, or None when either fitted edge has
-    no rule to snap to between its corner's side and the frame's opposite side (`_inside`: a box lies inside the
-    frame; a rule on or beyond either side is that side's, not a box edge), or lands at or outward of its side."""
+    """(CornerBox, depth across s1, depth across s2) of the corner's legend box, or None.
+
+    The box is fitted to the piece (`fit_box_region`); each inner edge then snaps to a rule from `_inside`
+    (`snap.snap_edge` with `model.fit_box`, no page edge), charged for the rules between it and the opposite side.
+    None when an edge has no rule, or lands at or outward of its side."""
     s1, s2 = corner
     i1, i2 = INWARD[s1], INWARD[s2]
-    # the piece's extent in u and v: u and v run monotonically along a row of px, so each row's first and last px of
-    # the piece hold its least and greatest u and v there
+    # u and v are monotonic along a row of px, so each row's first and last piece px bound the piece's u and v
     rows = np.flatnonzero(piece.any(axis=1))
     first = piece[rows].argmax(axis=1)
     last = piece.shape[1] - 1 - piece[rows, ::-1].argmax(axis=1)
@@ -407,9 +358,6 @@ def _box(geom: _Geom, corner, piece: np.ndarray, lines: list[RuleLine], model: B
     c1, c2 = _span_cols(span1), _span_cols(span2)
     fitted1 = float(np.median(i1 * (geom.side_e(s1, c1) + A)))
     fitted2 = float(np.median(i2 * (geom.side_e(s2, c2) + B)))
-    # each edge's candidates are the rules lying between its corner's side and the frame's opposite side
-    # (`_inside`), each charged only for the rules between it and that opposite side (`snap.side_candidates`, the
-    # opposite side's across coordinate over the edge's span, as `fitted`)
     o1, o2 = OPPOSITE[s1], OPPOSITE[s2]
     ch1 = snap_edge(fitted1, i1, span1, _inside(geom, s1, lines), True, model.fit_box, model.edge_share,
                     opposite=INWARD[o1] * float(np.median(geom.side_e(o1, c1))))
@@ -426,41 +374,37 @@ def _box(geom: _Geom, corner, piece: np.ndarray, lines: list[RuleLine], model: B
 
 
 def _fit_radius(sc: _Scorer, r_max: int) -> float:
-    """The radius, every integer from 1 to `r_max`, under which the piece's border points are likeliest: the fillet
-    hypothesis's own likelihood (`_Scorer.fillet_loglik`: each point on the arc, on the rectangle's sides or
-    elsewhere), so points the sides or elsewhere explain do not set it (ties: the smallest)."""
+    """The integer radius in [1, `r_max`] maximising `sc.fillet_loglik` (ties: the smallest)."""
     Rs = np.arange(1, r_max + 1, dtype=np.float64)
     return float(Rs[int(np.argmax(sc.fillet_loglik(Rs)))])
 
 
 def _stroke_rho(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """Each px's fillet radius (`_rho`) from its distances (a, b) inward of two sides; inf outward of either."""
+    """Each px's fillet radius (`_rho`) from inward distances (a, b); inf where either is negative."""
     ok = (a >= 0) & (b >= 0)
     return np.where(ok, _rho(np.maximum(a, 0.0), np.maximum(b, 0.0)), np.inf)
 
 
 def _ink_px(lum: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(rows, columns) of the page's ink px (ink, 1 - lum, above `rules.INK`: a stroke's px), in raster order."""
+    """(rows, columns) of the ink px, 1 - lum > `rules.INK`, in raster order."""
     return np.nonzero(1.0 - np.asarray(lum, np.float64) > rules.INK)
 
 
 def strokes(geom: _Geom, corner, rect, lum: np.ndarray, p_read,
             ink_px: tuple[np.ndarray, np.ndarray] | None = None) -> tuple[np.ndarray, ...] | None:
-    """The printed arc strokes of a corner of `geom`'s frame (`arc_strokes`): (face about the frame's sides, face
-    about `rect`'s, angular coverage, reading) per stroke with a face in both and some coverage, or None. `p_read`
-    (3, h, w): the chances each stroke's reading is taken from, the learned chances (`learned.apply`; see the
-    module). `ink_px`: the page's `_ink_px(lum)` when the caller has them."""
+    """A corner's printed arc strokes (`arc_strokes`): (face about the snapped sides, face about `rect`'s sides,
+    coverage, reading) for each stroke with both faces and some coverage; None when there is none.
+
+    Strokes: 8-connected ink px inward of both snapped sides with radius below min(frame width, height) + 1.
+    `p_read` (3, h, w): the learned chances (`learned.apply`) readings come from. `ink_px`: `_ink_px(lum)` if known."""
     s1, s2 = corner
     i1, i2 = INWARD[s1], INWARD[s2]
     width, height = geom.extent()
     r_max = int(math.floor(min(width, height)))
     if r_max < 1:
         return None
-    # the printed arcs: the strokes of ink in the corner's square up to the shorter side, each px's fillet radius and
-    # angle measured from the snapped sides (the printed lines)
     uc, vc = geom.corner_uv(corner)
     y0, y1, x0, x1 = geom.window((uc, uc + i2 * (r_max + 1)), (vc, vc + i1 * (r_max + 1)), geom.pad(corner))
-    # every quantity below is per px, so it is computed only at the window's ink px (and their next px outward)
     if ink_px is None:
         iy, ix = _ink_px(lum[y0:y1, x0:x1])
     else:  # the page's ink px in the window, in the window's raster order
@@ -485,8 +429,8 @@ def strokes(geom: _Geom, corner, rect, lum: np.ndarray, p_read,
     corner_angles = np.column_stack([
         _angle(np.maximum(geom.dist(s1, px + dx, py + dy), 0.0), np.maximum(geom.dist(s2, px + dx, py + dy), 0.0))
         for dx in (-0.5, 0.5) for dy in (-0.5, 0.5)])
-    # the next px outward along each px's ray from the corner: the 8-neighbour nearest the ray's direction, from the
-    # inward normals of the two sides on the page
+    # the next px outward along each px's ray from the corner: the 8-neighbour nearest the ray, from the two sides'
+    # inward normals at the window's centre
     cx, cy = int(np.clip(round((x0 + x1) / 2), 0, geom.w - 1)), int(np.clip(round((y0 + y1) / 2), 0, geom.h - 1))
     normal = [np.array([float(geom.dist(s, cx + 1, cy) - geom.dist(s, cx, cy)),
                         float(geom.dist(s, cx, cy + 1) - geom.dist(s, cx, cy))]) for s in corner]
@@ -508,7 +452,7 @@ def strokes(geom: _Geom, corner, rect, lum: np.ndarray, p_read,
                       np.asarray(p_read).dtype)  # no single stroke's reading vetoes the strokes outward of it
     lo_ang, hi_ang = corner_angles.min(axis=1), corner_angles.max(axis=1)
     face, cov, reading = arc_strokes(lab, lo_ang, hi_ang, rho, rho_next, ink, out)
-    # the same px in the fitted rectangle's frame (a px outward of a fitted side has no radius there)
+    # the same strokes about the fitted rectangle (a px outward of a fitted side has no radius there)
     face_f = arc_strokes(lab, lo_ang, hi_ang, rho_f, rho_next_f, ink, out)[0]
     cand = np.flatnonzero(np.isfinite(face) & np.isfinite(face_f) & (cov > 0))
     if len(cand) == 0:
@@ -517,29 +461,29 @@ def strokes(geom: _Geom, corner, rect, lum: np.ndarray, p_read,
 
 
 def arc_cover(face: np.ndarray, cov: np.ndarray, radius, L: float) -> float:
-    """The printed-arc coverage of a corner: the angular coverage of the stroke a fillet would take on the measured
-    radius alone (the likeliest of log coverage + log density of its face, `radius` a density of log(face / L), / face
-    in px). Measured alike at labelled fillets and square corners (`BorderModel.cover_*`)."""
+    """A corner's printed-arc coverage: `cov` of the stroke maximising
+        log cov + radius.logpdf(log(face / L)) - log face
+    (`radius` a density of log(face / L)). Measured alike on labelled fillets and squares (`BorderModel.cover_*`)."""
     t = np.log(cov) + radius.logpdf(np.log(face / L)) - np.log(face)
     return float(cov[int(np.argmax(t))])
 
 
-# computational: a stroke's coverage is a sum of angular gains, and the whole quarter arc comes out within float
-# rounding of 1 (to 1e-12 on the training corners); one px of arc is over 1e-3 of it, so no partial arc is this near
+# typed: coverage sums angular gains, so a whole quarter arc is 1 to float rounding (1e-12 on the training corners);
+# one px of arc is over 1e-3 of it
 _FULL_TOL = 1e-9
 
 
 def full_cover(x: float) -> bool:
-    """Whether coverage `x` is the whole quarter arc (to float rounding, `_FULL_TOL`)."""
+    """Whether coverage `x` is the whole quarter arc (within `_FULL_TOL`)."""
     return x >= 1.0 - _FULL_TOL
 
 
 def _cover_lr(x: float | None, model: BorderModel) -> float:
-    """log P(coverage | fillet) / P(coverage | square) of a corner's printed-arc coverage `x` (`arc_cover`; None: no
-    arc stroke at all): three outcomes (no stroke; the whole quarter arc covered, the coverage's own ceiling; part of
-    it), each kind's chance of each the posterior predictive of its labelled counts (Jeffreys prior: (count + 1/2) /
-    (n + 3/2), so an outcome the training corners never showed is unlikely, not impossible), a part by the measured
-    families of its log coverage; 0 when not measured."""
+    """log P(x | fillet) / P(x | square) of a corner's arc coverage `x` (`arc_cover`; None: no stroke); 0 if not
+    measured.
+
+    Outcomes none / full / part, each kind's chance (count + 1/2) / (n + 3/2) from `cover_counts` (Jeffreys prior); a
+    part also by the measured densities of log x (`cover_fillet`, `cover_square`)."""
     k = model.cover_counts
     if model.cover_fillet is None or model.cover_square is None or not k:
         return 0.0
@@ -559,17 +503,14 @@ def _cover_lr(x: float | None, model: BorderModel) -> float:
 
 def _arc_strokes(got: tuple[np.ndarray, ...] | None, r_fit: float | None,
                  model: BorderModel) -> tuple[np.ndarray, np.ndarray] | None:
-    """The printed arc strokes of a fillet corner (`got`: its `strokes`, faces about the snapped sides and about the
-    fitted rectangle): (each stroke's face about the snapped sides, its log score), or None when the corner's arc
-    holds no edge. A stroke's score: the share of the arc's angular span it covers, the
-    chance that the strokes it would keep between itself and the map are map, and the radius the corner's own border
-    points give (`r_fit`, `_fit_radius` about the fitted sides; None: the corner has no points, no term) less the
-    stroke's face measured from the fitted sides, by `fit_arc`: ONE frame, the fitted rectangle's, as
-    `fit_arc` was measured (a face from the snapped sides would charge each side's snapped offset again)."""
+    """(face about the snapped sides, log score) per arc stroke of a fillet corner from `strokes`' output `got`; None
+    when `got` is None.
+        score = log cov + sum_{strokes j with larger face_f} log(1 - cov_j reading_j) + fit_arc.logpdf(r_fit - face_f)
+    face_f: the face about the fitted sides, the frame `fit_arc` was measured in; r_fit: the corner's points' radius
+    (`_fit_radius`; None: no points, no term)."""
     if got is None:
         return None
     face, face_f, cov, reading = got
-    # the chance that the strokes nearer the map than a candidate (a larger face) are map: prod (1 - cov r)
     cr = cov * reading
     with np.errstate(divide="ignore"):
         keep = np.where(cr < 1, np.log1p(-np.minimum(cr, 1.0)), -np.inf)
@@ -584,13 +525,10 @@ def _arc_strokes(got: tuple[np.ndarray, ...] | None, r_fit: float | None,
 
 
 def _page_arcs(strokes: dict, radii: np.ndarray, model: BorderModel, L: float) -> tuple[float, dict]:
-    """The page's printed radius and each fillet corner's chosen stroke: every corner's face is its own radius about
-    the page's, log face ~ N(log R, `radius_within`) (a density in px of the observed face), with R's measured prior
-    (`radius`, its mass over R's unit cell, `_radius_prior_cells`); R is the likeliest over `radii` (unit steps) of
-    prior(R) prod_c sum_k exp(score_ck) N(face_ck; R), each
-    corner's strokes (`strokes[c]` = (faces, scores) from `_arc_strokes`) summed, and each corner then takes its
-    likeliest stroke at that R (ties: the smaller face). The faces are about the snapped sides, the printed lines, as
-    the labels' radii are. With no within-page spread measured every corner takes its own likeliest stroke."""
+    """(page radius R, each fillet corner's chosen face), `strokes[c]` its (faces, scores) from `_arc_strokes`:
+        R = argmax_{R in radii} prior(R) prod_c sum_k exp(score_ck) N(log face_ck; log R, radius_within) / face_ck
+    prior: `_radius_prior_cells`. Each corner then takes its best stroke at R (ties: the smaller face). Without
+    `radius_within`: R is NaN and each corner takes its best-scoring stroke."""
     if model.radius_within is None:
         return math.nan, {c: float(f[np.flatnonzero(sc == sc.max())].min()) for c, (f, sc) in strokes.items()}
     lr = np.log(radii)
@@ -599,7 +537,7 @@ def _page_arcs(strokes: dict, radii: np.ndarray, model: BorderModel, L: float) -
     def page_term(f, r_log):
         return norm.logpdf(np.log(f)[None, :], r_log[:, None], model.radius_within) - np.log(f)[None, :]
     for f, sc in strokes.values():
-        for k in range(0, len(radii), _R_CHUNK):  # computational: page radii in chunks (memory only)
+        for k in range(0, len(radii), _R_CHUNK):
             total[k:k + _R_CHUNK] += logsumexp(sc[None, :] + page_term(f, lr[k:k + _R_CHUNK]), axis=1)
     R = float(radii[int(np.argmax(total))])
     out = {}
@@ -610,9 +548,8 @@ def _page_arcs(strokes: dict, radii: np.ndarray, model: BorderModel, L: float) -
 
 
 def _peak_logpdf(family: Family) -> float:
-    """The family's log density at its highest mode: the mean-shift fixed point (each step a responsibility-weighted
-    mean of the components' means, precision-weighted; it climbs the density) from every component's mean, the
-    highest kept (computational: each run until its position repeats at float64 resolution)."""
+    """The family's log density at its highest mode: mean-shift from each component's mean until the position
+    repeats, the highest kept."""
     w, mu, sd = (np.asarray(t, np.float64) for t in (family.weights, family.means, family.sds))
     best = -math.inf
     for x in mu:
@@ -626,43 +563,33 @@ def _peak_logpdf(family: Family) -> float:
     return best
 
 
-# computational: the fitted sizes' likelihood is dropped where it is below float resolution of its peak, each mixture
-# component farther than sqrt(2 ln(1 / eps)) sd from its mean (there each is under eps of its own peak, so their sum
-# under eps of the family's); the prior mass dropped with it is under eps
+# typed: beyond _SIZE_Z sd of every component the fitted sizes' likelihood is under eps of its peak
 _SIZE_Z = math.sqrt(2.0 * math.log(1.0 / np.finfo(np.float64).eps))
-# computational: cells per size, both over the prior's whole range and over the likelihood's window (each midpoint
-# rule); doubling them moves the factor under 2e-5 nats on the training box sizes at 2400 and 6600 px pages, for
-# the measured fit_box and a narrow one (sd 9.5 px), `test_the_size_factor_matches_a_dense_grid`
+# typed: cells per size, over (0, 1) and over the likelihood window; doubling moves the factor under 2e-5 nats on the
+# training box sizes
 _SIZE_CELLS = 256
 
 
 def _size_factor(prior: Predictive, fitted: Family, sizes, L: float) -> float:
-    """The log Occam factor of a kind's fitted sizes: the integral over the true
-    sizes s of prior(s) L(s) / L(s_hat), with L(s) the fitted sizes' likelihood (each fitted size s_hat_i = s_i +
-    an error drawn from `fitted`, the measured spread of a fitted size about the true one) and L(s_hat) its highest
-    value (`_peak_logpdf` per size). The prior is a density of the sizes' log shares of the page's long side `L`, so
-    the integral runs over those (u_i = log(s_i / L)); the factor is at most 1 (a probability: the prior integrates
-    to 1 and L(s) / L(s_hat) <= 1) and the same in any unit the sizes are measured in.
+    """log Occam factor (<= 0, unit-free) of a box's fitted depths `sizes` (px) on a page of long side `L`:
+        log int prior(u) L(s) / L(s_hat) du,   u_i = log(s_i / L),   s_hat_i - s_i ~ `fitted`
+    prior: a density of log shares (`box_depth`); L(s_hat): the likelihood's peak (`_peak_logpdf` per size).
 
-    Computed on a grid in each size's prior marginal CDF (v_i = F_i(u_i), the prior's Student-t marginal; du_i =
-    dv_i / f_i(u_i)), which maps the prior's heavy tails, down to sizes of a fraction of a px, onto (0, 1): per size
-    `_SIZE_CELLS` even cells over (0, 1), the two end cells halved toward 0 and 1, and as many
-    even cells over the likelihood's window (the true sizes whose error lies within `_SIZE_Z` sd of a component of
-    `fitted`), each cell at its midpoint."""
+    Integrated per size on the prior's Student-t marginal CDF v = F(u) (du = dv / f(u)): `_SIZE_CELLS` even cells over
+    (0, 1), the end cells halved toward 0 and 1 to float resolution, plus `_SIZE_CELLS` over the likelihood's window
+    (`_SIZE_Z`); midpoint rule."""
     s_hat = np.asarray(sizes, np.float64)
     peak = _peak_logpdf(fitted)
     mean = np.asarray(prior.mean, np.float64)
     scale = np.sqrt(np.diag(np.asarray(prior.cov, np.float64)))
     e_lo = min(m - _SIZE_Z * sd for m, sd in zip(fitted.means, fitted.sds))
     e_hi = max(m + _SIZE_Z * sd for m, sd in zip(fitted.means, fitted.sds))
-    # the two end cells, where the prior's tails run to sizes of no px and past the page's size, halved down to a cell
-    # of float resolution of (0, 1) (a smaller one next to 1 is not held by float64)
     halvings = int(np.log2(1.0 / (np.finfo(np.float64).eps * _SIZE_CELLS)))
     axes = []
     for k, sh in enumerate(s_hat):
         marg = student_t(prior.df, mean[k], scale[k])
         win = [marg.cdf(math.log(x / L)) if x > 0 else 0.0 for x in (sh - e_hi, sh - e_lo)]
-        tail = np.exp2(-np.arange(1.0, halvings + 1)) / _SIZE_CELLS  # the end cells halved toward 0 and 1
+        tail = np.exp2(-np.arange(1.0, halvings + 1)) / _SIZE_CELLS
         edges = np.unique(np.concatenate([np.linspace(0.0, 1.0, _SIZE_CELLS + 1), tail, 1.0 - tail,
                                           np.linspace(win[0], win[1], _SIZE_CELLS + 1)]))
         v = 0.5 * (edges[1:] + edges[:-1])
@@ -677,22 +604,20 @@ def _size_factor(prior: Predictive, fitted: Family, sizes, L: float) -> float:
 
 @dataclass
 class _CornerEvidence:
-    """A corner's evidence: `square` the log likelihood of its points with no corner shape; `box` (log likelihood
-    with the snapped box plus its size factor, CornerBox) or None when no box is offered; `fillet` the log
-    likelihood at every radius of `radii` (px), None when no fillet is offered (a side of the corner is the page's
-    edge); `sc` the corner's scorer (None: no piece, no points); `strokes` its printed arc strokes (`strokes`, kept
-    for the fillet's radius; None: no fillet offered, or no stroke)."""
+    """A corner's log likelihoods: `square` with no corner shape; `box` (with the snapped box, plus its size factor;
+    CornerBox), None when not offered; `fillet` at each radius of `radii` (px), None when not offered. `sc` its scorer
+    (None: no piece); `cover` its `_cover_lr`; `strokes` its `strokes` (None: no fillet offered, or no stroke)."""
 
     square: float
     box: tuple[float, CornerBox] | None
     fillet: np.ndarray | None
     sc: _Scorer | None
-    cover: float = 0.0  # log likelihood ratio fillet : square of the corner's printed-arc coverage (`_cover_lr`)
+    cover: float = 0.0
     strokes: tuple[np.ndarray, ...] | None = None
 
 
 def _can_fillet(frame: Frame, corner, model: BorderModel) -> bool:
-    """Whether a fillet is offered at the corner: between two framed sides, with the fillets' numbers measured."""
+    """Whether a fillet is offered: both sides framed and the fillet numbers measured."""
     return (frame.framed(corner[0]) and frame.framed(corner[1]) and model.corner_counts.get("fillet", 0) > 0
             and None not in (model.point_arc, model.fit_arc, model.radius))
 
@@ -700,11 +625,14 @@ def _can_fillet(frame: Frame, corner, model: BorderModel) -> bool:
 def _evidence(corner, frame: Frame, fit: RectFit, points: np.ndarray, lines, model: BorderModel, shape,
               lab: np.ndarray, radii: np.ndarray, lum: np.ndarray, p_read: np.ndarray,
               ink_px: tuple[np.ndarray, np.ndarray] | None = None) -> _CornerEvidence:
+    """The corner's `_CornerEvidence`. The snapped `frame` places the corner, its piece and the printed edges; points
+    are scored about `fit.rect`'s sides, since scoring about the snapped sides would charge each side's one offset
+    (`fit_side`) again at every point."""
     h, w = int(shape[0]), int(shape[1])
     geom = _Geom(frame, fit.rect.phi, (h, w))
     can_fillet = _can_fillet(frame, corner, model)
     cover, arcs = 0.0, None
-    if can_fillet:  # the printed arc ink a fillet would lie on (a fillet edge never lies on blank paper)
+    if can_fillet:
         arcs = strokes(geom, corner, fit.rect, lum, p_read, ink_px)
         cover = _cover_lr(None if arcs is None else arc_cover(arcs[0], arcs[2], model.radius, float(max(h, w))),
                           model)
@@ -723,11 +651,6 @@ def _evidence(corner, frame: Frame, fit: RectFit, points: np.ndarray, lines, mod
     bx, by = px[next_to], py[next_to]
     width, height = geom.extent()
     perimeter = 2.0 * (width + height)
-    # The border points are scored about the FITTED rectangle's sides (`border.fit_rectangle`, the border's own
-    # sides), each kind's shape placed on them: a side's offset from its printed line is one number shared by all its
-    # points (`fit_side` describes it), so scoring the points about the snapped sides would charge that shared offset
-    # again at every point. The snapped frame still places the corner, the piece and
-    # the box's and arc's printed edges.
     sc = _Scorer({s: geom.e(s, bx, by)[0] - fit.rect.beta[s] for s in SIDES}, corner, fit, model, (h, w), perimeter)
     square = sc.loglik(np.full(len(bx), np.inf), None, perimeter)
     box = None
@@ -736,7 +659,7 @@ def _evidence(corner, frame: Frame, fit: RectFit, points: np.ndarray, lines, mod
         if got is not None:
             bxs, d1, d2 = got
             ea, eb = sc.a - d1, sc.b - d2
-            # signed distance to the box's two inner edges (at the snapped depths), + on the map side
+            # signed distance to the box's two inner edges, + on the map side
             d_box = np.where((ea >= 0) & (eb >= 0), np.hypot(ea, eb), np.maximum(ea, eb))
             size = _size_factor(model.box_depth, model.fit_box, [d1, d2], float(max(h, w)))
             box = (sc.loglik(d_box, model.point_box, perimeter) + size, bxs)
@@ -745,7 +668,7 @@ def _evidence(corner, frame: Frame, fit: RectFit, points: np.ndarray, lines, mod
 
 
 def _log1mexp(x: np.ndarray) -> np.ndarray:
-    """log(1 - exp(x)) for x <= 0, each branch where it keeps full precision (Maechler's split at -log 2)."""
+    """log(1 - exp(x)) for x <= 0, Maechler's split at -log 2."""
     x = np.asarray(x, np.float64)
     out = np.empty(x.shape)
     near = x > -math.log(2.0)
@@ -757,31 +680,28 @@ def _log1mexp(x: np.ndarray) -> np.ndarray:
 
 
 def _unit_cells(radii: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """log of each radius' unit cell's ends, [r - 1/2, r + 1/2] (px): the cell a radius on a unit grid stands for."""
+    """log of each radius' unit cell ends, r - 1/2 and r + 1/2 (px)."""
     r = np.asarray(radii, np.float64)
     return np.log(r - 0.5), np.log(r + 0.5)
 
 
 def _unit_edges(radii: np.ndarray) -> np.ndarray:
-    """log of the edges of a unit grid of radii's cells (`_unit_cells`, consecutive cells sharing an edge): r - 1/2
-    for every radius and the last one's r + 1/2."""
+    """log of a unit grid of radii's cell edges: r - 1/2 for each, then the last r + 1/2."""
     r = np.asarray(radii, np.float64)
     return np.log(np.r_[r - 0.5, r[-1:] + 0.5])
 
 
 def _lognormal_cells(edges: np.ndarray, centre: np.ndarray, within: float) -> np.ndarray:
-    """log of the mass of N(centre_i, `within`) over each cell [edges_j, edges_j+1] (log px; consecutive cells),
-    shape (centres, cells): the normal's CDF difference (a unit cell holds the
-    density's mass, never its value at the cell's centre, which a density narrower than the cell exceeds 1 by). Each
-    edge's tail beyond it, log Phi(-|z|), once; a cell below the centre is the difference of its edges' lower tails,
-    one above it of their upper tails, and the one across it 1 less both, so no tail loses precision."""
+    """log mass of N(centre_i, `within`) over each cell [edges_j, edges_j+1] (log px), shape (centres, cells).
+
+    From each edge's tail log Phi(-|z|): below the centre the difference of lower tails, above it of upper tails, across
+    it 1 less both, so no tail loses precision."""
     z = (edges[None, :] - np.asarray(centre, np.float64)[:, None]) / within
-    g = log_ndtr(-np.abs(z))  # the tail beyond each edge, away from the centre
+    g = log_ndtr(-np.abs(z))
     gl, gh = g[:, :-1], g[:, 1:]
     zl, zh = z[:, :-1], z[:, 1:]
     low = zh <= 0
-    # Phi(zh) - Phi(zl) below the centre (both edges at or below it), Phi(-zl) - Phi(-zh) above it
-    across = (zl <= 0) & ~low  # 1 - Phi(zl) - Phi(-zh): the one cell across the centre fits neither form
+    across = (zl <= 0) & ~low
     d = np.where(low, gl - gh, gh - gl)
     d[across] = -math.inf  # replaced below
     out = np.where(low, gh, gl) + _log1mexp(d)
@@ -790,9 +710,8 @@ def _lognormal_cells(edges: np.ndarray, centre: np.ndarray, within: float) -> np
 
 
 def _radius_prior_cells(model: BorderModel, R: np.ndarray, L: float) -> np.ndarray:
-    """log of the measured page radius prior's mass (`radius`, a Student-t of log(R / L)) over each radius' unit
-    cell [R - 1/2, R + 1/2] (px: the mass, not the density at R times the unit step). A cell wholly above
-    the prior's centre takes the upper tail's own CDF (by symmetry), so neither tail loses precision."""
+    """log mass of the page radius prior (`model.radius`, a Student-t of log(R / L)) over each unit cell
+    [R - 1/2, R + 1/2] (px); cells above the centre use the upper tail, so neither tail loses precision."""
     lo, hi = _unit_cells(R)
     mu, sc, df = float(model.radius.mean[0]), math.sqrt(float(model.radius.cov[0][0])), float(model.radius.df)
     zl, zh = (lo - math.log(L) - mu) / sc, (hi - math.log(L) - mu) / sc
@@ -803,12 +722,10 @@ def _radius_prior_cells(model: BorderModel, R: np.ndarray, L: float) -> np.ndarr
 
 def _corner_given_radius(ll: np.ndarray, radii: np.ndarray, within: float | None,
                          at: np.ndarray | None = None) -> np.ndarray:
-    """log of the fillet likelihood of one corner at each page radius in `radii` (px; or at each page radius in
-    `at`, px, when given): its own radius r drawn about the page's, log r ~ N(log R, `within`), its points'
-    likelihood `ll` at r integrated out over `radii`, each r weighing the normal's mass over its unit cell
-    [r - 1/2, r + 1/2] (`_lognormal_cells`); with no measured within-page spread, the page's radius itself
-    (then `at` must be None: `ll` is known at `radii` only). `ll` may hold several corners' likelihoods, one row each
-    (the cells' masses computed once for them all)."""
+    """log fillet likelihood of a corner at each page radius R in `radii` (or in `at`, px), its own radius r integrated
+    out over `radii`:
+        log sum_r exp(ll(r)) P(log r in r's unit cell | N(log R, within))    (`_lognormal_cells`)
+    `ll`: one row per corner. `within` None: `ll` as given (`at` must then be None)."""
     if within is None:
         if at is not None:
             raise ValueError("with no within-page spread the likelihood is known at `radii` only")
@@ -819,7 +736,7 @@ def _corner_given_radius(ll: np.ndarray, radii: np.ndarray, within: float | None
     rows = np.atleast_2d(ll)
     out = np.empty((rows.shape[0], len(la)))
     step = max(1, _BLOCK // max(len(radii), 1))
-    for k in range(0, len(la), step):  # computational: page radii in blocks (memory and cache only)
+    for k in range(0, len(la), step):
         z = _lognormal_cells(edges, la[k:k + step], within)
         for i, li in enumerate(rows):
             out[i, k:k + step] = _logsumexp_rows(li + z)
@@ -827,8 +744,8 @@ def _corner_given_radius(ll: np.ndarray, radii: np.ndarray, within: float | None
 
 
 def _logsumexp_rows(t: np.ndarray) -> np.ndarray:
-    """`scipy.special.logsumexp(t, axis=1)` of a 2-d array, overwriting `t`: its arithmetic step for step (so to the
-    last bit) without its per-call overhead (computational)."""
+    """`scipy.special.logsumexp(t, axis=1)` of 2-d `t`, to the last bit, overwriting `t` (without scipy's per-call
+    overhead)."""
     top = t.max(axis=1, keepdims=True)
     if not np.isfinite(top).all():  # an infinite or empty row: scipy's own handling
         return logsumexp(t, axis=1)
@@ -843,8 +760,8 @@ def _logsumexp_rows(t: np.ndarray) -> np.ndarray:
 
 
 def _style_logs(model: BorderModel) -> tuple[float, float, float, float]:
-    """(log p_box, log (1 - p_box), log P(rounded), log P(square)): `p_box` the labelled corners' share of legend
-    boxes, the style prior the training pages' share of each style (`page_counts`; no rounded page without a measured
+    """(log p_box, log(1 - p_box), log P(rounded), log P(square)): p_box the labelled corners' share of boxes
+    (`corner_counts`); the style prior the training pages' shares (`page_counts`; no rounded page without a measured
     radius)."""
     total = sum(model.corner_counts.values())
     n_box = model.corner_counts.get("box", 0)
@@ -859,9 +776,8 @@ def _style_logs(model: BorderModel) -> tuple[float, float, float, float]:
 
 
 def _box_logs(ev: dict, log_box: float) -> dict:
-    """Per corner log(p_box B_c): its box evidence with the box's share (-inf when no box is offered)."""
-    box = {c: (e.box[0] if e.box is not None else -math.inf) for c, e in ev.items()}
-    return {c: log_box + box[c] for c in ev}
+    """Per corner log(p_box B_c), B_c its box evidence (-inf when no box is offered)."""
+    return {c: log_box + (e.box[0] if e.box is not None else -math.inf) for c, e in ev.items()}
 
 
 def _square_terms(ev: dict, b: dict, log_rest: float) -> dict:
@@ -870,17 +786,16 @@ def _square_terms(ev: dict, b: dict, log_rest: float) -> dict:
 
 
 def _box_share_square(ev: dict, b: dict, s_terms: dict, log_rest: float) -> dict:
-    """Per corner (P(box | square page), P(no box | square page)), each from its own log term less the corner's
-    total (never 1 less the other, which rounding can take to 0 or below)."""
+    """Per corner (P(box | square page), P(no box | square page)), each its own term less the total (not 1 less the
+    other, which rounding can take to 0 or below)."""
     return {c: ((math.exp(b[c] - s_terms[c]), math.exp(log_rest + e.square - s_terms[c])) if s_terms[c] > -math.inf
                 else (0.0, 1.0)) for c, e in ev.items()}
 
 
 def _box_share_rounded(post: np.ndarray, b: dict, f_terms: dict, held: np.ndarray | None = None) -> dict:
-    """Per corner (P(box | rounded page), P(no box | rounded page)): at each radius each from its own log term (`b`,
-    `f_terms`) less the corner's total (`_rounded_terms`), averaged over the radius posterior `post`, renormalised
-    over the radii the page holds (`held`, None: all) and the corner's terms are finite at (a radius the page cannot
-    hold has no share; on the page's own posterior, or a year's of which it is a page, none is dropped)."""
+    """Per corner (P(box | rounded page), P(no box | rounded page)): at each radius from its terms (`b`, `f_terms`),
+    averaged over the radius posterior `post`, renormalised over the radii the page holds (`held`; None: all) where
+    the corner's terms are finite."""
     out = {}
     for c in b:
         m = post > 0 if held is None else (post > 0) & held
@@ -897,9 +812,8 @@ def _box_share_rounded(post: np.ndarray, b: dict, f_terms: dict, held: np.ndarra
 
 
 def _given(ev: dict, radii: np.ndarray, model: BorderModel, at: np.ndarray | None = None) -> dict:
-    """Per fillet corner its fillet likelihood at each page radius (`_corner_given_radius`) in `radii`, or in `at`
-    (px) when given; with no within-page spread at `at`, its points' likelihood there (`_Scorer.fillet_loglik`; a
-    corner with no points: 0, as its `fillet`)."""
+    """Per fillet corner its likelihood at each page radius in `radii`, or in `at` (px) (`_corner_given_radius`).
+    Without `radius_within`, at `at`: its points' likelihood there (`_Scorer.fillet_loglik`; no points: 0)."""
     fil = [c for c, e in ev.items() if e.fillet is not None]
     if not fil:
         return {}
@@ -910,8 +824,8 @@ def _given(ev: dict, radii: np.ndarray, model: BorderModel, at: np.ndarray | Non
 
 
 def _no_box_terms(ev: dict, given: dict, log_rest: float, n: int) -> dict:
-    """Per corner log((1 - p_box) F_c(R)) at each of `n` page radii: F_c(R) its fillet likelihood (`given`) times its
-    printed-arc coverage's ratio (`_cover_lr`); a corner by the page's edge takes no fillet: S_c."""
+    """Per corner log((1 - p_box) F_c(R)) at `n` page radii, F_c(R) = `given` times its `cover` ratio; a corner with no
+    fillet offered: S_c."""
     return {c: (log_rest + e.cover + given[c] if e.fillet is not None else np.full(n, log_rest + e.square))
             for c, e in ev.items()}
 
@@ -922,9 +836,8 @@ def _rounded_terms(b: dict, f_terms: dict) -> dict:
 
 
 def _style_post(e_round: float, e_sq: float) -> tuple[float, float]:
-    """(log P(rounded | data), log P(square | data)) from the two styles' log evidence, each its own evidence less
-    their sum (neither 1 less the other: P(square) stays above 0 where P(rounded) rounds to 1). A style with no
-    evidence (-inf) has log probability -inf and the other 0."""
+    """(log P(rounded | data), log P(square | data)) from the styles' log evidence, each its own less their sum (not 1
+    less the other); a style at -inf gets -inf and the other 0."""
     if e_round == -math.inf:
         return -math.inf, 0.0
     if e_sq == -math.inf:
@@ -934,11 +847,9 @@ def _style_post(e_round: float, e_sq: float) -> tuple[float, float]:
 
 
 def _kinds(ev: dict, style: tuple[float, float], round_share: dict, sq_share: dict) -> dict:
-    """Per corner (P(square), P(box), P(fillet)) from the page's style probabilities (`style`, (log P(rounded),
-    log P(square)), `_style_post`) and each style's (P(box), P(no box)) (`_box_share_rounded`, `_box_share_square`):
-    no box on a rounded page is a fillet (a square where no fillet is offered), on a square page a square. Each kind's
-    share is its own sum of products, normalised over the three (none is 1 less the others, which rounding can take
-    to 0 or below)."""
+    """Per corner (P(square), P(box), P(fillet)) from `style` (`_style_post`) and each style's box shares
+    (`_box_share_rounded`, `_box_share_square`). No box is a fillet on a rounded page (a square where no fillet is
+    offered) and a square on a square page. Each kind its own sum, normalised over the three."""
     p_r, p_s = math.exp(style[0]), math.exp(style[1])
     kinds = {}
     for c, e in ev.items():
@@ -952,27 +863,17 @@ def _kinds(ev: dict, style: tuple[float, float], round_share: dict, sq_share: di
 
 
 def _page_decision(ev: dict, radii: np.ndarray, model: BorderModel, L: float):
-    """The page's corner style and each corner's kind from the corners' evidence (`_CornerEvidence` per corner):
-
+    """(P(rounded | page), radius posterior over `radii` or None, per corner (P(square), P(box), P(fillet))) from the
+    corners' `_CornerEvidence`:
         square page:  log P(square) + sum_c log(p_box B_c + (1 - p_box) S_c)
         rounded page: log P(rounded) + log sum_R prior(R) prod_c (p_box B_c + (1 - p_box) F_c(R))
-
-    with the style prior the training pages' share of each style (`page_counts`), `p_box` the labelled corners' share
-    of legend boxes (a box is a corner's exception whatever the page's style), S_c the corner's square likelihood,
-    B_c its box evidence (0 when none is offered), F_c(R) its fillet likelihood at the page's radius R
-    (`_corner_given_radius`) times its printed-arc coverage's ratio (`_cover_lr`; a corner by the page's edge takes
-    no fillet: S_c) and prior(R) the measured page radius (`radius`, a density of log(R / L)), its mass over R's unit
-    cell [R - 1/2, R + 1/2] (`_radius_prior_cells`; unit steps of R). The year's decision
-    (`_page_corners`, `year_corners`, `_decide_page`) sums the same terms over its pages.
-    Returns (log P(rounded | page), the page radius posterior over `radii` or None, per corner (P(square), P(box),
-    P(fillet)))."""
+    S_c, B_c: square and box evidence; F_c(R): fillet likelihood at page radius R (`_corner_given_radius`) times the
+    cover ratio (S_c where no fillet is offered); prior(R): `_radius_prior_cells`; P(style), p_box: `_style_logs`."""
     log_box, log_rest, log_round, log_sq = _style_logs(model)
     b = _box_logs(ev, log_box)
-    # square page
     s_terms = _square_terms(ev, b, log_rest)
     e_sq = log_sq + sum(s_terms.values())
     p_box_sq = _box_share_square(ev, b, s_terms, log_rest)
-    # rounded page
     post_R, round_share = None, dict.fromkeys(ev, (0.0, 1.0))
     e_round = -math.inf
     if log_round > -math.inf:
@@ -987,52 +888,35 @@ def _page_decision(ev: dict, radii: np.ndarray, model: BorderModel, L: float):
 
 
 def _grid_k(L_max: float, model: BorderModel) -> np.ndarray:
-    """The integers k of `u_grid`'s points u_k = log(k / L_max), as float64 (empty: no radius measured)."""
+    """The integers k (float64) of the year grid u_k = log(k / L_max): k >= 1, k <= L_max, and within the radius
+    prior's support (each tail beyond holds under `_EPS`). Empty without a measured radius."""
     if model.radius is None:
         return np.zeros(0)
     mu, sc = float(model.radius.mean[0]), math.sqrt(float(model.radius.cov[0][0]))
-    zt = -float(stdtrit(model.radius.df, _EPS))  # the prior's tails beyond mu +- zt sc hold under eps each
+    zt = -float(stdtrit(model.radius.df, _EPS))
     k_lo = max(1, math.ceil(math.exp(mu - zt * sc) * L_max))
     k_hi = math.floor(math.exp(min(mu + zt * sc, 0.0)) * L_max)
     return np.arange(k_lo, max(k_lo, k_hi + 1), dtype=np.float64)
 
 
 def u_grid(L_max: float, model: BorderModel) -> np.ndarray:
-    """The grid of u = log(R / L), the radius as a log share of a page's long side L, on which a year's pages' corner
-    evidence is summed (`PageCorners.joint_u`): every page of the year on this one grid, set by the largest page's
-    long side `L_max`. Empty when no radius is measured (no rounded page).
+    """The year's grid of u = log(R / L), the radius as a log share of a page's long side: u_k = log(k) - log(L_max)
+    for k in `_grid_k`, `L_max` the year's largest long side; empty without a measured radius.
 
-    Both its range and its points are computational (they set where and how finely the integral over u is taken, not
-    what is believed):
-    - range: `model.radius`'s support, where the prior's tails beyond hold under float64 eps each (its Student-t
-      quantile at eps, as `year._axis_grid` clips its grid), within R >= 1 px on the largest page (log(1 / L_max):
-      no page has a radius under a px, as the page alone's unit grid of R starts at 1) and u <= 0 (a radius is at
-      most the frame's shorter side, under L). Each page then keeps only its own [1, r_max] (`_page_corners`).
-    - points: u_k = log(k / L_max) for the integers k in that range: one point per px of radius on the largest page,
-      as the page alone's unit grid of R, and R = k L / L_max spaced under 1 px on any smaller page, so no coarser
-      than 1 px anywhere.
-    - cells: each point stands for the unit cell of k, [k - 1/2, k + 1/2], and the radius prior weighs it by its mass
-      there (`_radius_prior_cells`) wherever u is summed or marginalised (`year_corners`): on the largest page that
-      is the page alone's rule, the prior's mass over unit cells of R (`_page_decision`), so a page alone
-      and a one-sheet year sum the same terms (one rule for both).
-    u_k is computed as log(k) - log(L_max), the page-alone path's log(R) - log(L), to the same bits."""
+    One point per px of radius on the largest page, finer on smaller ones. Each point stands for k's unit cell, weighed
+    by the radius prior's mass there, so a one-sheet year sums the page alone's terms (`_page_decision`) to the bit."""
     return np.log(_grid_k(L_max, model)) - math.log(L_max)
 
 
 @dataclass
 class PageCorners:
-    """A page's corner evidence for the year (`corner_evidence`): `ev` the per-corner `_CornerEvidence`; `L` the
-    page's long side (px); `e_sq` its square-page log evidence, sum_c log(p_box B_c + (1 - p_box) S_c); `joint_u` its
-    rounded-page log evidence over the grid `u` (`u_grid(L_max)`), sum_c log(p_box B_c + (1 - p_box) F_c(R)) at
-    R = k L / L_max (= exp(u) L), -inf where R falls outside the page's [1, r_max] (as on the page alone: no such R
-    is summed); neither style's prior nor the radius prior added.
+    """A page's corner evidence for its year (`corner_evidence`), neither style prior nor radius prior added.
 
-    So that a page is decided on its year's grid with nothing computed again, also: `u` the grid; `f_terms` each
-    corner's no-box term of `joint_u`, log((1 - p_box) F_c(R)) (-inf off the page; with the box term, its box share
-    given the radius); `radii` the page's unit grid of R (px), its corners' `fillet` likelihoods' radii; `L_max` the
-    long side the grid was set by; `p_box_sq` each corner's (P(box | square page), P(no box | square page)); `frame`
-    a copy of the snapped frame the evidence was computed on (`corner_evidence`; None on a page built without one),
-    so a caller can check it is the frame it decides."""
+    ev: per corner `_CornerEvidence`; L: long side (px); e_sq: square-page log evidence, sum_c log(p_box B_c +
+    (1 - p_box) S_c); joint_u: rounded-page log evidence on grid `u`, sum_c log(p_box B_c + (1 - p_box) F_c(R)) at
+    R = k L / L_max, -inf where R is outside [1, r_max]; f_terms: per corner the no-box term of joint_u; radii: the
+    page's unit grid of R (px); L_max: the grid's long side; p_box_sq: per corner (P(box | square page), P(no box |
+    square page)); frame: a copy of the snapped frame the evidence was computed on (None if not given)."""
 
     ev: dict
     L: float
@@ -1048,11 +932,9 @@ class PageCorners:
 
 @dataclass
 class YearCorners:
-    """The year's corner style and radius (`year_corners`): `log_round`, `log_square` log P(rounded | the year's
-    pages) and log P(square | them) (`_style_post`: each from the evidence, neither 1 less the other), `p_round` the
-    first's probability; `post_u` the posterior over `u` (the grid) given rounded, each point's cell's mass (over the
-    unit cell of k, `u_grid`), summing to 1 (None: no page, or no rounded page possible); `u` the grid and `L_max`
-    the long side it was set by (a page is checked against, and computed on, its year's grid)."""
+    """The year's corner style and radius (`year_corners`): `log_round`, `log_square` the styles' log posteriors
+    (`_style_post`); `post_u` the posterior over grid `u` given rounded, each point's cell mass, summing to 1 (None:
+    no page, or no rounded page possible); `L_max` the grid's long side."""
 
     log_round: float
     log_square: float
@@ -1066,19 +948,19 @@ class YearCorners:
 
 
 def _page_R(page: PageCorners, k: np.ndarray) -> np.ndarray:
-    """The page's radius (px) at each grid point k, R = k L / L_max: from k directly, so the page's own px land on
-    their integers when L = L_max (exp(u) L can round below them)."""
+    """The page's radius (px) at grid points k, R = k L / L_max, computed from k so R is an exact integer when
+    L = L_max."""
     return k * page.L / page.L_max
 
 
 def _on_page(page: PageCorners, k: np.ndarray) -> np.ndarray:
-    """The grid points whose radius the page holds: R in its [1, r_max] (its unit grid `radii`)."""
+    """Grid points whose radius lies in the page's [1, r_max] (`radii`)."""
     R = _page_R(page, k)
     return (R >= page.radii[0]) & (R <= page.radii[-1])
 
 
 def _page_corners(ev: dict, radii: np.ndarray, L: float, model: BorderModel, L_max: float) -> PageCorners:
-    """The page's `PageCorners` from its corners' evidence on the grid `u_grid(L_max)`."""
+    """The page's `PageCorners` from its corners' evidence, on the grid `u_grid(L_max)`."""
     log_box, log_rest, log_round, _ = _style_logs(model)
     b = _box_logs(ev, log_box)
     s_terms = _square_terms(ev, b, log_rest)
@@ -1100,14 +982,14 @@ def _page_corners(ev: dict, radii: np.ndarray, L: float, model: BorderModel, L_m
 def _page_evidence(frame: Frame, fit: RectFit, net_out: np.ndarray, points: np.ndarray, lum: np.ndarray,
                    p_read: np.ndarray, lines: list[RuleLine], model: BorderModel,
                    shape: tuple[int, int]) -> tuple[dict, np.ndarray, float]:
-    """(each corner's `_CornerEvidence`, the page's unit grid of radii (px), its long side L)."""
+    """(per corner `_CornerEvidence`, the page's unit grid of radii [1, r_max] px, its long side L)."""
     h, w = int(shape[0]), int(shape[1])
     lab = _labels(net_out, frame, shape)
     geom = _Geom(frame, fit.rect.phi, (h, w))
     width, height = geom.extent()
     r_max = int(math.floor(min(width, height)))
     radii = np.arange(1, max(r_max, 1) + 1, dtype=np.float64)
-    ink_px = _ink_px(lum) if any(_can_fillet(frame, c, model) for c in CORNERS) else None  # the strokes' ink
+    ink_px = _ink_px(lum) if any(_can_fillet(frame, c, model) for c in CORNERS) else None
     ev = {c: _evidence(c, frame, fit, points, lines, model, (h, w), lab, radii, lum, p_read, ink_px) for c in CORNERS}
     return ev, radii, float(max(h, w))
 
@@ -1115,9 +997,8 @@ def _page_evidence(frame: Frame, fit: RectFit, net_out: np.ndarray, points: np.n
 def corner_evidence(frame: Frame, fit: RectFit, net_out: np.ndarray, points: np.ndarray, lum: np.ndarray,
                     p_read: np.ndarray, lines: list[RuleLine], model: BorderModel, shape: tuple[int, int],
                     L_max: float | None = None) -> PageCorners:
-    """The page's corner evidence for its year (`PageCorners`), the arguments as `decide_corners`'s, on the grid
-    `u_grid(L_max)`: `L_max` the largest long side of the year's pages (None: this page's own). It keeps a copy of
-    `frame` (`PageCorners.frame`)."""
+    """The page's `PageCorners` on the year grid `u_grid(L_max)` (`L_max` None: this page's long side); arguments as
+    `decide_corners`'s."""
     ev, radii, L = _page_evidence(frame, fit, net_out, points, lum, p_read, lines, model, shape)
     page = _page_corners(ev, radii, L, model, L if L_max is None else float(L_max))
     page.frame = copy.deepcopy(frame)
@@ -1125,16 +1006,11 @@ def corner_evidence(frame: Frame, fit: RectFit, net_out: np.ndarray, points: np.
 
 
 def year_corners(pages: list[PageCorners], model: BorderModel) -> YearCorners:
-    """One corner style and one radius for the year (design section 4) from its sharing pages (chosen by the caller):
-
+    """One corner style and radius for the year from its sharing pages (chosen by the caller):
         square:  log P(square) + sum_pages e_sq
         rounded: log P(rounded) + log sum_k prior_k prod_pages exp(joint_u)
-
-    the style prior the training pages' share of each style, prior_k the measured page radius' mass (`radius`, a
-    density of u = log(R / L)) over the unit cell of k (`_radius_prior_cells`) added once, on the pages' one grid
-    (pages on different grids: ValueError), summed over the grid points every page holds (`_on_page`; elsewhere a
-    page's joint is -inf). The radius is a share of each page's long side, so pages of one year that differ in size
-    share it. No page: the style prior alone."""
+    prior_k: `_radius_prior_cells` over k's unit cell on the largest page, summed over the grid points every page holds
+    (`_on_page`). Pages on different grids: ValueError. No page: the style prior alone."""
     _, _, log_round, log_sq = _style_logs(model)
     if not pages:
         return YearCorners(*_style_post(log_round, log_sq), None, None, None)
@@ -1148,8 +1024,6 @@ def year_corners(pages: list[PageCorners], model: BorderModel) -> YearCorners:
     for p in pages:
         ok &= _on_page(p, k)
     if log_round > -math.inf and ok.any():
-        # the page-alone sum's terms, in its order: the prior's mass over each unit cell of k (of R on the largest
-        # page), plus the pages' evidence
         prior = _radius_prior_cells(model, k[ok], L_max)
         joint = prior + sum(p.joint_u[ok] for p in pages)
         total = float(logsumexp(joint))
@@ -1162,19 +1036,18 @@ def year_corners(pages: list[PageCorners], model: BorderModel) -> YearCorners:
 
 def _choices(ev: dict, radii: np.ndarray, kinds: dict, R_page: float | None, model: BorderModel,
              L: float) -> dict[tuple[str, str], CornerChoice]:
-    """Each corner's `CornerChoice` from its kinds' probabilities: its kind, box and fillet radius. `R_page`: the page
-    radius (px) at the mode of the radius posterior (None: no rounded page possible)."""
+    """Each corner's `CornerChoice` from its kinds' probabilities (ties: `KINDS` order).
+
+    A fillet's radius is its chosen arc stroke's face (`_arc_strokes`, `_page_arcs`); with no stroke, its likeliest
+    radius about `R_page` (px, the radius posterior's mode), or `R_page` itself without `radius_within`."""
     out = {}
     for c in CORNERS:
         probs = np.array(kinds[c])
-        k = int(np.argmax(probs))  # ties: the order of KINDS
+        k = int(np.argmax(probs))
         kind = KINDS[k]
         rest = np.delete(probs, k)
         log_odds = float(math.log(probs[k]) - math.log(rest.max())) if rest.max() > 0 else None
         out[c] = (kind, float(probs[k]), log_odds, ev[c].box[1] if kind == "box" else None)
-    # the fillet corners' radii, one page radius shared (`_page_arcs`): each corner's printed arc strokes, scored with
-    # its own points' likeliest radius; a corner with no arc ink takes its points' likeliest radius about the page's
-    # (the border points' page radius, the radius posterior's mode)
     strokes = {}
     for c in CORNERS:
         if out[c][0] == "fillet":
@@ -1190,22 +1063,18 @@ def _choices(ev: dict, radii: np.ndarray, kinds: dict, R_page: float | None, mod
         if kind == "fillet":
             if c in arc:
                 radius = arc[c]
+            elif model.radius_within is None:
+                radius = R_page
             else:
-                R, ll = R_page, ev[c].fillet
-                radius = (R if model.radius_within is None else float(radii[int(np.argmax(
-                    ll + _lognormal_cells(_unit_edges(radii), np.array([math.log(R)]), model.radius_within)[0]))]))
+                cells = _lognormal_cells(_unit_edges(radii), np.array([math.log(R_page)]), model.radius_within)[0]
+                radius = float(radii[int(np.argmax(ev[c].fillet + cells))])
         choices[c] = CornerChoice(c, kind, cert, log_odds, bxs, float(radius))
     return choices
 
 
 def _decide_page(page: PageCorners, year: YearCorners, model: BorderModel) -> dict[tuple[str, str], CornerChoice]:
-    """The page's four corners given its year: the page's style probability is the year's `p_round`, and the year's
-    radius posterior (`post_u`, R = k L / L_max = exp(u) L on this page) stands where the page's own would: each
-    corner's box share on a rounded page averaged over it, and the page radius a fillet corner with no arc stroke
-    takes about (its mode). Each corner's kinds and box are the page's own, and so are its printed arcs
-    (`_page_arcs`, with `model.radius`'s prior and the page's own stroke fit, as on the page alone): a printed arc is
-    direct evidence of the page's own radius, and the year's posterior already holds the page's border points, which
-    the strokes' fit counts too."""
+    """The page's corners given its year: the year's style probability and radius posterior (`post_u`) replace the
+    page's own for the box shares and `R_page`; each corner's evidence, box and printed arcs stay the page's own."""
     ev = page.ev
     b = _box_logs(ev, _style_logs(model)[0])
     round_share, R_page = dict.fromkeys(ev, (0.0, 1.0)), None
@@ -1216,31 +1085,27 @@ def _decide_page(page: PageCorners, year: YearCorners, model: BorderModel) -> di
             raise ValueError("the page's radius grid is not its year's")
         round_share = _box_share_rounded(year.post_u, b, page.f_terms, _on_page(page, _grid_k(page.L_max, model)))
         R_page = _year_radius(page, year, model)
-    return _choices(ev, page.radii, _kinds(ev, (year.log_round, year.log_square), round_share, page.p_box_sq), R_page, model, page.L)
+    kinds = _kinds(ev, (year.log_round, year.log_square), round_share, page.p_box_sq)
+    return _choices(ev, page.radii, kinds, R_page, model, page.L)
 
 
 def _year_radius(page: PageCorners, year: YearCorners, model: BorderModel) -> float:
-    """The page radius (px) at the year's radius posterior's mode: R = k L / L_max at its likeliest cell (`post_u`
-    holds each unit cell of k's mass; the cells are even in R on every page, so the likeliest cell is that of R, as
-    the page alone's over its unit cells of R)."""
+    """The page radius (px) at the year posterior's mode, R = k L / L_max (`_page_R`)."""
     k = _grid_k(year.L_max, model)
-    return float(k[int(np.argmax(year.post_u))] * page.L / page.L_max)  # `_page_R` at that k
+    return float(k[int(np.argmax(year.post_u))] * page.L / page.L_max)
 
 
 def decide_corners(frame: Frame, fit: RectFit, net_out: np.ndarray, points: np.ndarray, lum: np.ndarray,
                    p_read: np.ndarray, lines: list[RuleLine], model: BorderModel, shape: tuple[int, int],
                    year: YearCorners | None = None,
                    page: PageCorners | None = None) -> dict[tuple[str, str], CornerChoice]:
-    """The four corners of the snapped `frame` (see the module docstring), decided together: `fit` the rectangle EM's
-    fit (its shares and coordinates), `net_out` the network's outside (p1 + p2 > p0), `points` the network's border
-    points, `p_read` the chances the arc strokes' readings are taken from (the learned chances, `learned.apply`, as
-    `lines` were read), `lines` the rule lines in `fit.rect`'s frame (`snap.rule_lines`), `model` the measured
-    numbers.
+    """The four corners of the snapped `frame`, decided together.
 
-    `year`: the year's corner style and radius (`year_corners` over its sharing pages; `_decide_page`), with `page`
-    this page's `corner_evidence` on the year's grid. Without `year`, the page decides alone (`_page_decision`), on
-    `page`'s corner evidence when given (an exception sheet's, computed on this `frame` for its year: its per-corner
-    evidence, radii and long side are the page's own whatever the grid), else computed here."""
+    fit: the rectangle EM's fit; net_out: the network's outside (p1 + p2 > p0); points: the network's border points;
+    p_read: the learned chances (`learned.apply`) arc readings come from; lines: rule lines in `fit.rect`'s frame
+    (`snap.rule_lines`); model: the measured numbers. With `year` (`year_corners`), decided on the year's style and
+    radius with `page` its `corner_evidence` (`_decide_page`); else alone (`_page_decision`), on `page`'s evidence if
+    given, else computed here."""
     if year is not None:
         return _decide_page(page, year, model)
     if page is not None:
