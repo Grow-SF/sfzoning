@@ -66,7 +66,7 @@ def test_a_box_edge_whose_every_rule_is_impossible_has_no_choice():
     # the only rule so far off its likelihood underflows to 0: None, never NaN; likewise with no rule
     fam = measured_model().fit_side
     cols = np.arange(-1000, 1001)
-    rule = snap.RuleLine(True, cols, np.full(len(cols), -890.0), np.full(len(cols), -885.0), 0.5, 1e4)
+    rule = snap.RuleLine(True, cols, np.full(len(cols), -890.0), np.full(len(cols), -885.0), 0.5)
     with np.errstate(over="ignore"):
         assert snap.snap_edge(1e200, 1, (-1000.0, 1000.0), [rule], True, fam, 30 / 204, opposite=900.0) is None
     assert snap.snap_edge(-880.0, 1, (-1000.0, 1000.0), [], True, fam, 30 / 204, opposite=900.0) is None
@@ -110,7 +110,7 @@ def test_a_rule_side_beyond_the_page_edge_is_the_page_edge():
                        (h, w))
     fit = border.RectFit(rect, 0.0, np.zeros((0, 5)))
     cols = np.arange(-w // 2, w // 2)
-    top = snap.RuleLine(True, cols, np.full(len(cols), -h / 2 - 7.0), np.full(len(cols), -h / 2 - 2.0), 0.9, 1e4)
+    top = snap.RuleLine(True, cols, np.full(len(cols), -h / 2 - 7.0), np.full(len(cols), -h / 2 - 2.0), 0.9)
     own = _own(fit, [top], measured_model(), (h, w))
     assert own["top"].kind == "rule"
     fr, ch = snap.snap_frame(fit, [top], (h, w), own)
@@ -156,7 +156,7 @@ def test_full_rule_far_from_the_network_edge_is_within_reach():
     # Typed: fit_side N(0, 10), side_off 0.01, extent 3300 px. The rule must beat the page edge at the edge-off level.
     fam = gaussian("px", 0.0, 10.0)
     cols = np.arange(-990, 991)  # 1981 of the span's 2001 columns
-    rule = snap.RuleLine(True, cols, np.full(len(cols), 245.0), np.full(len(cols), 250.0), RULE_READING[0], 1e4)
+    rule = snap.RuleLine(True, cols, np.full(len(cols), 245.0), np.full(len(cols), 250.0), RULE_READING[0])
     edge_share = measured_model().edge_share
     args = (0.0, 1, (-1000.0, 1000.0), [rule], True, fam, -294.0, edge_share)
     kw = dict(opposite=3300.0 - 294.0)  # the page's far edge
@@ -257,7 +257,7 @@ def test_the_opposite_sides_frame_rule_does_not_charge_a_side():
     def rule(v_inner, thick, reading, inward):
         """A horizontal rule `thick` px across, inner face (toward the map, `inward`) at `v_inner`."""
         lo, hi = (v_inner - thick, v_inner) if inward > 0 else (v_inner, v_inner + thick)
-        return snap.RuleLine(True, cols, np.full(len(cols), lo), np.full(len(cols), hi), reading, 1e4)
+        return snap.RuleLine(True, cols, np.full(len(cols), lo), np.full(len(cols), hi), reading)
 
     top = rule(-h / 2 + OFFS["top"], 5, 0.9996, 1)              # p06's top frame rule
     bottom = rule(h / 2 - OFFS["bottom"], 5, one, -1)

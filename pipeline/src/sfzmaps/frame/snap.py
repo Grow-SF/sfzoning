@@ -39,14 +39,13 @@ class RuleLine:
 
     `horizontal`: top/bottom family. Per along column `cols` (int, ascending, unique): `inner_min`, `inner_max` the
     least and greatest across coordinate of its ink faces. `reading`: ink-weighted mean of p1 + p2 over its px,
-    strictly inside (0, 1). `ink`: summed 1 - lum."""
+    strictly inside (0, 1)."""
 
     horizontal: bool
     cols: np.ndarray
     inner_min: np.ndarray
     inner_max: np.ndarray
     reading: float
-    ink: float
 
 
 @dataclass(frozen=True)
@@ -111,7 +110,7 @@ def rule_lines(labels: tuple[np.ndarray, int], lum: np.ndarray, p_read: np.ndarr
                                            np.concatenate([c["hi"] for c in cur]))
                 ink = sum(c["ink"] for c in cur)
                 reading = sum(c["out"] for c in cur) / ink if ink > 0 else 0.0
-                lines.append(RuleLine(fam, cols, lo, hi, float(reading), float(ink)))
+                lines.append(RuleLine(fam, cols, lo, hi, float(reading)))
             if q is not None:
                 cur, top = [q], q["b"]
     return lines

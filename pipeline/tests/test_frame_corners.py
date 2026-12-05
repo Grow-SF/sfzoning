@@ -394,7 +394,7 @@ def test_the_opposite_sides_rule_is_no_box_edge_where_it_wobbles_inward_of_the_s
     wobble = -3.0 + 6.0 * (v - v[0]) / (v[-1] - v[0])
 
     def vline(inner_min, thick):
-        return snap.RuleLine(False, v, inner_min, inner_min + thick, 0.9996, 1e4)
+        return snap.RuleLine(False, v, inner_min, inner_min + thick, 0.9996)
 
     right = vline(side_u + wobble, 2.0)
     top_span = v < v[0] + 300

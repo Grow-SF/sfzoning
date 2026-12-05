@@ -642,7 +642,7 @@ def model_stale(out: Path = OUT) -> str | None:
         return reason
     meta = json.loads((out / MODEL_DIR / "model.json").read_text())
     if "chances" not in meta:
-        return (f"{out / MODEL_DIR / 'model.json'} has no learned chances (amendment 6): they are fitted on its dev "
+        return (f"{out / MODEL_DIR / 'model.json'} has no learned chances: they are fitted on its dev "
                 "logits, its heads kept")
     return _border_stale(out, meta)
 
@@ -650,7 +650,7 @@ def model_stale(out: Path = OUT) -> str | None:
 def _border_stale(out: Path, meta: dict) -> str | None:
     """Why `meta`'s border model is stale (absent, or `BORDER_ROWS` missing), or None."""
     if "border" not in meta:
-        return (f"{out / MODEL_DIR / 'model.json'} has no border model (the measured spreads, spec section 6): it is "
+        return (f"{out / MODEL_DIR / 'model.json'} has no border model: it is "
                 "fitted on its dev logits, its heads kept")
     if not (out / MODEL_DIR / BORDER_ROWS).is_file():
         return f"{out / MODEL_DIR / BORDER_ROWS} is missing: the border model is fitted again on the dev logits"

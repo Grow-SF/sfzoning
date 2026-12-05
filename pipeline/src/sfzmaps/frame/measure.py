@@ -977,7 +977,7 @@ class ImproperPosterior(ValueError):
 _OH_DLOG = 1.0 / 32  # o-cells' log width (h's density moves ~3% across one)
 _OH_DPX = 1.0 / 8  # o-cells' widest, in f's narrowest sd, out to f's reach
 _OH_COARSE = 48  # points a side of the locating grids (times `fine`)
-_OH_STEP = 0.5  # final grid step, posterior sds (on the labels 0.5 -> 0.25 moved h's 10% quantile by 1e-6)
+_OH_STEP = 0.5  # final grid step, posterior sds (typed: computational; tests pin halving it)
 _OH_BLOCK = 256  # grid points per block of the o-cell sums (memory only)
 _OH_DX = 1.0 / 2  # x-cells' width (Fisher information), in f's narrowest sd
 _OH_REACH = 4.0  # final grid's first reach from the peak, posterior sds (then doubled)
