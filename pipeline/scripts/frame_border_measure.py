@@ -1,4 +1,4 @@
-"""Measure the frame decision's border model on the training frames (read-only; Task 5 of the frame-from-border plan).
+"""Measure the frame decision's border model on the training frames (read-only).
 
 On every training page that has held-out ("dev") logits and a training label (`inputs/frame-labels`, never the test
 labels), the page is measured and the model fitted by the run's own functions, as `run.fit_border` does when it fits

@@ -18,11 +18,10 @@ today's removed-blocks step inside the cut; `run.py` stores the measurements in 
 
 **Spec:** `docs/superpowers/specs/2026-12-03-frame-from-network-border-design.md` (binding; read it fully before any
 task). Starting point: the owner-approved quick try,
-`/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/119f097a-c817-425e-9eac-b7ec3d41ca9b/scratchpad/spike-border/`
+the session scratch folder `spike-border/`
 (`spike.py`: border, `fit_rect`, `rule_lines`, `snap`; `page.py`: the corner box; `step0.py`: the measurement). Read
 it; it is not code to copy (its "3 sd" strip, the `band`/`kept_box` conditions, the 1/4 grid and the midpoint
-offsets go, see "Decisions" below). Background measurements: `frame-facts.md` in
-`/Users/sbuss/workspace/sfzoning/.claude/worktrees/placement-one-process/.superpowers/handoff/frame-joint-decision/`.
+offsets go, see "Decisions" below). Background measurements: `frame-facts.md` in the placement-one-process worktree's handoff notes (local, not in git).
 
 ## Global Constraints
 
@@ -41,7 +40,7 @@ Every task's requirements include these (spec "Owner decisions", "Anti-goals", r
 - Pictures for the owner's eye before anything is built on a result (Task 8 stops for his look).
 - `rules.py` byte-identical. It reads `shape.ANGLE_MAX`; that constant stays in `shape.py` with the comment "read only
   by `rules._angles` (issue 72)" and nothing else reads it. `blocks.py` unchanged. `layout.py` unchanged.
-- Work only in `/Users/sbuss/workspace/sfzoning/.claude/worktrees/frame-finder-fix` (branch
+- Work only in the frame-finder-fix worktree (branch
   `worktree-frame-finder-fix`). No push, no pull request, no merge, no `git stash`. Never commit `pipeline/data/`.
   Never run an `edition-*` or `period-*` stage. No `sfzmaps` command and nothing written under `pipeline/data` before
   Task 9, except `uv run sfzmaps build --write-dvc-yaml` in Task 7 (writes only `pipeline/dvc.yaml`).
@@ -649,12 +648,12 @@ def test_pages_rank_by_their_least_certain_side_or_corner():
 ### Task 8: Every page, read-only, for the owner's eye
 
 No change to the package, nothing under `pipeline/data` of any worktree. Script and outputs in
-`S=/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/119f097a-c817-425e-9eac-b7ec3d41ca9b/scratchpad/frame-border-all/`.
-Data, read-only: `W=/Users/sbuss/workspace/sfzoning/.claude/worktrees/placement-one-process/pipeline/data/frame`
+the session scratch folder `S`.
+Data, read-only: `W`, the placement-one-process worktree's `pipeline/data/frame`
 (model, `model/dev_logits.npz`, `features/`, today's cuts `W/<series>/<sheet>/outside.png`, `W/dev/scores.json`,
 `W/test/scores.json`), scans in `W/../work`. Labels: this worktree's `pipeline/inputs/frame-labels{,-test}`. Pass
 every path explicitly (`data.page_path(..., work=...)`): the module defaults are bound at import. CPU only, 4
-processes. Run with `cd /Users/sbuss/workspace/sfzoning/.claude/worktrees/frame-finder-fix/pipeline && uv run python $S/run_all.py`.
+processes. Run with `cd pipeline && uv run python $S/run_all.py`.
 
 - [ ] **Step 1: Measure.** For every training sheet with W dev logits and a label here (expect W's 51; the 3 new
   training labels have none and are decided as ordinary pages), `page_measure` on its dev chances (W's temperature),

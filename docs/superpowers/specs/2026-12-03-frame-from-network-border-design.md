@@ -198,7 +198,7 @@ choose.
 ## What runs
 
 1. The method is built in the package (`pipeline/src/sfzmaps/frame/`) with its tests.
-2. Read-only over every page of every series, from the placement-one-process worktree's cached chances (its current
+2. Read-only over every page of every series, from another worktree's cached chances (its current
    model), the contact sheets are drawn for the owner. Nothing in the pipeline changes until he has looked.
 3. Then, on this branch only: `frame-model` (heads refitted with the three new training labels, the measured spreads
    stored; GPU, one process at a time) and `frame` for the series `main` places, with `SFZMAPS_MAX_USD=0`. No

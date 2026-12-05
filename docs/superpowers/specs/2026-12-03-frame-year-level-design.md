@@ -8,8 +8,7 @@ brainstorm plan first, then proceed with sdd"); the approach and the calls marke
 ## Why
 
 Task 8 ran the per-page method on all 369 map pages. The owner called 18 bad. A replay of every step on those pages
-(bit-equal to Task 8; traces and numbers in the session scratchpad `debug-trace/`, report
-`.superpowers/sdd/2026-12-03-frame-from-network-border/debug-1-trace-report.md`, local) found:
+(bit-equal to Task 8; traces and numbers kept in the session notes, not in git) found:
 
 1. **A side goes where the network's edge is; a line's length barely counts** (12 pages). `snap.snap_edge` scores
    each candidate by its distance from the fitted border under `fit_side` (about 10 px, measured on the training

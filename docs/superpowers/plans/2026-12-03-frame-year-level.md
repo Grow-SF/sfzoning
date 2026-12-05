@@ -27,7 +27,7 @@ Corner evidence, computed on those sides, is pooled over the sharing sheets into
 - Never refit from the year's own first cuts (no second pass that learns from its own solve).
 - Commands: `cd pipeline && uv run pytest tests/<file> -q`; any `sfzmaps` command with `SFZMAPS_MAX_USD=0`; never run
   or force `edition-*` or `period-*` stages; never run `sfzmaps build` in this plan.
-- Never commit `pipeline/data`; never write, commit or build in the `placement-one-process` worktree (read only).
+- Never commit `pipeline/data`; never write, commit or build in another checkout (read only).
 - Never read, print or commit `pipeline/.env`, `site/.env.local` or any token.
 - No push, no PR, no merge.
 - CPU work: at most 4 processes, one thread each; kill every worker you start before you finish.
@@ -107,9 +107,8 @@ def test_old_model_json_loads_without_year_fields():
 - [ ] **Step 3: Implement** the fields and the fits above.
 - [ ] **Step 4: Run** the same command. Expected: all pass.
 - [ ] **Step 5: Measure on the real training frames and print, before anything else is built.** From the Task 8
-  scratch harness's inputs (read-only W =
-  `/Users/sbuss/workspace/sfzoning/.claude/worktrees/placement-one-process/pipeline/data/frame`, its
-  `model/border_rows.npz` via `measure.load_measures` or the harness `$S/run_all.py` `_fit_job` path), fit the model
+  harness's inputs (read-only: another checkout's `pipeline/data/frame`, its
+  `model/border_rows.npz` via `measure.load_measures`), fit the model
   and print `side_off`, `fit_side`, `year_size` (with the series and values it used), `free_width`, `free_height`,
   `exception_share`. Write them to the task report. Do not write under any `pipeline/data`.
 - [ ] **Step 6: Commit** `frame: measure the year's frame spread, the free size and the network-off share`.
@@ -335,10 +334,9 @@ def test_dev_scoring_leaves_the_fold_out_of_the_year(...): # spy on year.infer_y
 
 ### Task 7: Every page again, read-only, for the owner's eye
 
-No package change. Script and outputs in `S2=/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/119f097a-c817-425e-9eac-b7ec3d41ca9b/scratchpad/frame-year-all/`.
-Inputs exactly as Task 8 of the previous plan: import the harness
-`/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/119f097a-c817-425e-9eac-b7ec3d41ca9b/scratchpad/frame-border-all/run_all.py`
-(read-only) for `_jobs` and its saved `border_model*.json`, refit only the new fields from Task 1 (training pages use
+No package change. Script and outputs in the session scratch folder.
+Inputs exactly as Task 8 of the previous plan: the previous harness's page jobs and its saved
+`border_model*.json`, refit only the new fields from Task 1 (training pages use
 their fold's model), and run the year per series in the passes of Task 6 (training sheets: their year without their
 fold's other sheets). CPU, 4 processes.
 
@@ -347,7 +345,7 @@ fold's other sheets). CPU, 4 processes.
 - [ ] **Step 2: Contact sheets** of every series, as Task 8's (`run_all._tile`), today's cut cyan, the new cut
   magenta, title "RESULT, not a training image: <series> (k of n). Cyan: today's cut. Magenta: new cut (one frame per
   year)." Plus one sheet of the 20 pages of the debug list (same pages and order as
-  `.../scratchpad/frame-border-all/broken.py`), captioned with each page's old complaint, and a list of every page
+  the previous harness's list), captioned with each page's old complaint, and a list of every page
   whose year step called it an exception.
 - [ ] **Step 3: Report**: each series' year (w, h, sds, p_round), the exceptions, seconds per page (median, max)
   beside Task 8's (median 12.5 s, max 50.7 s), and for the 20 debug pages which side or corner changed.
