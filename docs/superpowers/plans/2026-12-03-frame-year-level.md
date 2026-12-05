@@ -334,7 +334,7 @@ def test_dev_scoring_leaves_the_fold_out_of_the_year(...): # spy on year.infer_y
 
 ### Task 7: Every page again, read-only, for the owner's eye
 
-No package change. Script and outputs in the session scratch folder.
+No package change. A throwaway script writes its outputs outside the repo.
 Inputs exactly as Task 8 of the previous plan: the previous harness's page jobs and its saved
 `border_model*.json`, refit only the new fields from Task 1 (training pages use
 their fold's model), and run the year per series in the passes of Task 6 (training sheets: their year without their

@@ -50,7 +50,7 @@
 
 ### Task 2: Run it on the real pages and look
 
-Run where the frame data already is (features and model, 369 pages): the `hatch-cnn` worktree, `.claude/worktrees/saved-reads`. A fresh worktree would need the features extracted again.
+Run where the frame data already is (features and model, 369 pages): a checkout that has them. A fresh checkout would need the features extracted again.
 
 - [ ] **Step 1: Merge** `frame-cut-every-page` into `hatch-cnn`.
 - [ ] **Step 2: Check nothing else is on the GPU** (`pgrep -fl 'hatchnet|sfzmaps frame'`), then run `uv run sfzmaps frame --predict-only` from `saved-reads/pipeline`. This is the frame finder's own run over its 369 pages (the last one took 2,011 s for 318 pages), not a pipeline build. Expected: no "no outputs for" lines; `data/frame/1921/` has 16 folders; every series folder has a cut for each of its map pages.

@@ -17,11 +17,10 @@ today's removed-blocks step inside the cut; `run.py` stores the measurements in 
 **Tech Stack:** Python 3, numpy, scipy, opencv, torch (heads only, unchanged), pytest; the `sfzmaps.frame` package.
 
 **Spec:** `docs/superpowers/specs/2026-12-03-frame-from-network-border-design.md` (binding; read it fully before any
-task). Starting point: the owner-approved quick try,
-the session scratch folder `spike-border/`
-(`spike.py`: border, `fit_rect`, `rule_lines`, `snap`; `page.py`: the corner box; `step0.py`: the measurement). Read
-it; it is not code to copy (its "3 sd" strip, the `band`/`kept_box` conditions, the 1/4 grid and the midpoint
-offsets go, see "Decisions" below). Background measurements: `frame-facts.md` in the placement-one-process worktree's handoff notes (local, not in git).
+task). Starting point: the owner-approved quick try (a border from the network, a fitted rectangle, the printed rule
+lines, the snap, the corner box); it is not code to copy (its "3 sd" strip, the `band`/`kept_box` conditions, the 1/4
+grid and the midpoint offsets go, see "Decisions" below). Background measurements: remake them with
+`pipeline/scripts/frame_border_measure.py` and `pipeline/scripts/frame_rule_readings.py`.
 
 ## Global Constraints
 
@@ -40,8 +39,7 @@ Every task's requirements include these (spec "Owner decisions", "Anti-goals", r
 - Pictures for the owner's eye before anything is built on a result (Task 8 stops for his look).
 - `rules.py` byte-identical. It reads `shape.ANGLE_MAX`; that constant stays in `shape.py` with the comment "read only
   by `rules._angles` (issue 72)" and nothing else reads it. `blocks.py` unchanged. `layout.py` unchanged.
-- Work only in the frame-finder-fix worktree (branch
-  `worktree-frame-finder-fix`). No push, no pull request, no merge, no `git stash`. Never commit `pipeline/data/`.
+- Work only on this branch. No push, no pull request, no merge, no `git stash`. Never commit `pipeline/data/`.
   Never run an `edition-*` or `period-*` stage. No `sfzmaps` command and nothing written under `pipeline/data` before
   Task 9, except `uv run sfzmaps build --write-dvc-yaml` in Task 7 (writes only `pipeline/dvc.yaml`).
 - Tests targeted only: `cd pipeline && uv run pytest tests/<file> -q`. No trivial assertions, no tests of numpy,
@@ -58,16 +56,16 @@ the scans' resolution); sizes are shares of the page's long side.
 
 | figure | value | source |
 |---|---|---|
-| fitted side about the labelled side (174 rule sides, 51 training pages, held-out chances) | median +1.9 px (inward), robust sd 9.5 px; p5 -20.4, p95 +22.5, p1 -74.0, p99 +75.1 | quick try `step0.json` |
+| fitted side about the labelled side (174 rule sides, 51 training pages, held-out chances) | median +1.9 px (inward), robust sd 9.5 px; p5 -20.4, p95 +22.5, p1 -74.0, p99 +75.1 | the quick try's measurement, remade by `pipeline/scripts/frame_border_measure.py` |
 | sides that are the page edge | 30 of 204 | quick try |
 | frame rule then bar (synthetic page) | 5 px rule just outside the map, 15 px bar 10 px further out | `tests/synthetic_frame.py` |
-| side with no printed rule | labelled edge 12 px in from the scan edge, no rule piece | frame-facts 4e (test 1929 p14 left) |
-| the 1964 sheet 4 line | raw reading 0.225, 0.414 of the frame span, 0.090 of the page from the edge, thickness 10.6 px, frame rule ~0.045 of the page from the edge | frame-facts 4f; spike log (top side at -2334 of half-height 2632) |
-| corners on 51 training pages | 72 fillets, 3 boxes (1960/1, 1975 p02, 1980-1990-zoning p01), 129 square | frame-facts 4b |
-| box depths, share of long side | 0.109, 0.117, 0.117, 0.109, 0.195, 0.243: log mean -1.962, log sd 0.347 | frame-facts 4b sizes over page sizes 6600, 6600, 5100 px |
-| fillet radius | p5 115, p50 236, p95 256 px (72 arcs); share 236 / 5400 = 0.0437, log sd ln(256/115)/3.29 = 0.243 | frame-facts 4b; 1929/1935 pages 5,400 px long |
+| side with no printed rule | labelled edge 12 px in from the scan edge, no rule piece | the label files (test 1929 p14 left) |
+| the 1964 sheet 4 line | raw reading 0.225, 0.414 of the frame span, 0.090 of the page from the edge, thickness 10.6 px, frame rule ~0.045 of the page from the edge | the label files and a quick try on that page (top side at -2334 of half-height 2632) |
+| corners on 51 training pages | 72 fillets, 3 boxes (1960/1, 1975 p02, 1980-1990-zoning p01), 129 square | `pipeline/scripts/frame_border_measure.py` |
+| box depths, share of long side | 0.109, 0.117, 0.117, 0.109, 0.195, 0.243: log mean -1.962, log sd 0.347 | `pipeline/scripts/frame_border_measure.py`, sizes over page sizes 6600, 6600, 5100 px |
+| fillet radius | p5 115, p50 236, p95 256 px (72 arcs); share 236 / 5400 = 0.0437, log sd ln(256/115)/3.29 = 0.243 | `pipeline/scripts/frame_border_measure.py`; 1929/1935 pages 5,400 px long |
 | network reading (p1 + p2) of the printed rules just outside the labelled sides (177 sides with a rule outward, of 204 on 48 of the 51 training pages; held-out chances, `run.chances`, no curve; placement-one-process model of 2026-12-03) | innermost rule: median 0.680, robust sd 0.253, p5 0.154, p25 0.448, p75 0.818, p95 0.933, 27% at or below even odds; rules further out (137 sides): median 0.859, robust sd 0.180; innermost rule a median 2 px (max 8) outside the labelled edge | `pipeline/scripts/frame_rule_readings.py` (middle half of each side, every column walked outward from the label edge, runs of `rules.rule_labels` px, ink-weighted) |
-| label vertex scatter and grid | a hand's vertex sits a robust sd 1.1 px from its line; coordinates on whole px (1929 p05/p08, 1935 p04/p08, 1948-1975, 1980-1990-zoning p01, 1990-1996-zoning p24, 1996-2000, 2000-digital) or tenths (the rest) | frame-facts 4b; the label files |
+| label vertex scatter and grid | a hand's vertex sits a robust sd 1.1 px from its line; coordinates on whole px (1929 p05/p08, 1935 p04/p08, 1948-1975, 1980-1990-zoning p01, 1990-1996-zoning p24, 1996-2000, 2000-digital) or tenths (the rest) | `pipeline/scripts/frame_border_measure.py`; the label files |
 | label reading of the 54 training labels (`measure.label_frame`: page-edge sides read against the paper's edge, side curves by their own EM, spread the label's side stray) | 72 fillets (radius median 239 px, p5 120, p95 257), 6 boxes, all real (1960/1, 1964 p02, 1968 p02, 1972 p01, 1975 p02, 1980-1990-zoning p01 inset; depths 1228-1374 px), 138 square, no strips; 29 of 216 sides the page edge | `pipeline/scripts/frame_border_measure.py` (placement-one-process dev logits and scans, 2026-12-03, fix round 1) |
 | runs of a framed side the border does not hold | 16 runs on 175 framed sides of 51 pages: median 74.5 px (1.36 network patches), p25 34, p75 203, p95 408 px (9.4 patches), max 496 px (10.8 patches) | `pipeline/scripts/frame_border_measure.py` (placement-one-process dev logits and scans, 2026-12-03, fix round 1) |
 | fitted arc about the labelled arc (`corners._fit_radius`, the fillet likelihood over all four sides, less the labelled arc's face, both about the fitted rectangle; 72 fillets; a fold whose fit collapses scored with its best smaller fit) | 0.925 at +3.2 px sd 37.2, 0.075 at +262.9 sd 198.0 | `pipeline/scripts/frame_border_measure.py` (placement-one-process dev logits and scans, 2026-12-03, fix round 2) |
@@ -107,7 +105,7 @@ point and box families (rows above, Task 5) are not drawn into synthetic pages. 
 6. **Fillets only between two framed sides** (every labelled arc is); boxes at any corner, page-edge corners too.
 7. **Box depths and fillet radii as log shares of the page's long side** (scans differ in resolution).
 8. **Labelled corner kinds** (Task 5) by BIC on the label's vertices (square 0, fillet 1, box 2 parameters), with
-   the label's own edge spread fitted by the label's rectangle EM. Checked against frame-facts' 72 arcs and 3 boxes.
+   the label's own edge spread fitted by the label's rectangle EM. Checked against the 72 arcs and 3 boxes of the training labels.
 9. **The removed-blocks step runs on today's learned chances inside the cut** (spec 5), without `paper.on_paper`'s
    slide (spec 8 removes `paper.py` whole). `outside_prob.npz` keeps today's content (the learned chances); nothing
    outside `frame/` reads it. The per-pixel path for pages of several maps (none listed today) runs on the network's
@@ -358,7 +356,7 @@ def test_a_wobbly_border_over_blank_paper_keeps_the_side_on_its_rule():  # spec 
     assert abs(_side_px(fr, "left") - tr["offset"]["left"]) <= 1 and kept[tr["wobble_strip"]].all()
 
 def test_side_follows_its_rule_bow():
-    lum, p, tr = make_border_page(1800, 2400, 0.3, OFFS, border=_drawn(8), bow_top=6.5)   # frame-facts |bow| p95
+    lum, p, tr = make_border_page(1800, 2400, 0.3, OFFS, border=_drawn(8), bow_top=6.5)   # p95 of |bow| on the training labels
     fr, _, _ = _snap(lum, p)
     assert abs(fr.bow["top"] - 6.5) <= 1
 ```
@@ -647,13 +645,10 @@ def test_pages_rank_by_their_least_certain_side_or_corner():
 
 ### Task 8: Every page, read-only, for the owner's eye
 
-No change to the package, nothing under `pipeline/data` of any worktree. Script and outputs in
-the session scratch folder `S`.
-Data, read-only: `W`, the placement-one-process worktree's `pipeline/data/frame`
-(model, `model/dev_logits.npz`, `features/`, today's cuts `W/<series>/<sheet>/outside.png`, `W/dev/scores.json`,
-`W/test/scores.json`), scans in `W/../work`. Labels: this worktree's `pipeline/inputs/frame-labels{,-test}`. Pass
-every path explicitly (`data.page_path(..., work=...)`): the module defaults are bound at import. CPU only, 4
-processes. Run with `cd pipeline && uv run python $S/run_all.py`.
+No change to the package, nothing under `pipeline/data`. A throwaway script writes its outputs outside the repo.
+Data, read-only: the frame data (model, dev logits, features, today's cuts and scores) and the scans of a checkout
+that has them; labels from `pipeline/inputs/frame-labels{,-test}`. Pass every path explicitly
+(`data.page_path(..., work=...)`): the module defaults are bound at import. CPU only, 4 processes.
 
 - [ ] **Step 1: Measure.** For every training sheet with W dev logits and a label here (expect W's 51; the 3 new
   training labels have none and are decided as ordinary pages), `page_measure` on its dev chances (W's temperature),
@@ -684,11 +679,11 @@ processes. Run with `cd pipeline && uv run python $S/run_all.py`.
 
 ### Task 9: Refit and the `frame` stage (after the owner's look)
 
-On this worktree only, after the owner's word. `$0`, GPU one process at a time.
+On this branch only, after the owner's word. `$0`, GPU one process at a time.
 
-- [ ] **Step 1: Preconditions.** `pgrep -fl "sfzmaps"` shows no build or frame run; `ls -l /tmp/sfzmaps-mps.lock`
+- [ ] **Step 1: Preconditions.** `pgrep -fl "sfzmaps"` shows no build or frame run; the detector's GPU lock file
   and `pgrep -fl "python.*mps"` show no other GPU process (wait, do not break a lock). `pipeline/data` set up for
-  this worktree by `pipeline/scripts/worktree-data.sh` (never link another checkout's `data/work` or `data/out`).
+  this checkout by `pipeline/scripts/worktree-data.sh` (never link another checkout's `data/work` or `data/out`).
   `cd pipeline && pixi run uv run sfzmaps build --help` and
   `SFZMAPS_MAX_USD=0 pixi run uv run sfzmaps build --dry-run frame-model frame`: the dry run lists no `edition-*`,
   `period-*` or stage after `frame`; if it does, stop and report.

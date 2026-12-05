@@ -179,3 +179,10 @@ plan task measures them and prints them before anything else is built.
 
 Parked for after this: the 1921 title box; the blocks step's holes; the short-scrap bend (if any side still copies
 a scrap's bow after this); the coastal-zone and inset sheets (owner's question); issue #82 (a trained edge model).
+
+## As built
+
+The design above says "Student-t" for f, the sheet-to-sheet spread of a year's frame size. As built, `year_size` is a
+Gaussian mixture (`Family`) fitted to the measured sizes. The overhang is not a Student-t either: it is a fixed table
+on log o, taken from the posterior of the noisy observation under the Jeffreys prior, and the year model reads only
+that table.

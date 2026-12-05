@@ -2,8 +2,8 @@
 
 Date: 2026-12-03 (replaces the 2026-12-02 joint-search design on this branch). Status: approved by the owner on
 2026-12-03 ("Proceed. Looks great.") after a quick try on six pages; this document writes that method down.
-Background measurements: `frame-facts.md` and `debug-frame-1964-p05.md` of the session that found the problem
-(local, not in git; their binding content is restated here).
+Background measurements are restated here and remade by `pipeline/scripts/frame_border_measure.py` and
+`pipeline/scripts/frame_rule_readings.py`.
 
 ## Why
 
@@ -157,7 +157,8 @@ unchanged. The long-line curve stays only for the block step (section 5).
 
 The first plan scored every combination of printed lines as sides, notches and boxes. Measured on the training
 pages: up to 2,874 horizontal and 3,401 vertical pieces per page, 55-660 s per page against today's 17-23 s, and up to
-6x10^10 notch combinations, mostly city blocks (feasibility report in `docs/superpowers/plans/`). A quick try of the
+6x10^10 notch combinations, mostly city blocks. Joining pieces into longer lines did not help: a free quadratic fits almost any two pieces that
+do not overlap along their length, so no pair of pieces earned a posterior above 1/2. A quick try of the
 network-first method on six pages ran in 4-6 s each and cut 1964 sheet 4 and the five newly labelled pages right by
 eye, with one corner-box edge on an inner rule (1980 sheet 1).
 ## New labels
@@ -198,8 +199,7 @@ choose.
 ## What runs
 
 1. The method is built in the package (`pipeline/src/sfzmaps/frame/`) with its tests.
-2. Read-only over every page of every series, from another worktree's cached chances (its current
-   model), the contact sheets are drawn for the owner. Nothing in the pipeline changes until he has looked.
+2. Read-only over every page of every series, from cached chances (the current model), the contact sheets are drawn for the owner. Nothing in the pipeline changes until he has looked.
 3. Then, on this branch only: `frame-model` (heads refitted with the three new training labels, the measured spreads
    stored; GPU, one process at a time) and `frame` for the series `main` places, with `SFZMAPS_MAX_USD=0`. No
    `edition-*` or `period-*` stage. Nothing after `frame` is rebuilt until the owner says so. No push or pull request
