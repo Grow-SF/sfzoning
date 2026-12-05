@@ -1,16 +1,9 @@
-"""The measured families of the frame decision (design spec section 6) and the border model that stores them.
+"""The frame decision's measured spreads and the `BorderModel` that stores them (the frame `model.json`).
 
-Every spread the frame decision uses is a `Family`: one Gaussian, or a mixture of Gaussians, on a stated scale ("px",
-or "log share" of the page's long side, the caller taking the log). `fit_family` fits one on values measured from the
-training frames by EM, optionally beside a uniform "elsewhere" component whose density each value brings with it and
-whose share the fit estimates. The number of Gaussians is chosen by held-out likelihood: it grows from one while the
-summed log likelihood of each page fold, under a mixture fitted on the other folds, rises. Nothing is typed: no count,
-no maximum count, no share, no floor on a spread: probabilities with measured spreads, mixtures whose count is
-chosen by held-out likelihood, every number measured on the training frames.
-
-`BorderModel` holds every measured number of the frame decision (border offsets about sides, box edges and arcs, the
-share of sides that are the page edge, the corner kinds' counts, box depths and fillet radii) and its JSON form, stored
-in the frame `model.json`.
+`Family`: a 1-D Gaussian mixture on a stated scale. `fit_family` fits one by EM, optionally beside a uniform
+"elsewhere" component whose share it estimates; the count of Gaussians grows from one while the held-out log
+likelihood over page folds rises. `Predictive`: the Student-t predictive of a size seen a few times.
+`OverhangTable`: the overhang's distribution on fixed cells. All are fitted by `measure.fit_border_model`.
 """
 from __future__ import annotations
 
@@ -21,13 +14,13 @@ import numpy as np
 from scipy.special import gammaln, logsumexp
 from scipy.stats import norm
 
-SCALES = ("px", "log share", "log px")  # the scales a family's values are on ("log px": the log of a size in px)
-NORM_LOG_C = np.log(np.sqrt(2 * np.pi))  # a Gaussian's log normalising constant, as `scipy.stats.norm` computes it
+SCALES = ("px", "log share", "log px")  # "log share": log(size / page side); "log px": log(size in px)
+NORM_LOG_C = np.log(np.sqrt(2 * np.pi))  # as `scipy.stats.norm` computes it
 
 
 @dataclass(frozen=True)
 class Family:
-    """A 1-D Gaussian mixture on `scale`: component weights (summing to 1), means and sds, in the scale's units."""
+    """A 1-D Gaussian mixture on `scale`: weights (summing to 1), means and sds in the scale's units."""
 
     scale: str
     weights: tuple[float, ...]
@@ -43,16 +36,14 @@ class Family:
             raise ValueError("a family's sds must be positive")
 
     def logpdf(self, x: np.ndarray) -> np.ndarray:
-        """Log density of each value of `x` (on the family's scale): log sum_j w_j N(x; mean_j, sd_j), the sum taken
-        about its largest term (log-sum-exp).
+        """log sum_j w_j N(x; mean_j, sd_j) for each value of `x`.
 
-        Computational: the arithmetic of `scipy.special.logsumexp` over `log(w_j) + scipy.stats.norm.logpdf`, step
-        for step (so to the last bit), without their per-call overhead: one array per component, and for one or two
-        components no sum array at all (the larger term plus log1p(exp(smaller - larger)))."""
+        Bit for bit `scipy.special.logsumexp` over `log(w_j) + scipy.stats.norm.logpdf`, without their overhead; two
+        components as larger + log1p(exp(smaller - larger))."""
         x = np.asarray(x, np.float64)
         if x.ndim == 0:
             return self.logpdf(x[None])[0]
-        lj = []  # each component's log weight + log density, one array the shape of x per component
+        lj = []  # per component: log w_j + log N(x; mean_j, sd_j)
         with np.errstate(divide="ignore", over="ignore"):
             log_w, log_sd = np.log(np.asarray(self.weights, np.float64)), np.log(np.asarray(self.sds, np.float64))
             for m, s, lw, ls in zip(self.means, self.sds, log_w, log_sd):
@@ -63,7 +54,7 @@ class Family:
                 z -= ls
                 z += lw
                 lj.append(z)
-        if len(lj) == 1:  # one Gaussian: no sum
+        if len(lj) == 1:
             return lj[0]
         if len(lj) > 2:
             return logsumexp(np.stack(lj, axis=-1), axis=-1)
@@ -88,23 +79,22 @@ class Family:
 
 
 def _robust_sd(x: np.ndarray) -> float:
-    """The median absolute deviation scaled to a Gaussian's sd (1 / Phi^-1(3/4)); the plain sd if half the values
-    tie."""
+    """MAD / Phi^-1(3/4); the plain sd if the MAD is 0."""
     mad = float(np.median(np.abs(x - np.median(x))))
     return mad / norm.ppf(0.75) if mad > 0 else float(np.std(x))
 
 
 _HALF_LOG_2PI = 0.5 * np.log(2 * np.pi)
-_MSTEP = 4.0  # computational: SQUAREM's step-length bound grows or shrinks by this factor (its published default)
+_MSTEP = 4.0  # typed: SQUAREM's step-length bound factor (its published default)
 
 
 class _Singular(Exception):
-    """A component collapsed onto one value, or emptied: the likelihood is unbounded or the count too large."""
+    """A component collapsed onto one value or emptied."""
 
 
 def _em_step(theta: np.ndarray, x: np.ndarray, log_bg: np.ndarray | None, k: int, floor: float):
-    """One EM step from `theta` = (weights of the k Gaussians and of the uniform if any, k means, k sds): the next
-    theta and the log likelihood at `theta`. Raises `_Singular` on a collapsed or emptied component."""
+    """One EM step: (next theta, log likelihood at `theta`), theta = (k weights [+ uniform's], k means, k sds).
+    Raises `_Singular`."""
     w, mu, sd = theta[:-2 * k], theta[-2 * k:-k], theta[-k:]
     with np.errstate(divide="ignore"):
         lw = np.log(w)
@@ -131,21 +121,16 @@ def _valid(theta: np.ndarray, k: int, floor: float) -> bool:
 
 
 def _em(x: np.ndarray, bg: np.ndarray | None, k: int) -> tuple[Family, float, float] | None:
-    """EM for `k` Gaussians (plus the uniform component of density `bg`, if given) on `x`: the family, the uniform
-    share and the log likelihood; None when a component collapses onto one value or empties (the likelihood is
-    unbounded there, so `k` components are more than the values can carry).
+    """EM for `k` Gaussians (beside a uniform of density `bg` per value, if given) on `x`: (family, uniform share,
+    log likelihood); None if a component collapses or empties.
 
-    Start: means at the k-quantiles, every sd the values' robust sd, equal weights over all components. Each round
-    takes two EM steps, extrapolates along them and takes one EM step from there (SQUAREM, Varadhan and Roland 2008,
-    with its step-length bound that grows or shrinks by `_MSTEP`; computational: it reaches the same fixed point as
-    plain EM in far fewer steps, and a round that would not raise the likelihood takes the two plain steps instead).
-    Iterates until the log likelihood stops rising at float64 resolution."""
+    Start: means at the k-quantiles, sds the robust sd, equal weights. Accelerated by SQUAREM (Varadhan and Roland
+    2008), falling back to plain steps when it would not raise the likelihood; stops when the likelihood stops
+    rising at float64 resolution."""
     n = len(x)
     ncomp = k + (bg is not None)
     log_bg = np.log(bg) if bg is not None else None
-    # computational: a component narrower than the rounding of a weighted mean of n values (n float spacings of the
-    # largest value) sits on one value
-    floor = n * np.spacing(np.abs(x).max())
+    floor = n * np.spacing(np.abs(x).max())  # narrower than a mean's rounding error: sits on one value
     theta = np.r_[np.full(ncomp, 1.0 / ncomp), np.quantile(x, (np.arange(k) + 0.5) / k), np.full(k, _robust_sd(x))]
     if not _valid(theta, k, floor):
         return None
@@ -174,7 +159,7 @@ def _em(x: np.ndarray, bg: np.ndarray | None, k: int) -> tuple[Family, float, fl
                     step_max = max(1.0, step_max / _MSTEP)
             elif alpha == step_max:
                 step_max *= _MSTEP
-            if not nxt[2] > ll:  # computational: the log likelihood stopped rising at float64 resolution
+            if not nxt[2] > ll:
                 break
             theta, t1, ll = nxt
     except _Singular:
@@ -195,9 +180,8 @@ def _log_lik(fam: Family, share: float, x: np.ndarray, bg: np.ndarray | None) ->
 
 
 def _fold_fit(x: np.ndarray, bg: np.ndarray | None, k: int) -> tuple[Family, float, float] | None:
-    """The fit a held-out fold is scored with at `k` components: the `k`-component fit, or, when that one collapses
-    (`_em` None: the training values cannot carry `k`), the valid fit of fewer components with the highest training
-    log likelihood (a fold whose fit collapses is scored, not dropped); None when no count fits."""
+    """A fold's fit at `k` components, or if that collapses, the fewer-component fit with the highest likelihood;
+    None if none fits."""
     fit = _em(x, bg, k)
     if fit is not None:
         return fit
@@ -206,8 +190,7 @@ def _fold_fit(x: np.ndarray, bg: np.ndarray | None, k: int) -> tuple[Family, flo
 
 
 def _held_out(x: np.ndarray, groups: np.ndarray, bg: np.ndarray | None, k: int) -> float | None:
-    """Summed log likelihood of each group under at most `k` components fitted on the other groups (`_fold_fit`);
-    None if no count fits some group's training values."""
+    """Summed log likelihood of each group under `_fold_fit` on the other groups; None if some fold has no fit."""
     total = 0.0
     for g in np.unique(groups):
         test = groups == g
@@ -221,12 +204,11 @@ def _held_out(x: np.ndarray, groups: np.ndarray, bg: np.ndarray | None, k: int) 
 
 def fit_family(values: np.ndarray, groups: np.ndarray, scale: str,
                background: np.ndarray | None = None) -> tuple[Family, float]:
-    """The family of `values` on `scale` and the share of the uniform "elsewhere" component (0.0 without
-    `background`; `background[i]` is that component's density at value i, in the family's units).
+    """(family of `values` on `scale`, uniform "elsewhere" share). `background[i]`: the uniform's density at value i
+    (none: share 0.0).
 
-    The count of Gaussians grows from one while the summed held-out log likelihood rises, each of `groups` (the
-    values' page folds) left out in turn; with one group there is nothing to hold out and the count stays one. The
-    family is then fitted on all values at the chosen count."""
+    The count grows from one while the held-out log likelihood over `groups` (page folds) rises (one group: one
+    Gaussian); the family is then fitted on all values, at a lower count if that one collapses."""
     x = np.asarray(values, np.float64).ravel()
     groups = np.asarray(groups).ravel()
     bg = None if background is None else np.asarray(background, np.float64).ravel()
@@ -255,10 +237,9 @@ def fit_family(values: np.ndarray, groups: np.ndarray, scale: str,
 
 @dataclass(frozen=True)
 class Predictive:
-    """The posterior predictive of a size measured on few samples: `n` values of a
-    `d`-dimensional Gaussian with unknown mean and covariance (Jeffreys prior) predict the next one as a Student-t
-    with `df` = n - d degrees of freedom about the values' mean, scale matrix `cov` = S (n + 1) / (n df), S the
-    values' scatter matrix (d = 1: n - 1 df about the mean, scale sd sqrt(1 + 1 / n)). Values on `scale`."""
+    """Posterior predictive of the next of n d-dimensional Gaussian values (unknown mean and covariance, Jeffreys
+    prior): a Student-t about their `mean` on `scale`,
+        df = n - d,  cov = S (n + 1) / (n df),  S the values' scatter matrix."""
 
     scale: str
     df: float
@@ -274,7 +255,7 @@ class Predictive:
 
     @classmethod
     def of(cls, values, scale: str) -> Predictive | None:
-        """The predictive of `values` (n, d) or (n,); None when they cannot carry one (n <= d, or no spread)."""
+        """The predictive of `values` (n, d) or (n,); None if n <= d or there is no spread."""
         x = np.asarray(values, np.float64)
         x = x[:, None] if x.ndim == 1 else x
         n, d = x.shape
@@ -289,7 +270,7 @@ class Predictive:
         return cls(scale, df, tuple(float(v) for v in m), tuple(tuple(float(v) for v in r) for r in cov))
 
     def logpdf(self, x: np.ndarray) -> np.ndarray:
-        """Log density of each value (last axis of length d; d = 1 may leave it out)."""
+        """Log density of each value (last axis of length d; optional when d = 1)."""
         d = len(self.mean)
         x = np.asarray(x, np.float64)
         x = x[..., None] if d == 1 and (x.ndim == 0 or x.shape[-1] != 1) else x
@@ -312,11 +293,10 @@ class Predictive:
 
 @dataclass(frozen=True)
 class OverhangTable:
-    """The overhang h (px of a year's frame a page edge cuts off) as its distribution on fixed cells of o: `edges`
-    o_0 = 0 < o_1 < ... < o_n (px), `log_masses` the log of h's mass in each cell [o_c, o_c+1] (-inf: none),
-    `log_beyond` the log of its mass above o_n (beyond every page: it counts in h's total, and no term sees it).
-    Within the first cell h's mass is spread evenly in o (it lumps everything below o_1, where every term is flat),
-    within the others evenly in log o (`year._h_log_mass` takes spans from it)."""
+    """The overhang h (px of the year's frame a page edge cuts off) on fixed cells of o: `edges` 0 = o_0 < ... < o_n
+    (px), `log_masses` log mass per cell (-inf: none), `log_beyond` log mass above o_n (past every page; no term sees
+    it). Mass is even in o within the first cell, in log o within the rest (`year._h_log_mass`). Made by
+    `measure.overhang_table`."""
 
     edges: tuple[float, ...]
     log_masses: tuple[float, ...]
@@ -330,7 +310,7 @@ class OverhangTable:
             raise ValueError("an overhang table's edges start at 0 and increase")
 
     def to_json(self) -> dict:
-        lm = [None if math.isinf(v) else float(v) for v in self.log_masses]  # JSON has no -inf: null is no mass
+        lm = [None if math.isinf(v) else float(v) for v in self.log_masses]  # null: -inf (JSON has no -inf)
         return {"form": "table", "edges": [float(v) for v in self.edges], "log_masses": lm,
                 "log_beyond": None if math.isinf(self.log_beyond) else float(self.log_beyond)}
 
@@ -343,32 +323,22 @@ class OverhangTable:
 
 @dataclass(frozen=True)
 class BorderModel:
-    """Every measured number of the frame decision (spec section 6), fitted on the training frames.
+    """Every measured number of the frame decision, fitted on the training frames by `measure.fit_border_model`.
+    A family with no data is None.
 
-    `point_*`: offset of single border points about a side, box edge or arc (px); `fit_*`: offset of the fitted side,
-    box edge or arc about the labelled one (px); `edge_share`: the chance a side is the page edge (the
-    labelled count's posterior predictive, Jeffreys prior: (count + 1/2) / (sides + 1));
-    `corner_counts`: labelled corners by kind (`square`, `box`, `fillet`); `box_depth`: a legend box's two depths
-    (across its top/bottom side, across its left/right side) as log shares of the page's long side, jointly
-    (`Predictive`, d = 2); `radius`: a rounded page's radius (the mean of its fillets' log shares, `Predictive`);
-    `fitted_on`: what the numbers were fitted on; `page_counts`: training pages by corner style (`rounded`: a page
-    with filleted corners, `square`); `radius_within`: the sd of a fillet's log share about its page's mean (pooled
-    within pages); `cover_fillet`, `cover_square`: the log printed-arc coverage (`corners.arc_cover`) at labelled
-    fillets and at labelled square corners between two framed sides, `cover_counts` their counts (`fillet`, `square`),
-    those with no arc stroke at all (`*_none`) and with the whole quarter arc covered (`*_full`); the
-    families are of the rest. A family with no data is None (and its corner
-    kind's count 0).
-
-    The year's frame (one frame size per series): `side_off` the chance of `fit_side`'s uniform component, "the
-    network's edge says nothing here" (density 1 / the page's size across the side): the posterior predictive of
-    its count (Jeffreys prior, as `edge_share`: (summed responsibilities + 1/2) / (sides + 1)); `year_size` the
-    sheet-to-sheet spread of a series' frame size (px) about the series' mean (widths and heights pooled, axes with a
-    page-edge side left out); `free_width`, `free_height` the predictive of a frame's log size as a share of its
-    page's width, height (`Predictive`, "log share" of the page's own side); `exception_share` the chance a sheet does
-    not share its year's frame (the labelled sheets' expected count of exceptions under the year model, its Jeffreys
-    predictive as `edge_share`: `measure.exception_share_field`); `overhang` the distribution of o, the px of its
-    year's frame that a page edge cuts off a sheet, on fixed cells of o (`OverhangTable`: the posterior predictive
-    under the year model, `measure.year_share_fit`; `fitted_on["overhang"]`)."""
+    `point_*`, `fit_*`: offset (px) of single border points / of the fitted side, box edge or arc about the labelled
+    one. `edge_share`: chance a side is the page edge, (count + 1/2) / (sides + 1) (Jeffreys predictive).
+    `corner_counts`: labelled corners by kind (`square`, `box`, `fillet`). `box_depth`: a legend box's two depths
+    (across its top/bottom, across its left/right side), log shares of the page's long side (d = 2). `radius`: a
+    rounded page's radius, mean log share of its fillets; `radius_within`: a fillet's sd about its page's mean.
+    `page_counts`: training pages by corner style (`rounded`, `square`). `fitted_on`: what each number was fitted on.
+    `cover_fillet`, `cover_square`: log printed-arc coverage (`corners.arc_cover`) at labelled fillets and at square
+    corners between framed sides, excluding those with none (`*_none` in `cover_counts`) or all (`*_full`) covered.
+    Year frame (`year`): `side_off` the share of `fit_side`'s uniform "network edge says nothing" component (density
+    1 / page size across the side), Jeffreys predictive as `edge_share`; `year_size` sheet-to-sheet spread of a
+    series' frame size about its mean (px; widths and heights pooled, page-edge axes left out); `free_width`,
+    `free_height` log(frame size / page side); `exception_share` chance a sheet is not on its year's frame and
+    `overhang` (`OverhangTable`), fitted jointly by `measure.year_share_fit`."""
 
     point_side: Family | None
     point_box: Family | None

@@ -1,6 +1,5 @@
-"""The measured families (`spreads`): one Gaussian, or a mixture whose count is chosen by held-out likelihood, with an
-estimated "elsewhere" share, and the border model that stores them. Every number below is a row of the plan's
-"Measured values the tests draw from" table."""
+"""`spreads`: family fits (count by held-out likelihood, "elsewhere" share), the Student-t predictive, the border
+model's JSON. Spreads are drawn about the side offsets measured on the training frames."""
 import dataclasses
 import json
 import math
@@ -10,16 +9,15 @@ import numpy as np
 from sfzmaps.frame import spreads
 from synthetic_frame import gaussian, measured_model
 
-# table row "fitted side about the labelled side": median +1.9 px (inward), robust sd 9.5 px, 174 rule sides
+# fitted side about the labelled side, measured: median +1.9 px (inward), robust sd 9.5 px, 174 rule sides
 SIDE_MEAN, SIDE_SD, SIDES = 1.9, 9.5, 174
 
 
 def test_one_gaussian_is_recovered_from_the_measured_side_spread():
     rng = np.random.default_rng(0)
-    x = rng.normal(SIDE_MEAN, SIDE_SD, SIDES)                      # 174 rule sides
+    x = rng.normal(SIDE_MEAN, SIDE_SD, SIDES)
     fam, share = spreads.fit_family(x, np.arange(SIDES) % 4, "px")
-    # held-out selection may add a spike on another draw: the dominant component must carry the spread, any other
-    # component no more than a few values' worth of weight
+    # another component, if any, carries at most a few values' weight
     top = int(np.argmax(fam.weights))
     assert share == 0.0 and fam.weights[top] > 1 - 5 / SIDES
     assert abs(fam.means[top] - SIDE_MEAN) < 3 * SIDE_SD / np.sqrt(SIDES)
@@ -27,7 +25,7 @@ def test_one_gaussian_is_recovered_from_the_measured_side_spread():
 
 
 def _plain_em(x, k):
-    """Reference: plain EM steps (no extrapolation) from the same start until the log likelihood stops rising."""
+    """Plain EM (no SQUAREM) from `_em`'s start until the log likelihood stops rising."""
     n = len(x)
     floor = n * np.spacing(np.abs(x).max())
     theta = np.r_[np.full(k, 1.0 / k), np.quantile(x, (np.arange(k) + 0.5) / k), np.full(k, spreads._robust_sd(x))]
@@ -40,7 +38,7 @@ def _plain_em(x, k):
 
 
 def test_accelerated_em_reaches_the_plain_em_fit():
-    # two side populations a frame-rule width apart (table: 5 px rule, 15 px bar 10 px further out), side spread 9.5
+    # two side populations 30 px apart (a rule and the bar outside it)
     rng = np.random.default_rng(0)
     x = np.r_[rng.normal(SIDE_MEAN, SIDE_SD, 120), rng.normal(SIDE_MEAN + 30.0, SIDE_SD, 54)]
     theta, ll_plain = _plain_em(x, 2)
@@ -52,7 +50,7 @@ def test_accelerated_em_reaches_the_plain_em_fit():
 
 
 def test_tied_values_take_fewer_components_not_a_crash():
-    # offsets read to whole px can tie: two values only, a second Gaussian would sit on one of them (unbounded)
+    # two distinct values: a second Gaussian would collapse onto one
     x = np.r_[np.zeros(87), np.full(87, 10.0)]
     assert spreads._em(x, None, 2) is None
     fam, share = spreads.fit_family(x, np.arange(SIDES) % 4, "px")
@@ -61,7 +59,7 @@ def test_tied_values_take_fewer_components_not_a_crash():
 
 
 def test_the_measured_tails_take_a_second_component():
-    # heavy tails: 166 sides from the side spread and 8 from N(0, 60 px)
+    # 166 sides from the side spread, 8 from N(0, 60 px)
     rng = np.random.default_rng(0)
     x = np.r_[rng.normal(SIDE_MEAN, SIDE_SD, 166), rng.normal(0.0, 60.0, 8)]
     fam, _ = spreads.fit_family(x, np.arange(SIDES) % 4, "px")
@@ -78,9 +76,7 @@ def test_the_elsewhere_share_is_estimated_not_typed():
 
 
 def test_a_fold_whose_fit_collapses_is_scored_with_fewer_components():
-    # the fitted arc's case (72 fillets in 4 folds): its largest tail values sit in single folds, so holding
-    # out one of them leaves a lone tail value and the two-component fit collapses onto it. That fold is scored with
-    # its best valid fit of fewer components; the other folds still choose the count
+    # as with the fitted arcs: holding out fold 0 or 1 leaves one tail value, and two components collapse onto it
     rng = np.random.default_rng(1)
     x = np.r_[rng.normal(SIDE_MEAN, SIDE_SD, SIDES), 500.0, 520.0]
     g = np.r_[np.arange(SIDES) % 4, 0, 1]
@@ -90,9 +86,7 @@ def test_a_fold_whose_fit_collapses_is_scored_with_fewer_components():
 
 
 def test_the_predictive_of_few_sizes_is_the_student_t():
-    # the next of n sizes measured (log shares): a Student-t with n - d degrees of freedom about their mean, scale
-    # matrix S (n + 1) / (n (n - d)), S their scatter (d = 1: n - 1 df, scale sd sqrt(1 + 1 / n)); the depths are
-    # four synthetic boxes' depths (shares of the long side)
+    # against scipy's t and multivariate_t at the formula's df and scale (d = 1: scale sd sqrt(1 + 1 / n))
     from scipy import stats
     two = np.log([[0.109, 0.117], [0.195, 0.243], [0.214, 0.214], [0.214, 0.195]])
     one = two[:3, 0]
@@ -105,29 +99,27 @@ def test_the_predictive_of_few_sizes_is_the_student_t():
     ref = stats.multivariate_t(two.mean(0), S * (n + 1) / (n * (n - d)), df=n - d)
     pts = np.array([[-1.5, -1.5], [-2.0, -1.2], [-1.0, -1.9]])
     assert np.allclose(spreads.Predictive.of(two, "log share").logpdf(pts), ref.logpdf(pts))
-    assert spreads.Predictive.of(two[:2], "log share") is None      # two boxes cannot carry a 2-d spread
+    assert spreads.Predictive.of(two[:2], "log share") is None  # n <= d
 
 
 def test_a_familys_log_density_is_the_log_of_its_weighted_component_densities():
-    # every measured family (one to four Gaussians), from the middle of a component out to its far tails, where each
-    # component's density underflows on its own (the sum is taken about its largest term), and at +-inf
+    # every measured family, out to tails where each component underflows alone, and at +-inf
     from scipy.special import logsumexp
     from scipy.stats import norm
     m = measured_model()
     x = np.r_[np.linspace(-3e3, 3e3, 2001), -1e6, 1e6, -np.inf, np.inf]
     for name in spreads.BorderModel.FAMILIES:
         fam = getattr(m, name)
-        if fam is None:  # the year's spread: not in the table
+        if fam is None:
             continue
         want = logsumexp(np.log(fam.weights) + norm.logpdf(x[:, None], fam.means, fam.sds), axis=1)
         got = fam.logpdf(x)
         assert np.allclose(got, want, rtol=1e-13, atol=0.0), name
-        assert float(fam.logpdf(np.float64(x[7]))) == got[7]  # a single value as an array of one
+        assert float(fam.logpdf(np.float64(x[7]))) == got[7]  # a scalar
 
 
 def test_border_model_round_trips_through_json():
-    # every field set (the year's illustrative, not measured), the overhang a table with a cell of no mass and mass
-    # beyond its last edge (JSON has no -inf: stored as null)
+    # every field set; the overhang has a -inf cell and a finite mass beyond (JSON stores -inf as null)
     table = spreads.OverhangTable((0.0, 1e-15, 2.0, 40.0, 9000.0), (-80.5, -math.inf, -0.2, -1.9), -6.25)
     m = dataclasses.replace(
         measured_model(), side_off=0.21, year_size=spreads.Family("px", (0.8, 0.2), (0.0, 1.5), (2.5, 9.0)),
