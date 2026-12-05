@@ -44,7 +44,7 @@ Anti-goals (failure even if it "works")
 
 ## Constraints
 
-- $0: no paid reads. One GPU (MPS) job at a time, under the detector's GPU lock. Load around 20.
+- $0: no paid reads. One GPU (MPS) job at a time, under `/tmp/sfzmaps-mps.lock` as the detector does. Load around 20.
 - Shipped code licences: MIT/BSD/Apache only (no GPL-family code).
 - Data under `pipeline/data/` is never committed; labels and page kinds are inputs in git.
 
