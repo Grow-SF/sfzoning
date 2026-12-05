@@ -1,30 +1,17 @@
-"""Measure the frame decision's border model on the training frames (read-only).
+"""Fit and print the frame decision's border model on the training frames, as `run.fit_border` does (read-only).
 
-On every training page that has held-out ("dev") logits and a training label (`inputs/frame-labels`, never the test
-labels), the page is measured and the model fitted by the run's own functions, as `run.fit_border` does when it fits
-the frame model: `run.border_jobs` and `run.measure_borders` (`measure.page_measure` on the network's chances,
-`run.chances` of the dev logits at the model's temperature, no long-line curve; one page per worker), then
-`measure.fit_border_model` on them all, each page's fold (`model.json` "folds") its group for the held-out choice of
-each family's count. Printed:
-
-- the border model (every family, share, count and size) and what it was fitted on, as JSON;
-- the label reading on every training label (its kinds and sizes; the labels without dev logits too): the corner
-  counts, the fillet radii and the box depths, and the correlation of a box's two depths (log shares of the page's
-  long side), with how many boxes it rests on;
-- the runs of the hand's side the network does not hold: per labelled framed side (its own stretch, away from the
-  label's corner shapes), each page's border points fitted to their rectangle with the measured side family
-  (`border.fit_rectangle`), the runs of columns along the side with no border point the rectangle puts on that side
-  (the points there are "elsewhere"; a point holds the columns either side of it), runs that reach either end of the
-  stretch left out; lengths in px and in
-  network patches (the page's long side / `layout.LONG_PATCHES`).
+Pages: every training sheet (`inputs/frame-labels`) with dev logits and a fold in the frame model. Prints:
+- the border model and its `fitted_on`, as JSON;
+- every training label's reading: corner counts, fillet radii, box depths and the correlation of a box's two depths;
+- the runs along each labelled framed side with no border point the fitted rectangle puts on that side (runs reaching
+  either end left out), in px and in network patches (long side / `layout.LONG_PATCHES`).
 
 Usage (from pipeline/):
     uv run python scripts/frame_border_measure.py PIPELINE_DIR [--processes N] [--measures OUT.npz] [--from IN.npz]
 
-PIPELINE_DIR is the pipeline folder whose frame model is measured: its `data/frame/model/` (model.json,
-dev_logits.npz) and its scans in `data/work/`. Nothing is written there; `--measures` saves the page measures
-(`measure.save_measures`, as `run.BORDER_ROWS` keeps them) wherever it points, and `--from` fits on measures saved so
-(the pages are not read again). `--processes` sets `run.PROCESSES`.
+PIPELINE_DIR holds `data/frame/model/` (model.json, dev_logits.npz) and the scans in `data/work/`; nothing is
+written there. `--measures` saves the page measures (`measure.save_measures`); `--from` fits on saved measures
+instead of reading the pages. `--processes` sets `run.PROCESSES`.
 """
 
 from __future__ import annotations
@@ -48,9 +35,8 @@ from sfzmaps.frame.geometry import SIDES  # noqa: E402
 
 
 def measured(frame: Path, work: Path, labels: Path) -> list[measure.PageMeasure]:
-    """The border measures of every training sheet (label under `labels`) with dev logits and a fold in the frame
-    model under `frame` (its `model/`), its scan under `work`: `run.measure_borders` of `run.border_jobs`, the run's
-    own measuring (`run.fit_border`)."""
+    """`run.measure_borders` of every training sheet (labels under `labels`) with dev logits and a fold in the frame
+    model under `frame`, scans under `work`."""
     meta = json.loads((frame / run.MODEL_DIR / "model.json").read_text())
     dev = run.load_dev_logits(frame)
     train = set(data.labelled_sheets(labels))
@@ -61,6 +47,7 @@ def measured(frame: Path, work: Path, labels: Path) -> list[measure.PageMeasure]
 
 
 def _label(args) -> dict | None:
+    """`_label_row` of one sheet's label read on its scan; None unless it has exactly one outline."""
     root, series, sheet = args
     polys = data.load_label(series, sheet, root=data.LABELS)
     if len(polys) != 1:
@@ -70,6 +57,7 @@ def _label(args) -> dict | None:
 
 
 def _label_row(sid, lf: measure.LabelFrame, shape) -> dict:
+    """A label's page-edge count and per corner its kind, radius or depths (px and log share of the long side)."""
     long_side = float(max(shape))
     out = dict(sid=sid, edges=sum(lf.edge.values()), corners={})
     for c, cl in lf.corners.items():
@@ -85,8 +73,8 @@ def _label_row(sid, lf: measure.LabelFrame, shape) -> dict:
 
 
 def _runs(m: measure.PageMeasure, point_side) -> list[float]:
-    """Lengths (px) of the runs of columns along each labelled framed side with no border point the page's fitted
-    rectangle puts on that side, runs reaching either end of the side's stretch left out."""
+    """Lengths (px) of the runs along each labelled framed side with no border point the page's fitted rectangle puts
+    on that side; runs reaching either end of the side's stretch (away from corner shapes) left out."""
     pts = m.points.astype(np.float64)
     fit = fit_rectangle(pts, m.shape, point_side)
     owner = np.argmax(fit.resp, axis=1)
@@ -107,8 +95,7 @@ def _runs(m: measure.PageMeasure, point_side) -> list[float]:
             continue
         held = np.zeros(hi - lo + 1, bool)
         mine = (part == 0) & (side == k) & (owner == k)
-        # each point holds the columns either side of its along position (a tilted side's pixel chain steps more than
-        # 1 px along at a diagonal step, so rounding each point to one column leaves 1-px holes the border fills)
+        # each point holds the columns either side of it: a tilted side's diagonal steps would leave 1 px holes
         for cols in (np.floor(al[s][mine]), np.ceil(al[s][mine])):
             cols = cols.astype(np.int64) - lo
             held[cols[(cols >= 0) & (cols <= hi - lo)]] = True
@@ -139,7 +126,7 @@ def main() -> None:
     a = ap.parse_args()
     root = a.pipeline_dir.resolve()
     run.PROCESSES = a.processes
-    logging.basicConfig(level=logging.INFO, format="%(message)s")  # the run's one line per measured sheet
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     if a.saved is not None:
         measures = measure.load_measures(a.saved)
     else:
@@ -151,7 +138,7 @@ def main() -> None:
         labels += [r for r in pool.map(_label, rest, chunksize=1) if r is not None]
     if a.measures is not None:
         measure.save_measures(a.measures, measures)
-    model = measure.fit_border_model(measures)  # as `run.fit_border` fits it
+    model = measure.fit_border_model(measures)
     print("BORDER MODEL", json.dumps(model.to_json(), indent=1, default=float))
 
     kinds = {}

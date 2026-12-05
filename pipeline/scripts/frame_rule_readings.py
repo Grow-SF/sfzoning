@@ -1,13 +1,11 @@
-"""Measure how the frame network reads the printed rules just outside each labelled frame side (read-only).
+"""Measure how the frame network reads the printed rules just outside each labelled frame side (read-only); the
+source of `tests/synthetic_frame.RULE_READING`.
 
-For the synthetic frame tests (`tests/synthetic_frame.RULE_READING`): on every training page that has held-out
-("dev") logits and a training label (`inputs/frame-labels`, never the test labels), the network's chances are
-`run.chances` of the dev logits at the model's temperature (no long-line curve). For each labelled side, over the
-middle half of the label's extent along it (away from fillets and corner boxes), every page column (top, bottom) or
-row (left, right) is walked outward from the labelled edge to the page edge; the runs of rule px
-(`rules.rule_labels`) met are numbered 1 (innermost), 2, ...  Per side: the ink-weighted mean of p1 + p2 over the
-run-1 px (the innermost rule) and over the later runs (the rules further out), and the median gap from the label edge
-to run 1. Printed: per page, then the medians, robust sds (MAD / Phi^-1(3/4)), quantiles and counts.
+Pages: every training sheet (`inputs/frame-labels`) with dev logits; chances `run.chances` of the dev logits, no
+long-line curve. Per labelled side, over the middle half of its extent, each column (top, bottom) or row (left, right)
+is walked outward from the label to the page edge, numbering the rule runs met (`rules.rule_labels`) 1 (innermost),
+2, ... Per side: the ink-weighted mean of p1 + p2 over run 1 and over runs 2+, and the median gap to run 1 (px).
+Printed per page, then medians, robust sds (MAD / Phi^-1(3/4)), quantiles and counts.
 
 Usage (from pipeline/):
     uv run python scripts/frame_rule_readings.py PIPELINE_DIR [--processes N]
@@ -32,12 +30,13 @@ SIDES = ("top", "bottom", "left", "right")
 
 
 def _side_readings(lum: np.ndarray, out: np.ndarray, lab: np.ndarray, label: np.ndarray, side: str) -> dict:
-    """One labelled side: per walked column the rule runs outward of the label edge, pooled by run number."""
+    """One labelled side's readings: walked columns, columns with a rule, median gap (px), inner and outer readings
+    (ink-weighted mean of `out`; None with no rule ink)."""
     ink = 1.0 - lum.astype(np.float64)
     rule = lab > 0
     ys, xs = np.nonzero(label)
     lo, hi = (xs.min(), xs.max()) if side in ("top", "bottom") else (ys.min(), ys.max())
-    q = (hi - lo) // 4  # the middle half of the side
+    q = (hi - lo) // 4  # walk the middle half
     acc = {1: [0.0, 0.0], 2: [0.0, 0.0]}
     n_cols = n_rule = 0
     gaps = []
@@ -67,6 +66,7 @@ def _side_readings(lum: np.ndarray, out: np.ndarray, lab: np.ndarray, label: np.
 
 
 def _page(args) -> list[dict]:
+    """The four sides' readings of one sheet; [] unless its label has exactly one outline."""
     root, series, sheet = args
     polys = data.load_label(series, sheet)
     if len(polys) != 1:

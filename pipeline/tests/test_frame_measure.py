@@ -1,6 +1,6 @@
-"""What the training frames measure (`measure`): a label's own rectangle, page edges and corner kinds, and from the
-network's held-out border on labelled pages the spreads, shares, counts and sizes the frame decision uses. Every
-number below is a row of the plan's "Measured values the tests draw from" table unless a comment says otherwise."""
+"""Tests for `measure`: reading labels, the border model's families and counts, and the year's frame (size spread,
+exception share, overhang). "Table row" numbers come from "Measured values the tests draw from" in
+docs/superpowers/plans/2026-12-03-frame-from-network-border.md."""
 import math
 from types import SimpleNamespace
 
@@ -17,14 +17,14 @@ from synthetic_frame import LABEL_SCATTER, SIDES, make_border_page, synthetic_la
 OFFS = {"top": 81.0, "bottom": 140.0, "left": 180.0, "right": 150.0}
 SIDE_MEAN, SIDE_SD = 1.9, 9.5  # table row "fitted side about the labelled side": median +1.9 px inward, sd 9.5 px
 
-# the measured pages: 900 x 1200 px (make_page's size) with make_page's frame offsets
+# measured pages: 900 x 1200 px with make_page's frame offsets
 SMALL = (900, 1200)
 SMALL_OFFS = {"top": 40.0, "bottom": 70.0, "left": 90.0, "right": 75.0}
 RADIUS = round(0.0437 * 1200)                       # table row "fillet radius": share 0.0437 of the long side
 BOX = (round(0.109 * 1200), round(0.117 * 1200))    # a synthetic box, smaller than the labelled ones (BOX_DEPTHS)
 
-# the pages' kinds, each drawn on pages of several folds: 0 four fillets; 1 a box at the bottom right; 2 the right side
-# the page edge; 3 the top side the page edge, with a box at the top right
+# page kinds: 0 four fillets; 1 a box at the bottom right; 2 the right side the page edge; 3 the top side the page
+# edge with a box at the top right
 _KINDS = (
     dict(page=dict(arcs=dict(radius=RADIUS, rings=1, gap=10)),
          label=dict(top_left="fillet", top_right="fillet", bottom_left="fillet", bottom_right="fillet", r=RADIUS),
@@ -38,13 +38,12 @@ _KINDS = (
 
 
 def _kind(k):
-    """Page k's kind: every kind on pages of every fold (folds are k % 4)."""
+    """Page k's kind, cycled so every kind falls in every fold (fold k % 4)."""
     return _KINDS[(k + k // 4) % 4]
 
 
 def _pages(n):
-    """n synthetic labelled pages (sid, lum, p, label polygon): the network's border drawn per framed side from the
-    measured side spread (+1.9, 9.5), the label drawn on the page's own frame by the label rules."""
+    """n synthetic labelled pages (sid, lum, p, label polygon): each side's border offset drawn from N(+1.9, 9.5)."""
     out = []
     h, w = SMALL
     for k in range(n):
@@ -59,7 +58,7 @@ def _pages(n):
 
 @pytest.fixture(scope="module")
 def pages12():
-    """12 synthetic labelled pages in 4 folds, border offsets drawn per side from N(+1.9, 9.5), measured."""
+    """12 measured synthetic pages in 4 folds."""
     return [measure.page_measure(sid, k % 4, p, poly, lum) for k, (sid, lum, p, poly) in enumerate(_pages(12))]
 
 
@@ -87,9 +86,8 @@ def test_label_frame_reads_square_box_fillet_and_page_edges():
 
 @pytest.mark.parametrize("seed", range(3))
 def test_label_kinds_hold_under_a_hands_vertex_scatter(seed):
-    # vertices moved by a hand's scatter (LABEL_SCATTER, a chosen synthetic value): a jittered square corner is not a
-    # tiny box or fillet, and the box and the fillet are still read (the radius is not asserted: at mid-arc the
-    # fitted radius moves ~2.4x a vertex's radial error)
+    # vertices jittered by LABEL_SCATTER: square corners stay square, the box and fillet are still read (the radius
+    # is not asserted: it moves ~2.4x a vertex's radial error)
     poly = synthetic_label(1200, 900, phi=0.5, offsets=SMALL_OFFS, top_left="fillet", r=RADIUS,
                            bottom_right=("box", *BOX), right_page_edge=True, scatter=LABEL_SCATTER, seed=seed)
     lf = measure.label_frame(poly, SMALL)
@@ -99,15 +97,13 @@ def test_label_kinds_hold_under_a_hands_vertex_scatter(seed):
 
 
 def test_label_bow_points_are_not_a_fillet():
-    poly = synthetic_label(2400, 1800, phi=0.0, offsets=OFFS, bow_points=6.5)          # rule 8 points, bow p95
+    poly = synthetic_label(2400, 1800, phi=0.0, offsets=OFFS, bow_points=6.5)          # points along a 95th-pct bow
     assert all(c.kind == "square" for c in measure.label_frame(poly, (1800, 2400)).corners.values())
 
 
 def test_a_box_standing_off_a_page_edge_corner_is_a_box():                 # 1980-1990-zoning p01's inset
-    # an inset touching the right page edge, 0.079 of the page (403 / 5100) below the top page edge, 0.195 x 0.243 of
-    # the long side (996 x 1237 / 5100; from the top page edge 0.27 deep, BOX_DEPTHS' third row), with the blank paper
-    # above it kept as map (the label as drawn): its corner box takes that paper too (the decision cuts the box from
-    # the corner, spec section 4)
+    # an inset on the right page edge, 0.079 of the long side below the top, 0.195 x 0.243 of it (p01: 403, 996 x 1237
+    # of 5100), the blank paper above it labelled as map: the corner box takes that paper too
     h, w = 1800, 2400
     below, along, deep = round(0.079 * w), round(0.195 * w), round(0.243 * w)   # written on whole px, as the label
     poly = [(0.0, 0.0), (w, 0.0), (w, below), (w - deep, below), (w - deep, below + along), (w, below + along),
@@ -120,10 +116,9 @@ def test_a_box_standing_off_a_page_edge_corner_is_a_box():                 # 198
 
 
 def test_a_label_along_a_slanted_paper_edge_is_a_square_corner():         # 1948/8's top right
-    # label rule 5: with scanner background beyond the paper the outline runs along the paper's edge. 1948/8 (6204 x
-    # 4763 px): the paper's edge at the top runs from the scan's edge at x = 2480 to 8 px down at its right edge
-    # (background rows read at x = 3300, 3900, 4700: 3, 6, 8), and the hand's top side follows it 4-7 px inside it
-    # (its vertices, as written); every other side is the scan's own edge
+    # 1948/8 (6204 x 4763 px): the paper's top edge slants from the scan's edge at x = 2480 to 8 px down at the right
+    # (background 3, 6, 8 rows at x = 3300, 3900, 4700); the hand's top side follows it 4-7 px inside; every other
+    # side is the scan's edge
     h, w = 6204, 4763
     xs = np.arange(w)
     paper = np.ceil(np.clip((xs - 2480) / (4700 - 2480), 0, None) * 8).astype(int)
@@ -136,8 +131,7 @@ def test_a_label_along_a_slanted_paper_edge_is_a_square_corner():         # 1948
 
 
 def test_page_edge_sides_do_not_fit_the_side_points(pages12):
-    # a page-edge side's border points are the network's region running out to the scan's edge, where the label puts
-    # the side: whatever they read, the point family is the framed sides'
+    # moving the page-edge sides' points does not change point_side
     ms = pages12
     moved = []
     for m in ms:
@@ -156,14 +150,13 @@ def test_border_model_recovers_the_drawn_spreads(pages12):
     assert m.corner_counts == _drawn_corner_counts(12)
     rounded = sum(_kind(k) is _KINDS[0] for k in range(12))       # kind 0: four fillets of one radius
     assert m.page_counts == {"rounded": rounded, "square": 12 - rounded}
-    # one drawn radius per page, read back from labels drawn with the label scatter: the page's radius about it
+    # the drawn radius, within the within-page spread
     assert abs(m.radius.mean[0] - np.log(RADIUS / 1200)) < m.radius_within
 
 
 def test_a_heavy_tailed_point_family_is_centred_on_its_core():
-    # a synthetic heavy-tailed family of five components (the measured side points' family is `POINT_SIDE`): a sharp
-    # core of sd 0.58 px holding 17% of the points, and 3.6% of them in a component 219 px inside the map; the mean of
-    # this mixture lies about 12 px off the core, its median within 0.3 px of it
+    # a sharp core (sd 0.58 px, 17%) with 3.6% of the weight 219 px inside the map: the mean lies ~12 px off the
+    # core, the median within 0.3 px
     fam = measure.Family("px", (0.167, 0.42, 0.21, 0.036, 0.167), (0.45, 5.3, -10.1, 218.7, 27.2),
                          (0.58, 7.97, 6.67, 152.33, 90.98))
     got, m = measure._centred(fam)
@@ -181,24 +174,22 @@ def test_measures_round_trip(tmp_path):
 
 # ----------------------------------------------------------------------------------------------- the year's frame size
 
-# three series' frames on pages of make_page's size: A the measured pages' frame (1035 x 790 px), B 400 px narrower
-# and 220 px lower, C 200 px narrower and 40 px lower; each sheet's sides drawn about its series' by YEAR_JITTER px
-# (the test asks only that the spread is the one within series, a few px, not the hundreds between them)
+# three series' frames on 900 x 1200 px pages: A 1035 x 790 px, B 400 px narrower and 220 px lower, C 200 px
+# narrower and 40 px lower; each sheet's sides moved by N(0, YEAR_JITTER) px
 SERIES_OFFS = {"A": SMALL_OFFS, "B": {"top": 150.0, "bottom": 180.0, "left": 290.0, "right": 275.0},
                "C": {"top": 60.0, "bottom": 90.0, "left": 190.0, "right": 175.0}}
 YEAR_JITTER = 3.0
 # A and B four sheets each, every side ruled
 RULED = [("A", ())] * 4 + [("B", ())] * 4
-# A's first sheet has its right side the page edge, B's second its top; C two sheets, one with its left the page
-# edge: widths A 3, B 4, C 1 (one ruled width carries no spread), heights A 4, B 3, C 2
+# page edges: A's first sheet on the right, B's second on top, C's first on the left. Ruled widths A 3, B 4, C 1
+# (one carries no spread), heights A 4, B 3, C 2
 WITH_EDGE = ([("A", ("right",))] + [("A", ())] * 3 + [("B", ()), ("B", ("top",))] + [("B", ())] * 2
              + [("C", ("left",)), ("C", ())])
 EXPECTED_RULED_VALUES = 3 + 4 + 4 + 3 + 2
 
 
 def _series_pages(spec):
-    """Measured synthetic pages of `spec` ((series, page-edge sides) per page, folds k % 4): each a square-cornered
-    frame at its series' offsets, every side moved by a normal draw of `YEAR_JITTER` px."""
+    """Measured square-cornered pages of `spec` ((series, page-edge sides) per page, fold k % 4)."""
     h, w = SMALL
     out = []
     for k, (series, edges) in enumerate(spec):
@@ -222,14 +213,14 @@ def synthetic_series_measures_with_edge():
 
 
 def test_fit_side_has_a_measured_off_share(pages12):
-    # the uniform's count's Jeffreys predictive: never below 1/2 over the sides + 1, even with no side off
+    # Jeffreys predictive: at least 1/2 / (n + 1) even with no side off
     m = measure.fit_border_model(pages12)
     n = m.fitted_on["framed_sides_measured"]
     assert 0.5 / (n + 1) <= m.side_off < 1.0
 
 
 def test_the_off_share_counts_the_sides_the_uniform_takes():
-    # 200 sides at the measured side spread and 20 anywhere across a 900 px page: the predictive count is about 20
+    # 200 sides at the measured spread and 20 uniform across 900 px: the predictive count is about 20
     rng = np.random.default_rng(0)
     x = np.r_[rng.normal(SIDE_MEAN, SIDE_SD, 200), rng.uniform(-450, 450, 20)]
     bg = np.full(len(x), 1 / 900)
@@ -239,7 +230,7 @@ def test_the_off_share_counts_the_sides_the_uniform_takes():
 
 
 def test_year_size_is_the_spread_within_series(synthetic_series_measures):
-    # two series 400 x 220 px apart, each sheet's sides +-3 px: the spread is a few px, not the hundreds between
+    # the spread within series (a few px), not between them (hundreds)
     m = measure.fit_border_model(synthetic_series_measures)
     assert max(m.year_size.sds) < 20
     assert m.fitted_on["year_size"]["series"] == {"A": {"width": 4, "height": 4}, "B": {"width": 4, "height": 4}}
@@ -253,11 +244,8 @@ def test_year_size_leaves_out_page_edge_axes(synthetic_series_measures_with_edge
 
 
 def test_free_size_and_exception_share(synthetic_series_measures_with_edge):
-    # the free size: log(frame / page side) over the frames ruled on both sides of the axis. The exception share and
-    # the overhang are the year model's joint fit: here the three page-edge sheets run their frame out to the page
-    # edge, 70-180 px past their series' frame (x = W_ref - d < 0, kept as data), so h is fitted on them and they
-    # are exceptions, as is C's other sheet (its year seen only through the far-off p08); A's and B's
-    # ruled sheets share, and e is the expected count's Jeffreys predictive at its fixed point
+    # the three page-edge sheets run 70-180 px past their series' frame (x < 0, kept): they are exceptions, as is
+    # C's other sheet; A's and B's ruled sheets share; e is the expected count's Jeffreys predictive
     ms = synthetic_series_measures_with_edge
     m = measure.fit_border_model(ms)
     widths = [-(q.label.rect.beta["left"] + q.label.rect.beta["right"]) for q in ms
@@ -278,7 +266,7 @@ def test_free_size_and_exception_share(synthetic_series_measures_with_edge):
 
 
 def test_exception_share_is_the_zero_count_value_when_every_sheet_shares(synthetic_series_measures):
-    # every labelled sheet within a few px of its series' frame: the expected count is ~0 and e its Jeffreys value
+    # every sheet within a few px of its series' frame: e is the zero-count value
     m = measure.fit_border_model(synthetic_series_measures)
     n = len(synthetic_series_measures)
     assert m.fitted_on["exception_share"]["sheets"] == n
@@ -287,8 +275,7 @@ def test_exception_share_is_the_zero_count_value_when_every_sheet_shares(synthet
 
 
 def _axes_measure(sid, width, width_edge=False, height=1000.0, page=(1300, 1300)):
-    """A stand-in for a labelled page's measure: only what the year fields read (sid, the label's beta and edges, the
-    page's shape)."""
+    """A stand-in measure with only what the year code reads: sid, the label's beta and edges, the page shape."""
     beta = {"left": -width / 2, "right": -width / 2, "top": -height / 2, "bottom": -height / 2}
     edge = {"left": width_edge, "right": False, "top": False, "bottom": False}
     return SimpleNamespace(sid=sid, shape=page, label=SimpleNamespace(rect=SimpleNamespace(beta=beta), edge=edge))
@@ -300,8 +287,7 @@ FREE = {"width": spreads.Predictive("log share", 41.0, (math.log(1000 / 1300),),
 
 
 def _shares_series(off=None):
-    """Two series of labelled sheets at 1000 x 1000 px +- 2, S with six sheets and T with four; `off`: S's last
-    sheet's width instead."""
+    """Series S (six sheets) and T (four) at 1000 x 1000 px +- 2; `off`: S's last sheet's width."""
     jit = (0.0, 2.0, -2.0, 1.0, -1.0, 0.5)
     ms = [_axes_measure(("S", f"p{k}"), 1000.0 + jit[k], height=1000.0 - jit[k]) for k in range(6)]
     ms += [_axes_measure(("T", f"p{k}"), 1000.0 - jit[k], height=1000.0 + jit[k]) for k in range(4)]
@@ -311,7 +297,7 @@ def _shares_series(off=None):
 
 
 def test_exception_share_counts_a_sheet_far_off_its_year():
-    # S's sixth sheet 300 px wider than its year (a tight one): an exception, counted; the rest share
+    # S's sixth sheet 300 px wider than its tight year: the one exception
     ms = _shares_series(off=1300.0)
     e, on = measure.exception_share_field(ms, TIGHT, FREE, None)
     zero = 0.5 / (len(ms) + 1)
@@ -327,13 +313,13 @@ def test_exception_share_where_all_share_and_a_lone_sheet_changes_nothing():
     assert 0.0 <= e * (len(ms) + 1) - 0.5 < 0.01  # the zero-count value, an expected count under 1/100
     assert on["exceptions (P(shares) < 1/2)"] == []
     e2, on2 = measure.exception_share_field(ms + [_axes_measure(("U", "p0"), 900.0)], TIGHT, FREE, None)
-    assert on2["sheets"] == len(ms) and e2 == e  # a lone sheet is left out: it would leave the fixed point as it is
+    assert on2["sheets"] == len(ms) and e2 == e  # a lone sheet is left out
 
 
 # ------------------------------------------------------------------------------------ the overhang under the year model
 
 def test_overhang_values_keep_every_page_edge_axis():
-    # x = W_ref - d is data however it falls; 1100 px is 95 px wider than S's ruled sheets (x <= 0), kept
+    # x = W_ref - d is kept however it falls, here -95 px
     ms = [_axes_measure(("S", "p0"), 1000.0), _axes_measure(("S", "p1"), 1010.0),
           _axes_measure(("S", "p2"), 960.0, True), _axes_measure(("S", "p3"), 900.0, True),
           _axes_measure(("S", "p4"), 1100.0, True), _axes_measure(("T", "p0"), 700.0, True)]
@@ -350,9 +336,8 @@ OH_FREE = {"width": spreads.Predictive("log share", 41.0, (math.log(4000 / 5000)
 
 
 def _drawn_values(n_groups=10, per=3, seed=7, extra=()):
-    """Overhang values drawn from the model: per series one width group of `per` page-edge sheets, o ~ log-normal
-    (MU, SIGMA), each sheet's frame its year's plus eps, x = o - eps with eps ~ OH_YEAR's sd sqrt(1 + 1/3) (W_ref the
-    mean of three ruled sheets), d = 4000 - x on a 5000 px page; `extra` values appended as (series, x)."""
+    """Overhang values drawn from the model: `n_groups` width groups of `per` sheets, x = o - eps, o ~ log-normal
+    (MU, SIGMA), eps ~ N(0, 4 sqrt(1 + 1/3)) (n_ref 3), d = 4000 - x on a 5000 px page; `extra`: (series, x) added."""
     rng = np.random.default_rng(seed)
     out = []
     sp = OH_YEAR.sds[0] * math.sqrt(1 + 1 / 3)
@@ -366,7 +351,7 @@ def _drawn_values(n_groups=10, per=3, seed=7, extra=()):
 
 @pytest.fixture(scope="module")
 def drawn_fit():
-    vals = _drawn_values(extra=(("s0", -3.0),))  # one sheet 3 px wider than W_ref: x <= 0, a value like any other
+    vals = _drawn_values(extra=(("s0", -3.0),))  # x <= 0 is kept like any value
     return vals, measure.overhang_posterior(vals, OH_YEAR, OH_FREE, 0.02)
 
 
@@ -383,9 +368,7 @@ def test_overhang_posterior_recovers_the_drawn_overhang(drawn_fit):
 
 
 def test_overhang_posterior_grid_refinement_and_padding_move_nothing(drawn_fit):
-    # computational: halving every step (o-cells, x-cells, the locating grids, the final grid) moves h's quantiles by
-    # under 1e-4 of their value, and padding the final grid by three sds each side (a superset of its points) by
-    # nothing
+    # halving every step moves h's quantiles under 1e-4 relative; padding the grid by 3 sds moves nothing
     vals, (h, info, _, _) = drawn_fit
     q = np.array(info["o_quantiles (10, 50, 90)"])
     _, fine, _, _ = measure.overhang_posterior(vals, OH_YEAR, OH_FREE, 0.02, fine=2.0)
@@ -397,11 +380,8 @@ def test_overhang_posterior_grid_refinement_and_padding_move_nothing(drawn_fit):
 
 @pytest.mark.parametrize("mu, ls", [(4.1, -0.2), (2.0, 1.5), (-30.0, 3.5), (4.0, 12.0)])
 def test_the_jeffreys_prior_matches_a_plain_fisher_information(drawn_fit, mu, ls):
-    # sqrt det I(mu, log sigma) against I taken plainly: each x-cell's chance from h's o-cell masses (norm.cdf
-    # differences) and its derivatives by central differences in (c, t) = (-mu / S, log sigma), S = sqrt(sigma^2 + 1)
-    # (I(mu, log sigma)'s determinant is I(c, t)'s over the Jacobian S squared; in (mu, log sigma) central differences
-    # cannot resolve the nearly rank-one I far out), at the peak, wider, far down a ridge (mu -> -inf with sigma ~
-    # |mu|) and far up in sigma
+    # I from x-cell chances (norm.cdf differences) and central differences in (c, t) = (-mu / S, log sigma),
+    # S = sqrt(sigma^2 + 1), less log S; at the peak, wider, far down the mu -> -inf ridge and far up in sigma
     _, (_, _, _, lik) = drawn_fit
     e = 0.02
     lo = np.log(lik.edges[1:])
@@ -425,7 +405,7 @@ def test_the_jeffreys_prior_matches_a_plain_fisher_information(drawn_fit, mu, ls
 
 
 def test_overhang_posterior_sums_match_a_plain_integral(drawn_fit):
-    # the o-cell sums of (f' * h)(x) and (g * h)(d) at the posterior mean against plain sums over log o
+    # (f' * h)(x) and (g * h)(d) at the posterior mean against fine plain sums over log o
     vals, (h, info, grid, lik) = drawn_fit
     mu, ls = info["posterior_mean (mu, log sigma)"]
     t = lik.terms(np.array([mu]), np.array([ls]))[0]
@@ -447,10 +427,8 @@ def _grid_log_mass(lik, grid, e):
 
 @pytest.mark.parametrize("case", ["drawn", "loose"])
 def test_overhang_posterior_is_proper_as_its_grid_widens(drawn_fit, case):
-    # the posterior's mass beyond its grid is negligible: widening the grid six units each side (each parameter's
-    # reach from the peak about e^6 = 400 times further) adds under 1e-12 of it. "loose": a loose year (sd 160 px)
-    # explains overhangs of 35-250 px with no overhang at all, so the likelihood keeps a sizeable plateau where h
-    # degenerates (a 1/sigma prior's posterior is improper there); the Jeffreys prior of the observation vanishes there
+    # padding the grid by 6 sds adds under 1e-12 of the mass. "loose": a 160 px year explains the values with no
+    # overhang, so the likelihood has a sizeable plateau where h degenerates; the Jeffreys prior still closes it
     if case == "drawn":
         vals, (_, info, grid, lik) = drawn_fit
         year_size = OH_YEAR
@@ -471,7 +449,7 @@ def _total(tab):
 
 
 def test_year_share_fit_reaches_the_joint_fixed_point():
-    # three series of ruled sheets and page-edge sheets cropped 20-120 px inside their year's frame: e and h together
+    # three series of ruled sheets plus page-edge sheets cropped 20-120 px inside their year's frame
     jit = (0.0, 2.0, -2.0, 1.0)
     ms = [_axes_measure((s, f"p{k}"), 1000.0 + jit[k], height=1000.0 - jit[k]) for s in "STU" for k in range(4)]
     crops = {"S": (20.0, 45.0, 80.0, 35.0, 60.0), "T": (30.0, 60.0, 110.0, 50.0, 90.0),
@@ -487,10 +465,8 @@ def test_year_share_fit_reaches_the_joint_fixed_point():
 
 
 def test_the_overhang_table_holds_the_mixtures_exact_masses_on_fixed_cells(drawn_fit):
-    # the posterior predictive on fixed cells of o: each cell h's mass, against plain normal distribution differences
-    # summed over the components (in range); h's total, the mass beyond the page included, is 1; the cells come from
-    # the year's spread and the pages, never from h; the first edge is far below a px, the last past the page side
-    # plus the year's reach
+    # cell masses against plain normal differences; total 1; edges independent of h, the first far below a px, the
+    # last past the page side plus the year's reach
     _, (h, _, _, _) = drawn_fit
     tab = measure.overhang_table(h, OH_YEAR, 5000.0)
     e = np.asarray(tab.edges)
@@ -511,9 +487,8 @@ def test_the_overhang_table_holds_the_mixtures_exact_masses_on_fixed_cells(drawn
 
 
 def test_the_mixtures_masses_are_exact_in_both_tails():
-    # h's mass over spans of o, from 1e-40 px to 1e45 px (beyond float64's range of a plain tail at both ends),
-    # against plain normal distribution differences summed over the components where those are in range; spans at
-    # o <= 0 hold nothing
+    # spans of o from 1e-40 to 1e45 px against plain normal differences where those are in range; o <= 0 holds
+    # nothing
     h = spreads.Family("log px", (0.5, 0.3, 0.2), (3.8, 4.4, 3.0), (1.2, 0.9, 1.9))
     o = np.r_[-5.0, 0.0, np.geomspace(1e-40, 1e45, 600)]
     got = measure._mix_log_mass(h, o)
@@ -525,7 +500,7 @@ def test_the_mixtures_masses_are_exact_in_both_tails():
     with np.errstate(divide="ignore"):
         want = np.where(o[1:] > 0, np.log(want), -np.inf)
     assert np.isneginf(got[0]) and np.isneginf(want[0])
-    assert np.isfinite(got[1:]).all()  # every span of o > 0 holds mass, in logs, never rounded to 0
+    assert np.isfinite(got[1:]).all()  # never rounded to 0
     fin = np.isfinite(want) & (want > -700)
     np.testing.assert_allclose(got[fin], want[fin], rtol=1e-12, atol=1e-9)
-    assert got[1] < -745 and got[-1] < -745  # beyond float64's range of a plain tail at both ends
+    assert got[1] < -745 and got[-1] < -745  # past a plain float64 tail at both ends
