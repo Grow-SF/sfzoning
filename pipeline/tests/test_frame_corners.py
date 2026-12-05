@@ -526,3 +526,30 @@ def test_a_box_on_its_printed_rules_is_found_with_the_frame_rules_read_about_one
     piece = corners.corner_piece(net_out, fr, ("bottom", "right"))
     box, d1, d2 = corners._box(geom, ("bottom", "right"), piece, lines, model)
     assert all(abs(_box_edge_px(box, s) - tr["box_inner"][s]) <= 1 for s in ("bottom", "right"))
+
+
+def test_the_opposite_sides_rule_is_no_box_edge_where_it_wobbles_inward_of_the_side():
+    # 1935 p06's right frame rule (2 px across here, 2-3 px on the scan) wobbles about the right side fitted to it: at
+    # the top of the page the side lies 1.2 px outward of its inner face, at the bottom 3 px inward. Over the top left
+    # box's span the rule lay wholly inward of the side, and judged there it was a box edge 5,272 px deep. A line is
+    # judged over its own length, where the side was fitted to it: the rule straddles the side and is the side's; a
+    # rule inside the map is a box edge's candidate, and the left frame rule (outward of the left side) is not
+    h, w = 1800, 2400
+    fr = geometry.Frame(0.0)
+    for s in SIDES:
+        fr.offset[s] = OFFS[s]
+    geom = corners._Geom(fr, 0.0, (h, w))
+    side_u = w / 2 - OFFS["right"]
+    v = np.arange(-h // 2 + OFFS["top"], h // 2 - OFFS["bottom"] + 1)
+    wobble = -3.0 + 6.0 * (v - v[0]) / (v[-1] - v[0])            # the inner face, -3 px at the top to +3 at the bottom
+
+    def vline(inner_min, thick):
+        return snap.RuleLine(False, v, inner_min, inner_min + thick, 0.9996, 1e4)
+
+    right = vline(side_u + wobble, 2.0)
+    top_span = v < v[0] + 300
+    assert np.median(right.inner_max[top_span]) < side_u          # inward of the side over the box's span
+    inner = vline(np.full(len(v), -500.0), 3.0)                    # a box's rule, inside the map
+    left = vline(np.full(len(v), -w / 2 + OFFS["left"] - 5.0), 5.0)  # the left frame rule, outward of the left side
+    for side in ("left", "right"):
+        assert [ln is inner for ln in corners._inside(geom, side, [right, inner, left])] == [True]

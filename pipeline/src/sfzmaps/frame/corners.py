@@ -27,8 +27,8 @@ radius posterior in place of its own; the same terms as the page alone (`_page_d
 - **legend box**: the box fitted to the piece by region (+1 on piece px, -1 on the frame's other px), then each of its
   two inner edges snapped to a printed rule as a side is (`snap.snap_edge` with the measured box-edge spread; no page
   edge: a box edge is a printed rule), so between close rules the one nearer the map wins (label rule 3). Each edge's
-  candidates are only the rules strictly between the corner's side and the frame's opposite side (a box lies inside
-  the frame), each charged only for the rules between it and that opposite side. Offered only when both edges land on
+  candidates are only the rules lying between the corner's side and the frame's opposite side (`_inside`: a box lies
+  inside the frame), each charged only for the rules between it and that opposite side. Offered only when both edges land on
   such a rule: a box edge never lies on blank paper.
 - **fillet**: offered only between two framed sides (every labelled arc is). The radius is the inner face of the
   printed arc ink nearest the map (label rule 2): each stroke of ink in the corner (one connected piece, pooled across
@@ -374,10 +374,34 @@ def _span_cols(span: tuple[float, float]) -> np.ndarray:
     return np.arange(lo, hi + 1, dtype=np.float64) if hi >= lo else np.array([(span[0] + span[1]) / 2.0])
 
 
+def _inside(geom: _Geom, side: str, lines: list[RuleLine]) -> list[RuleLine]:
+    """The rule lines of `side`'s family that lie inside the frame between `side` and its opposite side, the lines a
+    box edge parallel to `side` may lie on (a box lies inside the frame): a line whose face toward `side` lies inward
+    of `side`'s line and whose face toward the opposite side lies short of that side's line, each over the line's own
+    columns (the median of the per-column differences, the side's line taken at each column). Each side was fitted
+    to its rule's inner face over the rule's whole length (`snap.snap_frame`), so over that length the side lies
+    between the rule's two faces in the median, and the rule's far face beyond it by the rule's thickness, whatever
+    the rule's local wobble about the fitted line (on 1935 p06 the right side lies 1.2 px outward of its rule's inner
+    face at the top of the page and 3 px inward of it at the bottom). A side on the page edge has no rule of its
+    own; its line is the page's edge."""
+    o = OPPOSITE[side]
+    i = INWARD[side]
+    out = []
+    for ln in lines:
+        if ln.horizontal != (side in ("top", "bottom")):
+            continue
+        al = ln.cols.astype(np.float64)
+        near, far = (ln.inner_min, ln.inner_max) if i > 0 else (ln.inner_max, ln.inner_min)  # toward side, toward o
+        if (np.median(i * near - geom.side_e(side, al)) > 0
+                and np.median(INWARD[o] * far - geom.side_e(o, al)) > 0):
+            out.append(ln)
+    return out
+
+
 def _box(geom: _Geom, corner, piece: np.ndarray, lines: list[RuleLine], model: BorderModel):
     """(CornerBox, depth across s1, depth across s2) of the corner's legend box, or None when either fitted edge has
-    no rule to snap to strictly between its corner's side and the frame's opposite side (a box lies inside the frame;
-    a rule on or beyond the opposite side is that side's, not a box edge), or lands at or outward of its side."""
+    no rule to snap to between its corner's side and the frame's opposite side (`_inside`: a box lies inside the
+    frame; a rule on or beyond either side is that side's, not a box edge), or lands at or outward of its side."""
     s1, s2 = corner
     i1, i2 = INWARD[s1], INWARD[s2]
     # the piece's extent in u and v: u and v run monotonically along a row of px, so each row's first and last px of
@@ -400,14 +424,13 @@ def _box(geom: _Geom, corner, piece: np.ndarray, lines: list[RuleLine], model: B
     c1, c2 = _span_cols(span1), _span_cols(span2)
     fitted1 = float(np.median(i1 * (geom.side_e(s1, c1) + A)))
     fitted2 = float(np.median(i2 * (geom.side_e(s2, c2) + B)))
-    # each edge's candidates lie strictly between its corner's side and the frame's opposite side, and are charged
-    # only for the lines between them and that opposite side (`snap.side_candidates`): across coordinates as `fitted`
+    # each edge's candidates are the rules lying between its corner's side and the frame's opposite side
+    # (`_inside`), each charged only for the rules between it and that opposite side (`snap.side_candidates`, the
+    # opposite side's across coordinate over the edge's span, as `fitted`)
     o1, o2 = OPPOSITE[s1], OPPOSITE[s2]
-    ch1 = snap_edge(fitted1, i1, span1, lines, True, model.fit_box, None, model.edge_share,
-                    own=i1 * float(np.median(geom.side_e(s1, c1))),
+    ch1 = snap_edge(fitted1, i1, span1, _inside(geom, s1, lines), True, model.fit_box, None, model.edge_share,
                     opposite=INWARD[o1] * float(np.median(geom.side_e(o1, c1))))
-    ch2 = snap_edge(fitted2, i2, span2, lines, False, model.fit_box, None, model.edge_share,
-                    own=i2 * float(np.median(geom.side_e(s2, c2))),
+    ch2 = snap_edge(fitted2, i2, span2, _inside(geom, s2, lines), False, model.fit_box, None, model.edge_share,
                     opposite=INWARD[o2] * float(np.median(geom.side_e(o2, c2))))
     if ch1 is None or ch2 is None:
         return None

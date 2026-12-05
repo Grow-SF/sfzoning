@@ -19,8 +19,8 @@ is inward of the candidate and short of the opposite side: the map ends there, s
 anything beyond them are never charged (with the learned chances a frame rule reads about 1, and charging it made
 every candidate but the far frame rule pay about 10 nats for it, 1935 p06). For a side the opposite side is the
 fitted rectangle's (`_side_args`), the one place the side step knows it before the sides are paired; for a box edge
-it is the frame's (`corners._box`), and a box edge's candidates are only the lines strictly between its corner's side
-and that opposite side (a box lies inside the frame). The posterior is the score over the
+it is the frame's (`corners._box`, which also offers a box edge only the lines lying between its corner's side and
+that opposite side: a box lies inside the frame). The posterior is the score over the
 sum; the best candidate wins and its posterior is the side's certainty (owner rule: probabilities with measured
 spreads, no thresholds, windows or limits).
 
@@ -214,21 +214,17 @@ def _distance(family: Family, off: float, off_share: float, extent: float) -> fl
 
 def side_candidates(fitted: float, inward: int, span: tuple[float, float], lines: list[RuleLine], horizontal: bool,
                     family: Family, edge: float | None, edge_share: float, off_share: float, extent: float, *,
-                    opposite: float, own: float | None = None) -> list[Candidate]:
+                    opposite: float) -> list[Candidate]:
     """Every candidate a side (or an edge) at across coordinate `fitted` may snap to, over the along `span` (lo, hi),
     each with its log score: every line of the `horizontal` family with ink in the span (in the lines' order), then
     the page edge at across coordinate `edge` when given. Scores as in the module docstring, the distance term
     `_distance` (the network's edge off with chance `off_share`, uniform over `extent` px). `opposite`: the across
     coordinate of the opposite side (a side's: the fitted rectangle's; a box edge's: the frame's); a candidate is
-    charged only for the lines strictly inward of it and strictly short of `opposite` (between it and the map).
-    `own`: for a box edge, the across coordinate of its corner's side: only the candidates whose ink lies strictly
-    between `own` and `opposite` are offered, the face toward `own` inward of it and the face toward `opposite` (the
-    inner edge) short of it (a box lies inside the frame; the side on its own rule lies on that rule's inner face, so
-    the rule's ink is at or outward of the side however its faces scatter; None: every candidate, as for a side). A
-    line's position is its inner edge as seen from this side (the median over the span). Empty when there is no
+    charged only for the lines strictly inward of it and strictly short of `opposite` (between it and the map), a
+    line's position its inner edge as seen from this side (the median over the span). Empty when there is no
     candidate."""
     n_span = math.floor(span[1]) - math.ceil(span[0]) + 1
-    cands = []  # (kind, inner, line index, coverage, offset, log prior x coverage x likelihood, outer)
+    cands = []  # (kind, inner, line index, coverage, offset, log prior x coverage x likelihood)
     if n_span > 0:
         for k, ln in enumerate(lines):
             if ln.horizontal != horizontal:
@@ -238,21 +234,18 @@ def side_candidates(fitted: float, inward: int, span: tuple[float, float], lines
                 continue
             cov = float(m.sum()) / n_span
             inner = float(np.median((ln.inner_max if inward > 0 else ln.inner_min)[m]))
-            outer = float(np.median((ln.inner_min if inward > 0 else ln.inner_max)[m]))
             off = inward * (fitted - inner)
             with np.errstate(divide="ignore"):
                 base = math.log1p(-edge_share) + math.log(cov) + _distance(family, off, off_share, extent)
-            cands.append(("rule", inner, k, cov, off, base, outer))
+            cands.append(("rule", inner, k, cov, off, base))
     if edge is not None:
         off = inward * (fitted - edge)
         with np.errstate(divide="ignore"):
             base = float(np.log(edge_share)) + _distance(family, off, off_share, extent)
-        cands.append(("page edge", float(edge), None, 1.0, off, base, float(edge)))
+        cands.append(("page edge", float(edge), None, 1.0, off, base))
     rules_ = [(c[1], c[3], lines[c[2]].reading) for c in cands if c[0] == "rule"]
     out = []
-    for kind, inner, line, cov, off, base, outer in cands:
-        if own is not None and not (inward * (outer - own) > 0 and inward * (opposite - inner) > 0):
-            continue  # a box edge's ink reaching its corner's side (that side's own rule or beyond) or the opposite's
+    for kind, inner, line, cov, off, base in cands:
         # the same-family lines between this candidate and the map (inward of it, short of the opposite side): the
         # chance that each, kept between it and the map, is map
         keep = sum(math.log1p(-c * r) if c * r < 1 else -math.inf
@@ -273,15 +266,15 @@ def spacing(a: Candidate, b: Candidate, side_a: str, rect: Rect) -> float:
 
 def snap_edge(fitted: float, inward: int, span: tuple[float, float], lines: list[RuleLine], horizontal: bool,
               family: Family, edge: float | None, edge_share: float, off_share: float = 0.0,
-              extent: float = 1.0, *, opposite: float, own: float | None = None) -> EdgeChoice | None:
+              extent: float = 1.0, *, opposite: float) -> EdgeChoice | None:
     """The candidate a side (or an edge) at across coordinate `fitted` snaps to, over the along `span` (lo, hi):
     the best of `side_candidates` (the network's edge off with chance `off_share`, uniform over `extent` px; 0: never
-    off; `opposite` and `own` as there). Ties go to the first (lines in order, then the page edge). None when there
+    off; `opposite` as there). Ties go to the first (lines in order, then the page edge). None when there
     is no candidate at all. When
     every candidate is impossible under the model (all scores -inf), the page edge at certainty `edge_share` and no
     log odds, or None when no page edge is offered."""
     cands = side_candidates(fitted, inward, span, lines, horizontal, family, edge, edge_share, off_share, extent,
-                            opposite=opposite, own=own)
+                            opposite=opposite)
     if not cands:
         return None
     score = np.array([c.score for c in cands])
