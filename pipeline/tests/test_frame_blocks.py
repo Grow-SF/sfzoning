@@ -3,6 +3,7 @@ import math
 
 import numpy as np
 import pytest
+from synthetic_frame import measured_model
 
 from sfzmaps.frame import blocks, shape
 from sfzmaps.frame.geometry import Frame, cost_field
@@ -64,7 +65,8 @@ def test_blocks_are_bounded_by_the_labels():
     lum[disc] = 0.5
     p[:, disc] = BLOCK_P[:, None]
     D = cost_field(p, lum)
-    got = blocks.block_shapes(p, D, np.ones((h, w), bool), Frame(), bounds, Params(0.0, 0.0, 0.0))
+    kept = np.ones((h, w), bool)
+    _, got = blocks.accept(blocks.candidates(p, D, kept, Frame(), bounds), D, kept, 0.0)
     assert got
     for b in got:
         if b.kind == "ellipse":
@@ -101,8 +103,8 @@ def test_map_shaped_false_block_is_refused():
     lam = 1.5 * arm  # between one arm's gain and the whole L's
     assert -D[L].sum() > lam
     bounds = blocks.BlockBounds(rect_max=(600.0, 100.0), ellipse_max=(300.0, 300.0))
-    got = blocks.block_shapes(p, D, np.ones((h, w), bool), Frame(), bounds, Params(0.0, 0.0, lam))
-    removed = blocks.blocks_mask(got, (h, w))
+    kept = np.ones((h, w), bool)
+    removed, _ = blocks.accept(blocks.candidates(p, D, kept, Frame(), bounds), D, kept, lam)
     assert not (removed & L).any()
     assert (removed & R).sum() >= 0.95 * R.sum()
 
@@ -178,8 +180,7 @@ def test_a_box_is_square_to_the_frame_when_the_blob_is_diagonal(phi):
 
 
 def test_ink_read_mostly_map_is_not_a_box():
-    # a legend-sized blob of ink the chances read as 34% label box and 62% map: at even odds it is map, so the box
-    # step finds no block there and the whole decision keeps its ink
+    # a legend-sized blob read 62% map, 34% removed block: map at even odds, so no block and the decision keeps it
     h, w = 400, 400
     rng = np.random.default_rng(3)
     lum, p = _blank_page(h, w)
@@ -189,8 +190,8 @@ def test_ink_read_mostly_map_is_not_a_box():
     p[:, m] = np.array([0.62, 0.04, 0.34], np.float32)[:, None]
     bounds = blocks.BlockBounds((400.0, 400.0), (400.0, 400.0))
     assert blocks.candidates(p, cost_field(p, lum), np.ones((h, w), bool), Frame(), bounds) == []
-    dec, fr, ns, bs = shape.decide(p, lum, Params(lam_notch=1e4, beta=3.0, lam_block=1e3), bounds)
-    assert bs == [] and not dec.removed.any()
+    dec, cut = shape.decide(p, p, lum, measured_model(), Params(lam_block=1e3), bounds)
+    assert cut.blocks == [] and not dec.removed.any()
     assert not (dec.deleted & m).any()
 
 
