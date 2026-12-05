@@ -40,8 +40,8 @@ the chance a side is the page edge (Jeffreys predictive of the count), the corne
 radii (log shares of the page's long side); the year's frame (`_year_fields`): the sheet-to-sheet spread of a
 series' frame size, the free size as a share of the page's side, the chance a sheet does not share its year's frame
 (the labelled sheets' expected count of exceptions under the year model itself, its Jeffreys predictive, iterated to
-its fixed point: `exception_share_field`), and the overhang a page edge cuts off a year's frame (`overhang_field`,
-ruling C's; the year model's own posterior predictive, fitted jointly with e, is `year_share_fit`, not yet wired in).
+its fixed point: `exception_share_field`), and the overhang a page edge cuts off a year's frame (the year model's own
+posterior predictive, on fixed cells of o, fitted jointly with that chance: `year_share_fit`).
 The point families are centred on 0 (their median taken off: where the border sits about the labelled sides is
 `fit_side`'s, not each point's); the fitted families keep their measured means. A family with no data is None and
 its corner kind's count 0 (never offered).
@@ -61,14 +61,14 @@ import numpy as np
 from scipy import ndimage as ndi
 from scipy import sparse
 from scipy.optimize import brentq, linprog, minimize
-from scipy.special import log_ndtr, ndtr, ndtri, stdtr, stdtrit
+from scipy.special import log_ndtr, logsumexp, ndtr, ndtri, stdtr, stdtrit
 from scipy.stats import norm
 
 from sfzmaps.frame import corners, spreads, year
 from sfzmaps.frame.border import Rect, RectFit, border_points, fit_rectangle, network_kept
 from sfzmaps.frame.geometry import CORNERS, SIDES, Canvas, CornerBox, Frame, e_along, half, uv_of
 from sfzmaps.frame.snap import Candidate
-from sfzmaps.frame.spreads import BorderModel, Family, fit_family
+from sfzmaps.frame.spreads import BorderModel, Family, OverhangTable, fit_family
 
 PARTS = ("side", "box edge", "arc")  # `PageMeasure.part` codes 0, 1, 2
 _POINT_CHUNK = 4096  # computational: border points measured against the outline at a time (memory only)
@@ -937,38 +937,6 @@ def _year_fields(measures: list[PageMeasure]) -> tuple[Family | None, dict, dict
     return year_size, free, {"series": series, "values": len(res)}, {a: len(v) for a, v in free_v.items()}
 
 
-def overhang_field(measures: list[PageMeasure]) -> tuple[spreads.Predictive | None, dict]:
-    """(overhang, fitted_on["overhang"]) of the labelled frames (ruling C): per labelled axis with a page-edge side,
-    o = (the mean size on that axis of the series' other labelled sheets ruled on both its sides) - (its labelled
-    spacing): the px of the year's frame the page edge cuts off. An overhang is positive by definition (the page edge
-    cuts part of the frame off); o <= 0 is a sheet whose frame is wider than its year's, which the exception branch
-    holds, so it is outside the support, not overhang data. The predictive of log o (`spreads.Predictive`, "log px":
-    few values, its heavier tail carries that); None with fewer than two values."""
-    sizes = {}
-    for m in measures:
-        for a, size in _frame_sizes(m).items():
-            sizes.setdefault((m.sid[0], a), []).append((tuple(m.sid), size))
-    vals, used, outside, no_ref = [], {}, [], []
-    for m in measures:
-        b = m.label.rect.beta
-        for a, (s1, s2, _) in AXES.items():
-            if not (m.label.edge[s1] or m.label.edge[s2]):
-                continue
-            refs = [x for sid, x in sizes.get((m.sid[0], a), []) if sid != tuple(m.sid)]
-            if not refs:
-                no_ref.append([*m.sid, a])
-                continue
-            o = float(np.mean(refs)) + (b[s1] + b[s2])  # the series' size less the labelled spacing -(b1 + b2)
-            if o > 0:
-                vals.append(math.log(o))
-                used.setdefault(m.sid[0], []).append([m.sid[1], a, o, len(refs)])
-            else:
-                outside.append([*m.sid, a, o])
-    fitted = {"values": len(vals), "by_series": used, "outside_support (o <= 0)": outside,
-              "no_reference_sheet": no_ref}
-    return (spreads.Predictive.of(np.array(vals), "log px") if len(vals) >= 2 else None), fitted
-
-
 # ------------------------------------------------------------------------------- the year model on the labels (fix 8)
 
 _FIXED_POINT_TOL = 1e-12  # computational: a fixed point's iterate moving by under this (absolute) has stopped
@@ -1498,10 +1466,44 @@ def _oh_locate(lik: _OhLik, e: float, fine: float, pad: float) -> _OhGrid:
                                                         float(ls.max())), lj)
 
 
+def overhang_table(h: Family, year_size: Family, page_top: float, fine: float = 1.0,
+                   low: float = 1.0) -> OverhangTable:
+    """The mixture h on log o (a `Family` on "log px") as its distribution on fixed cells of o (`OverhangTable`), the
+    form the border model stores and `year` reads: each cell's mass is h's exact mass there (`year._h_log_mass`:
+    normal distribution differences in logs, from the nearer tails, summed over the components).
+
+    The cells are fixed: edges at the multiples of `_OH_DLOG` / `fine` in log o (px), from `year_size` and the pages
+    only, never from h. The first cell, [0, o_1], lumps h's mass below o_1, the last edge at or below eps times f's
+    narrowest sd over f's reach in sds (`low` divides that bound): every term convolves h with f_k, whose log density
+    moves by at most z_eps / sd_k per px within its reach, so moving o anywhere below o_1 moves no term by more than
+    eps (o ~ 0: the frame is the page there; g, a size spread on the page's scale, is flatter still). The rest are
+    even in log o up to the first edge at or past `page_top` (the largest page side) plus f's reach: no pair's
+    x = W - d with W on a page reaches o beyond it. h's mass above the last edge is kept as the table's
+    mass beyond the page (it counts in h's total; no term sees it).
+
+    Computational: the cells' log width, o_1 and the top. Within a cell `year` spreads its mass evenly in log o (the
+    first cell's in o). Halving the width moves the labelled sheets' P(shares) by 3.1e-6 at most on the real labels
+    (the all-labels model and folds 1-3, `year_share_fit`'s `table_halving_move`; 2.4e-6 on the tests' small year,
+    bounded there by 1e-5), and the table stays within 2.9e-6 of the mixture itself there: computational accuracy,
+    far below anything that moves a cut. Lowering o_1 adds cells below and moves nothing; raising the top moves
+    P(shares) by 2e-13 (tests)."""
+    s_min = float(min(year_size.sds))
+    reach = max(abs(m) + sd * year._Z_EPS for m, sd in zip(year_size.means, year_size.sds))
+    dlog = _OH_DLOG / fine
+    k0 = math.floor(math.log(year._EPS * s_min / year._Z_EPS / low) / dlog)
+    k1 = max(k0 + 1, math.ceil(math.log(page_top + reach) / dlog))
+    edges = np.r_[0.0, np.exp(dlog * np.arange(k0, k1 + 1, dtype=np.float64))]  # on log o's multiples of dlog
+    lm = year._h_log_mass(h, edges)
+    w, m, sd = (np.asarray(v, np.float64) for v in (h.weights, h.means, h.sds))
+    beyond = float(logsumexp(np.log(w) + log_ndtr((m - math.log(edges[-1])) / sd)))
+    return OverhangTable(tuple(map(float, edges)), tuple(map(float, lm)), beyond)
+
+
 def overhang_posterior(values: list[OverhangValue], year_size: Family, free: dict, e: float, fine: float = 1.0,
                        pad: float = 0.0, grid: _OhGrid | None = None, lik: _OhLik | None = None):
     """The overhang h under the year model (ruling D), fitted on the labelled page-edge axes `values`: (h, info,
-    grid, lik), h the posterior predictive, a `Family` on "log px" (a mixture of normals on log o).
+    grid, lik), h the posterior predictive, a `Family` on "log px" (a mixture of normals on log o; `overhang_table`
+    puts it on the fixed cells of o the border model stores).
 
     Model: log o ~ N(mu, sigma), prior the Jeffreys prior of the observed values, sqrt det I(mu, log sigma), I the
     Fisher information of the labels' x under the per-value likelihood below (`_OhLik.log_prior`; each value's x
@@ -1525,8 +1527,10 @@ def overhang_posterior(values: list[OverhangValue], year_size: Family, free: dic
     run straight), `_OH_STEP` of those sds a step, widened on each side until the largest cell mass on that side is
     under eps of the largest (`pad` sds more each side). Each point is one normal on log o in h, its
     weight the point's posterior mass (density times its cell's area), components under eps of the total pruned.
-    Grid, cells and zoom are computational: `fine` divides every step, and the tests show refining and padding move
-    nothing.
+    Grid, cells and zoom are computational: `fine` divides every step. Padding moves nothing; halving every step moves
+    h's quantiles by 4.9e-5 of their value on the tests' drawn overhang (a test bounds it by 1e-4) and by ~5e-4 on the
+    real labels (each of the x-cells and the o-cells), accepted as computational accuracy: far below anything that
+    moves a cut.
 
     The likelihood keeps a plateau where h degenerates (sigma -> 0, mu -> -inf, sigma -> inf: `_plateau`); the
     Jeffreys prior of the observation vanishes there (h's moves change the x values' distribution less and less), and
@@ -1579,23 +1583,23 @@ def year_share_fit(measures: list[PageMeasure], year_size: Family | None, free: 
     so they are iterated in turn, one step of each, from e's zero-count value 1/2 / (n + 1), to their joint fixed
     point (computational stop: e moving under `_FIXED_POINT_TOL`, h a function of e on the grid fixed at the first
     step, whose edges are checked under eps of the final posterior's peak; raises after `_FIXED_POINT_CAP` steps).
-    With no overhang value or no `year_size`: h None and e from `exception_share_field` with no overhang.
-    `ImproperPosterior` propagates (`overhang_posterior`).
-
-    Not wired into `fit_border_model` yet: under the Jeffreys prior of the observation the posterior's tails are
-    polynomial, so h is a mixture of thousands of normals with sds from ~1e-3 to ~1e20 on log o, and
-    `year.infer_year`'s grids, keyed on h's narrowest component and its eps range, grow ~20 times slower (and, with
-    a free size from few sheets, too large to build)."""
+    h is the posterior predictive on fixed cells of o (`overhang_table`, its top past the labelled pages' largest
+    side), the form the year model reads at every step and the border model stores; `table_halving_move` in the
+    overhang's info is the most any labelled sheet's P(shares) moves when the table's cells are halved (its
+    computational accuracy on these labels). With no overhang value or no
+    `year_size`: h None and e from `exception_share_field` with no overhang. `ImproperPosterior` propagates
+    (`overhang_posterior`)."""
     values, no_ref = _overhang_values(measures)
     series = _labelled_series(measures)
     n = sum(len(v) for v in series.values())
     if year_size is None or not values or n == 0:
         e, on_e = exception_share_field(measures, year_size, free, None)
         return e, None, on_e, {"values": len(values), "no_reference_sheet": no_ref}
+    page_top = float(max(max(m.shape) for m in measures))
     e, grid, lik = 0.5 / (n + 1), None, None
     for it in range(1, _FIXED_POINT_CAP + 1):
         h, info, grid, lik = overhang_posterior(values, year_size, free, e, fine, grid=grid, lik=lik)
-        new, p = _share_step(series, n, year_size, free, h, e)
+        new, p = _share_step(series, n, year_size, free, overhang_table(h, year_size, page_top, fine), e)
         done = abs(new - e) < _FIXED_POINT_TOL
         e = new
         if done:
@@ -1603,9 +1607,14 @@ def year_share_fit(measures: list[PageMeasure], year_size: Family | None, free: 
     else:
         raise ValueError(f"year_share_fit: no joint fixed point after {_FIXED_POINT_CAP} steps (e {e})")
     h, info, grid, lik = overhang_posterior(values, year_size, free, e, fine, grid=grid, lik=lik)
+    tab = overhang_table(h, year_size, page_top, fine)
+    _, p2 = _share_step(series, n, year_size, free, overhang_table(h, year_size, page_top, 2 * fine), e)
+    info.update(table_cells=len(tab.log_masses), table_first_edge=tab.edges[1], table_top=tab.edges[-1],
+                table_beyond_page=math.exp(tab.log_beyond),
+                table_halving_move=max(abs(p2[sid] - v) for sid, v in p.items()))
     info.update(e=e, no_reference_sheet=no_ref,
                 by_value=[[v.series, v.sid, v.axis, v.x, v.d, v.n_ref] for v in values])
-    return float(e), h, _share_on(series, p, n, it), info
+    return float(e), tab, _share_on(series, p, n, it), info
 
 
 def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = None) -> BorderModel:
@@ -1753,12 +1762,11 @@ def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = Non
         "point_side_elsewhere_share": sf.elsewhere_share,
     }
 
-    # the year's frame (design section 2): the sheet-to-sheet spread of a series' frame size, the free size, the
-    # overhang a page edge cuts off (still ruling C's: the year model's own fit, `year_share_fit`, is not wired in
-    # yet, see its docstring), and the chance a sheet does not share its year's frame (fix 8)
+    # the year's frame (design section 2): the sheet-to-sheet spread of a series' frame size, the free size, and,
+    # fitted jointly (fixes 8 and 1), the chance a sheet does not share its year's frame and the overhang a page edge
+    # cuts off
     year_size, free, year_on, free_on = _year_fields(measures)
-    overhang, overhang_on = overhang_field(measures)
-    exception_share, share_on = exception_share_field(measures, year_size, free, overhang)
+    exception_share, overhang, share_on, overhang_on = year_share_fit(measures, year_size, free)
     fitted_on.update(year_size=year_on, free_size=free_on, exception_share=share_on, overhang=overhang_on)
     return BorderModel(point_side, point_box, point_arc, fit_side, fit_box, fit_arc, float(edge_share), counts,
                        box_depth, radius, fitted_on, page_counts, radius_within, cover["fillet"], cover["square"],

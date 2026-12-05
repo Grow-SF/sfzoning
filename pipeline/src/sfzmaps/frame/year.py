@@ -22,15 +22,15 @@ has no free predictive, no exception is possible on it (A' = -inf).
 A pair with a page-edge side is censored: the page edge cuts off part of the frame. The sheet's own frame is
 S = W + eps, eps from the year's component f_k as for a ruled pair (the sheet-to-sheet spread), and its spacing d is S
 less the overhang o = S - d > 0 the page edge cuts off; h is the measured overhang (`overhang`: the predictive of log
-o on the training labels, either a Student-t, `Predictive`, as ruling C fitted it on the positive values, or a mixture
-of normals on log o, `Family` on "log px", the posterior predictive `measure.overhang_posterior` fits under this same
-model; `_h_log_mass` takes either). So a censored pair's term is the convolution
-(f_k * h)(W - d) = integral over o > 0 of h(o) f_k(o - (W - d)): a cropped sheet may be wider than its year exactly as
-a ruled one may (no spacing is ruled out; ruling D, 2026-12-04, replacing ruling C's "d >= W is impossible", which
-assumed every cropped sheet's frame is exactly the year's). Without a year a censored pair's frame is a free size S cut
-by an overhang, (g_s * h)(d) = integral over
-S > d of g_s(S) h(S - d). With no measured overhang a censored pair carries no share evidence (-inf) and the
-exception branch weighs it by g's density at d. h is not truncated at o < W: the mass it puts on o >= W (a spacing
+o on the training labels: a Student-t, `Predictive`, as ruling C fitted it on the positive values, a mixture of normals
+on log o, `Family` on "log px", or its distribution on fixed cells of o, `OverhangTable`, the form in which
+`measure.overhang_posterior` gives the posterior predictive under this same model; `_h_log_mass` takes any). So a
+censored pair's term is the convolution (f_k * h)(W - d) = integral over o > 0 of h(o) f_k(o - (W - d)): a cropped
+sheet may be wider than its year exactly as a ruled one may (no spacing is ruled out; ruling D, 2026-12-04, replacing
+ruling C's "d >= W is impossible", which assumed every cropped sheet's frame is exactly the year's). Without a year a
+censored pair's frame is a free size S cut by an overhang, (g_s * h)(d) = integral over S > d of g_s(S) h(S - d).
+With no measured overhang a censored pair carries no share evidence (-inf) and the exception branch weighs it by g's
+density at d. h is not truncated at o < W: the mass it puts on o >= W (a spacing
 d <= 0, which no pair has) is left in, not renormalised away (reviewed and kept; at the measured overhang about 1.1%
 at W = 6216 px, 1.4% at 4807, 5.9% at 1000).
 
@@ -42,8 +42,8 @@ Units (rulings R4, R5, C, D). Every likelihood above is a density per px of the 
 branches. h's density per px, t(log o) / o, is integrable but blows up as o -> 0, so it is never taken at a point:
 in g_s * h each grid cell takes h's mass over the cell's span of o (`_h_log_mass`: distribution differences in log
 o, from the nearer tails) over the cell's width, its mean density there; f_k * h is bounded (by f_k's peak) and smooth
-on f_k's scale, so like f_k it is taken at the cell's point (`_Conv`: tabulated per component in W - d, each term h's mass
-over a cell of o times f_k's mean density there); g is taken as its mass over the cell (the prior and the free size
+on f_k's scale, so like f_k it is taken at the cell's point (`_Conv`: tabulated per component in W - d, each term h's
+mass over a cell of o times f_k's mean density there); g is taken as its mass over the cell (the prior and the free size
 in g_s * h). A sheet's own choice of
 cut (`own_choice`: an exception's, a lone sheet's, and every per-page decision with no year) weighs every pair,
 censored or not, by g's density at its spacing (ruling R4: with no year there is no overhang to charge, the cut a
@@ -74,9 +74,10 @@ Computational, not measured (tests check the step, the range and the sums):
   pair spacing of the year's sheets less f's reach to the largest plus f's reach (the largest |mean_k| +
   sd_k sqrt(-2 log eps): beyond it every component's density is below eps of its peak, so a ruled pair's term is
   constant there); above it, cells even in log W up to where g's tail is below eps, their log width step / min sd_k
-  times the smaller of g's and h's log scales (a mixture h's: its smallest component sd, `_h_log_scale`; half of it
-  at the default step: the lattice's rule on the log scale, where f_k * h and g vary there); below it one tail cell with the prior's mass beneath, where every sheet's share
-  term is negligible and so its term constant. The lower end is clipped where g's tail is below
+  times the smaller of g's and h's log scales (a mixture h's: its smallest component sd; a table's: its cells' log
+  width, `_h_log_scale`; half of it at the default step: the lattice's rule on the log scale, where f_k * h and g
+  vary there); below it one tail cell with the prior's mass beneath, where every sheet's share term is negligible and
+  so its term constant. The lower end is clipped where g's tail is below
   eps. Halving `step` refines every cell: on the tests' years it moves no choice and P(shares) by under 1e-6 (a
   test; the cell masses converge, as a density taken at a point would not). Padding the lattice range (`pad`, a test)
   moves nothing.
@@ -87,9 +88,12 @@ Computational, not measured (tests check the step, the range and the sums):
 - `_Conv`'s table of log (f_k * h): per component a lattice in x = W - d at a step of sd_k / 8 over every x the
   year's censored pairs meet (linear interpolation of the log between nodes), each node a sum over cells of o even in
   log o, 1/32 wide (h's 1/o factor moves 3% across one), from where h's lower tail holds under eps or sd_k / 1024,
-  whichever is larger (one cell from 0 beneath, where f_k is flat to z / 1024 of its sd) up to where f_k is below eps of its peak for every tabulated x (h's mass beyond is dropped: below eps of
-  every term). Each cell's term is h's mass there times f_k's mean density over it (normal distribution differences
-  in logs, `log_ndtr`): exact where either is flat across the cell. The table converges as its steps are halved
+  whichever is larger (one cell from 0 beneath, where f_k is flat to z / 1024 of its sd) up to where f_k is below eps
+  of its peak for every tabulated x (h's mass beyond is dropped: below eps of every term). A table h has no mass at
+  any o past its last edge (its mass beyond is beyond every page), so past that edge plus f_k's reach the table is
+  -inf: f_k is below eps of its peak at every o that holds mass. Each cell's term is h's mass there times f_k's mean
+  density over it (normal distribution differences in logs, `log_ndtr`): exact where either is flat across the
+  cell. The table converges as its steps are halved
   (a test, against a plain integral too).
 - A sharing sheet's pairs are scored exactly in order of an upper bound until the rest cannot move the best, the
   runner-up or the certainty at float64 resolution (`_pair_given_year`).
@@ -107,7 +111,7 @@ from scipy.special import log_ndtr, ndtr, ndtri, stdtr, stdtrit
 
 from sfzmaps.frame.border import Rect
 from sfzmaps.frame.snap import Candidate, EdgeChoice, spacing
-from sfzmaps.frame.spreads import BorderModel, Family, Predictive
+from sfzmaps.frame.spreads import BorderModel, Family, OverhangTable, Predictive
 
 AXES = {"width": ("left", "right", 1), "height": ("top", "bottom", 0)}  # axis: its two sides, its index in shape
 SIDE_ORDER = ("top", "bottom", "left", "right")
@@ -117,6 +121,8 @@ _Z_EPS = math.sqrt(-2.0 * math.log(_EPS))  # a Gaussian's density below eps of i
 _TINY_SUM = 1e-290  # computational: an exp-space sum this small is redone in logs (float64's range ends near 1e-308)
 _BLOCK = 1 << 20  # computational: elements per block of a pairs x grid sum (memory only; the sums are unchanged)
 _PAIR_BLOCK = 256  # computational: pairs scored exactly per round of `_pair_given_year` (speed only)
+_BLOCK_REL = 1e-12  # computational: a table's run of whole cells is summed directly where a difference of its
+# cumulative sums could be off by more than this share of it (eps times the sum over the run)
 
 
 @dataclass
@@ -294,16 +300,18 @@ def _log_span(fa, fb, sa, sb, log: bool) -> np.ndarray:
     return np.where(empty | np.isnan(out), -np.inf, out)
 
 
-def _h_log_mass(hp: Predictive | Family, o: np.ndarray) -> np.ndarray:
+def _h_log_mass(hp: Predictive | Family | OverhangTable, o: np.ndarray) -> np.ndarray:
     """log of the overhang h's mass over each span of o between consecutive values of `o` (last axis, increasing; an
     o <= 0 is no overhang, h has no mass below 0): (..., n - 1) from (..., n). h is either form the border model
     stores (module docstring): a `Predictive`, a Student-t on log o (`_log_cell_mass` of its standardised log
-    edges), or a `Family` on "log px", a mixture of normals on log o. For the mixture each edge's lower and upper
-    tails are summed over the components, each component's nearer tail from `ndtr` at -|z| (its other tail 1 less
-    it, never needed small: a mixture tail is small only where every component's is its nearer one), and each span's
-    mass is the difference of its edges' nearer mixture tails (`_log_span`); a span whose nearer tail is under 1e-290
-    (`_TINY_SUM`) is redone in logs (`log_ndtr`, logsumexp over the components). Computational: exact far into either
-    tail, as `_log_cell_mass`."""
+    edges), an `OverhangTable` (`_table_log_span`), or a `Family` on "log px", a mixture of normals on log o. For the
+    mixture each edge's lower and upper tails are summed over the components, each component's nearer tail from
+    `ndtr` at -|z| (its other tail 1 less it, never needed small: a mixture tail is small only where every
+    component's is its nearer one), and each span's mass is the difference of its edges' nearer mixture tails
+    (`_log_span`); a span whose nearer tail is under 1e-290 (`_TINY_SUM`) is redone in logs (`log_ndtr`, logsumexp
+    over the components). Computational: exact far into either tail, as `_log_cell_mass`."""
+    if isinstance(hp, OverhangTable):
+        return _table_log_span(hp, o)
     pos = o > 0
     if isinstance(hp, Predictive):
         mu, sc, df = _pred_args(hp)
@@ -333,15 +341,74 @@ def _h_log_mass(hp: Predictive | Family, o: np.ndarray) -> np.ndarray:
     return out
 
 
-def _h_log_scale(hp: Predictive | Family) -> float:
-    """h's scale on log o: the Student-t's scale, or the mixture's smallest component sd (computational: the finest
-    scale it varies on)."""
+def _log_minus(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """log(e^x - e^y) for y <= x (-inf where they are equal)."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out = x + np.log(-np.expm1(y - x))
+    return np.where(np.isneginf(x) | (y >= x), -np.inf, out)
+
+
+def _table_log_span(tab: OverhangTable, o: np.ndarray) -> np.ndarray:
+    """log of a table h's mass over each span between consecutive values of `o` (last axis, increasing; o <= 0 holds
+    nothing): (..., n - 1). Each span takes the part of its end cells it covers (the first cell's mass even in o, the
+    others' even in log o) and the whole cells between, those from the nearer of the cumulative sums from below and
+    from above, in logs; a run of whole cells under eps / `_BLOCK_REL` of that nearer sum, which the difference
+    cannot resolve, is summed directly (exact far into either tail and between)."""
+    e = np.asarray(tab.edges, np.float64)
+    lm = np.asarray(tab.log_masses, np.float64)
+    n = len(lm)
+    le = np.full(n + 1, -np.inf)
+    le[1:] = np.log(e[1:])
+    lw = np.empty(n)  # each cell's width in its spreading variable (o for the first, log o for the rest)
+    lw[0], lw[1:] = e[1], le[2:] - le[1:-1]
+    below = np.r_[-np.inf, np.logaddexp.accumulate(lm)]  # log mass of cells 0 .. k - 1, k = 0 .. n
+    above = np.r_[np.logaddexp.accumulate(lm[::-1])[::-1], -np.inf]  # log mass of cells k .. n - 1
+
+    oc = np.maximum(np.asarray(o, np.float64), 0.0)
+    k = np.minimum(np.searchsorted(e, oc, side="right") - 1, n)  # each value's cell; n: past the last edge
+    kc = np.minimum(k, n - 1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        pos = np.where(kc == 0, oc, np.log(np.where(oc > 0, oc, 1.0)))  # the value in its cell's variable
+        start = np.where(kc == 0, 0.0, le[kc])
+        end = np.where(kc == 0, e[1], le[kc + 1])
+        frac_lo = np.where(k < n, (pos - start) / lw[kc], 1.0)  # the share of its cell below the value
+        frac_hi = np.where(k < n, (end - pos) / lw[kc], 0.0)  # and above it
+    ka, kb = k[..., :-1], k[..., 1:]
+    pa, pb = pos[..., :-1], pos[..., 1:]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        same = (ka == kb) & (ka < n)
+        lm_a, lm_b = lm[np.minimum(ka, n - 1)], lm[np.minimum(kb, n - 1)]
+        in_cell = lm_a + np.log((pb - pa) / lw[np.minimum(ka, n - 1)])
+        part_a = np.where(ka < n, lm_a + np.log(frac_hi[..., :-1]), -np.inf)  # a's cell above a
+        part_b = np.where(kb < n, lm_b + np.log(frac_lo[..., 1:]), -np.inf)  # b's cell below b
+        i0, i1 = np.minimum(ka + 1, n), kb  # the whole cells between: i0 .. i1 - 1
+        use_below = below[i1] <= above[i0]
+        block = np.where(i1 > i0, np.where(use_below, _log_minus(below[i1], below[i0]),
+                                            _log_minus(above[i0], above[i1])), -np.inf)
+        near = np.where(use_below, below[i1], above[i0])
+        redo = (i1 > i0) & ~(block - near > math.log(_EPS / _BLOCK_REL))
+        for j in zip(*np.nonzero(redo)):
+            block[j] = np.logaddexp.reduce(lm[i0[j]:i1[j]])
+        out = np.logaddexp(np.logaddexp(part_a, block), part_b)
+    out = np.where(same, in_cell, out)
+    return np.where((ka >= n) | (oc[..., 1:] <= 0), -np.inf, out)
+
+
+def _h_log_scale(hp: Predictive | Family | OverhangTable) -> float:
+    """h's scale on log o: the Student-t's scale, the mixture's smallest component sd, or a table's cells' log width
+    (its finest log cell; computational: the finest scale it varies on)."""
+    if isinstance(hp, OverhangTable):
+        le = np.log(np.asarray(hp.edges[1:], np.float64))
+        return float(np.diff(le).min()) if len(le) > 1 else math.inf
     return _pred_args(hp)[1] if isinstance(hp, Predictive) else float(min(hp.sds))
 
 
-def _h_log_lower(hp: Predictive | Family) -> float:
-    """A log o below which h holds under eps: the Student-t's eps quantile, or for the mixture the least of its
-    components' eps quantiles (each component holds under eps there, so the mixture does too)."""
+def _h_log_lower(hp: Predictive | Family | OverhangTable) -> float:
+    """A log o below which h holds under eps: the Student-t's eps quantile, for the mixture the least of its
+    components' eps quantiles (each component holds under eps there, so the mixture does too), for a table its first
+    edge past 0 (every term is flat below it)."""
+    if isinstance(hp, OverhangTable):
+        return math.log(hp.edges[1])
     if isinstance(hp, Predictive):
         mu, sc, df = _pred_args(hp)
         return mu + float(stdtrit(df, _EPS)) * sc
@@ -351,31 +418,42 @@ def _h_log_lower(hp: Predictive | Family) -> float:
 @dataclass
 class _Conv:
     """log (f_k * h)(x), x = W - d, per component k of `year_size`: tabulated on `x0[k] + step[k] * arange(...)`
-    (`logl[k]`), interpolated linearly in the log between nodes (module docstring); `peak[k]` its largest value."""
+    (`logl[k]`), interpolated linearly in the log between nodes (module docstring); `peak[k]` its largest value;
+    `cap[k]` (a table h) the x past which it is -inf (module docstring), None: no cap."""
 
     x0: list[float]
     step: list[float]
     logl: list[np.ndarray]
     peak: np.ndarray
+    cap: list[float] | None = None
 
     def __call__(self, k: int, x: np.ndarray) -> np.ndarray:
         g = self.logl[k]
-        u = (np.asarray(x, np.float64) - self.x0[k]) / self.step[k]
+        x = np.asarray(x, np.float64)
+        past = None if self.cap is None else x > self.cap[k]
+        u = (x - self.x0[k]) / self.step[k]
+        if past is not None:
+            u = np.where(past, 0.0, u)
         if u.size and (u.min() < -1e-9 or u.max() > len(g) - 1 + 1e-9):
             raise ValueError("_Conv: x outside the tabulated range")
         i = np.clip(np.floor(u).astype(np.int64), 0, len(g) - 2)
         f = u - i
-        return g[i] * (1 - f) + g[i + 1] * f
+        out = g[i] * (1 - f) + g[i + 1] * f
+        return out if past is None else np.where(past, -np.inf, out)
 
 
-def _conv_table(fam: Family, hp: Predictive | Family, x_lo: float, x_hi: float, fine: float = 1.0) -> _Conv:
+def _conv_table(fam: Family, hp: Predictive | Family | OverhangTable, x_lo: float, x_hi: float,
+                fine: float = 1.0) -> _Conv:
     """`_Conv` of the overhang `hp` with each component of `fam` over x in [x_lo, x_hi] (module docstring; `fine`
     divides every step, a test that the table has converged)."""
     h_lo = _h_log_lower(hp)
-    x0s, steps, tabs = [], [], []
+    table = isinstance(hp, OverhangTable)
+    x0s, steps, tabs, caps = [], [], [], []
     for m, sd in zip(fam.means, fam.sds):
         step = sd / 8 / fine
-        n = max(2, math.ceil((x_hi - x_lo) / step) + 1)
+        cap = hp.edges[-1] - m + sd * _Z_EPS if table else math.inf  # past it f_k sees none of a table's mass
+        caps.append(cap)
+        n = max(2, math.ceil((min(x_hi, max(cap, x_lo)) - x_lo) / step) + 1)
         x = x_lo + step * np.arange(n, dtype=np.float64)
         # the first cell [0, o_lo]: below h's eps tail, or narrow enough that f_k moves under z / 1024 of its sd
         # across it (computational; h's heavy lower tail otherwise reaches o far below 1e-300)
@@ -397,7 +475,7 @@ def _conv_table(fam: Family, hp: Predictive | Family, x_lo: float, x_hi: float, 
         x0s.append(float(x_lo))
         steps.append(step)
         tabs.append(out)
-    return _Conv(x0s, steps, tabs, np.array([float(t.max()) for t in tabs]))
+    return _Conv(x0s, steps, tabs, np.array([float(t.max()) for t in tabs]), caps if table else None)
 
 
 def _year_conv(fam: Family, hp: Predictive | Family | None, cells: _Cells, sheets: list[AxisPairs],

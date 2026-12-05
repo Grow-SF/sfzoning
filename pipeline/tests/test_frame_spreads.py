@@ -3,8 +3,10 @@ estimated "elsewhere" share, and the border model that stores them. Every number
 "Measured values the tests draw from" table."""
 import dataclasses
 import json
+import math
 
 import numpy as np
+import pytest
 
 from sfzmaps.frame import spreads
 from synthetic_frame import measured_model
@@ -142,13 +144,38 @@ def test_border_model_json_round_trip_with_year_fields():
     assert spreads.BorderModel.from_json(json.loads(json.dumps(m.to_json()))) == m
 
 
-def test_border_model_json_round_trips_either_overhang_form():
-    # the overhang as ruling C's Student-t (a Predictive) or as the year model's posterior mixture (a Family on log px)
+def test_border_model_json_round_trips_every_overhang_form():
+    # the overhang as ruling C's Student-t (a Predictive), a mixture on log o (a Family on log px), or the year
+    # model's posterior predictive on fixed cells of o (an OverhangTable: a cell with no mass, and mass beyond)
+    table = spreads.OverhangTable((0.0, 1e-15, 2.0, 40.0, 9000.0), (-80.5, -math.inf, -0.2, -1.9), -6.25)
     for hp in (spreads.Predictive("log px", 9.0, (3.8,), ((3.24,),)),
-               spreads.Family("log px", (0.7, 0.3), (3.9, 4.4), (1.1, 1.6))):
+               spreads.Family("log px", (0.7, 0.3), (3.9, 4.4), (1.1, 1.6)), table):
         m = dataclasses.replace(_year_model(), overhang=hp)
-        back = spreads.BorderModel.from_json(json.loads(json.dumps(m.to_json())))
+        back = spreads.BorderModel.from_json(json.loads(json.dumps(m.to_json(), allow_nan=False)))
         assert back == m and type(back.overhang) is type(hp)
+
+
+def test_saved_overhangs_load_with_identical_numbers():
+    # models saved before the table form: a Student-t and a mixture overhang load bit for bit as they were written
+    d = _year_model().to_json()
+    t = {"scale": "log px", "df": 9.0, "mean": [3.7994447140441316], "cov": [[3.244549493755933]]}
+    f = {"scale": "log px", "weights": [0.25, 0.75], "means": [3.871809537023653, 4.4], "sds": [1.92, 0.1]}
+    hp = spreads.BorderModel.from_json({**d, "overhang": t}).overhang
+    assert type(hp) is spreads.Predictive and hp.to_json() == t
+    hp = spreads.BorderModel.from_json({**d, "overhang": f}).overhang
+    assert type(hp) is spreads.Family and hp.to_json() == f
+
+
+def test_an_overhang_table_holds_its_mass_and_quantiles():
+    table = spreads.OverhangTable((0.0, 1.0, 10.0, 100.0), tuple(np.log([0.1, 0.5, 0.3])), math.log(0.1))
+    assert table.total() == pytest.approx(1.0, abs=1e-15)
+    assert table.quantile(0.05) == pytest.approx(0.5)  # the first cell's mass even in o
+    assert table.quantile(0.35) == pytest.approx(math.sqrt(10.0))  # the others' even in log o
+    assert math.isinf(table.quantile(0.95))  # beyond the last edge
+    with pytest.raises(ValueError):
+        spreads.OverhangTable((1.0, 2.0), (0.0,), -math.inf)  # edges start at 0
+    with pytest.raises(ValueError):
+        spreads.OverhangTable((0.0, 2.0), (0.0, 0.0), -math.inf)  # one more edge than cells
 
 
 def test_old_model_json_loads_without_year_fields():

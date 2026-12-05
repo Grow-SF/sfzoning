@@ -19,7 +19,7 @@ import pytest
 from scipy.special import logsumexp
 from scipy.stats import norm, t
 
-from sfzmaps.frame import snap, spreads, year
+from sfzmaps.frame import measure, snap, spreads, year
 from synthetic_frame import measured_model
 
 YEAR_SIZE = spreads.Family("px", (0.6157, 0.3843), (0.75, -1.19), (7.21, 162.20))
@@ -667,3 +667,74 @@ def test_the_convolution_table_survives_a_heavy_tailed_overhang():
     hp = spreads.Predictive("log px", 7.0, (3.871809537023653,), ((3.6873179090630983,),))
     conv = year._conv_table(YEAR_SIZE, hp, -2000.0, 6000.0)
     assert all(np.isfinite(t).all() for t in conv.logl)
+
+
+# ------------------------------------------------------------------- the overhang on fixed cells of o (OverhangTable)
+
+def test_a_table_overhangs_spans_are_its_cells_split_evenly():
+    # spans at the table's edges are its cells' masses, and runs of whole cells their sums in logs (two cells far
+    # below float64's range of a plain sum, between larger ones); a span inside the first cell takes its share in o,
+    # inside another its share in log o; o <= 0 and o past the last edge (the mass beyond the page) hold nothing
+    lm = (-2.0, -1000.0, -1000.5, -0.7, -1.5)
+    tab = spreads.OverhangTable((0.0, 1.0, 2.0, 4.0, 8.0, 64.0), lm, -3.0)
+    got = year._h_log_mass(tab, np.array([-1.0, 0.0, 1.0, 2.0, 4.0, 8.0, 64.0, 100.0]))
+    assert np.isneginf(got[0]) and np.isneginf(got[-1])
+    np.testing.assert_allclose(got[1:-1], lm, rtol=1e-15)
+    assert year._h_log_mass(tab, np.array([1.0, 4.0]))[0] == pytest.approx(np.logaddexp(-1000.0, -1000.5), rel=1e-15)
+    part = year._h_log_mass(tab, np.array([0.25, 0.75, 8.0, 16.0, 24.0]))
+    want = [-2.0 + math.log(0.5), np.logaddexp.reduce([-2.0 + math.log(0.25), *lm[1:4]]),
+            -1.5 + math.log(1 / 3), -1.5 + math.log(math.log(1.5) / math.log(8))]
+    np.testing.assert_allclose(part, want, rtol=1e-14)
+    o = np.geomspace(0.5, 50.0, 200)  # spans add up to the whole
+    assert np.logaddexp.reduce(year._h_log_mass(tab, o)) == pytest.approx(
+        year._h_log_mass(tab, np.array([0.5, 50.0]))[0], rel=1e-13)
+
+
+def test_a_table_overhang_needs_no_grid_finer_than_its_cells():
+    # the year's log cells follow a table's own cell width, not the narrowest normal of the mixture it came from
+    narrow = spreads.Family("log px", (0.5, 0.5), (3.8, 4.4), (1.2, 1e-3))
+    tab = measure.overhang_table(narrow, YEAR_SIZE, float(max(PAGE)))
+    assert year._h_log_scale(narrow) == 1e-3
+    assert year._h_log_scale(tab) == pytest.approx(measure._OH_DLOG, rel=1e-9)
+
+
+def test_shares_with_a_table_overhang_match_its_mixture_and_converge():
+    # the mixture on fixed cells of o (the form the border model stores) against the plain sums under the mixture
+    # itself. Measured on the small year: the table 2.9e-6 off the mixture's own shares (the mixture 2.6e-5 off the
+    # plain sums); halving its cells moves P(shares) by 2.4e-6; lowering its first edge 1000 times adds cells below and
+    # moves nothing, a top 4 times higher 2e-13. On the real labels halving the cells moves the labelled sheets'
+    # P(shares) by 3.1e-6 at most (`measure.overhang_table`): computational accuracy, below any cut's move
+    model = dataclasses.replace(_model(), year_size=SMALL, overhang=OVERHANG_MIX)
+    sheets = _small_year(model)
+    plain = _plain_shares(sheets, model)
+
+    def shares(**kw):
+        page = kw.pop("page", 135.0)
+        m = dataclasses.replace(model, overhang=measure.overhang_table(OVERHANG_MIX, SMALL, page, **kw))
+        y = year.infer_year(sheets, m)
+        return np.array([y.sheets[s.sid].shares for s in sheets])
+
+    got = shares()
+    mix = year.infer_year(sheets, model)
+    np.testing.assert_allclose(got, [mix.sheets[s.sid].shares for s in sheets], atol=1e-5)
+    np.testing.assert_allclose(got, plain, atol=1e-4)
+    assert np.abs(shares(fine=2.0) - got).max() < 1e-5
+    assert np.array_equal(shares(low=1e3), got)
+    np.testing.assert_allclose(shares(page=540.0), got, atol=1e-12)
+
+
+def test_the_convolution_table_with_a_table_overhang_matches_a_plain_integral():
+    # (f_k * h)(x) with h the mixture on fixed cells of o: against the mixture's plain integral, and converging
+    x = np.r_[np.linspace(-1500.0, 3000.0, 451), -400.0, -0.5, 0.0, 0.5, 45.0]
+    tabs = [measure.overhang_table(OVERHANG_MIX, YEAR_SIZE, 5400.0, fine) for fine in (1.0, 4.0)]
+    conv = year._conv_table(YEAR_SIZE, tabs[0], -1600.0, 3100.0)
+    fine = year._conv_table(YEAR_SIZE, tabs[1], -1600.0, 3100.0, fine=2.0)
+    for k, (m, s) in enumerate(zip(YEAR_SIZE.means, YEAR_SIZE.sds)):
+        got = conv(k, x)
+        assert np.isfinite(got).all()
+        plain = _plain_conv(x, m, s, OVERHANG_MIX)
+        np.testing.assert_allclose(got, plain, atol=0.03)
+        assert np.abs(fine(k, x) - plain).max() < np.abs(got - plain).max()
+    past = tabs[0].edges[-1] + 20 * max(YEAR_SIZE.sds)  # beyond every page: f_k sees none of the table's mass
+    assert all(np.isneginf(year._conv_table(YEAR_SIZE, tabs[0], -10.0, past + 10)(k, np.array([past])))[0]
+               for k in range(2))
