@@ -33,6 +33,23 @@
 > - a frame rule's coverage is a beta-binomial weighted by each line's match to the label; another line's is a share
 >   near the network's edge and a log-normal length cut by the span far from it (each form chosen by held-out
 >   likelihood).
+>
+> 2026-12-06, round 4 (owner approved): nothing shared across a year is in px, since one year's scans differ in
+> resolution (1921 Section 12 is scanned at about twice the others' px and was forced to a frame half its size).
+> Sections 2 and 3 are replaced by:
+> - the year shares its frame's shape a = log(W / H) (a turned sheet's upright frame), not its size; each sheet's
+>   scale is its own, with no prior from other scans. `sheet_aspect`: a sheet's log aspect about its year's, centred
+>   components, each sheet its own (held-out 86.30 against 81.18 for one per year; 36 aspects of 10 series);
+>   `year_aspect`: the Student-t predictive of the 19 series' mean log aspects (df 18, -0.157, scale 0.081);
+> - a combo of a sheet's width pair i and height pair j (e = log(d_i / d_j)) adds, given a and the sheet's component
+>   k: both axes ruled, log N(e - a; s_k) + (log(X / d_i) + log(Y / d_j)) / 2 (the aspect's density in place of
+>   one rule's flat position prior per axis, halved between them); a cut width log Phi((a - e) / s_k), a cut height
+>   log Phi((e - a) / s_k) (the other axis and the year's shape predict the cut one); both cut 0;
+> - gone: the px year size, the free size on the page side and the px overhang. No scale-free overhang can be
+>   measured: no training label has one axis cut and the other ruled in a series with a measured aspect;
+> - the corner radius is a share of the frame's long side, not the page's (a page's size depends on its crop):
+>   predictive scale 0.072 against 0.191;
+> - duplicate scans (`inputs/<series>/duplicate_scans.csv`) are not map pages to the frame stage.
 
 Date: 2026-12-03. Extends `2026-12-03-frame-from-network-border-design.md` (the per-page method, built on this
 branch through commit 5bc6b17), whose standing rules, goals and anti-goals still bind. Status: the owner asked for
@@ -177,8 +194,8 @@ shares, it takes its most probable width pair and height pair given the year; if
 The corner evidence is computed on each sheet's frame after step 3 (its sides given the year), not before. The
 page-level corner decision (`corners._page_decision`) then sums its per-corner evidence over the year's sheets whose
 step-3 decision is "shares" (my call: a sheet's evidence counts whole or not at all; a weighted power of a
-likelihood is not a probability): one style and one radius per year, the radius as a share of each page's long side L (as
-`model.radius` is), so pages of one series that differ in size share it. Legend boxes stay per corner and per sheet.
+likelihood is not a probability): one style and one radius per year, the radius as a share of each frame's long side L
+(as `model.radius` is; round 4: it was the page's), so pages of one series that differ in size share it. Legend boxes stay per corner and per sheet.
 An exception sheet decides its corners alone, as now.
 
 ### 5. Where it runs
