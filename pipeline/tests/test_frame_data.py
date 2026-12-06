@@ -55,6 +55,16 @@ def test_map_pages_keeps_only_maps(tmp_path):
     assert page_path("1921", "a", work) == work / "1921" / "a" / "page.png"
 
 
+def test_map_pages_leaves_out_duplicate_scans(tmp_path):
+    work = _pages(tmp_path / "work", ("1921", "a"), ("1921", "b"), ("1929", "a"))
+    csv_path = tmp_path / "kinds.csv"
+    csv_path.write_text("series,sheet,kind,checked\n1921,a,map,o\n1921,b,map,o\n1929,a,map,o\n")
+    (tmp_path / "inputs" / "1921").mkdir(parents=True)
+    (tmp_path / "inputs" / "1921" / "duplicate_scans.csv").write_text('sheet,kept,reason\nb,a,"same scan, cut"\n')
+    assert map_pages(csv_path, work, tmp_path / "inputs") == [("1921", "a"), ("1929", "a")]
+    assert map_pages(csv_path, work, None) == [("1921", "a"), ("1921", "b"), ("1929", "a")]
+
+
 def test_map_counts_blank_means_one(tmp_path):
     p = tmp_path / "k.csv"
     p.write_text("series,sheet,kind,checked,maps\nA,1,map,x,\nA,2,map,x,2\nA,3,text,x,\n")
