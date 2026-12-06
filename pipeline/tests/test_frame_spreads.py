@@ -126,3 +126,43 @@ def test_border_model_round_trips_through_json():
         free_width=spreads.Predictive.of(np.log([0.84, 0.86, 0.9, 0.81]), "log share"),
         free_height=spreads.Predictive.of(np.log([0.88, 0.8, 0.85]), "log share"), overhang=table)
     assert spreads.BorderModel.from_json(json.loads(json.dumps(m.to_json(), allow_nan=False))) == m
+
+
+# the measured frame-rule coverage mixture (`synthetic_frame.COVER_FRAME`): most rules near-whole but spread to short
+# pieces, a third whole; spans as measured on the training sides, 1818 .. 6205 columns
+FRAME_MIX = ((0.664, 0.5626, 0.0778), (0.336, 265.1, 0.4625))
+SPANS = (1818, 6205)
+
+
+def _draw(rng, size):
+    """`size` sides: each share drawn from FRAME_MIX, each span uniform over SPANS, k ~ Binomial(n, share)."""
+    comp = rng.choice(2, size, p=[r[0] for r in FRAME_MIX])
+    share = rng.beta(np.array([r[1] for r in FRAME_MIX])[comp], np.array([r[2] for r in FRAME_MIX])[comp])
+    n = rng.integers(SPANS[0], SPANS[1] + 1, size)
+    return rng.binomial(n, share), n
+
+
+def test_a_beta_mixtures_log_chance_is_the_beta_binomials_without_the_binomial_coefficient():
+    from scipy.special import gammaln, logsumexp
+    from scipy.stats import betabinom
+    w, a, b = zip(*FRAME_MIX)
+    mix = spreads.BetaMix(w, a, b)
+    k, n = np.array([0, 3, 900, 1817, 1818, 6000]), np.array([1818, 1818, 1818, 1818, 1818, 6205])
+    want = logsumexp([math.log(wj) + betabinom.logpmf(k, n, aj, bj) for wj, aj, bj in FRAME_MIX], axis=0)
+    np.testing.assert_allclose(mix.logpmf(k, n), want - (gammaln(n + 1) - gammaln(k + 1) - gammaln(n - k + 1)),
+                               rtol=1e-9)
+
+
+def test_a_drawn_beta_mixture_is_recovered_by_held_out_likelihood():
+    # 600 drawn sides in 4 page folds; on 5000 fresh draws the fit loses under half the log chance per side that the
+    # best single Beta loses against the drawn mixture (measured: 0.002-0.023 against 0.08-0.10 nats over 4 draws)
+    rng = np.random.default_rng(3)
+    k, n = _draw(rng, 600)
+    mix, on = spreads.fit_beta_mix(k, n, np.arange(len(k)) % 4)
+    one, one_on = spreads.fit_beta_mix(k, n, np.zeros(len(k)))      # one group: one Beta
+    assert on["components"] >= 2 and on["values"] == 600 and one_on["components"] == 1
+    w, a, b = zip(*FRAME_MIX)
+    truth = spreads.BetaMix(w, a, b)
+    kt, nt = _draw(rng, 5000)
+    lost, lost_one = (float((truth.logpmf(kt, nt) - m.logpmf(kt, nt)).mean()) for m in (mix, one))
+    assert lost < lost_one / 2

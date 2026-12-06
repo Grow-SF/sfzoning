@@ -1,11 +1,11 @@
 """Snap each side of the fitted rectangle onto a printed rule or the page edge.
 
 Candidates for a side: the rule lines of its family (`rules.rule_labels` pieces pooled per line) and the page edge.
-Score of rule k:  (1 - e) * g1(x_k) / g0(x_k) * f(off_k) * prod_j (1 - cov_j * r_j)
+Score of rule k:  (1 - e) * P1(k_k | n) / P0(k_k | n) * f(off_k) * prod_j (1 - cov_j * r_j)
 Score of the edge:      e * f(off_edge) * prod_j (1 - cov_j * r_j)
-  e: share of sides on the page edge (`edge_share`); x = `spreads.logit_cover` of the columns of the side's span the
-  line covers; g1, g0: x's density for a side's frame rule and for any other line in the span (`cover_frame`,
-  `cover_other`); cov: the covered share; off: fitted side's offset inward of the candidate's inner face;
+  e: share of sides on the page edge (`edge_share`); k of n: the columns of the side's span the line covers; P1, P0:
+  their beta-binomial chance for a side's frame rule and for any other line in the span (`cover_frame`,
+  `cover_other`, `spreads.BetaMix`); cov = k / n; off: fitted side's offset inward of the candidate's inner face;
   f(off) = (1 - s) fit_side(off) + s / extent, with s = `side_off` (the network's edge says nothing) and extent the
   page's size across the side; r_j: line j's reading on the learned chances (`learned.apply`); j runs over the
   same-family lines between the candidate and the map (inward of it and short of the opposite side). Every number:
@@ -31,7 +31,7 @@ from scipy.special import logsumexp
 from sfzmaps.frame import rules
 from sfzmaps.frame.border import Rect, RectFit
 from sfzmaps.frame.geometry import SIDES, Canvas, Frame, Lines, half
-from sfzmaps.frame.spreads import BorderModel, Family, logit_cover
+from sfzmaps.frame.spreads import BetaMix, BorderModel, Family
 
 INWARD = {"top": 1, "bottom": -1, "left": 1, "right": -1}
 OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
@@ -176,25 +176,24 @@ def _distance(family: Family, off: float, off_share: float, extent: float) -> fl
                                   float(np.log(off_share)) - math.log(extent)))
 
 
-def cover_ratio(k: int, n: int, cover: tuple[Family, Family]) -> float:
-    """log g1(x) - log g0(x), x = `spreads.logit_cover(k, n)`: a line covering k of the span's n columns, the density
-    of a side's frame rule over that of any other line in the span (`cover` = (g1, g0), `BorderModel.cover_frame`,
-    `cover_other`). 0 when either is None (the training labels had no ruled side: no coverage evidence)."""
+def cover_ratio(k: int, n: int, cover: tuple[BetaMix, BetaMix]) -> float:
+    """log P1(k | n) - log P0(k | n): a line covering k of the span's n columns, its chance as a side's frame rule over
+    that as any other line in the span (`cover` = (P1, P0), `BorderModel.cover_frame`, `cover_other`). 0 when either
+    is None (the training labels had no ruled side: no coverage evidence)."""
     if cover[0] is None or cover[1] is None:
         return 0.0
-    x = logit_cover(k, n)
-    return float(cover[0].logpdf(x) - cover[1].logpdf(x))
+    return float(cover[0].logpmf(k, n) - cover[1].logpmf(k, n))
 
 
 def side_candidates(fitted: float, inward: int, span: tuple[float, float], lines: list[RuleLine], horizontal: bool,
                     family: Family, edge: float | None, edge_share: float, off_share: float, extent: float, *,
-                    opposite: float, cover: tuple[Family, Family]) -> list[Candidate]:
+                    opposite: float, cover: tuple[BetaMix, BetaMix]) -> list[Candidate]:
     """Every candidate for a side at across coordinate `fitted` over the along `span` (lo, hi), scored as in the
     module docstring.
 
     Candidates: each `horizontal`-family line with ink in the span (in `lines` order), then the page edge at `edge`
     if given. `opposite`: across coordinate of the opposite side; only lines strictly between a candidate and it are
-    charged. `cover`: (g1, g0) for `cover_ratio`. Empty when there is no candidate."""
+    charged. `cover`: (P1, P0) for `cover_ratio`. Empty when there is no candidate."""
     n_span = math.floor(span[1]) - math.ceil(span[0]) + 1
     cands = []  # (kind, inner, line index, coverage, offset, log prior x coverage ratio x likelihood)
     if n_span > 0:
@@ -233,7 +232,7 @@ def spacing(a: Candidate, b: Candidate, side_a: str) -> float:
 
 def snap_edge(fitted: float, inward: int, span: tuple[float, float], lines: list[RuleLine], horizontal: bool,
               family: Family, edge_share: float, *, opposite: float,
-              cover: tuple[Family, Family]) -> EdgeChoice | None:
+              cover: tuple[BetaMix, BetaMix]) -> EdgeChoice | None:
     """A box edge's best rule: `side_candidates` with no page edge and `side_off` 0; ties go to the first line.
 
     None when there is no candidate or every score is -inf."""

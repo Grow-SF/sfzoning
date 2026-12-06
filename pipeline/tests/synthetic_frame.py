@@ -52,13 +52,13 @@ COVER_COUNTS = {"fillet": 72, "fillet_none": 0, "fillet_full": 50, "square": 94,
 COVER_FILLET = ((0.4709, -1.8127, 1.3098), (0.5291, -0.0417, 0.0301))
 COVER_SQUARE = ((1.0, -4.1099, 1.5054),)
 # Side picking, `measure.rule_sides` + `measure._side_fields` on the 54 training labels (187 ruled sides of 50 pages,
-# 8709 other lines; 2026-12-05): `spreads.logit_cover` of the frame rule's and of every other line's covered columns
-# (weight, mean, sd); a labelled side's slope about the network's rectangle and its bow (mean, sd); a piece's spread
-# about its whole rule, sd(L) = exp(a + b log L) (a, b), from 10558, 5200, 2509, 1191, 541, 200 pieces of 64 .. 2048.
-COVER_FRAME = ((0.2939, 2.0332, 3.0638), (0.3220, 6.6513, 1.1567), (0.3841, 9.0039, 0.2304))
-COVER_OTHER = ((0.0579, -7.4535, 0.3618), (0.0369, -8.0991, 0.0496), (0.0968, -3.1373, 0.0649),
-               (0.2477, -2.8538, 0.1850), (0.1796, -2.2153, 0.2962), (0.0788, -1.4744, 0.1995),
-               (0.0547, -0.9567, 0.2257), (0.2095, -2.1657, 1.9779), (0.0381, 7.5438, 1.5398))
+# 8709 other lines; 2026-12-05): the frame rule's and every other line's covered columns k of the span's n, each a
+# beta-binomial mixture (weight, a, b; `spreads.fit_beta_mix`, counts by held-out likelihood over the 4 page folds);
+# a labelled side's slope about the network's rectangle and its bow (mean, sd); a piece's spread about its whole rule,
+# sd(L) = exp(a + b log L) (a, b), from 10558, 5200, 2509, 1191, 541, 200 pieces of 64 .. 2048 columns.
+COVER_FRAME = ((0.663936, 0.562588, 0.077844), (0.336064, 265.1165, 0.462467))
+COVER_OTHER = ((0.096200, 24243.20, 61241306.0), (0.102624, 13208.60, 300859.9), (0.211575, 33.32446, 550.8368),
+               (0.501896, 1.450857, 8.625621), (0.087707, 0.354600, 0.150132))
 SIDE_SLOPE = (0.000958, 0.003553)
 SIDE_BOW = (1.0042, 3.9052)
 PIECE_SLOPE = (-0.5797, -0.7780)
@@ -171,8 +171,8 @@ def measured_model():
         fitted_on={"source": "plan table", "pages": 51, "sides": 174},
         page_counts={"rounded": 18, "square": 33}, radius_within=RADIUS_WITHIN,
         cover_fillet=_family("log share", COVER_FILLET), cover_square=_family("log share", COVER_SQUARE),
-        cover_counts=dict(COVER_COUNTS), cover_frame=_family("logit cover", COVER_FRAME),
-        cover_other=_family("logit cover", COVER_OTHER), side_slope=SIDE_SLOPE, side_bow=SIDE_BOW,
+        cover_counts=dict(COVER_COUNTS), cover_frame=_beta_mix(COVER_FRAME),
+        cover_other=_beta_mix(COVER_OTHER), side_slope=SIDE_SLOPE, side_bow=SIDE_BOW,
         piece_slope=PIECE_SLOPE, piece_bow=PIECE_BOW)
 
 
@@ -188,6 +188,13 @@ def _family(scale, rows):
 
     w, mu, sd = zip(*rows)
     return spreads.Family(scale, tuple(v / sum(w) for v in w), mu, sd)
+
+
+def _beta_mix(rows):
+    from sfzmaps.frame import spreads
+
+    w, a, b = zip(*rows)
+    return spreads.BetaMix(tuple(v / sum(w) for v in w), a, b)
 
 
 def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=None, unruled=(), box=None, arcs=None,

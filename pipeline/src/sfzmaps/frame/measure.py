@@ -1652,21 +1652,23 @@ def _piece_law(lengths: np.ndarray, devs: np.ndarray) -> tuple[float, float] | N
 
 def _side_fields(measures: list[PageMeasure], slopes: list[float]) -> tuple[dict, dict]:
     """(`BorderModel` side-picking fields, fitted_on["rule_sides"]) of the labelled ruled sides (`rule_sides`):
-    cover_frame, cover_other `_family` of `spreads.logit_cover` (frame rule; every other line), groups the page folds;
+    cover_frame, cover_other `spreads.fit_beta_mix` of the covered counts k of n (frame rule; every other line),
+    groups the page folds;
     side_slope `_mean_sd` of `slopes` (fit_border_model's pass 2), side_bow of the labelled bows; piece_slope,
     piece_bow `_piece_law` of the pieces."""
     rs = [(m.fold, s, r) for m in measures for s, r in m.rule_sides.items()]
-    frame = spreads.logit_cover([r.frame for _, _, r in rs], [r.n_span for _, _, r in rs])
-    other = np.concatenate([spreads.logit_cover(r.others, r.n_span) for _, _, r in rs] or [np.zeros(0)])
+    frame_k, frame_n = [r.frame for _, _, r in rs], [r.n_span for _, _, r in rs]
+    other = np.concatenate([r.others for _, _, r in rs] or [np.zeros(0)])
+    other_n = np.concatenate([np.full(len(r.others), r.n_span) for _, _, r in rs] or [np.zeros(0)])
     other_g = np.concatenate([np.full(len(r.others), f) for f, _, r in rs] or [np.zeros(0)])
     cat = (lambda key: np.concatenate([getattr(r, key) for _, _, r in rs] or [np.zeros(0)]))  # noqa: E731
     lens = cat("piece_len")
     bows = [m.label.curve[s][2] for m in measures for s in m.rule_sides]
-    out = dict(cover_frame=_family(frame, [f for f, _, _ in rs], "logit cover")[0] if rs else None,
-               cover_other=_family(other, other_g, "logit cover")[0] if len(other) else None,
-               side_slope=_mean_sd(slopes), side_bow=_mean_sd(bows),
+    g1 = spreads.fit_beta_mix(frame_k, frame_n, [f for f, _, _ in rs]) if rs else (None, None)
+    g0 = spreads.fit_beta_mix(other, other_n, other_g) if len(other) else (None, None)
+    out = dict(cover_frame=g1[0], cover_other=g0[0], side_slope=_mean_sd(slopes), side_bow=_mean_sd(bows),
                piece_slope=_piece_law(lens, cat("piece_slope")), piece_bow=_piece_law(lens, cat("piece_bow")))
-    on = {"sides": len(rs), "other_lines": int(len(other)),
+    on = {"sides": len(rs), "other_lines": int(len(other)), "cover_frame": g1[1], "cover_other": g0[1],
           "pieces": {int(L): int((lens == L).sum()) for L in np.unique(lens)}}
     return out, on
 

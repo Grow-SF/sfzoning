@@ -282,12 +282,12 @@ def test_one_sheet_year_weighs_its_pairs_on_the_prior():
 
 
 def test_own_choice_never_takes_a_crossed_pair():
-    # the network's left edge at 300 px is far from both the frame rule at 80 (coverage 0.7) and a rule at 1100
+    # the network's left edge at 300 px is far from both the frame rule at 80 (coverage 0.9) and a rule at 1100
     # (coverage 1), past the right side, which scores best alone
     model = _model()
     w = float(PAGE[1])
     sh = _sheet(("z", "p01"), SIZE, SIZE, model=model)
-    left = [_cand(model, "rule", 80.0, 300.0, 1, w, line=0, cov=0.7),
+    left = [_cand(model, "rule", 80.0, 300.0, 1, w, line=0, cov=0.9),
             _cand(model, "rule", 1100.0, 300.0, 1, w, line=1, cov=1.0),
             _cand(model, "page edge", 0.0, 300.0, 1, w)]
     right = [_cand(model, "rule", 1080.0, 1080.0, -1, w, line=2),

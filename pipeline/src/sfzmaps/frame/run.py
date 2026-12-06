@@ -654,12 +654,14 @@ def model_stale(out: Path = OUT) -> str | None:
 
 
 def _border_stale(out: Path, meta: dict) -> str | None:
-    """Why `meta`'s border model is stale (absent, an older one without side picking's fields, or `BORDER_ROWS`
-    missing), or None."""
+    """Why `meta`'s border model is stale (absent, an older one without side picking's fields or with coverage on
+    the old logit scale rather than a `spreads.BetaMix`, or `BORDER_ROWS` missing), or None."""
     if "border" not in meta:
         return (f"{out / MODEL_DIR / 'model.json'} has no border model: it is "
                 "fitted on its dev logits, its heads kept")
-    missing = [f for f in spreads.BorderModel.PAIRS + ("cover_frame", "cover_other") if f not in meta["border"]]
+    b = meta["border"]
+    missing = [f for f in spreads.BorderModel.PAIRS + spreads.BorderModel.BETAS
+               if f not in b or (f in spreads.BorderModel.BETAS and b[f] is not None and "a" not in b[f])]
     if missing:
         return (f"{out / MODEL_DIR / 'model.json'}'s border model has no {', '.join(missing)} (an older one): it is "
                 "measured and fitted again on its dev logits, its heads kept")

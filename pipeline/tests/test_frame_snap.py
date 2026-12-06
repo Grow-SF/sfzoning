@@ -141,7 +141,7 @@ def test_a_full_frame_rule_far_from_the_network_edge_beats_a_scrap_at_the_edge()
     # 1935 p05's top (page 4140 x 5400, frame ~4700 wide): the network's edge sits in the blank margin, 130 px
     # outward of the full-length frame rule, on a scrap covering 4% of the span. side_off 0.0305: the recorded frame
     # model's (54 training labels). The frame rule reads `RULE_READING`'s innermost 0.680 and charges the scrap
-    # outward of it. By coverage odds (g1 / g0) the rule wins; by the old log(coverage) the scrap did.
+    # outward of it. By coverage odds (P1(k | n) / P0(k | n)) the rule wins; by the old log(coverage) the scrap did.
     model = dataclasses.replace(measured_model(), side_off=0.0305)
     n, h = 4701, 4140.0
     span = (-(n - 1) / 2, (n - 1) / 2)
@@ -157,6 +157,16 @@ def test_a_full_frame_rule_far_from_the_network_edge_beats_a_scrap_at_the_edge()
     old = {k: c.score - snap.cover_ratio(round(c.coverage * n), n, _cover(model)) + np.log(c.coverage)
            for k, c in by.items() if k is not None}
     assert old[1] > old[0]
+
+
+def test_coverage_odds_rise_to_a_whole_rule_and_mean_the_same_at_any_span():
+    # the measured coverage mixtures: a whole rule beats 99% beats 90% at spans of 500 .. 5000 columns, and each share
+    # scores within 0.2 nats at every span (measured: 0.04 whole, 0.12 at 99%; the old logit transform moved a whole
+    # rule by 0.4 between 1000 and 2001 columns)
+    cover = _cover()
+    by_share = {s: [snap.cover_ratio(round(s * n), n, cover) for n in (500, 1000, 2000, 5000)] for s in (1, 0.99, 0.9)}
+    assert all(f > p > q for f, p, q in zip(by_share[1], by_share[0.99], by_share[0.9]))
+    assert all(max(v) - min(v) < 0.2 for v in by_share.values())
 
 
 def test_rules_read_exactly_outside_still_snap_onto_the_frame():
