@@ -2,6 +2,16 @@
 
 > 2026-12-05: the exception branch (P(shares), the exception share e) is dropped. Every sheet of a year has the same
 > printed frame; a sheet measuring a few tens of px off is the scan distorting, which placement and the warp fix.
+>
+> 2026-12-05, later (owner approved): the 12-03 side failures came from the side picking, not from a lack of a year
+> frame. A rule's evidence was log(coverage) and a short scrap's own slant ran across the whole side. Now:
+> - a rule candidate scores log g1(cov) - log g0(cov): the coverage density of a side's frame rule over that of any
+>   other line in the span, measured on the labels (the page edge scores 0);
+> - a ruled side's slope and bow are a Gaussian posterior: prior from the labelled sides about the network's
+>   rectangle, the piece's own fit with a spread measured for pieces of its length;
+> - the year's size, corner type, corner size and style stay soft priors with measured spreads (owner: sheets are
+>   "PROBABLY very similar", never a hard rule either way); each sheet's recorded way_up (inputs/page_kinds.csv) turns
+>   the year's frame for scans lying on their side (1921 Section 12, 1929/1935 p15, 1980 p34).
 
 Date: 2026-12-03. Extends `2026-12-03-frame-from-network-border-design.md` (the per-page method, built on this
 branch through commit 5bc6b17), whose standing rules, goals and anti-goals still bind. Status: the owner asked for
