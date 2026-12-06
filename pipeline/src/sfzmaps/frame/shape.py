@@ -126,12 +126,14 @@ def _no_region(pts: np.ndarray) -> bool:
 
 
 def sides_pass(p_net: np.ndarray, p_read: np.ndarray, lum: np.ndarray, model: BorderModel,
-               labels: tuple[np.ndarray, int] | None = None, sid: tuple = ()) -> SidesRecord | None:
+               labels: tuple[np.ndarray, int] | None = None, sid: tuple = (),
+               turned: bool = False) -> SidesRecord | None:
     """Steps 1-3 of the module on one page, as sheet `sid` of its year; None with no map region (then the page stays
     out of the year and `decide` cuts it at the page edges).
 
     `p_net` (3, h, w): the network's chances, for the border; `p_read`: the learned chances (`learned.apply` with the
-    same `labels`), for the rule lines' readings. `labels`: `rules.rule_labels(lum)`, computed when None."""
+    same `labels`), for the rule lines' readings. `labels`: `rules.rule_labels(lum)`, computed when None. `turned`:
+    the scan lies on its side (`year.SheetSides`)."""
     if labels is None:
         labels = rules.rule_labels(lum)
     lum = np.asarray(lum, np.float32)
@@ -142,14 +144,14 @@ def sides_pass(p_net: np.ndarray, p_read: np.ndarray, lum: np.ndarray, model: Bo
     fit = border.fit_rectangle(pts, shape, model.point_side)
     lines = snap.rule_lines(labels, lum, p_read, fit.rect)
     cands = snap.candidates_of(fit, lines, model, shape)
-    return SidesRecord(pts, fit, lines, cands, shape, year.sheet_sides(sid, shape, cands), labels)
+    return SidesRecord(pts, fit, lines, cands, shape, year.sheet_sides(sid, shape, cands, turned), labels)
 
 
 def _framed(record: SidesRecord, model: BorderModel,
             sheet_year: year.SheetYear | None) -> tuple[Frame, dict[str, snap.EdgeChoice]]:
     """(frame, sides) snapped (`snap.snap_frame`) on `sheet_year.sides`, or with no year on `year.own_choice`."""
     chosen = year.own_choice(record.sheet, model) if sheet_year is None else sheet_year.sides
-    return snap.snap_frame(record.fit, record.lines, record.shape, chosen)
+    return snap.snap_frame(record.fit, record.lines, record.shape, chosen, model)
 
 
 def _net_out(p_net: np.ndarray) -> np.ndarray:

@@ -14,7 +14,8 @@ import numpy as np
 from scipy.special import gammaln, logsumexp
 from scipy.stats import norm
 
-SCALES = ("px", "log share", "log px")  # "log share": log(size / page side); "log px": log(size in px)
+SCALES = ("px", "log share", "log px", "logit cover")
+# "log share": log(size / page side); "log px": log(size in px); "logit cover": `logit_cover`
 NORM_LOG_C = np.log(np.sqrt(2 * np.pi))  # as `scipy.stats.norm` computes it
 
 
@@ -76,6 +77,12 @@ class Family:
     def from_json(cls, d: dict) -> Family:
         return cls(d["scale"], tuple(float(v) for v in d["weights"]), tuple(float(v) for v in d["means"]),
                    tuple(float(v) for v in d["sds"]))
+
+
+def logit_cover(k, n) -> np.ndarray:
+    """logit((k + 1/2) / (n + 1)) of k covered columns of n (the Jeffreys predictive share, finite at 0 and n)."""
+    q = (np.asarray(k, np.float64) + 0.5) / (np.asarray(n, np.float64) + 1.0)
+    return np.log(q) - np.log1p(-q)
 
 
 def _robust_sd(x: np.ndarray) -> float:
@@ -338,7 +345,12 @@ class BorderModel:
     1 / page size across the side), Jeffreys predictive as `edge_share`; `year_size` sheet-to-sheet spread of a
     series' frame size about its mean (px; widths and heights pooled, page-edge axes left out); `free_width`,
     `free_height` log(frame size / page side); `overhang` (`OverhangTable`) the px a page edge cuts off a frame
-    (`measure.overhang_fit`)."""
+    (`measure.overhang_fit`).
+    Side picking (`snap`), per labelled ruled side (`measure.rule_sides`): `cover_frame`, `cover_other` the
+    `logit_cover` of the frame rule's covered columns of the span and of every other same-family line's;
+    `side_slope`, `side_bow` (mean, sd) of the labelled side's slope (px inward per px along) about the network's
+    fitted rectangle and of its bow (px inward at the middle); `piece_slope`, `piece_bow` (a, b) of a piece's spread
+    about its whole rule, sd(L) = exp(a + b log L) for a piece of L columns (slope: px per px; bow: px)."""
 
     point_side: Family | None
     point_box: Family | None
@@ -361,10 +373,17 @@ class BorderModel:
     free_width: Predictive | None = None
     free_height: Predictive | None = None
     overhang: OverhangTable | None = None
+    cover_frame: Family | None = None
+    cover_other: Family | None = None
+    side_slope: tuple[float, float] | None = None
+    side_bow: tuple[float, float] | None = None
+    piece_slope: tuple[float, float] | None = None
+    piece_bow: tuple[float, float] | None = None
 
     FAMILIES = ("point_side", "point_box", "point_arc", "fit_side", "fit_box", "fit_arc", "cover_fillet",
-                "cover_square", "year_size")
+                "cover_square", "year_size", "cover_frame", "cover_other")
     PREDICTIVES = ("box_depth", "radius", "free_width", "free_height")
+    PAIRS = ("side_slope", "side_bow", "piece_slope", "piece_bow")
 
     def to_json(self) -> dict:
         d = {f: (None if getattr(self, f) is None else getattr(self, f).to_json())
@@ -374,6 +393,7 @@ class BorderModel:
                  radius_within=None if self.radius_within is None else float(self.radius_within),
                  cover_counts=None if self.cover_counts is None else {k: int(v) for k, v in self.cover_counts.items()},
                  side_off=float(self.side_off), fitted_on=self.fitted_on)
+        d.update({f: (None if getattr(self, f) is None else [float(v) for v in getattr(self, f)]) for f in self.PAIRS})
         return d
 
     @classmethod
@@ -381,6 +401,7 @@ class BorderModel:
         fams = {f: (None if d[f] is None else Family.from_json(d[f])) for f in cls.FAMILIES}
         fams.update({f: (None if d[f] is None else Predictive.from_json(d[f])) for f in cls.PREDICTIVES})
         fams["overhang"] = None if d["overhang"] is None else OverhangTable.from_json(d["overhang"])
+        fams.update({f: (None if d[f] is None else (float(d[f][0]), float(d[f][1]))) for f in cls.PAIRS})
         return cls(**fams, edge_share=float(d["edge_share"]),
                    corner_counts={k: int(v) for k, v in d["corner_counts"].items()}, fitted_on=d["fitted_on"],
                    page_counts={k: int(v) for k, v in d["page_counts"].items()},

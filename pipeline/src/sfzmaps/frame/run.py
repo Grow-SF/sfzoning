@@ -275,8 +275,9 @@ def sample_patch_logits(zs: Sequence[np.ndarray], cls: np.ndarray, lum: np.ndarr
 @dataclasses.dataclass(frozen=True, eq=False)
 class PageJob:
     """One page's work: scan, each head's patch logits `zs`, temperature, maps, block bounds, learned chances, border
-    model, and `labels` (the label folder, for scoring). The year fields are `shape.decide`'s, set by `_with_years`
-    (None for a page alone); `record` carries no rule labels and `year_frame` no per-sheet choices."""
+    model, and `labels` (the label folder, for scoring); `turned` the scan lies on its side (`data.turned_sheets`).
+    The year fields are `shape.decide`'s, set by `_with_years` (None for a page alone); `record` carries no rule
+    labels and `year_frame` no per-sheet choices."""
 
     sid: SheetId
     page: Path
@@ -292,6 +293,7 @@ class PageJob:
     year_frame: year.Year | None = None
     year_corners: corners.YearCorners | None = None
     page_corners: corners.PageCorners | None = None
+    turned: bool = False
 
 
 def _load(job: PageJob) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple]:
@@ -307,7 +309,7 @@ def sides_page(job: PageJob) -> shape.SidesRecord | None:
     """`shape.sides_pass` of the job's page (a worker), or None with no map region. The record returns without its
     rule labels (a full-page image); `_load` recomputes them in later passes."""
     lum, p_net, p_learned, labels = _load(job)
-    record = shape.sides_pass(p_net, p_learned, lum, job.border, labels, job.sid)
+    record = shape.sides_pass(p_net, p_learned, lum, job.border, labels, job.sid, job.turned)
     return None if record is None else dataclasses.replace(record, labels=None)
 
 
@@ -480,7 +482,8 @@ def fit_chances(train: Sequence[SheetId], dev: dict, temperature: float) -> dict
 
 @dataclasses.dataclass(frozen=True, eq=False)
 class BorderJob:
-    """One training sheet's border measure: scan, label folder, dev logits per seed, temperature, fold."""
+    """One training sheet's border measure: scan, label folder, dev logits per seed, temperature, fold, and whether
+    the scan lies on its side (`data.turned_sheets`)."""
 
     sid: SheetId
     page: Path
@@ -488,14 +491,17 @@ class BorderJob:
     temperature: float
     fold: int
     labels: Path
+    turned: bool = False
 
 
 def border_jobs(sheets: Sequence[SheetId], dev: dict, temperature: float, folds: Sequence[Sequence],
                 work: Path, labels: Path) -> list[BorderJob]:
     """One `BorderJob` per sheet; `fold` the index in `folds` of the fold holding it."""
     fold_of = {tuple(s): k for k, f in enumerate(folds) for s in f}
+    turned = data.turned_sheets(data.PAGE_KINDS)
     return [BorderJob(sid=sid, page=data.page_path(*sid, work=work), zs=tuple(dev[sid]),
-                      temperature=float(temperature), fold=fold_of[sid], labels=labels) for sid in sheets]
+                      temperature=float(temperature), fold=fold_of[sid], labels=labels, turned=sid in turned)
+            for sid in sheets]
 
 
 def border_measure(job: BorderJob) -> measure.PageMeasure | None:
@@ -506,7 +512,8 @@ def border_measure(job: BorderJob) -> measure.PageMeasure | None:
         log.warning("%s/%s: %d map outlines in its label, not one: its border is not measured", *job.sid, len(polys))
         return None
     lum = data.load_luminance(job.page)
-    return measure.page_measure(job.sid, job.fold, chances(job.zs, lum.shape, job.temperature), polys[0], lum)
+    return measure.page_measure(job.sid, job.fold, chances(job.zs, lum.shape, job.temperature), polys[0], lum,
+                                job.turned)
 
 
 def _measure_line(m: measure.PageMeasure | None) -> str:
@@ -647,10 +654,15 @@ def model_stale(out: Path = OUT) -> str | None:
 
 
 def _border_stale(out: Path, meta: dict) -> str | None:
-    """Why `meta`'s border model is stale (absent, or `BORDER_ROWS` missing), or None."""
+    """Why `meta`'s border model is stale (absent, an older one without side picking's fields, or `BORDER_ROWS`
+    missing), or None."""
     if "border" not in meta:
         return (f"{out / MODEL_DIR / 'model.json'} has no border model: it is "
                 "fitted on its dev logits, its heads kept")
+    missing = [f for f in spreads.BorderModel.PAIRS + ("cover_frame", "cover_other") if f not in meta["border"]]
+    if missing:
+        return (f"{out / MODEL_DIR / 'model.json'}'s border model has no {', '.join(missing)} (an older one): it is "
+                "measured and fitted again on its dev logits, its heads kept")
     if not (out / MODEL_DIR / BORDER_ROWS).is_file():
         return f"{out / MODEL_DIR / BORDER_ROWS} is missing: the border model is fitted again on the dev logits"
     return None
@@ -865,10 +877,11 @@ def _final_jobs(sids: Sequence[SheetId], heads: list, meta: dict, out: Path, cou
     border model."""
     bounds, border = _bounds(meta["bounds"]), spreads.BorderModel.from_json(meta["border"])
     fitted = learned.Chances.from_json(meta["chances"])
+    turned = data.turned_sheets(data.PAGE_KINDS)
     return {sid: PageJob(sid=sid, page=data.page_path(*sid, work=data.WORK),
                          zs=tuple(layout.head_logits(h, load_features(out, sid)) for h in heads),
                          temperature=float(meta["temperature"]), maps=counts[sid], bounds=bounds, chances=fitted,
-                         border=border, labels=labels) for sid in sids}
+                         border=border, labels=labels, turned=sid in turned) for sid in sids}
 
 
 def _series_pages(series, extra: Sequence[SheetId] = ()) -> list[SheetId]:
@@ -892,6 +905,7 @@ def score_dev(out: Path = OUT) -> dict:
     train = [tuple(s) for s in meta["sheets"]]
     logits = load_dev_logits(out)
     counts = data.map_counts(data.PAGE_KINDS)
+    turned = data.turned_sheets(data.PAGE_KINDS)
     measures = measure.load_measures(out / MODEL_DIR / BORDER_ROWS)
     borders = pool_map(measure.fit_border_model, [[m for m in measures if m.fold != k]
                                                   for k in range(len(meta["folds"]))],
@@ -908,7 +922,7 @@ def score_dev(out: Path = OUT) -> dict:
             sources[key] = PageJob(sid=sid, page=data.page_path(*sid, work=data.WORK), zs=tuple(logits[sid]),
                                    temperature=float(meta["temperature"]), maps=counts[sid], bounds=bounds,
                                    chances=learned.Chances.from_json(meta["chances"]), border=border,
-                                   labels=data.LABELS)
+                                   labels=data.LABELS, turned=sid in turned)
             others = [(FINAL, p) for p in pages if p[0] == sid[0] and p not in set(held)]
             groups.append(YearGroup(border, [*others, key], {key: sources[key]}))
     decided = _with_years(groups, sources, "dev")

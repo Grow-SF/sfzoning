@@ -566,9 +566,10 @@ def test_the_border_is_measured_on_every_training_sheet_held_out(fake_world, mon
     labelled, out = fake_world
     seen, real = [], measure.page_measure
 
-    def spy(sid, fold, p_net, polygon, lum):
+    def spy(sid, fold, p_net, polygon, lum, turned):
         seen.append((tuple(sid), fold, np.array(p_net)))
-        return real(sid, fold, p_net, polygon, lum)
+        assert not turned                                   # page_kinds.csv has no way_up: every scan upright
+        return real(sid, fold, p_net, polygon, lum, turned)
     monkeypatch.setattr(measure, "page_measure", spy)
     fitted = run.fit("cpu", out)
     logits = run.load_dev_logits(out)
@@ -839,8 +840,8 @@ def test_dev_scoring_leaves_the_fold_out_of_the_year(fake_world, spy_infer_year,
     monkeypatch.setattr(run, "sides_page", spy_sides)
     no_region, real = set(), shape.sides_pass
 
-    def spy(p_net, p_read, lum, model, labels=None, sid=()):
-        got = real(p_net, p_read, lum, model, labels, sid)
+    def spy(p_net, p_read, lum, model, labels=None, sid=(), turned=False):
+        got = real(p_net, p_read, lum, model, labels, sid, turned)
         if got is None:
             no_region.add(sid)
         return got

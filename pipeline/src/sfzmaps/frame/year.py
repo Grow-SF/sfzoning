@@ -8,6 +8,9 @@ score q = score_a + score_b (logs), censored if either side is a page edge. With
   f_k, pi_k: `year_size` components (px); h: `overhang`, the px o = S - d > 0 a page edge cuts off the sheet's frame
   S, S - W ~ f_k; g = t(log(W / P)) / W, `free_width`/`free_height` on the year's median page side P (none: flat). All
   measured by `measure.fit_border_model`. No overhang: censored pairs drop out of A.
+Axes are the year's: a scan lying on its side (`SheetSides.turned`, its way_up +-90 in inputs/page_kinds.csv)
+measures the year's width with its top/bottom pairs and its height with its left/right pairs, its page sides (for
+P and g) taken likewise (`page_axis`).
 Pairs with d <= 0 or q = -inf are dropped. A sheet with pairs in both A and B is in the year: per axis it takes the
 pair maximising q + log of its L_k integrated against the posterior without its T_s (a lone sheet's: the prior).
 Any other sheet takes `own_choice`. Sides report the pair's posterior among the axis' pairs as certainty and its log
@@ -26,6 +29,7 @@ from sfzmaps.frame.snap import Candidate, EdgeChoice, spacing
 from sfzmaps.frame.spreads import BorderModel, Family, OverhangTable, Predictive
 
 AXES = {"width": ("left", "right", 1), "height": ("top", "bottom", 0)}  # axis: (side a, side b, index in shape)
+_ACROSS = {"width": "height", "height": "width"}
 SIDE_ORDER = ("top", "bottom", "left", "right")
 _LOG_2PI_HALF = 0.5 * math.log(2 * math.pi)
 _EPS = float(np.finfo(np.float64).eps)
@@ -49,15 +53,31 @@ class AxisPairs:
     b: np.ndarray
 
 
+def page_axis(axis: str, turned: bool) -> str:
+    """The page axis measuring the year's `axis`: the other one on a scan lying on its side."""
+    return _ACROSS[axis] if turned else axis
+
+
 @dataclass
 class SheetSides:
-    """A sheet's side candidates (`snap.candidates_of`) and its pairs per axis; `shape` the page's (h, w)."""
+    """A sheet's side candidates (`snap.candidates_of`) and its pairs per page axis; `shape` the page's (h, w);
+    `turned` the scan lies on its side, so its width pairs measure the year's height and its height pairs the year's
+    width (`page_axis`)."""
 
     sid: tuple
     shape: tuple[int, int]
     cands: dict[str, list[Candidate]]
     width: AxisPairs
     height: AxisPairs
+    turned: bool = False
+
+    def on(self, axis: str) -> AxisPairs:
+        """The pairs measuring the year's `axis`."""
+        return getattr(self, page_axis(axis, self.turned))
+
+    def page_side(self, axis: str) -> int:
+        """The page's side (px) along the pairs measuring the year's `axis`."""
+        return self.shape[AXES[page_axis(axis, self.turned)][2]]
 
 
 @dataclass
@@ -112,11 +132,13 @@ def _pairs(ca: list[Candidate], cb: list[Candidate], side_a: str) -> AxisPairs:
     return AxisPairs(d[keep], q[keep], cens[keep], a[keep], b[keep])
 
 
-def sheet_sides(sid: tuple, shape: tuple[int, int], cands: dict[str, list[Candidate]]) -> SheetSides:
-    """The sheet's pairs on each axis from its sides' candidates (positions in the fitted rectangle's frame)."""
+def sheet_sides(sid: tuple, shape: tuple[int, int], cands: dict[str, list[Candidate]],
+                turned: bool = False) -> SheetSides:
+    """The sheet's pairs on each page axis from its sides' candidates (positions in the fitted rectangle's frame);
+    `turned`: the scan lies on its side (`SheetSides`)."""
     width = _pairs(cands["left"], cands["right"], "left")
     height = _pairs(cands["top"], cands["bottom"], "top")
-    return SheetSides(sid, (int(shape[0]), int(shape[1])), cands, width, height)
+    return SheetSides(sid, (int(shape[0]), int(shape[1])), cands, width, height, bool(turned))
 
 
 def _lse(x: np.ndarray, axis=None):
@@ -423,7 +445,7 @@ def _posterior(r: np.ndarray, k: int) -> tuple[float, float | None]:
 
 
 def _choose(sh: SheetSides, axis: str, r: np.ndarray) -> dict[str, EdgeChoice]:
-    """The axis' two sides from the pair with the highest score `r` (ties to the first)."""
+    """The page axis' two sides from the pair with the highest score `r` (ties to the first)."""
     p = getattr(sh, axis)
     side_a, side_b, _ = AXES[axis]
     k = int(np.argmax(r))
@@ -432,20 +454,22 @@ def _choose(sh: SheetSides, axis: str, r: np.ndarray) -> dict[str, EdgeChoice]:
 
 
 def _sides(sh: SheetSides, rw: np.ndarray, rh: np.ndarray) -> dict[str, EdgeChoice]:
-    ch = {**_choose(sh, "width", rw), **_choose(sh, "height", rh)}
+    """The sheet's sides from scores `rw`, `rh` of the pairs measuring the year's width and height."""
+    t = sh.turned
+    ch = {**_choose(sh, page_axis("width", t), rw), **_choose(sh, page_axis("height", t), rh)}
     return {s: ch[s] for s in SIDE_ORDER}
 
 
 def own_choice(sheet: SheetSides, model: BorderModel) -> dict[str, EdgeChoice]:
-    """The sheet's sides with no year: per axis the pair maximising q + log g_s(d), censored or not (q alone with no
-    free predictive), never each side's best alone.
+    """The sheet's sides with no year: per page axis the pair maximising q + log g_s(d), censored or not (q alone with
+    no free predictive), never each side's best alone; g the free size of the year axis it measures (`page_axis`).
 
     An axis with no pair takes its two page edges at certainty 1, or is left out if a side has no page edge."""
     out = {}
     for axis, (side_a, side_b, dim) in AXES.items():
         p = getattr(sheet, axis)
         if len(p.d):
-            lg = _free_log(p, sheet.shape[dim], getattr(model, f"free_{axis}"))
+            lg = _free_log(p, sheet.shape[dim], getattr(model, f"free_{page_axis(axis, sheet.turned)}"))
             out.update(_choose(sheet, axis, p.q if lg is None else p.q + lg))
             continue
         edges = {s: next((c for c in sheet.cands.get(s) or [] if c.kind == "page edge"), None)
@@ -476,6 +500,7 @@ def _marginal_sd(lp: np.ndarray, grid: np.ndarray) -> float:
 
 
 def _cut(sides: dict[str, EdgeChoice], axis: str) -> float:
+    """The spacing of the page `axis`' chosen sides."""
     a, b, _ = AXES[axis]
     return float(sides[b].position - sides[a].position)
 
@@ -497,17 +522,18 @@ def infer_year(sheets: list[SheetSides], model: BorderModel, step: float | None 
     if fam is None or not in_year:
         return Year(math.nan, math.nan, math.nan, math.nan, out)
     step = min(fam.sds) / 2 if step is None else float(step)
-    cw = _axis_cells([sh.width.d for sh in in_year], fam, model.free_width, hp,
-                     float(np.median([sh.shape[1] for sh in sheets])), step, pad)
-    ch = _axis_cells([sh.height.d for sh in in_year], fam, model.free_height, hp,
-                     float(np.median([sh.shape[0] for sh in sheets])), step, pad)
+    cw = _axis_cells([sh.on("width").d for sh in in_year], fam, model.free_width, hp,
+                     float(np.median([sh.page_side("width") for sh in sheets])), step, pad)
+    ch = _axis_cells([sh.on("height").d for sh in in_year], fam, model.free_height, hp,
+                     float(np.median([sh.page_side("height") for sh in sheets])), step, pad)
     with np.errstate(divide="ignore"):
         log_pi = np.log(np.asarray(fam.weights, np.float64))
     K = len(log_pi)
     combos = [(kw, kh) for kw in range(K) for kh in range(K)]
-    vw = _year_conv(fam, hp, cw, [sh.width for sh in in_year], conv_fine)
-    vh = _year_conv(fam, hp, ch, [sh.height for sh in in_year], conv_fine)
-    terms = [(_axis_terms(sh.width, cw, fam, vw), _axis_terms(sh.height, ch, fam, vh)) for sh in in_year]
+    vw = _year_conv(fam, hp, cw, [sh.on("width") for sh in in_year], conv_fine)
+    vh = _year_conv(fam, hp, ch, [sh.on("height") for sh in in_year], conv_fine)
+    terms = [(_axis_terms(sh.on("width"), cw, fam, vw), _axis_terms(sh.on("height"), ch, fam, vh))
+             for sh in in_year]
 
     def term(a, b, kw, kh):  # T_s over (W, H)
         return a[kw][:, None] + b[kh][None, :]
@@ -558,14 +584,14 @@ def infer_year(sheets: list[SheetSides], model: BorderModel, step: float | None 
         with np.errstate(divide="ignore"):
             mw = np.log(np.stack([sum(ex[(kw, kh)] @ eb[kh] for kh in range(K)) for kw in range(K)]))
             mh = np.log(np.stack([sum(ea[kw] @ ex[(kw, kh)] for kw in range(K)) for kh in range(K)]))
-        rw = _pair_given_year(sh.width, cw, mw, fam, vw)
-        rh = _pair_given_year(sh.height, ch, mh, fam, vh)
+        rw = _pair_given_year(sh.on("width"), cw, mw, fam, vw)
+        rh = _pair_given_year(sh.on("height"), ch, mh, fam, vh)
         out[sh.sid] = SheetYear(True, _sides(sh, rw, rh))
 
     lower = {}
     for axis in AXES:
-        if all(getattr(sh, axis).censored.all() for sh in in_year):
-            lower[axis] = max(_cut(out[sh.sid].sides, axis) for sh in in_year)
+        if all(sh.on(axis).censored.all() for sh in in_year):
+            lower[axis] = max(_cut(out[sh.sid].sides, page_axis(axis, sh.turned)) for sh in in_year)
     if "width" in lower:
         w, w_sd = lower["width"], math.nan
     if "height" in lower:

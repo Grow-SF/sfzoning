@@ -112,7 +112,12 @@ def test_a_frame_rule_half_read_as_map_does_not_tilt_the_cut():
     p[:, right] = np.array([0.8, 0.18, 0.02], np.float32)[:, None]
     dec, cut = shape.decide(p, p, lum, measured_model(), PARAMS, BOUNDS)
     assert abs(cut.frame.phi) <= 0.05 and abs(cut.frame.tilt["top"]) <= 0.05
-    assert dec.deleted[rule].all(), (~dec.deleted[rule]).sum()
+    # the rule is cut away but for its innermost row: on a 2400 px side the straight rule's own bow is measured to
+    # ~9 px (`PIECE_BOW`), so the side takes most of the labelled sides' +1 px bow prior (`SIDE_BOW`) and its middle
+    # sits up to 1 px outward of the rule's face; the bulge this test guards against is the rule's whole 5 px
+    inner = np.zeros(lum.shape, bool)
+    inner[top - 1] = True
+    assert dec.deleted[rule & ~inner].all(), (~dec.deleted[rule & ~inner]).sum()
 
 
 def test_a_page_read_all_outside_keeps_the_page_and_ranks_first():

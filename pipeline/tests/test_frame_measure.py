@@ -166,9 +166,28 @@ def test_a_heavy_tailed_point_family_is_centred_on_its_core():
 
 def test_measures_round_trip(tmp_path):
     sid, lum, p, poly = _pages(1)[0]
-    ms = [measure.page_measure(sid, 0, p, poly, lum)]
+    ms = [measure.page_measure(sid, 0, p, poly, lum, turned=True)]
     measure.save_measures(tmp_path / "m.npz", ms)
-    assert measure.fit_border_model(measure.load_measures(tmp_path / "m.npz")) == measure.fit_border_model(ms)
+    got = measure.load_measures(tmp_path / "m.npz")
+    assert got[0].turned and set(got[0].rule_sides) == set(ms[0].rule_sides) == set(SIDES)  # page 0: four rules
+    for s, r in ms[0].rule_sides.items():
+        q = got[0].rule_sides[s]
+        assert (q.n_span, q.frame) == (r.n_span, r.frame) and len(r.piece_len) > 0
+        for key in ("others", "piece_len", "piece_slope", "piece_bow"):
+            np.testing.assert_array_equal(getattr(q, key), getattr(r, key))
+    assert measure.fit_border_model(got) == measure.fit_border_model(ms)
+
+
+def test_rule_sides_find_each_side_s_frame_rule():
+    # the synthetic page's 5 px frame rule just outside each side covers its span; the 15 px bar further out is
+    # among the other lines; a full-length straight rule's pieces lie along it
+    sid, lum, p, poly = _pages(4)[2]                       # kind 2: the right side on the page edge, square corners
+    lf = measure.label_frame(poly, SMALL, lum)
+    rs = measure.rule_sides(lf, lum)
+    assert set(rs) == {"top", "bottom", "left"}
+    for r in rs.values():
+        assert r.frame / r.n_span > 0.99 and len(r.others) >= 1
+        assert np.all(np.abs(r.piece_slope) < 0.05)
 
 
 # ----------------------------------------------------------------------------------------------- the year's frame size
@@ -255,11 +274,27 @@ def test_free_size_and_overhang_values(synthetic_series_measures_with_edge):
     assert m.fitted_on["overhang"]["values"] == 3 and all(v[3] < 0 for v in m.fitted_on["overhang"]["by_value"])
 
 
-def _axes_measure(sid, width, width_edge=False, height=1000.0, page=(1300, 1300)):
-    """A stand-in measure with only what the year code reads: sid, the label's beta and edges, the page shape."""
+def _axes_measure(sid, width, width_edge=False, height=1000.0, page=(1300, 1300), turned=False, fold=0):
+    """A stand-in measure with only what the year code reads: sid, fold, the label's beta and edges, the page shape,
+    whether the scan lies on its side."""
     beta = {"left": -width / 2, "right": -width / 2, "top": -height / 2, "bottom": -height / 2}
     edge = {"left": width_edge, "right": False, "top": False, "bottom": False}
-    return SimpleNamespace(sid=sid, shape=page, label=SimpleNamespace(rect=SimpleNamespace(beta=beta), edge=edge))
+    return SimpleNamespace(sid=sid, fold=fold, shape=page, turned=turned,
+                           label=SimpleNamespace(rect=SimpleNamespace(beta=beta), edge=edge))
+
+
+def test_a_turned_page_counts_its_width_as_the_years_height():
+    # four upright sheets of a ~1000 x 700 px frame on 1300 x 1400 px pages, and one scan of the same frame lying on
+    # its side (700 wide, 1000 tall, page 1400 x 1300): its sizes join the year's height and width, so the spread
+    # within the series stays a few px and every free width is ~log(1000 / 1400)
+    ms = [_axes_measure(("S", f"p{k}"), 1000.0 + j, height=700.0 - j, page=(1300, 1400), fold=k)
+          for k, j in enumerate((0.0, 4.0, -3.0, 2.0))]
+    ms.append(_axes_measure(("S", "p4"), 699.0, height=998.0, page=(1400, 1300), turned=True, fold=4))
+    year_size, free, on, counts = measure._year_fields(ms)
+    assert on["series"] == {"S": {"width": 5, "height": 5}} and counts == {"width": 5, "height": 5}
+    assert max(year_size.sds) < 5
+    assert free["width"].mean[0] == pytest.approx(math.log(1000 / 1400), abs=0.003)
+    assert free["height"].mean[0] == pytest.approx(math.log(700 / 1300), abs=0.003)
 
 
 TIGHT = spreads.Family("px", (1.0,), (0.0,), (3.0,))  # a tight year: sheets within a few px of its frame

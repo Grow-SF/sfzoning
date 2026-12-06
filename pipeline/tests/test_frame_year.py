@@ -33,15 +33,19 @@ def _model():
                                free_height=FREE_H, overhang=OVERHANG)
 
 
-def _score(model, kind, off, cov, extent):
-    """`snap`'s score of a candidate the fitted side lies `off` px inward of, with no lines inward of it."""
-    prior = math.log(model.edge_share) if kind == "page edge" else math.log1p(-model.edge_share) + math.log(cov)
+def _score(model, kind, off, cov, extent, n):
+    """`snap`'s score of a candidate the fitted side lies `off` px inward of, with no lines inward of it; a rule
+    covers `cov` of the side's `n` span columns."""
+    cover = (model.cover_frame, model.cover_other)
+    prior = (math.log(model.edge_share) if kind == "page edge"
+             else math.log1p(-model.edge_share) + snap.cover_ratio(round(cov * n), n, cover))
     return prior + snap._distance(model.fit_side, off, model.side_off, extent)
 
 
-def _cand(model, kind, inner, fitted, inward, extent, line=None, cov=1.0, score=None):
+def _cand(model, kind, inner, fitted, inward, extent, line=None, cov=1.0, score=None, n=int(SIZE)):
+    """A candidate scored as `snap` (`_score`); `n`: the side's span in columns (default the year's frame size)."""
     off = inward * (fitted - inner)
-    s = _score(model, kind, off, cov, extent) if score is None else score
+    s = _score(model, kind, off, cov, extent, n) if score is None else score
     return snap.Candidate(kind, float(inner), line, cov if kind == "rule" else 1.0, float(off), float(s))
 
 
@@ -55,9 +59,10 @@ def _sheet(sid, width, height, page=PAGE, rules=True, model=None):
     cands = {}
     for s, p in pos.items():
         inward, extent = snap.INWARD[s], float(h if s in ("top", "bottom") else w)
+        n = int(width if s in ("top", "bottom") else height)
         cs = []
         if rules is True or s in rules:
-            cs.append(_cand(model, "rule", p, p, inward, extent, line=0))
+            cs.append(_cand(model, "rule", p, p, inward, extent, line=0, n=n))
         cs.append(_cand(model, "page edge", edge[s], p, inward, extent))
         cands[s] = cs
     return year.sheet_sides(sid, page, cands)
@@ -87,6 +92,33 @@ def test_all_sheets_share_the_same_frame():
         assert all(c.kind == "rule" for c in sy.sides.values())
         assert sy.sides["right"].position - sy.sides["left"].position == pytest.approx(
             sh.cands["right"][0].inner - sh.cands["left"][0].inner)
+
+
+def test_a_turned_sheet_takes_the_years_frame_turned():
+    # five upright sheets of a 1000 x 760 px frame and one scan of the same frame lying on its side (760 wide, 1000
+    # tall, its page turned too). On its left and right a decoy rule pair 1000 px apart scores 2 nats over its frame
+    # rules (scores chosen so): read as upright it matches the year's width; read turned (way_up 90) its left/right
+    # pairs measure the year's height, so it keeps its 760 px frame rules
+    model = _model()
+    W, H = 1000.0, 760.0
+    sheets = [_sheet(("y", f"p{k:02d}"), W + j, H - j, model=model) for k, j in enumerate((0.0, 2.0, -2.0, 1.0, -1.0))]
+    page = (PAGE[1], PAGE[0])
+    sh = _sheet(("y", "p05"), H, W, page=page, model=model)
+    h, w = page
+    decoy = {"left": (w - W) / 2, "right": (w + W) / 2}
+    cands = {**sh.cands}
+    for s, p in decoy.items():
+        frame = next(c for c in cands[s] if c.kind == "rule")
+        cands[s] = [*cands[s], dataclasses.replace(frame, inner=p, line=1, score=frame.score + 2.0)]
+    upright = year.infer_year(sheets + [year.sheet_sides(sh.sid, page, cands)], model)
+    turned = year.infer_year(sheets + [year.sheet_sides(sh.sid, page, cands, turned=True)], model)
+    assert upright.sheets[sh.sid].sides["left"].line == 1          # the decoy, matching the year's width
+    sy = turned.sheets[sh.sid]
+    assert sy.in_year
+    assert sy.sides["left"].line == 0 and sy.sides["right"].line == 0
+    assert sy.sides["right"].position - sy.sides["left"].position == H
+    assert sy.sides["bottom"].position - sy.sides["top"].position == W
+    assert abs(turned.w - W) < 3 and abs(turned.h - H) < 3
 
 
 # 1948 sheet 1: frame 4807 x 6216 px
@@ -250,12 +282,12 @@ def test_one_sheet_year_weighs_its_pairs_on_the_prior():
 
 
 def test_own_choice_never_takes_a_crossed_pair():
-    # the network's left edge at 300 px is far from both the frame rule at 80 (coverage 0.9) and a rule at 1100
+    # the network's left edge at 300 px is far from both the frame rule at 80 (coverage 0.7) and a rule at 1100
     # (coverage 1), past the right side, which scores best alone
     model = _model()
     w = float(PAGE[1])
     sh = _sheet(("z", "p01"), SIZE, SIZE, model=model)
-    left = [_cand(model, "rule", 80.0, 300.0, 1, w, line=0, cov=0.9),
+    left = [_cand(model, "rule", 80.0, 300.0, 1, w, line=0, cov=0.7),
             _cand(model, "rule", 1100.0, 300.0, 1, w, line=1, cov=1.0),
             _cand(model, "page edge", 0.0, 300.0, 1, w)]
     right = [_cand(model, "rule", 1080.0, 1080.0, -1, w, line=2),
@@ -433,8 +465,8 @@ def test_a_cropped_sheet_wider_than_a_loose_year_keeps_its_frame():
     sh = _sheet(("y", "p20"), 5383.0, 3590.0, page=page, model=model)
     w = float(page[1])
     sh = _with(sh, left=[_cand(model, "page edge", 0.0, 0.0, 1, w)],
-               right=[_cand(model, "rule", 5383.0, 5383.0, -1, w, line=0),
-                      _cand(model, "rule", 4991.0, 5383.0, -1, w, line=5),
+               right=[_cand(model, "rule", 5383.0, 5383.0, -1, w, line=0, n=3590),
+                      _cand(model, "rule", 4991.0, 5383.0, -1, w, line=5, n=3590),
                       _cand(model, "page edge", w, 5383.0, -1, w)])
     y = year.infer_year(sheets + [sh], model)
     sy = y.sheets[sh.sid]

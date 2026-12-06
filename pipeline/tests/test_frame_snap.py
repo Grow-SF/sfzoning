@@ -1,5 +1,7 @@
 """Snapping sides onto printed rules or the page edge (`snap`). Numbers come from the measured-values table
 (`synthetic_frame`) unless a comment says otherwise."""
+import dataclasses
+
 import numpy as np
 import pytest
 from scipy.special import logsumexp
@@ -23,6 +25,12 @@ def _snap(lum, p):
     model = measured_model()
     fr, ch = shape._framed(shape.sides_pass(p, p, lum, model), model, None)
     return fr, ch, fr.mask(lum.shape)
+
+
+def _cover(model=None):
+    """The measured coverage families (g1, g0) of `snap.cover_ratio`."""
+    model = model or measured_model()
+    return model.cover_frame, model.cover_other
 
 
 def _own(fit, lines, model, shape_):
@@ -68,8 +76,10 @@ def test_a_box_edge_whose_every_rule_is_impossible_has_no_choice():
     cols = np.arange(-1000, 1001)
     rule = snap.RuleLine(True, cols, np.full(len(cols), -890.0), np.full(len(cols), -885.0), 0.5)
     with np.errstate(over="ignore"):
-        assert snap.snap_edge(1e200, 1, (-1000.0, 1000.0), [rule], True, fam, 30 / 204, opposite=900.0) is None
-    assert snap.snap_edge(-880.0, 1, (-1000.0, 1000.0), [], True, fam, 30 / 204, opposite=900.0) is None
+        assert snap.snap_edge(1e200, 1, (-1000.0, 1000.0), [rule], True, fam, 30 / 204, opposite=900.0,
+                              cover=_cover()) is None
+    assert snap.snap_edge(-880.0, 1, (-1000.0, 1000.0), [], True, fam, 30 / 204, opposite=900.0,
+                          cover=_cover()) is None
 
 
 def test_a_frameless_page_is_four_page_edges():
@@ -89,9 +99,64 @@ def test_a_wobbly_border_over_blank_paper_keeps_the_side_on_its_rule():
 
 
 def test_side_follows_its_rule_bow():
-    lum, p, tr = make_border_page(1800, 2400, 0.3, OFFS, border=_drawn(8), bow_top=6.5)   # typed synthetic bow
+    # a sheet's long side (6600 px page, the top rule ~6270 columns): the rule's own bow is measured well enough
+    # (`PIECE_BOW` ~1.2 px there against `SIDE_BOW`'s 3.9) that the side follows it. Typed synthetic bow.
+    lum, p, tr = make_border_page(1200, 6600, 0.3, OFFS, border=_drawn(8), bow_top=6.5)
     fr, _, _ = _snap(lum, p)
     assert abs(fr.bow["top"] - 6.5) <= 1
+
+
+def _top_rule(cols, slope, bow=0.0, at=-2000.0, span=(-3000.0, 3000.0)):
+    """A 5 px horizontal top rule over `cols`, inner face (inner_max) at `at` + slope a + a bow parabola zero at the
+    span's ends."""
+    a = cols.astype(np.float64)
+    hw = (span[1] - span[0]) / 2
+    face = np.round(at + slope * a + bow * (1 - (a / hw) ** 2))
+    return snap.RuleLine(True, cols, face - 5.0, face, RULE_READING[0])
+
+
+def _slope_at_middle(q, span=(-3000.0, 3000.0)):
+    """The side's slope at the span's middle from `fit_rule_edge`'s (c0, c1, c2)."""
+    c0, c1, c2 = q
+    return c1 + 2 * c2 * (span[0] + span[1]) / 2
+
+
+def test_a_short_slanted_piece_keeps_the_rectangles_slope_and_a_long_rule_its_own():
+    # a 6001-column side (a sheet's long side). A 200-column scrap slanting 0.02 (1.1 degrees, as the slanted tops of
+    # 1929 p09 and 1935 p05) measures its slope with sd(200) ~0.009 (`PIECE_SLOPE`) against the labelled sides'
+    # 0.0036 (`SIDE_SLOPE`): the side stays near the rectangle's slope. A whole rule tilted 0.005 measures it with
+    # sd(6001) ~0.0006: the side keeps it. Either way the side runs through the rule's face.
+    model = measured_model()
+    span = (-3000.0, 3000.0)
+    short = _top_rule(np.arange(1000, 1200), 0.02)
+    q = snap.fit_rule_edge(short, 1, span, model)
+    assert abs(_slope_at_middle(q, span)) < 0.2 * 0.02
+    a_bar = short.cols.mean()
+    assert np.polyval(q[::-1], a_bar) == pytest.approx(short.inner_max.mean(), abs=1e-6)
+    whole = _top_rule(np.arange(-3000, 3001), 0.005)
+    assert _slope_at_middle(snap.fit_rule_edge(whole, 1, span, model), span) == pytest.approx(0.005, rel=0.05)
+
+
+def test_a_full_frame_rule_far_from_the_network_edge_beats_a_scrap_at_the_edge():
+    # 1935 p05's top (page 4140 x 5400, frame ~4700 wide): the network's edge sits in the blank margin, 130 px
+    # outward of the full-length frame rule, on a scrap covering 4% of the span. side_off 0.0305: the recorded frame
+    # model's (54 training labels). The frame rule reads `RULE_READING`'s innermost 0.680 and charges the scrap
+    # outward of it. By coverage odds (g1 / g0) the rule wins; by the old log(coverage) the scrap did.
+    model = dataclasses.replace(measured_model(), side_off=0.0305)
+    n, h = 4701, 4140.0
+    span = (-(n - 1) / 2, (n - 1) / 2)
+    cols = np.arange(-(n - 1) // 2, (n - 1) // 2 + 1)
+    frame = snap.RuleLine(True, cols, np.full(n, 125.0), np.full(n, 130.0), RULE_READING[0])
+    scrap_cols = cols[:round(0.04 * n)]
+    scrap = snap.RuleLine(True, scrap_cols, np.full(len(scrap_cols), -5.0), np.zeros(len(scrap_cols)), 0.5)
+    cands = snap.side_candidates(0.0, 1, span, [frame, scrap], True, model.fit_side, -300.0, model.edge_share,
+                                 model.side_off, h, opposite=4000.0, cover=_cover(model))
+    by = {c.line: c for c in cands}
+    assert by[0].offset == -130.0 and by[1].offset == 0.0 and by[1].coverage == pytest.approx(0.04, abs=1 / n)
+    assert max(cands, key=lambda c: c.score).line == 0
+    old = {k: c.score - snap.cover_ratio(round(c.coverage * n), n, _cover(model)) + np.log(c.coverage)
+           for k, c in by.items() if k is not None}
+    assert old[1] > old[0]
 
 
 def test_rules_read_exactly_outside_still_snap_onto_the_frame():
@@ -113,7 +178,7 @@ def test_a_rule_side_beyond_the_page_edge_is_the_page_edge():
     top = snap.RuleLine(True, cols, np.full(len(cols), -h / 2 - 7.0), np.full(len(cols), -h / 2 - 2.0), 0.9)
     own = _own(fit, [top], measured_model(), (h, w))
     assert own["top"].kind == "rule"
-    fr, ch = snap.snap_frame(fit, [top], (h, w), own)
+    fr, ch = snap.snap_frame(fit, [top], (h, w), own, measured_model())
     assert ch["top"].kind == "page edge" and ch["top"].line is None and ch["top"].position == -h / 2
     assert fr.offset["top"] == 0.0 and not fr.framed("top")
     assert all(ch[s].kind == "page edge" for s in ("bottom", "left", "right"))
@@ -138,7 +203,7 @@ def test_a_box_edge_takes_its_best_candidate_and_its_posterior():
             inward, span = snap.INWARD[s], rect.ends(s)
             args = (inward * rect.beta[s], inward, span, lines, s in ("top", "bottom"), model.fit_side)
             o = snap.OPPOSITE[s]
-            kw = dict(opposite=snap.INWARD[o] * rect.beta[o])
+            kw = dict(opposite=snap.INWARD[o] * rect.beta[o], cover=_cover(model))
             cands = snap.side_candidates(*args, None, model.edge_share, 0.0, 1.0, **kw)
             ch = snap.snap_edge(*args, model.edge_share, **kw)
             assert len(cands) >= 2
@@ -159,12 +224,13 @@ def test_full_rule_far_from_the_network_edge_is_within_reach():
     rule = snap.RuleLine(True, cols, np.full(len(cols), 245.0), np.full(len(cols), 250.0), RULE_READING[0])
     edge_share = measured_model().edge_share
     args = (0.0, 1, (-1000.0, 1000.0), [rule], True, fam, -294.0, edge_share)
-    kw = dict(opposite=3300.0 - 294.0)  # the page's far edge
+    kw = dict(opposite=3300.0 - 294.0, cover=_cover())  # the page's far edge
     by = {c.kind: c for c in snap.side_candidates(*args, 0.01, 3300.0, **kw)}
     assert by["rule"].offset == -250.0 and by["page edge"].offset == 294.0
     assert by["rule"].score > by["page edge"].score
-    # score = log((1 - e) cov 0.01 / 3300); with side_off 0 it is ~300 nats lower
-    off_level = np.log1p(-edge_share) + np.log(1981 / 2001) + np.log(0.01) - np.log(3300.0)
+    # score = log((1 - e) g1/g0(1981 of 2001) 0.01 / 3300); with side_off 0 it is ~300 nats lower
+    off_level = (np.log1p(-edge_share) + snap.cover_ratio(1981, 2001, _cover()) + np.log(0.01)
+                 - np.log(3300.0))
     assert by["rule"].score == pytest.approx(off_level, abs=1e-9)
     alone = {c.kind: c for c in snap.side_candidates(*args, 0.0, 3300.0, **kw)}
     assert alone["rule"].score < off_level - 300
@@ -192,8 +258,8 @@ def test_snap_frame_takes_the_chosen_sides():
     for s in SIDES:
         c = sorted(cands[s], key=lambda c: c.score)[-2]
         chosen[s] = snap.EdgeChoice(c.kind, c.inner, c.line, 0.5, None, c.offset, c.coverage)
-    own, _ = snap.snap_frame(fit, lines, lum.shape, _own(fit, lines, model, lum.shape))
-    fr, ch = snap.snap_frame(fit, lines, lum.shape, chosen)
+    own, _ = snap.snap_frame(fit, lines, lum.shape, _own(fit, lines, model, lum.shape), model)
+    fr, ch = snap.snap_frame(fit, lines, lum.shape, chosen, model)
     g = Lines(fr, *lum.shape)
     assert any(chosen[s].kind == "rule" for s in SIDES)
     for s in SIDES:
@@ -233,7 +299,7 @@ def test_a_long_rule_read_low_charges_the_candidates_outward_of_it_by_its_learne
     fam = gaussian("px", 0.0, 10.0)
     args = (float(np.median(long_rule.inner_max)), 1, rect.ends("top"))
     rest = (True, fam, snap.page_edge_across(rect, "top", rect.ends("top")), measured_model().edge_share, 0.0, 1.0)
-    kw = dict(opposite=-rect.beta["bottom"])  # the page's bottom edge
+    kw = dict(opposite=-rect.beta["bottom"], cover=_cover())  # the page's bottom edge
     both = snap.side_candidates(*args, lines, *rest, **kw)
     alone = snap.side_candidates(*args, [frame_rule], *rest, **kw)
     cov = next(c.coverage for c in both if c.kind == "rule" and c.line == 1)

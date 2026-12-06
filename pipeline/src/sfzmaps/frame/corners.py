@@ -359,10 +359,11 @@ def _box(geom: _Geom, corner, piece: np.ndarray, lines: list[RuleLine], model: B
     fitted1 = float(np.median(i1 * (geom.side_e(s1, c1) + A)))
     fitted2 = float(np.median(i2 * (geom.side_e(s2, c2) + B)))
     o1, o2 = OPPOSITE[s1], OPPOSITE[s2]
+    cover = (model.cover_frame, model.cover_other)
     ch1 = snap_edge(fitted1, i1, span1, _inside(geom, s1, lines), True, model.fit_box, model.edge_share,
-                    opposite=INWARD[o1] * float(np.median(geom.side_e(o1, c1))))
+                    opposite=INWARD[o1] * float(np.median(geom.side_e(o1, c1))), cover=cover)
     ch2 = snap_edge(fitted2, i2, span2, _inside(geom, s2, lines), False, model.fit_box, model.edge_share,
-                    opposite=INWARD[o2] * float(np.median(geom.side_e(o2, c2))))
+                    opposite=INWARD[o2] * float(np.median(geom.side_e(o2, c2))), cover=cover)
     if ch1 is None or ch2 is None:
         return None
     inner = {s1: i1 * ch1.position, s2: i2 * ch2.position}

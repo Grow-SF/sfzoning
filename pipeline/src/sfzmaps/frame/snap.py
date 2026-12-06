@@ -1,15 +1,19 @@
 """Snap each side of the fitted rectangle onto a printed rule or the page edge.
 
 Candidates for a side: the rule lines of its family (`rules.rule_labels` pieces pooled per line) and the page edge.
-Score of rule k:  (1 - e) * cov_k * f(off_k) * prod_j (1 - cov_j * r_j)
+Score of rule k:  (1 - e) * g1(x_k) / g0(x_k) * f(off_k) * prod_j (1 - cov_j * r_j)
 Score of the edge:      e * f(off_edge) * prod_j (1 - cov_j * r_j)
-  e: share of sides on the page edge (`edge_share`); cov: share of the side's span the line covers; off: fitted
-  side's offset inward of the candidate's inner face; f(off) = (1 - s) fit_side(off) + s / extent, with s = `side_off`
-  (the network's edge says nothing) and extent the page's size across the side; r_j: line j's reading on the learned
-  chances (`learned.apply`); j runs over the same-family lines between the candidate and the map (inward of it and
-  short of the opposite side). e, fit_side and s: `measure.fit_border_model`.
+  e: share of sides on the page edge (`edge_share`); x = `spreads.logit_cover` of the columns of the side's span the
+  line covers; g1, g0: x's density for a side's frame rule and for any other line in the span (`cover_frame`,
+  `cover_other`); cov: the covered share; off: fitted side's offset inward of the candidate's inner face;
+  f(off) = (1 - s) fit_side(off) + s / extent, with s = `side_off` (the network's edge says nothing) and extent the
+  page's size across the side; r_j: line j's reading on the learned chances (`learned.apply`); j runs over the
+  same-family lines between the candidate and the map (inward of it and short of the opposite side). Every number:
+  `measure.fit_border_model`; a family it could not fit (no ruled training side) adds no evidence.
 `year` pairs opposite sides from these scores; a box edge takes its best candidate (`snap_edge`). A side on a rule
-follows the rule's inner face as a quadratic (`snap_frame`); a side on the page edge has offset 0.
+runs through the rule's inner face with the slope and bow of their Gaussian posterior, the prior the labelled sides
+about the network's rectangle and the evidence the rule's own fit, spread for its length (`fit_rule_edge`,
+`snap_frame`); a side on the page edge has offset 0.
 
 Coordinates: the rectangle's frame (`Canvas.page(rect.phi, h, w)`); for top/bottom along = u, across = v, for
 left/right along = v, across = u; inward = +1 top/left, -1 bottom/right. A px of ink covers its centre +- 1/2 across.
@@ -27,7 +31,7 @@ from scipy.special import logsumexp
 from sfzmaps.frame import rules
 from sfzmaps.frame.border import Rect, RectFit
 from sfzmaps.frame.geometry import SIDES, Canvas, Frame, Lines, half
-from sfzmaps.frame.spreads import BorderModel, Family
+from sfzmaps.frame.spreads import BorderModel, Family, logit_cover
 
 INWARD = {"top": 1, "bottom": -1, "left": 1, "right": -1}
 OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
@@ -172,17 +176,27 @@ def _distance(family: Family, off: float, off_share: float, extent: float) -> fl
                                   float(np.log(off_share)) - math.log(extent)))
 
 
+def cover_ratio(k: int, n: int, cover: tuple[Family, Family]) -> float:
+    """log g1(x) - log g0(x), x = `spreads.logit_cover(k, n)`: a line covering k of the span's n columns, the density
+    of a side's frame rule over that of any other line in the span (`cover` = (g1, g0), `BorderModel.cover_frame`,
+    `cover_other`). 0 when either is None (the training labels had no ruled side: no coverage evidence)."""
+    if cover[0] is None or cover[1] is None:
+        return 0.0
+    x = logit_cover(k, n)
+    return float(cover[0].logpdf(x) - cover[1].logpdf(x))
+
+
 def side_candidates(fitted: float, inward: int, span: tuple[float, float], lines: list[RuleLine], horizontal: bool,
                     family: Family, edge: float | None, edge_share: float, off_share: float, extent: float, *,
-                    opposite: float) -> list[Candidate]:
+                    opposite: float, cover: tuple[Family, Family]) -> list[Candidate]:
     """Every candidate for a side at across coordinate `fitted` over the along `span` (lo, hi), scored as in the
     module docstring.
 
     Candidates: each `horizontal`-family line with ink in the span (in `lines` order), then the page edge at `edge`
     if given. `opposite`: across coordinate of the opposite side; only lines strictly between a candidate and it are
-    charged. Empty when there is no candidate."""
+    charged. `cover`: (g1, g0) for `cover_ratio`. Empty when there is no candidate."""
     n_span = math.floor(span[1]) - math.ceil(span[0]) + 1
-    cands = []  # (kind, inner, line index, coverage, offset, log prior x coverage x likelihood)
+    cands = []  # (kind, inner, line index, coverage, offset, log prior x coverage ratio x likelihood)
     if n_span > 0:
         for k, ln in enumerate(lines):
             if ln.horizontal != horizontal:
@@ -190,12 +204,13 @@ def side_candidates(fitted: float, inward: int, span: tuple[float, float], lines
             m = _in_span(ln.cols, span)
             if not m.any():
                 continue
-            cov = float(m.sum()) / n_span
+            covered = int(m.sum())
             inner = float(np.median((ln.inner_max if inward > 0 else ln.inner_min)[m]))
             off = inward * (fitted - inner)
             with np.errstate(divide="ignore"):
-                base = math.log1p(-edge_share) + math.log(cov) + _distance(family, off, off_share, extent)
-            cands.append(("rule", inner, k, cov, off, base))
+                base = (math.log1p(-edge_share) + cover_ratio(covered, n_span, cover)
+                        + _distance(family, off, off_share, extent))
+            cands.append(("rule", inner, k, covered / n_span, off, base))
     if edge is not None:
         off = inward * (fitted - edge)
         with np.errstate(divide="ignore"):
@@ -217,12 +232,13 @@ def spacing(a: Candidate, b: Candidate, side_a: str) -> float:
 
 
 def snap_edge(fitted: float, inward: int, span: tuple[float, float], lines: list[RuleLine], horizontal: bool,
-              family: Family, edge_share: float, *, opposite: float) -> EdgeChoice | None:
+              family: Family, edge_share: float, *, opposite: float,
+              cover: tuple[Family, Family]) -> EdgeChoice | None:
     """A box edge's best rule: `side_candidates` with no page edge and `side_off` 0; ties go to the first line.
 
     None when there is no candidate or every score is -inf."""
     cands = side_candidates(fitted, inward, span, lines, horizontal, family, None, edge_share, 0.0, 1.0,
-                            opposite=opposite)
+                            opposite=opposite, cover=cover)
     if not cands:
         return None
     score = np.array([c.score for c in cands])
@@ -238,23 +254,52 @@ def snap_edge(fitted: float, inward: int, span: tuple[float, float], lines: list
     return EdgeChoice(c.kind, c.inner, c.line, post, log_odds, c.offset, c.coverage)
 
 
-def fit_rule_edge(line: RuleLine, inward: int, span: tuple[float, float]) -> tuple[float, float, float]:
-    """(c0, c1, c2) of the least-squares fit across = c0 + c1 a + c2 a^2 to the line's inner face.
+def _posterior(piece: float | None, piece_sd: float | None, prior: float, prior_sd: float | None) -> float:
+    """The Gaussian posterior mean of a value seen as `piece` (spread `piece_sd`; None: not seen) with prior
+    N(`prior`, `prior_sd`). A spread the training labels could not measure (None) leaves the piece alone."""
+    if piece is None:
+        return prior
+    if piece_sd is None or prior_sd is None:
+        return piece
+    w = prior_sd ** 2 / (prior_sd ** 2 + piece_sd ** 2)
+    return w * piece + (1.0 - w) * prior
 
-    Inner face: `inner_max` for inward +1, `inner_min` for -1, over its columns in `span` (all columns if none are).
-    Solved in a centred, scaled coordinate for conditioning; under three columns gives the least-norm solution."""
+
+def _piece_sd(law: tuple[float, float] | None, n: int) -> float | None:
+    """sd(n) = exp(a + b log n) of `law` (a, b); None without one."""
+    return None if law is None else math.exp(law[0] + law[1] * math.log(n))
+
+
+def fit_rule_edge(line: RuleLine, inward: int, span: tuple[float, float],
+                  model: BorderModel) -> tuple[float, float, float]:
+    """(c0, c1, c2) of the side across = c0 + c1 a + c2 a^2 on the line's inner face.
+
+    Inner face: `inner_max` for inward +1, `inner_min` for -1, over its L columns in `span` (all columns if none
+    are). With m, hw the span's middle and half length, the side's slope (at m) and bow (across px at m) are each the
+    Gaussian posterior (`_posterior`) of
+      piece: slope of a line fit (L >= 2), bow -c2' hw^2 of a quadratic fit (L >= 3), spreads sd(L) =
+        exp(a + b log L) (`model.piece_slope`, `piece_bow`);
+      prior: the labelled sides about the network's rectangle, inward * mean and sd (`model.side_slope`, `side_bow`;
+        stored inward, here across).
+    The side runs through the face's mean (a_bar, y_bar): q(a) = y_bar + slope (a - a_bar) + c2 ((a - m)^2 -
+    (a_bar - m)^2), c2 = -bow / hw^2. A prior or spread the labels could not measure (None) is left out: the prior
+    mean is then 0 (the rectangle, no bow) and the piece's own fit stands."""
     m = _in_span(line.cols, span)
     if not m.any():
         m = np.ones(len(line.cols), bool)
     a = line.cols[m].astype(np.float64)
     y = (line.inner_max if inward > 0 else line.inner_min)[m].astype(np.float64)
-    a0 = float(a.mean())
-    s = max(float(np.abs(a - a0).max()), 1.0)
-    t = (a - a0) / s
-    d0, d1, d2 = np.linalg.lstsq(np.column_stack([np.ones_like(t), t, t * t]), y, rcond=None)[0]
-    c2 = d2 / s ** 2
-    c1 = d1 / s - 2 * d2 * a0 / s ** 2
-    c0 = d0 - d1 * a0 / s + d2 * a0 ** 2 / s ** 2
+    n = len(a)
+    mid, hw = (span[0] + span[1]) / 2.0, max((span[1] - span[0]) / 2.0, 1.0)
+    slope_piece = float(np.polyfit(a, y, 1)[0]) if n >= 2 else None
+    bow_piece = float(-np.polyfit(a - mid, y, 2)[0] * hw * hw) if n >= 3 else None
+    (sm, ssd), (bm, bsd) = model.side_slope or (0.0, None), model.side_bow or (0.0, None)
+    slope = _posterior(slope_piece, _piece_sd(model.piece_slope, n), inward * sm, ssd)
+    bow = _posterior(bow_piece, _piece_sd(model.piece_bow, n), inward * bm, bsd)
+    c2 = -bow / (hw * hw)
+    a_bar, y_bar = float(a.mean()), float(y.mean())
+    c1 = slope - 2.0 * c2 * mid
+    c0 = y_bar - c1 * a_bar - c2 * a_bar * a_bar
     return float(c0), float(c1), float(c2)
 
 
@@ -285,15 +330,16 @@ def page_edge_across(rect: Rect, side: str, span: tuple[float, float]) -> float:
 def _side_args(fit: RectFit, lines: list[RuleLine], model: BorderModel, shape: tuple[int, int],
                s: str) -> tuple[tuple, dict]:
     """`side_candidates`' (args, kwargs) for side `s`: span between its neighbours, page edge behind it, the model's
-    `fit_side`, `edge_share`, `side_off`, extent (page height for top/bottom, width for left/right) and the fitted
-    rectangle's opposite side."""
+    `fit_side`, `edge_share`, `side_off`, extent (page height for top/bottom, width for left/right), the fitted
+    rectangle's opposite side and the coverage families."""
     rect = fit.rect
     inward, span = INWARD[s], rect.ends(s)
     edge = page_edge_across(rect, s, span)
     horizontal = s in ("top", "bottom")
     o = OPPOSITE[s]
     return ((inward * rect.beta[s], inward, span, lines, horizontal, model.fit_side, edge, model.edge_share,
-             model.side_off, float(shape[0] if horizontal else shape[1])), dict(opposite=INWARD[o] * rect.beta[o]))
+             model.side_off, float(shape[0] if horizontal else shape[1])),
+            dict(opposite=INWARD[o] * rect.beta[o], cover=(model.cover_frame, model.cover_other)))
 
 
 def candidates_of(fit: RectFit, lines: list[RuleLine], model: BorderModel,
@@ -306,11 +352,12 @@ def candidates_of(fit: RectFit, lines: list[RuleLine], model: BorderModel,
     return out
 
 
-def snap_frame(fit: RectFit, lines: list[RuleLine], shape: tuple[int, int],
-               chosen: dict[str, EdgeChoice]) -> tuple[Frame, dict[str, EdgeChoice]]:
+def snap_frame(fit: RectFit, lines: list[RuleLine], shape: tuple[int, int], chosen: dict[str, EdgeChoice],
+               model: BorderModel) -> tuple[Frame, dict[str, EdgeChoice]]:
     """The `Frame` with each side on its choice in `chosen`, and the choices as applied.
 
-    A rule side follows `fit_rule_edge` q(a), converted with m, hw the middle and half length between the
+    A rule side follows `fit_rule_edge` q(a) (`model`'s slope and bow spreads), converted with m, hw the middle and
+    half length between the
     neighbours' lines (`Lines.ends`):
         bow = -c2 hw^2,  slope = c1 + 2 c2 m,  beta = q(m) - bow
     repeated until the betas repeat, as the ends move with the neighbours. A page-edge side has offset 0. A rule side
@@ -324,7 +371,7 @@ def snap_frame(fit: RectFit, lines: list[RuleLine], shape: tuple[int, int],
         ch = chosen[s]
         choices[s] = ch
         if ch.kind == "rule":
-            c0, c1, c2 = fit_rule_edge(lines[ch.line], inward, span)
+            c0, c1, c2 = fit_rule_edge(lines[ch.line], inward, span, model)
             quad[s] = (inward * c0, inward * c1, inward * c2)  # in the side's inward coordinate e
     if not quad:
         return Frame(), choices

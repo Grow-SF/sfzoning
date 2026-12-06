@@ -3,15 +3,16 @@ border on the training pages (`fit_border_model` -> `spreads.BorderModel`).
 
 `label_frame` reads a label: its rectangle, each side's tilt and bow, which sides are the paper's edge, and each
 corner's kind (square, box, fillet) by marginal likelihood. `page_measure` measures one page: the network's border
-points, each one's signed distance inward of the labelled outline and the part of the label it lies by.
-`fit_border_model` fits the families on all pages. Families are Gaussian mixtures with the component count chosen by
+points, each one's signed distance inward of the labelled outline and the part of the label it lies by, and per
+labelled ruled side its printed lines' coverage and its frame rule's local slant (`rule_sides`).
+`fit_border_model` fits the families on all pages, sizes on the year's axes (a scan on its side turned). Families are Gaussian mixtures with the component count chosen by
 held-out likelihood over the page folds (`spreads.fit_family`); the test frames never fit anything.
 """
 from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
@@ -22,7 +23,7 @@ from scipy.optimize import brentq, linprog, minimize
 from scipy.special import log_ndtr, logsumexp, ndtr, ndtri, stdtrit
 from scipy.stats import norm
 
-from sfzmaps.frame import corners, spreads, year
+from sfzmaps.frame import corners, rules, snap, spreads, year
 from sfzmaps.frame.border import Rect, RectFit, border_points, fit_rectangle, network_kept
 from sfzmaps.frame.geometry import CORNERS, SIDES, Canvas, CornerBox, Frame, e_along, half, uv_of
 from sfzmaps.frame.spreads import BorderModel, Family, OverhangTable, fit_family
@@ -30,6 +31,13 @@ from sfzmaps.frame.spreads import BorderModel, Family, OverhangTable, fit_family
 PARTS = ("side", "box edge", "arc")  # `PageMeasure.part` codes 0, 1, 2
 _POINT_CHUNK = 4096  # computational: border points per block in `_signed_distance` (memory only)
 _SLICE_CHUNK = 4096  # computational: an `_evidence` run this short is scored whole, not split (speed only)
+# measurement grid: the piece lengths (columns) at which `rule_sides` samples a frame rule's local slope and bow about
+# the whole rule; `fit_border_model` fits sd(L) = exp(a + b log L) across them, so they set where the law is read,
+# not any decision
+PIECE_LENGTHS = (64, 128, 256, 512, 1024, 2048)
+# the sign turning a rectangle's tilt into a side's inward slope: a line along the label's rectangle, seen from a
+# rectangle turned dphi less, has inward slope sign * tan(dphi) (`geometry.Canvas.uv`; e = v, -v, u, -u)
+TILT_SIGN = {"top": 1, "bottom": -1, "left": -1, "right": 1}
 
 
 @dataclass(frozen=True)
@@ -57,6 +65,22 @@ class LabelFrame:
     curve: dict[str, tuple[float, float, float]]
 
 
+@dataclass(frozen=True)
+class RuleSide:
+    """A labelled ruled side's printed lines (`rule_sides`): `n_span` columns between its neighbours; `frame` the
+    columns its frame rule covers there; `others` (int) the columns each other same-family line covers there; per
+    gap-free piece of the frame rule, `piece_len` its columns (`PIECE_LENGTHS`), `piece_slope` its slope less the
+    whole rule's (px per px) and `piece_bow` its quadratic term less the whole rule's times the span's half length
+    squared (px)."""
+
+    n_span: int
+    frame: int
+    others: np.ndarray
+    piece_len: np.ndarray
+    piece_slope: np.ndarray
+    piece_bow: np.ndarray
+
+
 @dataclass
 class PageMeasure:
     """One training page's held-out border against its label.
@@ -65,7 +89,8 @@ class PageMeasure:
     lies by. side: int8 `SIDES` index for a point by a side, else -1. resid: float32 signed distance inward of the
     labelled outline (px, + toward the map). outline_len: the outline's length (px). pieces: per labelled box or fillet
     corner, the network-outside piece holding its corner px, ((row, col) origin, bool crop), one crop shared by corners
-    on one piece. outline: the label's vertices, (V, 2) page (x, y). strokes: `label_strokes`."""
+    on one piece. outline: the label's vertices, (V, 2) page (x, y). strokes: `label_strokes`. rule_sides:
+    `rule_sides`. turned: the scan lies on its side (`data.turned_sheets`): its width is its year's height."""
 
     sid: tuple[str, str]
     fold: int
@@ -79,6 +104,8 @@ class PageMeasure:
     pieces: dict
     outline: np.ndarray
     strokes: dict
+    rule_sides: dict = field(default_factory=dict)
+    turned: bool = False
 
 
 # ---------------------------------------------------------------------------------------------------------------- label
@@ -658,9 +685,64 @@ def label_strokes(lf: LabelFrame, lum: np.ndarray) -> dict:
     return out
 
 
-def page_measure(sid, fold: int, p_net: np.ndarray, polygon, lum: np.ndarray) -> PageMeasure:
+def rule_sides(lf: LabelFrame, lum: np.ndarray) -> dict[str, RuleSide]:
+    """Per labelled side not on the page edge, its `RuleSide`.
+
+    Lines: `snap.rule_lines` of `rules.rule_labels(lum)` in the label rectangle's frame, read with no chances (as
+    `label_strokes`). Span: the rectangle's side between its neighbours (`Rect.ends`). The frame rule: the same-family
+    line with ink in the span whose inner face (median over its span columns) lies nearest the labelled side's (median
+    of `_curve_at` over the span's columns). Pieces: the frame rule's span columns cut into runs of L from the first,
+    kept when gap-free; slope from a line fit, quadratic term from a quadratic fit, each less the whole rule's. A side
+    whose frame rule has under 3 span columns (no quadratic) is left out."""
+    rect = lf.rect
+    blank = np.broadcast_to(np.float32(0.0), (3, *np.shape(lum)))
+    lines = snap.rule_lines(rules.rule_labels(lum), lum, blank, rect)
+    out = {}
+    for s in SIDES:
+        if lf.edge[s]:
+            continue
+        inward, span = snap.INWARD[s], rect.ends(s)
+        lo, hi = math.ceil(span[0]), math.floor(span[1])
+        if hi < lo:
+            continue
+        want = inward * (rect.beta[s] + float(np.median(_curve_at(rect, lf.curve, s, np.arange(lo, hi + 1.0)))))
+        got = []  # (distance from the labelled side, line index, covered span columns)
+        for k, ln in enumerate(lines):
+            if ln.horizontal != (s in ("top", "bottom")):
+                continue
+            m = snap._in_span(ln.cols, span)
+            if m.any():
+                face = (ln.inner_max if inward > 0 else ln.inner_min)[m]
+                got.append((abs(float(np.median(face)) - want), k, int(m.sum())))
+        if not got:
+            continue
+        got.sort()
+        _, kf, k_frame = got[0]
+        if k_frame < 3:
+            continue
+        ln = lines[kf]
+        m = snap._in_span(ln.cols, span)
+        a = ln.cols[m].astype(np.float64)
+        y = (ln.inner_max if inward > 0 else ln.inner_min)[m].astype(np.float64)
+        whole_slope, whole_c2 = np.polyfit(a, y, 1)[0], np.polyfit(a, y, 2)[0]
+        hw2 = ((span[1] - span[0]) / 2.0) ** 2
+        lens, slopes, bows = [], [], []
+        for L in PIECE_LENGTHS:
+            for st in range(0, len(a) - L + 1, L):
+                if a[st + L - 1] - a[st] != L - 1:
+                    continue
+                seg = slice(st, st + L)
+                lens.append(L)
+                slopes.append(np.polyfit(a[seg], y[seg], 1)[0] - whole_slope)
+                bows.append((np.polyfit(a[seg], y[seg], 2)[0] - whole_c2) * hw2)
+        out[s] = RuleSide(hi - lo + 1, k_frame, np.array([c for _, _, c in got[1:]], np.int64),
+                          np.array(lens, np.int64), np.array(slopes, np.float64), np.array(bows, np.float64))
+    return out
+
+
+def page_measure(sid, fold: int, p_net: np.ndarray, polygon, lum: np.ndarray, turned: bool = False) -> PageMeasure:
     """One page's `PageMeasure`: `p_net` (3, h, w) the network's held-out chances (`run.chances` of the dev logits, no
-    long-line curve), `polygon` the label's map outline, `lum` the page."""
+    long-line curve), `polygon` the label's map outline, `lum` the page, `turned` the scan lies on its side."""
     shape = tuple(int(n) for n in np.shape(lum))
     if tuple(np.shape(p_net)[1:]) != shape:
         raise ValueError(f"chances of shape {np.shape(p_net)[1:]} for a page of {shape}")
@@ -671,7 +753,7 @@ def page_measure(sid, fold: int, p_net: np.ndarray, polygon, lum: np.ndarray) ->
     part, side = _parts(lf, near[:, 0], near[:, 1])
     return PageMeasure(tuple(sid), int(fold), shape, lf, pts.astype(np.float32), part, side,
                        resid.astype(np.float32), _perimeter(v), _pieces(lf, p_net, shape), v,
-                       label_strokes(lf, lum))
+                       label_strokes(lf, lum), rule_sides(lf, np.asarray(lum, np.float32)), bool(turned))
 
 
 # ---------------------------------------------------------------------------------------------------------------- model
@@ -803,10 +885,17 @@ def _off_share(fam: Family | None, share: float, values, background) -> float:
 AXES = year.AXES  # axis -> (side, side, its index in the page shape)
 
 
+def _year_axes(m: PageMeasure) -> dict[str, tuple[str, str, int]]:
+    """Per year axis, the page's (side, side, shape index) measuring it (`year.page_axis`: a turned page's left and
+    right measure the year's height)."""
+    return {a: AXES[year.page_axis(a, m.turned)] for a in AXES}
+
+
 def _frame_sizes(m: PageMeasure) -> dict[str, float]:
-    """The labelled frame's size (px) per axis with neither side the page edge: -(beta_s1 + beta_s2)."""
+    """The labelled frame's size (px) per year axis with neither side the page edge: -(beta_s1 + beta_s2)."""
     b = m.label.rect.beta
-    return {a: -(b[s1] + b[s2]) for a, (s1, s2, _) in AXES.items() if not (m.label.edge[s1] or m.label.edge[s2])}
+    return {a: -(b[s1] + b[s2]) for a, (s1, s2, _) in _year_axes(m).items()
+            if not (m.label.edge[s1] or m.label.edge[s2])}
 
 
 def _year_fields(measures: list[PageMeasure]) -> tuple[Family | None, dict, dict, dict]:
@@ -815,13 +904,15 @@ def _year_fields(measures: list[PageMeasure]) -> tuple[Family | None, dict, dict
     year_size: `fit_family` over the folds of each size's residual about its series' mean on that axis times
     sqrt(n / (n - 1)) (draws of the sheet-to-sheet spread), per series and axis with n >= 2 sizes, widths and heights
     pooled. free: per axis the `spreads.Predictive` of log(frame size / page side). Both use only axes with neither
-    side the page edge (`_frame_sizes`)."""
+    side the page edge (`_frame_sizes`); axes are the year's, so a turned page's width counts as a height
+    (`_year_axes`)."""
     by = {}  # (series, axis) -> [(size, fold)]
     free_v = {a: [] for a in AXES}
     for m in measures:
+        axes = _year_axes(m)
         for a, size in _frame_sizes(m).items():
             by.setdefault((m.sid[0], a), []).append((size, m.fold))
-            free_v[a].append(math.log(size / m.shape[AXES[a][2]]))
+            free_v[a].append(math.log(size / m.shape[axes[a][2]]))
     res, folds, series = [], [], {}
     for (name, a), rows in sorted(by.items()):
         series.setdefault(name, dict.fromkeys(AXES, 0))[a] = len(rows)
@@ -854,7 +945,7 @@ class OverhangValue:
 
 def _overhang_values(measures: list[PageMeasure]) -> tuple[list[OverhangValue], list]:
     """(values, no_ref): an `OverhangValue` per labelled page-edge axis whose series has another sheet ruled on both
-    its sides (x <= 0 kept), and [series, sheet, axis] of those with none."""
+    its sides (x <= 0 kept), and [series, sheet, axis] of those with none. Axes are the year's (`_year_axes`)."""
     sizes = {}
     for m in measures:
         for a, size in _frame_sizes(m).items():
@@ -862,7 +953,7 @@ def _overhang_values(measures: list[PageMeasure]) -> tuple[list[OverhangValue], 
     vals, no_ref = [], []
     for m in measures:
         b = m.label.rect.beta
-        for a, (s1, s2, dim) in AXES.items():
+        for a, (s1, s2, dim) in _year_axes(m).items():
             if not (m.label.edge[s1] or m.label.edge[s2]):
                 continue
             refs = [x for sid, x in sizes.get((m.sid[0], a), []) if sid != tuple(m.sid)]
@@ -1399,7 +1490,9 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
         `corners._arc_strokes` compares them.
     From the labels: edge_share (Jeffreys predictive of the page-edge count), corner and page counts, box depths and
     fillet radii (log shares of the page's long side), the printed-arc coverage at fillets and square corners. Then
-    the year's frame (`_year_fields`, `overhang_fit`). A corner kind missing a family gets count 0."""
+    the year's frame (`_year_fields`, `overhang_fit`) and side picking (`_side_fields`; a labelled ruled side's slope
+    taken about the pass-2 rectangle: slope + TILT_SIGN[side] tan(label phi - fitted phi)). A corner kind missing a
+    family gets count 0."""
     if not measures:
         raise ValueError("no measured pages: nothing to fit a border model on")
     sf = fit_point_side(measures)
@@ -1409,9 +1502,12 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
     side_v, side_g, side_b = [], [], []
     box_v, box_g, box_b, arc_v, arc_g, arc_b = [], [], [], [], [], []
     boxfit_v, boxfit_g, fillets = [], [], []
+    slopes = []  # each labelled ruled side's slope seen from the fitted rectangle
     for m in measures:
         fit = fit_rectangle(m.points.astype(np.float64), m.shape, point_side)
         rect = fit.rect
+        dphi = math.tan(math.radians(m.label.rect.phi - rect.phi))
+        slopes.extend(m.label.curve[s][1] + TILT_SIGN[s] * dphi for s in m.rule_sides)
         dens = _densify(m.outline)
         part, side = _parts(m.label, dens[:, 0], dens[:, 1])
         dd = rect.distances(dens[:, 0], dens[:, 1])
@@ -1530,10 +1626,49 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
 
     year_size, free, year_on, free_on = _year_fields(measures)
     overhang, overhang_on = overhang_fit(measures, year_size, free)
-    fitted_on.update(year_size=year_on, free_size=free_on, overhang=overhang_on)
+    sides, sides_on = _side_fields(measures, slopes)
+    fitted_on.update(year_size=year_on, free_size=free_on, overhang=overhang_on, rule_sides=sides_on)
     return BorderModel(point_side, point_box, point_arc, fit_side, fit_box, fit_arc, float(edge_share), counts,
                        box_depth, radius, fitted_on, page_counts, radius_within, cover["fillet"], cover["square"],
-                       cover_counts, float(side_off), year_size, free["width"], free["height"], overhang)
+                       cover_counts, float(side_off), year_size, free["width"], free["height"], overhang, **sides)
+
+
+def _mean_sd(values) -> tuple[float, float] | None:
+    """(mean, sd) of `values`, the Gaussian's maximum likelihood; None with fewer than two distinct."""
+    x = np.asarray(values, np.float64)
+    return (float(x.mean()), float(x.std())) if len(np.unique(x)) > 1 else None
+
+
+def _piece_law(lengths: np.ndarray, devs: np.ndarray) -> tuple[float, float] | None:
+    """(a, b) of sd(L) = exp(a + b log L): least squares of log sd on log L over the lengths, sd each length's
+    deviations' sd (ML). None with under two lengths holding two distinct deviations."""
+    pts = [(math.log(L), math.log(float(np.std(devs[lengths == L])))) for L in np.unique(lengths)
+           if len(np.unique(devs[lengths == L])) > 1]
+    if len(pts) < 2:
+        return None
+    b, a = np.polyfit(*zip(*pts), 1)
+    return float(a), float(b)
+
+
+def _side_fields(measures: list[PageMeasure], slopes: list[float]) -> tuple[dict, dict]:
+    """(`BorderModel` side-picking fields, fitted_on["rule_sides"]) of the labelled ruled sides (`rule_sides`):
+    cover_frame, cover_other `_family` of `spreads.logit_cover` (frame rule; every other line), groups the page folds;
+    side_slope `_mean_sd` of `slopes` (fit_border_model's pass 2), side_bow of the labelled bows; piece_slope,
+    piece_bow `_piece_law` of the pieces."""
+    rs = [(m.fold, s, r) for m in measures for s, r in m.rule_sides.items()]
+    frame = spreads.logit_cover([r.frame for _, _, r in rs], [r.n_span for _, _, r in rs])
+    other = np.concatenate([spreads.logit_cover(r.others, r.n_span) for _, _, r in rs] or [np.zeros(0)])
+    other_g = np.concatenate([np.full(len(r.others), f) for f, _, r in rs] or [np.zeros(0)])
+    cat = (lambda key: np.concatenate([getattr(r, key) for _, _, r in rs] or [np.zeros(0)]))  # noqa: E731
+    lens = cat("piece_len")
+    bows = [m.label.curve[s][2] for m in measures for s in m.rule_sides]
+    out = dict(cover_frame=_family(frame, [f for f, _, _ in rs], "logit cover")[0] if rs else None,
+               cover_other=_family(other, other_g, "logit cover")[0] if len(other) else None,
+               side_slope=_mean_sd(slopes), side_bow=_mean_sd(bows),
+               piece_slope=_piece_law(lens, cat("piece_slope")), piece_bow=_piece_law(lens, cat("piece_bow")))
+    on = {"sides": len(rs), "other_lines": int(len(other)),
+          "pieces": {int(L): int((lens == L).sum()) for L in np.unique(lens)}}
+    return out, on
 
 
 # ---------------------------------------------------------------------------------------------------------------- store
@@ -1561,6 +1696,9 @@ def _label_from_json(d: dict) -> LabelFrame:
                       {s: tuple(float(q) for q in d["curve"][s]) for s in SIDES})
 
 
+_RULE_ARRAYS = ("others", "piece_len", "piece_slope", "piece_bow")  # `RuleSide`'s arrays, in field order
+
+
 def save_measures(path, measures: list[PageMeasure]) -> None:
     """Save the measures to one compressed `.npz` (a corner piece shared by corners stored once)."""
     arrays, meta, crops = {}, [], {}
@@ -1575,8 +1713,13 @@ def save_measures(path, measures: list[PageMeasure]) -> None:
             pieces[",".join(c)] = [crops[id(crop)], int(origin[0]), int(origin[1])]
         for c, (face, cv) in m.strokes.items():
             arrays[f"sface/{i}/{','.join(c)}"], arrays[f"scov/{i}/{','.join(c)}"] = face, cv
+        for s, r in m.rule_sides.items():
+            for key in _RULE_ARRAYS:
+                arrays[f"rule/{i}/{s}/{key}"] = getattr(r, key)
         meta.append({"sid": list(m.sid), "fold": m.fold, "shape": list(m.shape), "label": _label_json(m.label),
-                     "outline_len": m.outline_len, "pieces": pieces, "strokes": [",".join(c) for c in m.strokes]})
+                     "outline_len": m.outline_len, "pieces": pieces, "strokes": [",".join(c) for c in m.strokes],
+                     "rule_sides": {s: [r.n_span, r.frame] for s, r in m.rule_sides.items()},
+                     "turned": bool(m.turned)})
     arrays["meta"] = np.array(json.dumps(meta))
     with open(Path(path), "wb") as f:
         np.savez_compressed(f, **arrays)
@@ -1599,5 +1742,8 @@ def load_measures(path) -> list[PageMeasure]:
                                    z[f"resid/{i}"],
                                    float(d["outline_len"]), pieces, z[f"outline/{i}"],
                                    {tuple(k.split(",")): (z[f"sface/{i}/{k}"], z[f"scov/{i}/{k}"])
-                                    for k in d["strokes"]}))
+                                    for k in d["strokes"]},
+                                   {s: RuleSide(int(n), int(k), *(z[f"rule/{i}/{s}/{key}"] for key in _RULE_ARRAYS))
+                                    for s, (n, k) in d["rule_sides"].items()},
+                                   bool(d["turned"])))
     return out
