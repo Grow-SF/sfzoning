@@ -150,9 +150,12 @@ whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, 
   Before it, for the switched series and the 2000 map (`switch.placed_series()`): `frame` cuts their pages with the
   frame cutter's model (`sfzmaps frame --predict-only --series S ...`, into `data/frame/<series>/`; each year's
   pages share one frame size and one corner style, each scan read on the map's own axes by its recorded `way_up`
-  (`inputs/page_kinds.csv`; 1921 Section 12 is the one sheet turned against its year); each side picks a printed
-  rule by the chance of the share of the side it covers for a frame rule against any other line there, and takes the rule's slant only as far as its length
-  supports, all measured on the frame labels);
+  (`inputs/page_kinds.csv`; 1921 Section 12 is the one sheet turned against its year; a sheet's size is drawn about
+  its year's on a log scale, each sheet's own spread); each side weighs every printed rule short of the opposite
+  side and the paper's edge by the odds of the columns a rule covers (a frame rule's share against another line's),
+  the network's reading of every line outward of it (discounted by a measured power, since neighbouring lines read
+  alike) and its distance from the network's edge, and takes the rule's slant only as far as its length supports,
+  all measured on the frame labels in the network's own rectangle);
   `streets-<series>` reads each sheet with the street finder and finds its street crossings (`sfzmaps place streets
   <series>`, into `data/find/runs/all-pieces/sheets/<series>/` and `data/streets/<series>/`); `place-reference`
   measures today's crossings, the allowances and the stretch on the 2000 map (`sfzmaps place reference`, into

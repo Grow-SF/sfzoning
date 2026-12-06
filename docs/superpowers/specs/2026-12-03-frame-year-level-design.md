@@ -17,6 +17,22 @@
 > - a rule's coverage is a covered count k of the span's n columns under a beta-binomial whose share is drawn from
 >   a mixture of Beta distributions, one for frame rules and one for other lines (so a share means the same at any
 >   span length); the candidate scores log P1(k | n) - log P0(k | n).
+>
+> 2026-12-06, round 3 (owner approved; the side-model review): every side-picking term is measured as it is used,
+> in the network's fitted rectangle, its spans and its rules' faces (`measure.side_rows`), on lines short of the
+> opposite network side:
+> - the year's size is log(sheet's frame size / the year's) with centred components, widths and heights each on
+>   their own; whether each sheet's axis draws its own component or a year's axis one is chosen by held-out
+>   likelihood (each sheet's own: 231.98 against 230.48);
+> - the charge prod(1 - cov r) is gone. Every line's reading adds log g_out / g_in to each candidate inward of or on
+>   it, g measured on lines outside against inside the labelled frame, given which side of the network's edge the
+>   line lies (each family beside a uniform over every logit), times a measured power tau (0.28): neighbouring
+>   lines read alike, and untempered the readings cost 57 nats of held-out log chance;
+> - a rule candidate carries a flat prior 1 / X on its position and 1 / (other lines per px) for which line it is;
+>   the page edge sits at the paper's edge with its own offset family;
+> - a frame rule's coverage is a beta-binomial weighted by each line's match to the label; another line's is a share
+>   near the network's edge and a log-normal length cut by the span far from it (each form chosen by held-out
+>   likelihood).
 
 Date: 2026-12-03. Extends `2026-12-03-frame-from-network-border-design.md` (the per-page method, built on this
 branch through commit 5bc6b17), whose standing rules, goals and anti-goals still bind. Status: the owner asked for
