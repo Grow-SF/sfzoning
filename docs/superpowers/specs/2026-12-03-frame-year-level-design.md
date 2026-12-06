@@ -1,5 +1,8 @@
 # One frame per year: design
 
+> 2026-12-05: the exception branch (P(shares), the exception share e) is dropped. Every sheet of a year has the same
+> printed frame; a sheet measuring a few tens of px off is the scan distorting, which placement and the warp fix.
+
 Date: 2026-12-03. Extends `2026-12-03-frame-from-network-border-design.md` (the per-page method, built on this
 branch through commit 5bc6b17), whose standing rules, goals and anti-goals still bind. Status: the owner asked for
 this ("The frames aren't independent for the year. Each sheet of the year has roughly the same frame", then "Make a
