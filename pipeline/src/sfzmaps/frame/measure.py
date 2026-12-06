@@ -4,21 +4,23 @@ border on the training pages (`fit_border_model` -> `spreads.BorderModel`).
 `label_frame` reads a label: its rectangle, each side's tilt and bow, which sides are the paper's edge, and each
 corner's kind (square, box, fillet) by marginal likelihood. `page_measure` measures one page: the network's border
 points, each one's signed distance inward of the labelled outline and the part of the label it lies by, and per
-labelled ruled side its printed lines' coverage and its frame rule's local slant (`rule_sides`).
-`fit_border_model` fits the families on all pages, sizes on the year's axes (a scan on its side turned). Families are Gaussian mixtures with the component count chosen by
-held-out likelihood over the page folds (`spreads.fit_family`); the test frames never fit anything.
+labelled ruled side its frame rule's local slant (`rule_sides`). `with_side_rows` then measures, about the network's
+rectangle under the fitted `point_side`, each side's printed lines as `snap` reads them (`side_rows`).
+`fit_border_model` fits the families on all pages, sizes on the year's axes (a scan on its side turned). Component
+counts are chosen by held-out likelihood over the page folds (`spreads`); the test frames never fit anything.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import cv2
 import numpy as np
 from scipy import ndimage as ndi
 from scipy import sparse
+from scipy.integrate import quad_vec
 from scipy.optimize import brentq, linprog, minimize
 from scipy.special import log_ndtr, logsumexp, ndtr, ndtri, stdtrit
 from scipy.stats import norm
@@ -67,15 +69,13 @@ class LabelFrame:
 
 @dataclass(frozen=True)
 class RuleSide:
-    """A labelled ruled side's printed lines (`rule_sides`): `n_span` columns between its neighbours; `frame` the
-    columns its frame rule covers there; `others` (int) the columns each other same-family line covers there; per
-    gap-free piece of the frame rule, `piece_len` its columns (`PIECE_LENGTHS`), `piece_slope` its slope less the
-    whole rule's (px per px) and `piece_bow` its quadratic term less the whole rule's times the span's half length
-    squared (px)."""
+    """A labelled ruled side's frame rule (`rule_sides`): `n_span` columns between its neighbours; `frame` the
+    columns its frame rule covers there; per gap-free piece of the frame rule, `piece_len` its columns
+    (`PIECE_LENGTHS`), `piece_slope` its slope less the whole rule's (px per px) and `piece_bow` its quadratic term
+    less the whole rule's times the span's half length squared (px)."""
 
     n_span: int
     frame: int
-    others: np.ndarray
     piece_len: np.ndarray
     piece_slope: np.ndarray
     piece_bow: np.ndarray
@@ -90,7 +90,8 @@ class PageMeasure:
     labelled outline (px, + toward the map). outline_len: the outline's length (px). pieces: per labelled box or fillet
     corner, the network-outside piece holding its corner px, ((row, col) origin, bool crop), one crop shared by corners
     on one piece. outline: the label's vertices, (V, 2) page (x, y). strokes: `label_strokes`. rule_sides:
-    `rule_sides`. turned: the scan lies on its side (`data.turned_sheets`): its width is its year's height."""
+    `rule_sides`. turned: the scan lies on its side (`data.turned_sheets`): its width is its year's height.
+    side_rows: `side_rows` about the network's rectangle (`with_side_rows`; empty until measured)."""
 
     sid: tuple[str, str]
     fold: int
@@ -106,6 +107,7 @@ class PageMeasure:
     strokes: dict
     rule_sides: dict = field(default_factory=dict)
     turned: bool = False
+    side_rows: dict = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------------------------------------------- label
@@ -263,24 +265,8 @@ def _d_off_box(a, b, lo, hi, depth_b):
     return np.minimum(_d_side(a, b), _box_sdf(np.maximum(lo - a, a - hi), b - depth_b))
 
 
-def _paper(lum: np.ndarray | None, shape) -> dict[str, np.ndarray]:
-    """Per side, how far in from the image's edge the paper begins (px), per column (top, bottom) or row (left,
-    right): the run of px from the edge at or below the page's Otsu threshold (luminance in 1/255 steps), i.e. scanner
-    background. 0 where the paper reaches the edge; all 0 when `lum` is None."""
-    h, w = int(shape[0]), int(shape[1])
-    if lum is None:
-        return {"top": np.zeros(w), "bottom": np.zeros(w), "left": np.zeros(h), "right": np.zeros(h)}
-    g = np.clip(np.rint(np.asarray(lum, np.float64) * 255.0), 0, 255).astype(np.uint8)
-    t, _ = cv2.threshold(g, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    dark = g <= t
-
-    def run(a):  # a: rows in from the edge, columns along it
-        return np.where(a.all(axis=0), a.shape[0], np.argmin(a, axis=0)).astype(np.float64)
-    return {"top": run(dark), "bottom": run(dark[::-1]), "left": run(dark.T), "right": run(dark.T[::-1])}
-
-
 def _from_paper(runs: dict, shape, x, y) -> dict[str, np.ndarray]:
-    """Per side the inward distance of page points (x, y) from the paper's edge (`_paper`'s runs) at their column
+    """Per side the inward distance of page points (x, y) from the paper's edge (`snap.paper_runs`) at their column
     (top, bottom) or row (left, right)."""
     h, w = int(shape[0]), int(shape[1])
     x, y = np.asarray(x, np.float64), np.asarray(y, np.float64)
@@ -291,7 +277,7 @@ def _from_paper(runs: dict, shape, x, y) -> dict[str, np.ndarray]:
 
 
 def _paper_curves(rect: Rect, paper: dict) -> dict[str, tuple[float, float, float]]:
-    """Per side the paper's edge (`_paper`'s runs) as a curve about the rectangle's side (`LabelFrame.curve`), fitted
+    """Per side the paper's edge (`snap.paper_runs`) as a curve about the rectangle's side (`LabelFrame.curve`), fitted
     over the side's span by least absolute deviations, so map lines running off the paper do not bend it."""
     canvas = Canvas.page(rect.phi, *rect.shape)
     h, w = rect.shape
@@ -524,7 +510,7 @@ def label_frame(polygon, shape: tuple[int, int], lum: np.ndarray | None = None) 
     fit = fit_rectangle(pts, (h, w), None)
     rect = fit.rect
     owner = np.argmax(fit.resp, axis=1)
-    runs = _paper(lum, (h, w))
+    runs = snap.paper_runs(lum, (h, w))
     paper = _paper_curves(rect, runs)
     from_paper = _from_paper(runs, (h, w), pts[:, 0], pts[:, 1])
     edge = {}
@@ -735,9 +721,65 @@ def rule_sides(lf: LabelFrame, lum: np.ndarray) -> dict[str, RuleSide]:
                 lens.append(L)
                 slopes.append(np.polyfit(a[seg], y[seg], 1)[0] - whole_slope)
                 bows.append((np.polyfit(a[seg], y[seg], 2)[0] - whole_c2) * hw2)
-        out[s] = RuleSide(hi - lo + 1, k_frame, np.array([c for _, _, c in got[1:]], np.int64),
-                          np.array(lens, np.int64), np.array(slopes, np.float64), np.array(bows, np.float64))
+        out[s] = RuleSide(hi - lo + 1, k_frame, np.array(lens, np.int64), np.array(slopes, np.float64),
+                          np.array(bows, np.float64))
     return out
+
+
+@dataclass(frozen=True)
+class SideRows:
+    """A side of the network's fitted rectangle on a training page (`side_rows`), in that rectangle's frame and its
+    side's span, as `snap.side_candidates` sees it. e is the side's inward coordinate (`Rect.distances` + beta).
+
+    `n_span`: the span's integer columns; `extent`: the page across the side (px); `net`: the network's side's e
+    (beta); `label`: the labelled side's e (median over the labelled outline's points by that side; NaN if none);
+    `edge`: the label puts the side on the page edge; `paper`: the paper's edge's e (`snap.paper_edge_across`). Per
+    line of `snap.span_lines` (same family, ink in the span, short of the opposite side; `snap.rule_lines` read on
+    the network's chances): `k` covered columns, `face` its inner face's e (median over the span), `reading` its
+    network reading (p1 + p2 over its ink)."""
+
+    n_span: int
+    extent: float
+    net: float
+    label: float
+    edge: bool
+    paper: float
+    k: np.ndarray
+    face: np.ndarray
+    reading: np.ndarray
+
+
+def side_rows(m: PageMeasure, lum: np.ndarray, p_net: np.ndarray, rect: Rect,
+              labels: tuple[np.ndarray, int] | None = None) -> dict[str, SideRows]:
+    """Per side of `rect` (the network's rectangle, `fit_rectangle` with the fitted `point_side`), its `SideRows`;
+    `labels`: `rules.rule_labels(lum)` (computed when None)."""
+    lum = np.asarray(lum, np.float32)
+    lines = snap.rule_lines(rules.rule_labels(lum) if labels is None else labels, lum, p_net, rect)
+    runs = snap.paper_runs(lum, lum.shape)
+    dens = _densify(m.outline)
+    part, side = _parts(m.label, dens[:, 0], dens[:, 1])
+    dd = rect.distances(dens[:, 0], dens[:, 1])
+    out = {}
+    for j, s in enumerate(SIDES):
+        fitted, inward, span, _, horizontal, _, edge, extent, opp = snap.side_args(rect, lines, None, m.shape, s,
+                                                                                   runs)
+        n_span = math.floor(span[1]) - math.ceil(span[0]) + 1
+        mine = (part == 0) & (side == j)
+        label = rect.beta[s] + float(np.median(dd[s][mine])) if mine.any() else math.nan
+        rows = snap.span_lines(lines, inward, span, horizontal, opp)
+        out[s] = SideRows(int(n_span), float(extent), float(rect.beta[s]), float(label), bool(m.label.edge[s]),
+                          float(inward * edge), np.array([c for _, c, _, _ in rows], np.int64),
+                          np.array([e for *_, e in rows], np.float64),
+                          np.array([lines[k].reading for k, *_ in rows], np.float64))
+    return out
+
+
+def with_side_rows(m: PageMeasure, lum: np.ndarray, p_net: np.ndarray, point_side: Family,
+                   labels: tuple[np.ndarray, int] | None = None) -> PageMeasure:
+    """`m` with its `side_rows` measured about the network's rectangle under `point_side` (`fit_point_side`'s, as
+    `fit_border_model` refits it)."""
+    rect = fit_rectangle(m.points.astype(np.float64), m.shape, point_side).rect
+    return dataclasses.replace(m, side_rows=side_rows(m, lum, p_net, rect, labels))
 
 
 def page_measure(sid, fold: int, p_net: np.ndarray, polygon, lum: np.ndarray, turned: bool = False) -> PageMeasure:
@@ -759,12 +801,13 @@ def page_measure(sid, fold: int, p_net: np.ndarray, polygon, lum: np.ndarray, tu
 # ---------------------------------------------------------------------------------------------------------------- model
 
 
-def _family(values, groups, scale: str, background=None) -> tuple[Family | None, float]:
+def _family(values, groups, scale: str, background=None, weights=None) -> tuple[Family | None, float]:
     """`spreads.fit_family`, or (None, 0.0) when the values cannot carry a spread (fewer than two distinct)."""
     x = np.asarray(values, np.float64)
     if len(np.unique(x)) < 2:
         return None, 0.0
-    return fit_family(x, np.asarray(groups), scale, None if background is None else np.asarray(background))
+    return fit_family(x, np.asarray(groups), scale, None if background is None else np.asarray(background),
+                      None if weights is None else np.asarray(weights))
 
 
 def _centred(fam: Family | None) -> tuple[Family | None, float]:
@@ -865,21 +908,23 @@ def _bg(m: PageMeasure, n: int) -> np.ndarray:
     return np.full(n, m.outline_len / (m.shape[0] * m.shape[1]))
 
 
-def _off_share(fam: Family | None, share: float, values, background) -> float:
+def _off_share(fam: Family | None, share: float, values, background, weights=None) -> float:
     """`side_off`: the chance the network's edge says nothing about a side, the Jeffreys predictive of the uniform's
     count (never 0, unlike the maximum likelihood `share`):
 
-        (sum_i r_i + 1/2) / (n + 1)
+        (sum_i c_i r_i + 1/2) / (sum_i c_i + 1)
 
-    r_i: value i's responsibility for the uniform (weight `share`, density `background[i]`) beside `fam`."""
+    r_i: value i's responsibility for the uniform (weight `share`, density `background[i]`) beside `fam`; c_i its
+    weight (default 1)."""
     x, bg = np.asarray(values, np.float64), np.asarray(background, np.float64)
+    c = np.ones(len(x)) if weights is None else np.asarray(weights, np.float64)
     r = np.zeros(len(x))
     if fam is not None and share > 0:
         with np.errstate(divide="ignore"):
             lu = math.log(share) + np.log(bg)
             lf = (np.log1p(-share) if share < 1 else -np.inf) + fam.logpdf(x)
         r = np.exp(lu - np.logaddexp(lu, lf))
-    return float((r.sum() + 0.5) / (len(x) + 1))
+    return float((c @ r + 0.5) / (c.sum() + 1))
 
 
 AXES = year.AXES  # axis -> (side, side, its index in the page shape)
@@ -898,33 +943,166 @@ def _frame_sizes(m: PageMeasure) -> dict[str, float]:
             if not (m.label.edge[s1] or m.label.edge[s2])}
 
 
-def _year_fields(measures: list[PageMeasure]) -> tuple[Family | None, dict, dict, dict]:
-    """(year_size, free, fitted_on["year_size"], free counts) of the labelled frames.
+_EPS64 = float(np.finfo(np.float64).eps)
+_Z_EPS = math.sqrt(-2.0 * math.log(_EPS64))  # computational: sds past which a Gaussian is below eps of its peak
 
-    year_size: `fit_family` over the folds of each size's residual about its series' mean on that axis times
-    sqrt(n / (n - 1)) (draws of the sheet-to-sheet spread), per series and axis with n >= 2 sizes, widths and heights
-    pooled. free: per axis the `spreads.Predictive` of log(frame size / page side). Both use only axes with neither
-    side the page edge (`_frame_sizes`); axes are the year's, so a turned page's width counts as a height
-    (`_year_axes`)."""
-    by = {}  # (series, axis) -> [(size, fold)]
+
+_W_GRID_MAX = 2 ** 16  # computational (memory only): past this many grid points `_size_ll` integrates adaptively
+
+
+def _w_grid(x: np.ndarray, sds: np.ndarray) -> tuple[np.ndarray, float]:
+    """(points, step) of a uniform grid over the year's log size w for values `x` (n,) and component sds: step
+    min(sd) / sqrt(n), the sd of the narrowest product of densities, from z_eps of the widest sd below the values
+    to as far above (past them every product is below eps of its peak). The trapezoid rule on it is exact to
+    rounding for such Gaussian products (computational; `test_frame_measure` checks it against the exact sum over
+    the K^n component assignments)."""
+    lo, hi, h = _w_span(x, sds)
+    return lo + h * np.arange(math.ceil((hi - lo) / h) + 1), h
+
+
+def _w_span(x: np.ndarray, sds: np.ndarray) -> tuple[float, float, float]:
+    """(lo, hi, step) of `_w_grid`."""
+    reach = _Z_EPS * float(np.max(sds))
+    return float(x.min()) - reach, float(x.max()) + reach, float(np.min(sds)) / math.sqrt(len(x))
+
+
+def _w_terms(w: np.ndarray, x: np.ndarray, lw: np.ndarray, sds: np.ndarray):
+    """At each w (G,): log prod_s sum_k pi_k N(x_s - w; sd_k) (G,), each value's component shares r (G, n, K) and
+    z^2 = ((x_s - w) / sd_k)^2 (G, n, K)."""
+    z2 = ((x[None, :] - w[:, None])[..., None] / sds) ** 2
+    lk = lw - np.log(sds) - 0.5 * math.log(2 * math.pi) - 0.5 * z2
+    lm = logsumexp(lk, axis=2)
+    return lm.sum(axis=1), np.exp(lk - lm[..., None]), z2
+
+
+def _size_ll_quad(x: np.ndarray, lw: np.ndarray, sds: np.ndarray, grad: bool):
+    """`_size_ll`'s "sheet" integral by adaptive Gauss-Kronrod (`quad_vec`, relative 1e-12, computational) with
+    breakpoints at each value and z_eps sds of every component either side, for components so unlike that
+    `_w_grid` would pass `_W_GRID_MAX` points."""
+    lo, hi, _ = _w_span(x, sds)
+    pts = np.unique(np.clip(np.concatenate([x, (x[:, None] + _Z_EPS * np.r_[-sds, sds]).ravel()]), lo, hi))
+    c = float(_w_terms(pts, x, lw, sds)[0].max())
+
+    def f(w):
+        lt, r, z2 = _w_terms(np.array([w]), x, lw, sds)
+        e = math.exp(float(lt[0]) - c)
+        return np.r_[e, e * r[0].sum(axis=0), e * (r[0] * z2[0]).sum(axis=0)] if grad else np.array([e])
+    val, _ = quad_vec(f, lo, hi, epsrel=1e-12, norm="max", points=pts[(pts > lo) & (pts < hi)])
+    tot = math.log(val[0]) + c
+    if not grad:
+        return tot
+    K = len(sds)
+    rk, rs = val[1:1 + K] / val[0], val[1 + K:] / val[0]
+    return tot, np.r_[rk - len(x) * np.exp(lw), rs - rk]
+
+
+def _size_ll(x: np.ndarray, lw: np.ndarray, sds: np.ndarray, sharing: str, grad: bool = False):
+    """log p(x) of one (series, axis) group's log frame sizes `x`, the year's log size w integrated out (flat), under
+    the centred mixture (log weights `lw`, sds `sds`): "year" one component for the group (closed form), "sheet" one
+    per value (log int prod_s sum_k pi_k N(x_s - w; sd_k) dw, the trapezoid rule on `_w_grid`, or `_size_ll_quad`
+    past `_W_GRID_MAX` points). With `grad`, also its gradient in (weight logits, log sds)."""
+    K, n = len(sds), len(x)
+    if n <= 1:
+        return (0.0, np.zeros(2 * K)) if grad else 0.0
+    if sharing == "year":
+        ss = float(((x - x.mean()) ** 2).sum())
+        li = (-0.5 * (n - 1) * math.log(2 * math.pi) - (n - 1) * np.log(sds) - 0.5 * math.log(n)
+              - ss / (2 * sds ** 2))
+        tot = float(logsumexp(lw + li))
+        if not grad:
+            return tot
+        r = np.exp(lw + li - tot)
+        return tot, np.r_[r - np.exp(lw), r * (ss / sds ** 2 - (n - 1))]
+    lo, hi, h = _w_span(x, sds)
+    if (hi - lo) / h + 1 > _W_GRID_MAX:
+        return _size_ll_quad(x, lw, sds, grad)
+    w, h = _w_grid(x, sds)
+    lt, r, z2 = _w_terms(w, x, lw, sds)
+    tot = float(logsumexp(lt)) + math.log(h)
+    if not grad:
+        return tot
+    rho = np.exp(lt - tot + math.log(h))  # (G,)
+    rk = np.einsum("g,gnk->k", rho, r)
+    rs = np.einsum("g,gnk,gnk->k", rho, r, z2)
+    return tot, np.r_[rk - n * np.exp(lw), rs - rk]
+
+
+def _size_fit(groups: list[np.ndarray], sharing: str, m: int, start_sd: np.ndarray):
+    """(log weights, sds, log likelihood) of `m` centred components on `groups` (log sizes) under `sharing`, maximum
+    likelihood by L-BFGS-B (`_size_ll`'s gradient) from equal weights and sds at `start_sd`'s m quantiles."""
+    th0 = np.r_[np.zeros(m), np.log(np.quantile(start_sd, (np.arange(m) + 0.5) / m))]
+
+    def nll(th):
+        lw, sds = th[:m] - logsumexp(th[:m]), np.exp(th[m:])
+        tot, g = 0.0, np.zeros(2 * m)
+        for x in groups:
+            v, gv = _size_ll(x, lw, sds, sharing, grad=True)
+            tot, g = tot + v, g + gv
+        return -tot, -g
+    res = minimize(nll, th0, jac=True, method="L-BFGS-B",
+                   bounds=[(None, None)] * m + [(-spreads._LOG_AB, spreads._LOG_AB)] * m)
+    return res.x[:m] - logsumexp(res.x[:m]), np.exp(res.x[m:]), -float(res.fun)
+
+
+def _size_held_out(groups: list[tuple[np.ndarray, np.ndarray]], sharing: str, m: int, start_sd: np.ndarray) -> float:
+    """Held-out log likelihood over the page folds: per fold, the fit on the other folds' sizes, each group scored as
+    log p(all its sizes) - log p(its other folds' sizes)."""
+    folds = np.unique(np.concatenate([f for f, _ in groups]))
+    total = 0.0
+    for k in folds:
+        lw, sds, _ = _size_fit([x[f != k] for f, x in groups if (f != k).any()], sharing, m, start_sd)
+        for f, x in groups:
+            if (f == k).any():
+                total += _size_ll(x, lw, sds, sharing) - _size_ll(x[f != k], lw, sds, sharing)
+    return total
+
+
+def _year_fields(measures: list[PageMeasure]) -> tuple[Family | None, str, dict, dict, dict]:
+    """(year_size, year_sharing, free, fitted_on["year_size"], free counts) of the labelled frames.
+
+    year_size: a "log ratio" mixture with centred components of log(sheet's frame size / its year's), widths and
+    heights each on their own (the year's log size per (series, axis) integrated out with a flat prior,
+    `_size_ll`); year_sharing "sheet" (each sheet's axis its own component) or "year" (one per series' axis). For
+    each sharing the count grows from one while the held-out log likelihood over the page folds rises
+    (`_size_held_out`); the sharing with the higher held-out likelihood is kept, fitted on all sizes. free: per axis
+    the `spreads.Predictive` of log(frame size / page side). Both use only axes with neither side the page edge
+    (`_frame_sizes`); axes are the year's, so a turned page's width counts as a height (`_year_axes`)."""
+    by = {}  # (series, axis) -> [(fold, log size)]
     free_v = {a: [] for a in AXES}
     for m in measures:
         axes = _year_axes(m)
         for a, size in _frame_sizes(m).items():
-            by.setdefault((m.sid[0], a), []).append((size, m.fold))
+            by.setdefault((m.sid[0], a), []).append((m.fold, math.log(size)))
             free_v[a].append(math.log(size / m.shape[axes[a][2]]))
-    res, folds, series = [], [], {}
-    for (name, a), rows in sorted(by.items()):
-        series.setdefault(name, dict.fromkeys(AXES, 0))[a] = len(rows)
-        n = len(rows)
-        if n < 2:
-            continue
-        sizes = np.array([s for s, _ in rows])
-        res.extend((sizes - sizes.mean()) * math.sqrt(n / (n - 1)))
-        folds.extend(g for _, g in rows)
-    year_size = _family(res, folds, "px")[0] if res else None
     free = {a: spreads.Predictive.of(np.array(v), "log share") for a, v in free_v.items()}
-    return year_size, free, {"series": series, "values": len(res)}, {a: len(v) for a, v in free_v.items()}
+    free_on = {a: len(v) for a, v in free_v.items()}
+    groups = [(np.array([f for f, _ in r]), np.array([x for _, x in r])) for _, r in sorted(by.items())]
+    # groups whose sizes differ (equal sizes leave a rounding residual of the mean, not a spread)
+    res = np.concatenate([np.abs(x - x.mean()) * math.sqrt(len(x) / (len(x) - 1)) for _, x in groups
+                          if len(x) > 1 and np.ptp(x) > 0] or [np.zeros(0)])
+    series = {}
+    for (name, a), r in sorted(by.items()):
+        series.setdefault(name, dict.fromkeys(AXES, 0))[a] = len(r)
+    on = {"series": series, "values": int(sum(len(r) for r in by.values() if len(r) > 1))}
+    if not (res > 0).any() or len({int(f) for g, _ in groups for f in g}) < 2:
+        return None, "sheet", free, on, free_on
+    start_sd = res[res > 0]
+    best = {}
+    for sharing in BorderModel.SHARINGS:
+        m, held = 1, {"1": _size_held_out(groups, sharing, 1, start_sd)}
+        while True:
+            nxt = _size_held_out(groups, sharing, m + 1, start_sd)
+            held[str(m + 1)] = nxt
+            if not nxt > held[str(m)]:
+                break
+            m += 1
+        best[sharing] = (held[str(m)], m, held)
+    sharing = max(BorderModel.SHARINGS, key=lambda s: best[s][0])
+    m = best[sharing][1]
+    lw, sds, ll = _size_fit([x for _, x in groups], sharing, m, start_sd)
+    fam = Family("log ratio", tuple(map(float, np.exp(lw))), (0.0,) * m, tuple(map(float, sds)))
+    on.update(sharing=sharing, held_out_log_lik={s: best[s][2] for s in best}, log_lik=ll)
+    return fam, sharing, free, on, free_on
 
 
 # ------------------------------------------------------------------------------ the overhang under the year model
@@ -972,12 +1150,11 @@ class ImproperPosterior(ValueError):
 
 
 # computational settings; `fine` divides every width and step
-_OH_DLOG = 1.0 / 32  # o-cells' log width (h's density moves ~3% across one)
-_OH_DPX = 1.0 / 8  # o-cells' widest, in f's narrowest sd, out to f's reach
+_OH_DLOG = 1.0 / 32  # o- and x-cells' log width (h's density moves ~3% across one)
+_OH_DPX = 1.0 / 8  # o-cells' widest within a component's reach of a value, in its sd
 _OH_COARSE = 48  # points a side of the locating grids (times `fine`)
 _OH_STEP = 0.5  # final grid step, posterior sds (typed: computational; tests pin halving it)
 _OH_BLOCK = 256  # grid points per block of the o-cell sums (memory only)
-_OH_DX = 1.0 / 2  # x-cells' width (Fisher information), in f's narrowest sd
 _OH_REACH = 4.0  # final grid's first reach from the peak, posterior sds (then doubled)
 _OH_WIDEN = 40  # doublings a side before `ImproperPosterior`
 
@@ -987,24 +1164,26 @@ class _OhLik:
     """The overhang likelihood on the o-cells (`_oh_lik`; notation as `overhang_posterior`).
 
     edges: o-cell edges (px, 0 first). lf (values, K, cells): per value the log mean density over each cell of
-    f'_k(o - x_i). groups: value indices per (series, axis). log_pi: f's log weights. kf (values, cells, x-cells): the
-    chance of each x-cell given o at the cell's middle (x = o - eps, eps ~ f'_k mixed by pi_k)."""
+    f'_k(o - x_i). groups: value indices per (series, axis). log_pi: f's log weights. pedges: the prior's o-cell
+    edges (h's own cells, even in log o). kf (values, prior cells, x-cells): the chance of each x-cell given o at the
+    prior cell's middle (x = o - eps, eps ~ f'_k mixed by pi_k)."""
 
     edges: np.ndarray
     lf: np.ndarray
     groups: list[list[int]]
     log_pi: np.ndarray
     kf: np.ndarray
+    pedges: np.ndarray
 
     def log_prior(self, mu: np.ndarray, ls: np.ndarray) -> np.ndarray:
         """Log Jeffreys prior at each (mu, log sigma): log sqrt det I up to a constant, -inf where I is singular.
 
         I: the Fisher information of the values' x binned on the x-cells, summed over values, each x distributed as
-        sum_k pi_k (f'_k * h)(x). It is computed in (c, t) = (-mu / S, log sigma),
+        sum_k pi_k (f'_k * h)(x), h on the prior's o-cells (`pedges`). It is computed in (c, t) = (-mu / S, log sigma),
         S = sqrt(sigma^2 + 1) (`_cell_mass_grad`), then divided by the Jacobian S: in (mu, log sigma) the nearly
         rank-one I cancels as sigma -> inf. Masses and gradients are scaled to at most 1 per point so G^2 / P cannot
         overflow."""
-        lo = np.log(self.edges[1:])
+        lo = np.log(self.pedges[1:])
         out = np.empty(len(mu))
         for j0 in range(0, len(mu), _OH_BLOCK):
             mb, sb = mu[j0:j0 + _OH_BLOCK], np.exp(ls[j0:j0 + _OH_BLOCK])
@@ -1124,66 +1303,79 @@ def _cell_mass_grad(lo: np.ndarray, mu: np.ndarray, sig: np.ndarray):
     return mass, np.nan_to_num(d_c), np.nan_to_num(d_t), log_s
 
 
-def _oh_lik(values: list[OverhangValue], fam: Family, free: dict, fine: float) -> _OhLik:
-    """The `_OhLik` of `values` under f = `fam`; `fine` divides every cell width.
+def _oh_edges(o_lo: float, o_hi: float, dlog: float, windows: np.ndarray) -> np.ndarray:
+    """o-cell edges from 0: [0, o_lo], then each next edge the least of e^dlog times this one, this one plus the
+    step of every window (lo, hi, step) holding it, and the next window's start; to o_hi."""
+    lo, hi, st = (windows[:, c] for c in range(3)) if len(windows) else (np.zeros(0),) * 3
+    out, o = [0.0, o_lo], o_lo
+    while o < o_hi:
+        nxt = [o * math.exp(dlog), o_hi]
+        held = (lo <= o) & (o < hi)
+        if held.any():
+            nxt.append(o + float(st[held].min()))
+        ahead = lo[lo > o]
+        if len(ahead):
+            nxt.append(float(ahead.min()))
+        o = min(nxt)
+        out.append(o)
+    return np.array(out)
 
-    o-cells: [0, o_lo] (o_lo = f's narrowest sd / 1024), then even in log o (`_OH_DLOG`) until wider than `_OH_DPX`
-    sds, even in o out to f's reach, then even in log o out to the free size's (`free[axis]`) upper eps tail less d.
-    x-cells: even at `_OH_DX` sds from the lowest x (o = 0) to f's reach, then even in log x out to the last o-edge,
-    an open cell each end.
+
+def _oh_lik(values: list[OverhangValue], fam: Family, free: dict, fine: float, sharing: str = "year") -> _OhLik:
+    """The `_OhLik` of `values` under f = `fam`; `fine` divides every cell width. A "log ratio" `fam` is read in px
+    about each value's W_ref (`Family.px`). Groups sharing one component: per (series, axis) under `sharing` "year",
+    each value alone under "sheet".
+
+    o-cells (`_oh_edges`): [0, o_lo] (o_lo = f's narrowest sd / 1024), then even in log o (`_OH_DLOG`), and no wider
+    than `_OH_DPX` sds of f'_k within z_eps sds of each value's x_i + m_k (past them f'_k is under eps of its peak),
+    out to f's reach or the free size's (`free[axis]`) upper eps tail less d. The prior's: [0, o_lo], then even in
+    log o to the same end (h's own cells). x-cells: even in log |x| (`_OH_DLOG`) from o_lo out to the lowest x and
+    the last o-edge, one cell across 0, an open cell each end.
     """
-    sp = np.array([[s * math.sqrt(1 + 1 / v.n_ref) for s in fam.sds] for v in values])  # f'_k's sd per value
+    per = [fam if fam.scale == "px" else fam.px(v.x + v.d) for v in values]  # f_k in px per value
+    sp = np.array([[s * math.sqrt(1 + 1 / v.n_ref) for s in f.sds] for v, f in zip(values, per)])  # f'_k's sds
+    mp = np.array([f.means for f in per])
     s_min = float(sp.min())
-    reach = max(v.x + max(m + s * year._Z_EPS for m, s in zip(fam.means, r)) for v, r in zip(values, sp))
+    reach = max(v.x + max(m + s * year._Z_EPS for m, s in zip(mr, r)) for v, mr, r in zip(values, mp, sp))
     g_hi = []
     for v in values:
         mu_g, sc_g, df_g = year._pred_args(free[v.axis])
         g_hi.append(v.page * math.exp(mu_g - float(stdtrit(df_g, year._EPS)) * sc_g) - v.d)
     o_lo = s_min / 1024 / fine
     o_hi = max(reach, max(g_hi), 2 * o_lo)
-    dlog, dpx = _OH_DLOG / fine, s_min * _OH_DPX / fine
-    o_sw = min(max(dpx / dlog, 2 * o_lo), o_hi)  # where a cell even in log o grows wider than dpx
-    parts = [np.array([0.0]), o_lo * np.exp(dlog * np.arange(math.ceil(math.log(o_sw / o_lo) / dlog) + 1))]
-    top = float(parts[-1][-1])
-    lin_hi = min(reach, o_hi)
-    if lin_hi > top:
-        parts.append(top + dpx * np.arange(1, math.ceil((lin_hi - top) / dpx) + 1))
-        top = float(parts[-1][-1])
-    if o_hi > top:
-        parts.append(top * np.exp(dlog * np.arange(1, math.ceil(math.log(o_hi / top) / dlog) + 1)))
-    edges = np.concatenate(parts)
+    dlog = _OH_DLOG / fine
+    win = np.array([(max(v.x + m - year._Z_EPS * sd, 0.0), v.x + m + year._Z_EPS * sd, sd * _OH_DPX / fine)
+                    for v, mr, r in zip(values, mp, sp) for m, sd in zip(mr, r)])
+    edges = _oh_edges(o_lo, o_hi, dlog, win[win[:, 1] > win[:, 0]])
+    pedges = _oh_edges(o_lo, float(edges[-1]), dlog, np.zeros((0, 3)))
     a, b = edges[:-1], edges[1:]
     lw = np.log(b - a)
     lf = np.empty((len(values), len(fam.sds), len(a)))
-    for i, (v, r) in enumerate(zip(values, sp)):
-        for k, (m, s) in enumerate(zip(fam.means, r)):
+    for i, (v, mr, r) in enumerate(zip(values, mp, sp)):
+        for k, (m, s) in enumerate(zip(mr, r)):
             lf[i, k] = year._log_gauss_mass((a - v.x - m) / s, (b - v.x - m) / s) - lw
-    keys = sorted({(v.series, v.axis) for v in values})
-    groups = [[i for i, v in enumerate(values) if (v.series, v.axis) == k] for k in keys]
+    if sharing == "sheet":
+        groups = [[i] for i in range(len(values))]
+    else:
+        keys = sorted({(v.series, v.axis) for v in values})
+        groups = [[i for i, v in enumerate(values) if (v.series, v.axis) == k] for k in keys]
     with np.errstate(divide="ignore"):
         log_pi = np.log(np.asarray(fam.weights, np.float64))
-    dx = s_min * _OH_DX / fine
-    x_lo = -max(max(m + s * year._Z_EPS for m, s in zip(fam.means, r)) for r in sp)
-    x_hi = max(reach, x_lo + dx)
-    xs = [x_lo + dx * np.arange(math.ceil((x_hi - x_lo) / dx) + 1)]
-    x_top = float(xs[-1][-1])
-    if x_top <= 0:
-        xs.append(np.array([max(o_lo, dx)]))
-        x_top = float(xs[-1][-1])
-    if edges[-1] > x_top:
-        xs.append(x_top * np.exp(dlog * np.arange(1, math.ceil(math.log(edges[-1] / x_top) / dlog) + 1)))
-    xe = np.concatenate([[-np.inf], *xs, [np.inf]])
+    x_lo = -max(max(m + s * year._Z_EPS for m, s in zip(mr, r)) for mr, r in zip(mp, sp))
+    x_top = max(-x_lo, float(pedges[-1]), 2 * o_lo)
+    pos = o_lo * np.exp(dlog * np.arange(math.ceil(math.log(x_top / o_lo) / dlog) + 1))
+    xe = np.concatenate([[-np.inf], -pos[::-1], pos, [np.inf]])
     xa, xb = xe[:-1], xe[1:]
-    mid = (a + b) / 2
+    mid = (pedges[:-1] + pedges[1:]) / 2
     pi = np.asarray(fam.weights, np.float64)
-    kf = np.zeros((len(values), len(a), len(xa)))
+    kf = np.zeros((len(values), len(mid), len(xa)))
     with np.errstate(invalid="ignore", divide="ignore"):
-        for i, r in enumerate(sp):
-            for w, m, sd in zip(pi, fam.means, r):  # eps = o - x in [o - xb, o - xa]
+        for i, (mr, r) in enumerate(zip(mp, sp)):
+            for w, m, sd in zip(pi, mr, r):  # eps = o - x in [o - xb, o - xa]
                 za = (mid[:, None] - xb[None, :] - m) / sd
                 zb = (mid[:, None] - xa[None, :] - m) / sd
                 kf[i] += w * np.where(za > 0, ndtr(-za) - ndtr(-zb), ndtr(zb) - ndtr(za))
-    return _OhLik(edges, lf, groups, log_pi, np.maximum(kf, 0.0))
+    return _OhLik(edges, lf, groups, log_pi, np.maximum(kf, 0.0), pedges)
 
 
 @dataclass
@@ -1410,12 +1602,13 @@ def overhang_table(h: Family, year_size: Family, page_top: float, fine: float = 
 
 
 def overhang_posterior(values: list[OverhangValue], year_size: Family, free: dict, fine: float = 1.0,
-                       pad: float = 0.0):
+                       pad: float = 0.0, sharing: str = "year"):
     """(h, info, grid, lik): the overhang o a page edge cuts off a year's frame, fitted on the labelled page-edge axes
     `values` under the year model. h is the posterior predictive, a mixture of normals on log o ("log px" `Family`).
 
-    Model: log o ~ N(mu, sigma) with the Jeffreys prior (`_OhLik.log_prior`). Per (series, axis) group G, f_k
-    `year_size`'s component k (weight pi_k):
+    Model: log o ~ N(mu, sigma) with the Jeffreys prior (`_OhLik.log_prior`). Per group G sharing a component (a
+    (series, axis) under `sharing` "year", one value under "sheet"), f_k `year_size`'s component k (weight pi_k; a
+    "log ratio" family in px about W_ref,i):
 
         L_G = sum_k pi_k prod_{i in G} (f'_k * h)(x_i)
 
@@ -1424,7 +1617,7 @@ def overhang_posterior(values: list[OverhangValue], year_size: Family, free: dic
     `_oh_locate`'s grid is one component of h, weighted by its posterior mass; components under eps of the total are
     pruned. `fine` divides every step (halving moves h's quantiles under 1e-4, tests); `pad` widens the grid (moves
     nothing). Raises `ImproperPosterior` (`_oh_locate`)."""
-    lik = _oh_lik(values, year_size, free, fine)
+    lik = _oh_lik(values, year_size, free, fine, sharing)
     floor = math.log(year._EPS)
     grid = _oh_locate(lik, fine, pad)
     lp = _oh_post(lik, grid) + grid.lj  # each point's log posterior mass (its cell's area)
@@ -1460,29 +1653,31 @@ def mix_quantile(h: Family, q: float) -> float:
                            xtol=1e-15, rtol=4 * float(np.finfo(np.float64).eps), maxiter=10000))
 
 
-def overhang_fit(measures: list[PageMeasure], year_size: Family | None, free: dict, fine: float = 1.0):
+def overhang_fit(measures: list[PageMeasure], year_size: Family | None, free: dict, fine: float = 1.0,
+                 sharing: str = "year"):
     """(overhang table, fitted_on["overhang"]): `overhang_posterior` on the labelled page-edge axes, as
-    `overhang_table` with its top past the largest labelled page side. None with no overhang value or no
-    `year_size`."""
+    `overhang_table` with its top past the largest labelled page side (a "log ratio" `year_size` read in px about
+    the smallest W_ref, the table's finest start). None with no overhang value or no `year_size`."""
     values, no_ref = _overhang_values(measures)
     if year_size is None or not values:
         return None, {"values": len(values), "no_reference_sheet": no_ref}
     page_top = float(max(max(m.shape) for m in measures))
-    h, info, _, _ = overhang_posterior(values, year_size, free, fine)
-    tab = overhang_table(h, year_size, page_top, fine)
+    h, info, _, _ = overhang_posterior(values, year_size, free, fine, sharing=sharing)
+    px = year_size if year_size.scale == "px" else year_size.px(min(v.x + v.d for v in values))
+    tab = overhang_table(h, px, page_top, fine)
     info.update(table_cells=len(tab.log_masses), table_first_edge=tab.edges[1], table_top=tab.edges[-1],
                 table_beyond_page=math.exp(tab.log_beyond), no_reference_sheet=no_ref,
                 by_value=[[v.series, v.sid, v.axis, v.x, v.d, v.n_ref] for v in values])
     return tab, info
 
 
-def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
+def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = None) -> BorderModel:
     """The `BorderModel` of the training pages' measures.
 
-    Pass 1: `point_side` (`fit_point_side`). Pass 2 refits each page's rectangle with it and measures, about that
-    fitted rectangle, as the decision does:
-      fit_side: fitted less labelled side (px, median over the side, framed sides), beside a uniform across the page;
-        side_off its `_off_share`.
+    Pass 1: `point_side` (`fit_point_side`; `side_fit` if given, the same pages' fit). Pass 2 refits each page's
+    rectangle with it and measures, about that fitted rectangle, as the decision does:
+      side picking (`_side_fields` of the pages' `side_rows`, measured about the same rectangle by `with_side_rows`):
+        fit_side, side_off, fit_edge, edge_off, the coverage and reading families, the line rate;
       point_box, point_arc: border points by a labelled box edge or arc (the shape nearer than all four sides),
         centred.
       fit_box: `corners.fit_box_region` on the corner piece less the labelled box edges (px).
@@ -1495,11 +1690,10 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
     family gets count 0."""
     if not measures:
         raise ValueError("no measured pages: nothing to fit a border model on")
-    sf = fit_point_side(measures)
+    sf = fit_point_side(measures) if side_fit is None else side_fit
     point_side = sf.point_side
 
     # pass 2
-    side_v, side_g, side_b = [], [], []
     box_v, box_g, box_b, arc_v, arc_g, arc_b = [], [], [], [], [], []
     boxfit_v, boxfit_g, fillets = [], [], []
     slopes = []  # each labelled ruled side's slope seen from the fitted rectangle
@@ -1508,15 +1702,6 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
         rect = fit.rect
         dphi = math.tan(math.radians(m.label.rect.phi - rect.phi))
         slopes.extend(m.label.curve[s][1] + TILT_SIGN[s] * dphi for s in m.rule_sides)
-        dens = _densify(m.outline)
-        part, side = _parts(m.label, dens[:, 0], dens[:, 1])
-        dd = rect.distances(dens[:, 0], dens[:, 1])
-        for k, s in enumerate(SIDES):
-            mine = (part == 0) & (side == k)
-            if not m.label.edge[s] and mine.any():
-                side_v.append(-float(np.median(dd[s][mine])))  # the fitted side's offset inward of the label's
-                side_g.append(m.fold)
-                side_b.append(1.0 / m.shape[0 if s in ("top", "bottom") else 1])
         geom = corners._Geom(_label_as_frame(m.label, m.shape), m.label.rect.phi, m.shape)
         width, height = geom.extent()
         for c, (origin, crop) in m.pieces.items():
@@ -1550,8 +1735,8 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
     cat = (lambda xs: np.concatenate(xs) if xs else np.zeros(0))  # noqa: E731
     point_box, box_mean = _centred(_family(cat(box_v), cat(box_g), "px", cat(box_b))[0])
     point_arc, arc_mean = _centred(_family(cat(arc_v), cat(arc_g), "px", cat(arc_b))[0])
-    fit_side, side_share = _family(side_v, side_g, "px", side_b)
-    side_off = _off_share(fit_side, side_share, side_v, side_b)
+    sides, sides_on = _side_fields(measures, slopes)
+    fit_side = sides["fit_side"]
     fit_box = _family(boxfit_v, boxfit_g, "px")[0]
 
     # from the labels
@@ -1614,7 +1799,7 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
         page_counts["rounded"] = 0
     fitted_on = {
         "pages": len(measures), "folds": sorted({int(m.fold) for m in measures}),
-        "sides": 4 * len(measures), "page_edge_sides": int(n_edge), "framed_sides_measured": len(side_v),
+        "sides": 4 * len(measures), "page_edge_sides": int(n_edge),
         "border_points": int(sum(len(m.points) for m in measures)), "side_points": sf.n_points,
         "box_points": int(sum(len(x) for x in box_v)), "arc_points": int(sum(len(x) for x in arc_v)),
         "labelled_corners": {k: sum(cl.kind == k for _, _, cl in kinds) for k in ("square", "box", "fillet")},
@@ -1624,13 +1809,17 @@ def fit_border_model(measures: list[PageMeasure]) -> BorderModel:
         "point_side_elsewhere_share": sf.elsewhere_share,
     }
 
-    year_size, free, year_on, free_on = _year_fields(measures)
-    overhang, overhang_on = overhang_fit(measures, year_size, free)
-    sides, sides_on = _side_fields(measures, slopes)
-    fitted_on.update(year_size=year_on, free_size=free_on, overhang=overhang_on, rule_sides=sides_on)
-    return BorderModel(point_side, point_box, point_arc, fit_side, fit_box, fit_arc, float(edge_share), counts,
-                       box_depth, radius, fitted_on, page_counts, radius_within, cover["fillet"], cover["square"],
-                       cover_counts, float(side_off), year_size, free["width"], free["height"], overhang, **sides)
+    year_size, sharing, free, year_on, free_on = _year_fields(measures)
+    overhang, overhang_on = overhang_fit(measures, year_size, free, sharing=sharing)
+    fitted_on.update(year_size=year_on, free_size=free_on, overhang=overhang_on, side_picking=sides_on)
+    sides.pop("fit_side")
+    model = BorderModel(point_side, point_box, point_arc, fit_side, fit_box, fit_arc, float(edge_share), counts,
+                        box_depth, radius, fitted_on, page_counts, radius_within, cover["fillet"], cover["square"],
+                        cover_counts, year_size=year_size, free_width=free["width"], free_height=free["height"],
+                        overhang=overhang, year_sharing=sharing, **sides)
+    power, power_on = _reading_power(measures, model)
+    fitted_on["side_picking"]["reading_power"] = power_on
+    return dataclasses.replace(model, reading_power=power)
 
 
 def _mean_sd(values) -> tuple[float, float] | None:
@@ -1650,25 +1839,177 @@ def _piece_law(lengths: np.ndarray, devs: np.ndarray) -> tuple[float, float] | N
     return float(a), float(b)
 
 
+def _count_form(k, n, groups, wt) -> tuple:
+    """(mixture, record) of lines' covered counts k of n weighted `wt`: a share (`spreads.fit_beta_mix`) or a length
+    (`spreads.fit_length_mix`), whichever scores higher held out over `groups` at its chosen count (in sample with
+    one group)."""
+    fits = {"share": spreads.fit_beta_mix(k, n, groups, wt), "length": spreads.fit_length_mix(k, n, groups, wt)}
+
+    def score(form):
+        mix, rec = fits[form]
+        held = rec["held_out_log_lik"].get(str(rec["components"]))
+        return float(wt @ mix.logpmf(k, n)) if held is None else held
+    by = {f: score(f) for f in fits}
+    form = max(fits, key=by.get)
+    return fits[form][0], {**fits[form][1], "form": form, "log_lik_by_form": by}
+
+
+def _match_weights(r: SideRows, match: Family | None, u: float) -> np.ndarray:
+    """Each line's chance w_j of being the labelled ruled side's frame rule (`_side_fields`' match); zeros on a page
+    edge or with no match family."""
+    if r.edge or match is None or not len(r.k):
+        return np.zeros(len(r.k))
+    with np.errstate(divide="ignore"):
+        lm = math.log1p(-u) + match.logpdf(r.label - r.face) - math.log(len(r.k))
+        lu = math.log(u) - math.log(r.extent) if u > 0 else -math.inf
+    return np.exp(lm - np.logaddexp(lu, logsumexp(lm)))
+
+
+def _side_lines(r: SideRows) -> list[snap.RuleLine]:
+    """`snap.RuleLine`s standing for a side's rows: k columns from the span's start, the face constant (`snap`
+    sees only a line's covered count, face and reading)."""
+    return [snap.RuleLine(True, np.arange(k), np.full(k, f), np.full(k, f), float(q))
+            for k, f, q in zip(r.k, r.face, r.reading)]
+
+
+def _reading_power(measures: list[PageMeasure], model: BorderModel) -> tuple[float | None, dict]:
+    """(tau, record): the power on the reading term R (`snap.reading_ratio`) that maximises the labelled sides'
+    summed log chance of their own candidate under `model` (L-BFGS-B, tau >= 0, from 1):
+
+        sum_s W_s log sum_j (w_j / W_s) P_s(j; tau),   P_s(c; tau) = softmax over the side's candidates of
+        base_c + tau R_c
+
+    j the side's frame rule by its match chances w_j (`_match_weights`, W_s their sum) or its page edge (W_s 1).
+    The lines' readings are not independent (neighbouring lines of one printed feature read alike), so their summed
+    log ratios overstate the evidence; tau measures by how much. None with no labelled side."""
+    on = model.fitted_on["side_picking"]
+    match = None if on.get("match") is None else Family.from_json(on["match"])
+    u = float(on.get("match_uniform_share", 0.0))
+    sides = []
+    m0, m1 = (dataclasses.replace(model, reading_power=t) for t in (0.0, 1.0))
+    for m in measures:
+        for r in m.side_rows.values():
+            if not (r.edge or (math.isfinite(r.label) and len(r.k))):
+                continue
+            args = (r.net, 1, (0.0, float(r.n_span - 1)), _side_lines(r), True)
+            base = np.array([c.score for c in snap.side_candidates(*args, m0, r.paper, r.extent)])
+            full = np.array([c.score for c in snap.side_candidates(*args, m1, r.paper, r.extent)])
+            if r.edge and len(base) == len(r.k):
+                continue
+            if r.edge:
+                wj = np.r_[np.zeros(len(r.k)), 1.0]
+            else:
+                wj = _match_weights(r, match, u)
+                wj = np.r_[wj, 0.0] if len(base) > len(r.k) else wj
+            if wj.sum() > 0 and np.isfinite(base).any():
+                with np.errstate(invalid="ignore"):
+                    sides.append((base, np.where(np.isfinite(base), full - base, 0.0), wj))
+    if not sides:
+        return None, {"sides": 0}
+
+    def nll(t):
+        tau = float(t[0])
+        val = grad = 0.0
+        for base, rr, wj in sides:
+            sc = base + tau * rr
+            lp = sc - logsumexp(sc)
+            keep = wj > 0
+            lt = logsumexp(lp[keep], b=wj[keep])  # log sum_j w_j P(j)
+            q = np.exp(lp)
+            pj = wj[keep] * np.exp(lp[keep] - lt)  # the matched candidates' posterior shares
+            val -= lt
+            with np.errstate(invalid="ignore"):
+                grad -= float(pj @ rr[keep]) - float(np.nansum(q * rr))
+        return val, np.array([grad])
+    res = minimize(nll, np.array([1.0]), jac=True, method="L-BFGS-B", bounds=[(0.0, None)])
+    tau = float(res.x[0])
+    rec = {"sides": len(sides), "power": tau, "log_chance": -float(res.fun),
+           "log_chance_at_1": -float(nll([1.0])[0]), "log_chance_at_0": -float(nll([0.0])[0])}
+    return tau, rec
+
+
 def _side_fields(measures: list[PageMeasure], slopes: list[float]) -> tuple[dict, dict]:
-    """(`BorderModel` side-picking fields, fitted_on["rule_sides"]) of the labelled ruled sides (`rule_sides`):
-    cover_frame, cover_other `spreads.fit_beta_mix` of the covered counts k of n (frame rule; every other line),
-    groups the page folds;
+    """(`BorderModel` side-picking fields, fitted_on["side_picking"]) of the pages' `side_rows` (the network's
+    rectangle, its spans and faces, as `snap` uses them) and `rule_sides`. Groups: the page folds.
+
+    match: the labelled ruled side's e less its nearest line's face, beside a uniform 1 / extent (`fit_family`); a
+      line's chance w_j of being its side's frame rule, of N lines: (1 - u) M(d_j) / N over that summed plus u / extent.
+    fit_side: net - face weighted w_j, beside the uniform; side_off its Jeffreys share (`_off_share`). fit_edge,
+      edge_off: net - paper on labelled page-edge sides, the same.
+    cover_frame: `spreads.fit_beta_mix` of (k, n_span) weighted w_j. cover_near, cover_far: `_count_form` of every
+      line on a labelled side (ruled or page edge) weighted (1 - w_j) v_j and (1 - w_j)(1 - v_j), v_j
+      `snap.near_share` of its net - face.
+    read_*: `fit_family` on logit(reading) ("logit") beside a uniform over `snap.LOGIT_SPAN` (read_off: its Jeffreys
+      share, `_off_share`), a line outside (at or outward of the labelled side) with weight o_j = w_j + (1 - w_j)
+      [face < label], inside 1 - o_j, split by face > net (`net_in`) or not (`net_out`).
+    line_rate: (sum (1 - w_j) [label < face < the opposite labelled side] + 1/2) / sum of the labelled frame's size
+      across.
     side_slope `_mean_sd` of `slopes` (fit_border_model's pass 2), side_bow of the labelled bows; piece_slope,
-    piece_bow `_piece_law` of the pieces."""
-    rs = [(m.fold, s, r) for m in measures for s, r in m.rule_sides.items()]
-    frame_k, frame_n = [r.frame for _, _, r in rs], [r.n_span for _, _, r in rs]
-    other = np.concatenate([r.others for _, _, r in rs] or [np.zeros(0)])
-    other_n = np.concatenate([np.full(len(r.others), r.n_span) for _, _, r in rs] or [np.zeros(0)])
-    other_g = np.concatenate([np.full(len(r.others), f) for f, _, r in rs] or [np.zeros(0)])
-    cat = (lambda key: np.concatenate([getattr(r, key) for _, _, r in rs] or [np.zeros(0)]))  # noqa: E731
-    lens = cat("piece_len")
+    piece_bow `_piece_law` of the frame rules' pieces (`rule_sides`)."""
+    rows = [(m.fold, m, s, r) for m in measures for s, r in m.side_rows.items() if math.isfinite(r.label)]
+    ruled = [(f, r) for f, _, _, r in rows if not r.edge and len(r.k)]
+    near = [r.label - r.face[int(np.argmin(np.abs(r.label - r.face)))] for _, r in ruled]
+    match, match_u = _family(near, [f for f, _ in ruled], "px", [1.0 / r.extent for _, r in ruled])
+    w = [_match_weights(r, match, match_u) for _, _, _, r in rows]
+    cat = (lambda xs: np.concatenate(xs) if xs else np.zeros(0))  # noqa: E731
+    fold = cat([np.full(len(r.k), f) for f, _, _, r in rows])
+    k, n = cat([r.k for *_, r in rows]), cat([np.full(len(r.k), r.n_span) for *_, r in rows])
+    face, wt = cat([r.face for *_, r in rows]), cat(w)
+    net, label = cat([np.full(len(r.k), r.net) for *_, r in rows]), cat([np.full(len(r.k), r.label) for *_, r in rows])
+    extent = cat([np.full(len(r.k), r.extent) for *_, r in rows])
+    reading = cat([r.reading for *_, r in rows])
+    off = net - face
+
+    fw = wt > 0
+    fit_side, side_share = _family(off[fw], fold[fw], "px", 1.0 / extent[fw], wt[fw])
+    side_off = _off_share(fit_side, side_share, off[fw], 1.0 / extent[fw], wt[fw])
+    edges = [(f, r) for f, _, _, r in rows if r.edge]
+    e_off = [r.net - r.paper for _, r in edges]
+    fit_edge, edge_share = _family(e_off, [f for f, _ in edges], "px", [1.0 / r.extent for _, r in edges])
+    edge_off = _off_share(fit_edge, edge_share, e_off, [1.0 / r.extent for _, r in edges])
+
+    nu = np.array([snap.near_share(fit_side, side_off, o, x) for o, x in zip(off, extent)])
+    frame = spreads.fit_beta_mix(k[fw], n[fw], fold[fw], wt[fw]) if fw.any() else (None, None)
+    w_near, w_far = (1 - wt) * nu, (1 - wt) * (1 - nu)
+    c_near = _count_form(k, n, fold, w_near) if w_near.sum() > 0 else (None, None)
+    c_far = _count_form(k, n, fold, w_far) if w_far.sum() > 0 else (None, None)
+
+    x = np.log(reading) - np.log1p(-reading)
+    o = wt + (1 - wt) * (face < label)
+    reads, reads_on, read_off = {}, {}, {}
+    for tag, z in (("net_in", face > net), ("net_out", ~(face > net))):
+        for cls, cw in (("outside", o), ("inside", 1 - o)):
+            sel = z & (cw > 0)
+            name = f"read_{cls}_{tag}"
+            bg = np.full(int(sel.sum()), 1.0 / snap.LOGIT_SPAN)
+            fam, share = _family(x[sel], fold[sel], "logit", bg, cw[sel]) if sel.any() else (None, 0.0)
+            reads[name] = fam
+            read_off[name] = _off_share(fam, share, x[sel], bg, cw[sel]) if fam is not None else 0.0
+            reads_on[name] = float(cw[sel].sum())
+
+    in_n = in_px = 0.0
+    for (_, m, s, r), wj in zip(rows, w):
+        other = m.side_rows[snap.OPPOSITE[s]].label
+        if math.isfinite(other):
+            in_n += float(((1 - wj) * ((r.face > r.label) & (r.face < -other))).sum())
+            in_px += max(-(r.label + other), 0.0)
+    rate = (in_n + 0.5) / in_px if in_px > 0 else None
+
+    rs = [r for m in measures for r in m.rule_sides.values()]
+    lens = np.concatenate([r.piece_len for r in rs] or [np.zeros(0)])
+    pcat = (lambda key: np.concatenate([getattr(r, key) for r in rs] or [np.zeros(0)]))  # noqa: E731
     bows = [m.label.curve[s][2] for m in measures for s in m.rule_sides]
-    g1 = spreads.fit_beta_mix(frame_k, frame_n, [f for f, _, _ in rs]) if rs else (None, None)
-    g0 = spreads.fit_beta_mix(other, other_n, other_g) if len(other) else (None, None)
-    out = dict(cover_frame=g1[0], cover_other=g0[0], side_slope=_mean_sd(slopes), side_bow=_mean_sd(bows),
-               piece_slope=_piece_law(lens, cat("piece_slope")), piece_bow=_piece_law(lens, cat("piece_bow")))
-    on = {"sides": len(rs), "other_lines": int(len(other)), "cover_frame": g1[1], "cover_other": g0[1],
+    out = dict(fit_side=fit_side, side_off=float(side_off), fit_edge=fit_edge, edge_off=float(edge_off),
+               cover_frame=frame[0], cover_near=c_near[0], cover_far=c_far[0], **reads, read_off=read_off,
+               line_rate=rate,
+               side_slope=_mean_sd(slopes), side_bow=_mean_sd(bows),
+               piece_slope=_piece_law(lens, pcat("piece_slope")), piece_bow=_piece_law(lens, pcat("piece_bow")))
+    on = {"sides": len(rows), "ruled_sides": len(ruled), "page_edge_sides": len(edges), "lines": int(len(k)),
+          "match": None if match is None else match.to_json(), "match_uniform_share": float(match_u),
+          "frame_weight": float(wt.sum()), "near_weight": float(w_near.sum()), "far_weight": float(w_far.sum()),
+          "cover_frame": frame[1], "cover_near": c_near[1], "cover_far": c_far[1], "reading_weights": reads_on,
+          "inward": [in_n, in_px], "fit_side_share": float(side_share),
+          "fit_edge_share": float(edge_share), "rule_sides": len(rs),
           "pieces": {int(L): int((lens == L).sum()) for L in np.unique(lens)}}
     return out, on
 
@@ -1698,7 +2039,8 @@ def _label_from_json(d: dict) -> LabelFrame:
                       {s: tuple(float(q) for q in d["curve"][s]) for s in SIDES})
 
 
-_RULE_ARRAYS = ("others", "piece_len", "piece_slope", "piece_bow")  # `RuleSide`'s arrays, in field order
+_RULE_ARRAYS = ("piece_len", "piece_slope", "piece_bow")  # `RuleSide`'s arrays, in field order
+_ROW_ARRAYS = ("k", "face", "reading")  # `SideRows`' arrays, in field order
 
 
 def save_measures(path, measures: list[PageMeasure]) -> None:
@@ -1718,10 +2060,15 @@ def save_measures(path, measures: list[PageMeasure]) -> None:
         for s, r in m.rule_sides.items():
             for key in _RULE_ARRAYS:
                 arrays[f"rule/{i}/{s}/{key}"] = getattr(r, key)
+        for s, r in m.side_rows.items():
+            for key in _ROW_ARRAYS:
+                arrays[f"row/{i}/{s}/{key}"] = getattr(r, key)
         meta.append({"sid": list(m.sid), "fold": m.fold, "shape": list(m.shape), "label": _label_json(m.label),
                      "outline_len": m.outline_len, "pieces": pieces, "strokes": [",".join(c) for c in m.strokes],
                      "rule_sides": {s: [r.n_span, r.frame] for s, r in m.rule_sides.items()},
-                     "turned": bool(m.turned)})
+                     "turned": bool(m.turned),
+                     "side_rows": {s: [r.n_span, r.extent, r.net, None if math.isnan(r.label) else r.label, r.edge,
+                                       r.paper] for s, r in m.side_rows.items()}})
     arrays["meta"] = np.array(json.dumps(meta))
     with open(Path(path), "wb") as f:
         np.savez_compressed(f, **arrays)
@@ -1747,5 +2094,9 @@ def load_measures(path) -> list[PageMeasure]:
                                     for k in d["strokes"]},
                                    {s: RuleSide(int(n), int(k), *(z[f"rule/{i}/{s}/{key}"] for key in _RULE_ARRAYS))
                                     for s, (n, k) in d["rule_sides"].items()},
-                                   bool(d["turned"])))
+                                   bool(d["turned"]),
+                                   {s: SideRows(int(n), float(ex), float(net), math.nan if lab is None else float(lab),
+                                                bool(edge), float(paper),
+                                                *(z[f"row/{i}/{s}/{key}"] for key in _ROW_ARRAYS))
+                                    for s, (n, ex, net, lab, edge, paper) in d["side_rows"].items()}))
     return out

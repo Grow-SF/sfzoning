@@ -840,8 +840,8 @@ def test_dev_scoring_leaves_the_fold_out_of_the_year(fake_world, spy_infer_year,
     monkeypatch.setattr(run, "sides_page", spy_sides)
     no_region, real = set(), shape.sides_pass
 
-    def spy(p_net, p_read, lum, model, labels=None, sid=(), turned=False):
-        got = real(p_net, p_read, lum, model, labels, sid, turned)
+    def spy(p_net, lum, model, labels=None, sid=(), turned=False):
+        got = real(p_net, lum, model, labels, sid, turned)
         if got is None:
             no_region.add(sid)
         return got

@@ -1,18 +1,24 @@
 """One frame size (W, H) per year (series): its posterior from every sheet's side candidates, and each sheet's sides.
 
 A sheet's pairs on an axis: a candidate (`snap.Candidate`) of each opposite side with spacing d > 0 (`snap.spacing`),
-score q = score_a + score_b (logs), censored if either side is a page edge. With B the same on the height:
+score q = score_a + score_b (logs; + log X when either is a rule, as the pair's L_k takes the place of one rule's flat
+position prior 1 / X), censored if either side is a page edge. With B the same on the height:
     A_s^k(W) = log sum exp(q) L_k(d; W)    L_k = f_k(d - W) ruled,  (f_k * h)(W - d) censored
-    T_s      = A_s^{k_w}(W) + B_s^{k_h}(H)
-    log p(k_w, k_h, W, H) = log pi_{k_w} + log pi_{k_h} + log g(W) + log g(H) + sum_s T_s
-  f_k, pi_k: `year_size` components (px); h: `overhang`, the px o = S - d > 0 a page edge cuts off the sheet's frame
-  S, S - W ~ f_k; g = t(log(W / P)) / W, `free_width`/`free_height` on the year's median page side P (none: flat). All
-  measured by `measure.fit_border_model`. No overhang: censored pairs drop out of A.
+  `year_sharing` "year" (one component per year axis):
+    log p(k_w, k_h, W, H) = log pi_{k_w} + log pi_{k_h} + log g(W) + log g(H) + sum_s A_s^{k_w}(W) + B_s^{k_h}(H)
+  "sheet" (each sheet's axis its own):
+    log p(W, H) = log g(W) + log g(H) + sum_s log sum_k pi_k exp A_s^k(W) + log sum_k pi_k exp B_s^k(H)
+  f_k, pi_k: `year_size` components, read in px about the year's size (a "log ratio" family's first-order form,
+  `Family.px`: first at g's median, then at the posterior mode that gives); h: `overhang`, the px o = S - d > 0 a page
+  edge cuts off the sheet's frame S, S - W ~ f_k; g = t(log(W / P)) / W, `free_width`/`free_height` on the year's
+  median page side P (none: flat). All measured by `measure.fit_border_model`. No overhang: censored pairs drop out
+  of A.
 Axes are the year's: a scan lying on its side (`SheetSides.turned`, its way_up +-90 in inputs/page_kinds.csv)
 measures the year's width with its top/bottom pairs and its height with its left/right pairs, its page sides (for
 P and g) taken likewise (`page_axis`).
 Pairs with d <= 0 or q = -inf are dropped. A sheet with pairs in both A and B is in the year: per axis it takes the
-pair maximising q + log of its L_k integrated against the posterior without its T_s (a lone sheet's: the prior).
+pair maximising q + log of its L_k integrated against the posterior without its own terms (a lone sheet's: the
+prior).
 Any other sheet takes `own_choice`. Sides report the pair's posterior among the axis' pairs as certainty and its log
 score less the runner-up's as log odds.
 Grid (computational; halving `step` moves no choice): see `_axis_cells` and `_conv_table`.
@@ -27,6 +33,7 @@ from scipy.special import log_ndtr, stdtr, stdtrit
 
 from sfzmaps.frame.snap import Candidate, EdgeChoice, spacing
 from sfzmaps.frame.spreads import BorderModel, Family, OverhangTable, Predictive
+from sfzmaps.frame.spreads import log_gauss_mass as _log_gauss_mass
 
 AXES = {"width": ("left", "right", 1), "height": ("top", "bottom", 0)}  # axis: (side a, side b, index in shape)
 _ACROSS = {"width": "height", "height": "width"}
@@ -122,11 +129,16 @@ class _Cells:
         return self.edges[1:]
 
 
-def _pairs(ca: list[Candidate], cb: list[Candidate], side_a: str) -> AxisPairs:
+def _pairs(ca: list[Candidate], cb: list[Candidate], side_a: str, extent: float) -> AxisPairs:
+    """The axis' pairs; q = score_a + score_b + log `extent` when either is a rule: a rule's score carries the flat
+    prior density 1 / extent of its position (`snap.side_candidates`), and the pair's own term (the year's L_k or the
+    free size g) is a density in d that takes the place of one rule's."""
     a, b = np.meshgrid(np.arange(len(ca)), np.arange(len(cb)), indexing="ij")
     a, b = a.ravel(), b.ravel()
     d = np.array([spacing(ca[i], cb[j], side_a) for i, j in zip(a, b)], np.float64)
-    q = np.array([ca[i].score + cb[j].score for i, j in zip(a, b)], np.float64)
+    ruled = np.array([ca[i].kind == "rule" or cb[j].kind == "rule" for i, j in zip(a, b)], bool)
+    q = np.array([ca[i].score + cb[j].score for i, j in zip(a, b)], np.float64) + np.where(ruled, math.log(extent),
+                                                                                         0.0)
     cens = np.array([ca[i].kind == "page edge" or cb[j].kind == "page edge" for i, j in zip(a, b)], bool)
     keep = (d > 0) & np.isfinite(q)
     return AxisPairs(d[keep], q[keep], cens[keep], a[keep], b[keep])
@@ -136,8 +148,8 @@ def sheet_sides(sid: tuple, shape: tuple[int, int], cands: dict[str, list[Candid
                 turned: bool = False) -> SheetSides:
     """The sheet's pairs on each page axis from its sides' candidates (positions in the fitted rectangle's frame);
     `turned`: the scan lies on its side (`SheetSides`)."""
-    width = _pairs(cands["left"], cands["right"], "left")
-    height = _pairs(cands["top"], cands["bottom"], "top")
+    width = _pairs(cands["left"], cands["right"], "left", float(shape[1]))
+    height = _pairs(cands["top"], cands["bottom"], "top", float(shape[0]))
     return SheetSides(sid, (int(shape[0]), int(shape[1])), cands, width, height, bool(turned))
 
 
@@ -187,16 +199,6 @@ def _log_cell_mass(z: np.ndarray, df: float) -> np.ndarray:
     mass = np.where(la & lb, tb - ta, np.where(~la & ~lb, ta - tb, 1.0 - ta - tb))  # F(b)-F(a), S(a)-S(b), across
     with np.errstate(divide="ignore"):
         return np.log(np.maximum(mass, 0.0))
-
-
-def _log_gauss_mass(za: np.ndarray, zb: np.ndarray) -> np.ndarray:
-    """log P(za < Z < zb) of a standard normal, za <= zb, from the nearer tail in logs (exact far into either tail)."""
-    flip = za > 0
-    lo, hi = np.where(flip, -zb, za), np.where(flip, -za, zb)
-    llo, lhi = log_ndtr(lo), log_ndtr(hi)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        out = lhi + np.log1p(-np.exp(llo - lhi))
-    return np.where(np.isneginf(lhi) | (llo >= lhi), -np.inf, out)
 
 
 def _log_minus(x: np.ndarray, y: np.ndarray) -> np.ndarray:
@@ -510,52 +512,122 @@ def _held(p: AxisPairs, hp: OverhangTable | None) -> bool:
     return bool((~p.censored).any() or (hp is not None and p.censored.any()))
 
 
+def _sum_terms(base: np.ndarray, terms: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray | None]:
+    """(finite sum, count of -inf terms per cell or None if none): `base` plus every term, kept apart so a
+    leave-one-out never computes -inf - -inf."""
+    fin = np.array(base, np.float64, copy=True)
+    n_inf = None
+    for t in terms:
+        out_t = np.isneginf(t)
+        if out_t.any():
+            if n_inf is None:
+                n_inf = np.zeros(fin.shape, np.int32)
+            n_inf += out_t
+            t = np.where(out_t, 0.0, t)
+        fin += t
+    if np.isnan(fin).any():
+        raise ValueError("infer_year: a NaN term in the year's log posterior")
+    return fin, n_inf
+
+
+def _without(fin: np.ndarray, n_inf: np.ndarray | None, t: np.ndarray) -> np.ndarray:
+    """The sum `_sum_terms` kept, less term `t`."""
+    if n_inf is None:
+        return fin - t
+    out_t = np.isneginf(t)
+    return np.where(n_inf - out_t > 0, -np.inf, fin - np.where(out_t, 0.0, t))
+
+
+def _with_inf(fin: np.ndarray, n_inf: np.ndarray | None) -> np.ndarray:
+    return fin if n_inf is None else np.where(n_inf > 0, -np.inf, fin)
+
+
+def _axis_fam(fam: Family, size: float) -> Family:
+    """The year's size family as px offsets about a frame of `size` px (`Family.px`); a "px" family as it is."""
+    return fam if fam.scale == "px" else fam.px(size)
+
+
+def _first_size(model: BorderModel, axis: str, sheets: list[SheetSides]) -> float:
+    """The frame size (px) a "log ratio" family is first read at: the median page side times g's median."""
+    page = float(np.median([sh.page_side(axis) for sh in sheets]))
+    free = getattr(model, f"free_{axis}")
+    return page * math.exp(float(free.mean[0])) if free is not None else page
+
+
 def infer_year(sheets: list[SheetSides], model: BorderModel, step: float | None = None, pad: float = 0.0,
                conv_fine: float = 1.0) -> Year:
     """The year's frame and each sheet's sides (module docstring).
 
-    `step`: lattice step, px (default min sd_k / 2); `pad`: px added to the lattice range; `conv_fine`: divides
-    `_Conv`'s steps. All three only refine the computation."""
+    `step`: lattice step, px (default min sd_k / 2 per axis); `pad`: px added to the lattice range; `conv_fine`:
+    divides `_Conv`'s steps. All three only refine the computation. A "log ratio" `year_size` is read as px offsets
+    about a frame size per axis (`_axis_fam`): first g's median (`_first_size`), then the posterior mode that gives."""
     fam, hp = model.year_size, model.overhang
     in_year = [sh for sh in sheets if _held(sh.width, hp) and _held(sh.height, hp)]
     out = {sh.sid: SheetYear(False, own_choice(sh, model)) for sh in sheets}
     if fam is None or not in_year:
         return Year(math.nan, math.nan, math.nan, math.nan, out)
-    step = min(fam.sds) / 2 if step is None else float(step)
-    cw = _axis_cells([sh.on("width").d for sh in in_year], fam, model.free_width, hp,
-                     float(np.median([sh.page_side("width") for sh in sheets])), step, pad)
-    ch = _axis_cells([sh.on("height").d for sh in in_year], fam, model.free_height, hp,
-                     float(np.median([sh.page_side("height") for sh in sheets])), step, pad)
+    if fam.scale == "px":
+        return _infer(in_year, sheets, model, {a: fam for a in AXES}, step, pad, conv_fine, out)
+    first = _infer(in_year, sheets, model, {a: _axis_fam(fam, _first_size(model, a, sheets)) for a in AXES}, step,
+                   pad, conv_fine, dict(out))
+    size = {"width": first.w, "height": first.h}
+    return _infer(in_year, sheets, model, {a: _axis_fam(fam, size[a]) for a in AXES}, step, pad, conv_fine, out)
+
+
+def _infer(in_year: list[SheetSides], sheets: list[SheetSides], model: BorderModel, fams: dict[str, Family],
+           step: float | None, pad: float, conv_fine: float, out: dict) -> Year:
+    """`infer_year` with the year's size family in px per axis (`fams`)."""
+    hp = model.overhang
+    fw, fh = fams["width"], fams["height"]
+    cw = _axis_cells([sh.on("width").d for sh in in_year], fw, model.free_width, hp,
+                     float(np.median([sh.page_side("width") for sh in sheets])),
+                     min(fw.sds) / 2 if step is None else float(step), pad)
+    ch = _axis_cells([sh.on("height").d for sh in in_year], fh, model.free_height, hp,
+                     float(np.median([sh.page_side("height") for sh in sheets])),
+                     min(fh.sds) / 2 if step is None else float(step), pad)
     with np.errstate(divide="ignore"):
-        log_pi = np.log(np.asarray(fam.weights, np.float64))
+        log_pi = np.log(np.asarray(fw.weights, np.float64))
     K = len(log_pi)
-    combos = [(kw, kh) for kw in range(K) for kh in range(K)]
-    vw = _year_conv(fam, hp, cw, [sh.on("width") for sh in in_year], conv_fine)
-    vh = _year_conv(fam, hp, ch, [sh.on("height") for sh in in_year], conv_fine)
-    terms = [(_axis_terms(sh.on("width"), cw, fam, vw), _axis_terms(sh.on("height"), ch, fam, vh))
+    vw = _year_conv(fw, hp, cw, [sh.on("width") for sh in in_year], conv_fine)
+    vh = _year_conv(fh, hp, ch, [sh.on("height") for sh in in_year], conv_fine)
+    terms = [(_axis_terms(sh.on("width"), cw, fw, vw), _axis_terms(sh.on("height"), ch, fh, vh))
              for sh in in_year]
+
+    if model.year_sharing == "sheet":
+        # each sheet's axis draws its own component: T_s = log sum_k pi_k A_s^k(W) + log sum_k pi_k B_s^k(H)
+        own = [(_lse(log_pi[:, None] + a, axis=0), _lse(log_pi[:, None] + b, axis=0)) for a, b in terms]
+        fw_sum, nw = _sum_terms(cw.lmass, [a for a, _ in own])
+        fh_sum, nh = _sum_terms(ch.lmass, [b for _, b in own])
+        lw_, lh_ = _with_inf(fw_sum, nw), _with_inf(fh_sum, nh)
+        if not (np.isfinite(lw_).any() and np.isfinite(lh_).any()):
+            raise ValueError("infer_year: no frame size fits every sheet of the year")
+        w, h, w_sd, h_sd = _mode_sd(lw_[:, None] + lh_[None, :], cw, ch)
+        for sh, (a, b) in zip(in_year, own):
+            mw, mh = _without(fw_sum, nw, a), _without(fh_sum, nh, b)
+            if not (np.isfinite(mw).any() and np.isfinite(mh).any()):
+                raise ValueError(f"infer_year: the other sheets leave sheet {sh.sid} no possible year")
+            rw = _pair_given_year(sh.on("width"), cw, log_pi[:, None] + mw[None, :], fw, vw)
+            rh = _pair_given_year(sh.on("height"), ch, log_pi[:, None] + mh[None, :], fh, vh)
+            out[sh.sid] = SheetYear(True, _sides(sh, rw, rh))
+        return _lower(in_year, out, w, h, w_sd, h_sd)
+
+    # one component per year axis: log p(k_w, k_h, W, H) = log pi_kw + log pi_kh + g + sum_s A_s^kw(W) + B_s^kh(H)
+    combos = [(kw, kh) for kw in range(K) for kh in range(K)]
 
     def term(a, b, kw, kh):  # T_s over (W, H)
         return a[kw][:, None] + b[kh][None, :]
 
-    # the log posterior as a finite sum plus a per-cell count of -inf terms, so a leave-one-out never computes
-    # -inf - -inf (the count is allocated only once some term is -inf)
     fin = np.empty((K, K, len(cw.pts), len(ch.pts)))
     n_inf = None
     for kw, kh in combos:
-        fin[kw, kh] = log_pi[kw] + log_pi[kh] + cw.lmass[:, None] + ch.lmass[None, :]
-        for a, b in terms:
-            t = term(a, b, kw, kh)
-            out_t = np.isneginf(t)
-            if out_t.any():
-                if n_inf is None:
-                    n_inf = np.zeros(fin.shape, np.int32)
-                n_inf[kw, kh] += out_t
-                t = np.where(out_t, 0.0, t)
-            fin[kw, kh] += t
-    if np.isnan(fin).any():
-        raise ValueError("infer_year: a NaN term in the year's log posterior")
-    lp = fin if n_inf is None else np.where(n_inf > 0, -np.inf, fin)
+        f, n = _sum_terms(log_pi[kw] + log_pi[kh] + cw.lmass[:, None] + ch.lmass[None, :],
+                          [term(a, b, kw, kh) for a, b in terms])
+        fin[kw, kh] = f
+        if n is not None:
+            if n_inf is None:
+                n_inf = np.zeros(fin.shape, np.int32)
+            n_inf[kw, kh] = n
+    lp = _with_inf(fin, n_inf)
     lwh = lp[0, 0].copy()
     for kw, kh in combos[1:]:
         np.logaddexp(lwh, lp[kw, kh], out=lwh)
@@ -564,14 +636,7 @@ def infer_year(sheets: list[SheetSides], model: BorderModel, step: float | None 
     w, h, w_sd, h_sd = _mode_sd(lwh, cw, ch)
 
     for sh, (a, b) in zip(in_year, terms):
-        loo = {}  # the log posterior without this sheet's T_s
-        for c in combos:
-            t = term(a, b, *c)
-            if n_inf is None:
-                loo[c] = fin[c] - t
-            else:
-                out_t = np.isneginf(t)
-                loo[c] = np.where(n_inf[c] - out_t > 0, -np.inf, fin[c] - np.where(out_t, 0.0, t))
+        loo = {c: _without(fin[c], None if n_inf is None else n_inf[c], term(a, b, *c)) for c in combos}
         top = max(float(v.max()) for v in loo.values())
         if not np.isfinite(top):
             raise ValueError(f"infer_year: the other sheets leave sheet {sh.sid} no possible year")
@@ -584,10 +649,14 @@ def infer_year(sheets: list[SheetSides], model: BorderModel, step: float | None 
         with np.errstate(divide="ignore"):
             mw = np.log(np.stack([sum(ex[(kw, kh)] @ eb[kh] for kh in range(K)) for kw in range(K)]))
             mh = np.log(np.stack([sum(ea[kw] @ ex[(kw, kh)] for kw in range(K)) for kh in range(K)]))
-        rw = _pair_given_year(sh.on("width"), cw, mw, fam, vw)
-        rh = _pair_given_year(sh.on("height"), ch, mh, fam, vh)
+        rw = _pair_given_year(sh.on("width"), cw, mw, fw, vw)
+        rh = _pair_given_year(sh.on("height"), ch, mh, fh, vh)
         out[sh.sid] = SheetYear(True, _sides(sh, rw, rh))
+    return _lower(in_year, out, w, h, w_sd, h_sd)
 
+
+def _lower(in_year: list[SheetSides], out: dict, w: float, h: float, w_sd: float, h_sd: float) -> Year:
+    """The `Year`, an axis whose every pair is censored reported as a lower bound (the largest cut)."""
     lower = {}
     for axis in AXES:
         if all(sh.on(axis).censored.all() for sh in in_year):

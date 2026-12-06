@@ -1,16 +1,19 @@
 """Tests for `measure`: reading labels, the border model's families and counts, and the year's frame (size spread,
 free size, overhang). "Table row" numbers come from "Measured values the tests draw from" in
 docs/superpowers/plans/2026-12-03-frame-from-network-border.md."""
+import dataclasses
+import itertools
 import math
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from scipy.optimize import approx_fprime
 from scipy.special import logsumexp
 from scipy.stats import norm
 
 from sfzmaps.frame import measure, spreads, year
-from synthetic_frame import LABEL_SCATTER, SIDES, make_border_page, synthetic_label
+from synthetic_frame import LABEL_SCATTER, SIDES, gaussian, make_border_page, measured_model, synthetic_label
 
 # frame offsets: top 81 px (0.045 of 1800, the 1964 frame rule), bottom 140, left 180, right 150
 OFFS = {"top": 81.0, "bottom": 140.0, "left": 180.0, "right": 150.0}
@@ -55,10 +58,19 @@ def _pages(n):
     return out
 
 
+def _measured(pages, folds=None):
+    """`measure.page_measure` of (sid, lum, p, polygon) pages (fold k % 4 unless `folds`), with their side rows about
+    the network's rectangle under the pages' fitted `point_side` (as `run.fit_border`)."""
+    ms = [measure.page_measure(sid, k % 4 if folds is None else folds[k], p, poly, lum)
+          for k, (sid, lum, p, poly) in enumerate(pages)]
+    ps = measure.fit_point_side(ms).point_side
+    return [measure.with_side_rows(m, lum, p, ps) for m, (_, lum, p, _) in zip(ms, pages)]
+
+
 @pytest.fixture(scope="module")
 def pages12():
     """12 measured synthetic pages in 4 folds."""
-    return [measure.page_measure(sid, k % 4, p, poly, lum) for k, (sid, lum, p, poly) in enumerate(_pages(12))]
+    return _measured(_pages(12))
 
 
 def _edge_sides(n):
@@ -164,16 +176,24 @@ def test_a_heavy_tailed_point_family_is_centred_on_its_core():
     assert abs(got.means[0]) < got.sds[1]                       # the core stays within the bulk's spread of 0
 
 
-def test_measures_round_trip(tmp_path):
+def test_measures_round_trip(tmp_path, pages12):
     sid, lum, p, poly = _pages(1)[0]
-    ms = [measure.page_measure(sid, 0, p, poly, lum, turned=True)]
+    m = measure.page_measure(sid, 0, p, poly, lum, turned=True)
+    ms = [measure.with_side_rows(m, lum, p, measure.fit_point_side(pages12).point_side)]
     measure.save_measures(tmp_path / "m.npz", ms)
     got = measure.load_measures(tmp_path / "m.npz")
     assert got[0].turned and set(got[0].rule_sides) == set(ms[0].rule_sides) == set(SIDES)  # page 0: four rules
     for s, r in ms[0].rule_sides.items():
         q = got[0].rule_sides[s]
         assert (q.n_span, q.frame) == (r.n_span, r.frame) and len(r.piece_len) > 0
-        for key in ("others", "piece_len", "piece_slope", "piece_bow"):
+        for key in ("piece_len", "piece_slope", "piece_bow"):
+            np.testing.assert_array_equal(getattr(q, key), getattr(r, key))
+    assert set(got[0].side_rows) == set(SIDES)
+    for s, r in ms[0].side_rows.items():
+        q = got[0].side_rows[s]
+        assert (q.n_span, q.extent, q.net, q.label, q.edge, q.paper) == (r.n_span, r.extent, r.net, r.label, r.edge,
+                                                                         r.paper)
+        for key in ("k", "face", "reading"):
             np.testing.assert_array_equal(getattr(q, key), getattr(r, key))
     assert measure.fit_border_model(got) == measure.fit_border_model(ms)
 
@@ -186,7 +206,7 @@ def test_rule_sides_find_each_side_s_frame_rule():
     rs = measure.rule_sides(lf, lum)
     assert set(rs) == {"top", "bottom", "left"}
     for r in rs.values():
-        assert r.frame / r.n_span > 0.99 and len(r.others) >= 1
+        assert r.frame / r.n_span > 0.99
         assert np.all(np.abs(r.piece_slope) < 0.05)
 
 
@@ -197,6 +217,7 @@ def test_rule_sides_find_each_side_s_frame_rule():
 SERIES_OFFS = {"A": SMALL_OFFS, "B": {"top": 150.0, "bottom": 180.0, "left": 290.0, "right": 275.0},
                "C": {"top": 60.0, "bottom": 90.0, "left": 190.0, "right": 175.0}}
 YEAR_JITTER = 3.0
+OVERHANG = 35.0  # px a page edge cuts into its frame: the labelled overhang's median (model.json, 2026-12-05)
 # A and B four sheets each, every side ruled
 RULED = [("A", ())] * 4 + [("B", ())] * 4
 # page edges: A's first sheet on the right, B's second on top, C's first on the left. Ruled widths A 3, B 4, C 1
@@ -207,12 +228,16 @@ EXPECTED_RULED_VALUES = 3 + 4 + 4 + 3 + 2
 
 
 def _series_pages(spec):
-    """Measured square-cornered pages of `spec` ((series, page-edge sides) per page, fold k % 4)."""
-    h, w = SMALL
+    """Measured square-cornered pages of `spec` ((series, page-edge sides) per page, fold k % 4); a page-edge side's
+    page ends `OVERHANG` px inside where its frame rule would lie."""
     out = []
     for k, (series, edges) in enumerate(spec):
         rng = np.random.default_rng(100 + k)
         offs = {s: (None if s in edges else SERIES_OFFS[series][s] + rng.normal(0.0, YEAR_JITTER)) for s in SIDES}
+        h, w = SMALL
+        for s in edges:
+            cut = round(SERIES_OFFS[series][s] + OVERHANG)
+            h, w = (h - cut, w) if s in ("top", "bottom") else (h, w - cut)
         drawn = dict(zip(SIDES, rng.normal(SIDE_MEAN, SIDE_SD, 4)))
         lum, p, _ = make_border_page(h, w, 0.5, offs, border=drawn, seed=k)
         poly = synthetic_label(w, h, 0.5, offs, scatter=LABEL_SCATTER, seed=k)
@@ -231,9 +256,9 @@ def synthetic_series_measures_with_edge():
 
 
 def test_fit_side_has_a_measured_off_share(pages12):
-    # Jeffreys predictive: at least 1/2 / (n + 1) even with no side off
+    # Jeffreys predictive: at least 1/2 / (n + 1) even with no side off, n the frame rules' summed match weight
     m = measure.fit_border_model(pages12)
-    n = m.fitted_on["framed_sides_measured"]
+    n = m.fitted_on["side_picking"]["frame_weight"]
     assert 0.5 / (n + 1) <= m.side_off < 1.0
 
 
@@ -248,9 +273,10 @@ def test_the_off_share_counts_the_sides_the_uniform_takes():
 
 
 def test_year_size_is_the_spread_within_series(synthetic_series_measures):
-    # the spread within series (a few px), not between them (hundreds)
+    # the spread within series (a few px of ~800-1000: under 2%), not between them (hundreds of px), as log ratios
     m = measure.fit_border_model(synthetic_series_measures)
-    assert max(m.year_size.sds) < 20
+    assert m.year_size.scale == "log ratio" and set(m.year_size.means) == {0.0}
+    assert max(m.year_size.sds) < 20 / 790 and m.year_sharing in spreads.BorderModel.SHARINGS
     assert m.fitted_on["year_size"]["series"] == {"A": {"width": 4, "height": 4}, "B": {"width": 4, "height": 4}}
 
 
@@ -262,7 +288,7 @@ def test_year_size_leaves_out_page_edge_axes(synthetic_series_measures_with_edge
 
 
 def test_free_size_and_overhang_values(synthetic_series_measures_with_edge):
-    # the three page-edge sheets run 70-180 px past their series' frame (x < 0, kept)
+    # the three page-edge sheets end OVERHANG px inside their series' frame (x near it)
     ms = synthetic_series_measures_with_edge
     m = measure.fit_border_model(ms)
     widths = [-(q.label.rect.beta["left"] + q.label.rect.beta["right"]) for q in ms
@@ -271,7 +297,8 @@ def test_free_size_and_overhang_values(synthetic_series_measures_with_edge):
     assert m.free_width.mean[0] == pytest.approx(np.mean(np.log(np.array(widths) / SMALL[1])))
     assert m.free_height.df == sum(not (q.label.edge["top"] or q.label.edge["bottom"]) for q in ms) - 1
     assert isinstance(m.overhang, spreads.OverhangTable)
-    assert m.fitted_on["overhang"]["values"] == 3 and all(v[3] < 0 for v in m.fitted_on["overhang"]["by_value"])
+    assert m.fitted_on["overhang"]["values"] == 3
+    assert all(0 < v[3] < 2 * OVERHANG for v in m.fitted_on["overhang"]["by_value"])
 
 
 def _axes_measure(sid, width, width_edge=False, height=1000.0, page=(1300, 1300), turned=False, fold=0):
@@ -290,9 +317,9 @@ def test_a_turned_page_counts_its_width_as_the_years_height():
     ms = [_axes_measure(("S", f"p{k}"), 1000.0 + j, height=700.0 - j, page=(1300, 1400), fold=k)
           for k, j in enumerate((0.0, 4.0, -3.0, 2.0))]
     ms.append(_axes_measure(("S", "p4"), 699.0, height=998.0, page=(1400, 1300), turned=True, fold=4))
-    year_size, free, on, counts = measure._year_fields(ms)
+    year_size, _, free, on, counts = measure._year_fields(ms)
     assert on["series"] == {"S": {"width": 5, "height": 5}} and counts == {"width": 5, "height": 5}
-    assert max(year_size.sds) < 5
+    assert max(year_size.sds) < 5 / 700
     assert free["width"].mean[0] == pytest.approx(math.log(1000 / 1400), abs=0.003)
     assert free["height"].mean[0] == pytest.approx(math.log(700 / 1300), abs=0.003)
 
@@ -369,7 +396,7 @@ def test_the_jeffreys_prior_matches_a_plain_fisher_information(drawn_fit, mu, ls
     # I from x-cell chances (norm.cdf differences) and central differences in (c, t) = (-mu / S, log sigma),
     # S = sqrt(sigma^2 + 1), less log S; at the peak, wider, far down the mu -> -inf ridge and far up in sigma
     _, (_, _, _, lik) = drawn_fit
-    lo = np.log(lik.edges[1:])
+    lo = np.log(lik.pedges[1:])
 
     def chances(c, t):
         sig = math.exp(t)
@@ -486,3 +513,61 @@ def test_the_mixtures_masses_are_exact_in_both_tails():
     fin = np.isfinite(want) & (want > -700)
     np.testing.assert_allclose(got[fin], want[fin], rtol=1e-12, atol=1e-9)
     assert got[1] < -745 and got[-1] < -745  # past a plain float64 tail at both ends
+
+
+@pytest.mark.parametrize("sds", [(0.000288, 0.000953, 0.00206, 0.00852, 0.0809),
+                                 (1e-8, 0.000953, 0.00206, 0.00852, 1e8)])
+def test_a_sheet_shared_size_likelihood_is_the_sum_over_every_assignment(sds):
+    # five log sizes: the integral over the year's log size is the exact sum over the 5^5 component assignments (each
+    # a Gaussian integral), and its gradient is the likelihood's; at the measured year-size spreads (`_w_grid`) and
+    # at spreads an optimiser's line search can try (1e-8 .. 1e8: adaptive, `_size_ll_quad`)
+    sds = np.array(sds)
+    lw = np.log(np.array([0.12, 0.2, 0.3, 0.25, 0.13]))
+    x = np.array([0.0012, -0.0005, 0.0003, 0.021, -0.0009])
+    total = []
+    for a in itertools.product(range(len(sds)), repeat=len(x)):
+        p = 1 / sds[list(a)] ** 2
+        m = (p * x).sum() / p.sum()
+        total.append(lw[list(a)].sum() - 2 * math.log(2 * math.pi) + 0.5 * np.log(p).sum() - 0.5 * math.log(p.sum())
+                     - 0.5 * (p * (x - m) ** 2).sum())
+    got, grad = measure._size_ll(x, lw, sds, "sheet", grad=True)
+    assert got == pytest.approx(float(logsumexp(total)), abs=1e-11)
+    th = np.r_[lw, np.log(sds)]
+    num = approx_fprime(th, lambda t: measure._size_ll(x, t[:5] - logsumexp(t[:5]), np.exp(t[5:]), "sheet"), 1e-6)
+    np.testing.assert_allclose(grad, num, atol=1e-4)
+
+
+def _draw(fam, rng):
+    j = rng.choice(len(fam.weights), p=fam.weights)
+    return rng.normal(fam.means[j], fam.sds[j])
+
+
+def _reading_sides(model, copies, n_sides=60, seed=0):
+    """Ruled sides about a network side at 0 (no paper edge): the frame rule at the label, net - label ~ fit_side;
+    other lines inward at the measured line rate and a few outward; readings drawn from the measured families by
+    where each line lies; every line repeated `copies` times."""
+    rng = np.random.default_rng(seed)
+    out = []
+    for _ in range(n_sides):
+        label = -_draw(model.fit_side, rng)
+        face = np.r_[label, label + rng.uniform(1, 1500, rng.poisson(model.line_rate * 1500)),
+                     label - rng.uniform(1, 300, 3)]
+        x = [_draw(getattr(model, f"read_{'inside' if f > label else 'outside'}_net_{'in' if f > 0 else 'out'}"),
+                   rng) for f in face]
+        reading = np.clip(1 / (1 + np.exp(-np.array(x))), 1e-6, 1 - 1e-6)
+        k = np.r_[4000, rng.integers(1, 4001, len(face) - 1)]
+        rows = measure.SideRows(4000, 6000.0, 0.0, float(label), False, None, np.repeat(k, copies),
+                                np.repeat(face, copies), np.repeat(reading, copies))
+        out.append(SimpleNamespace(side_rows={"top": rows}))
+    return out
+
+
+def test_the_reading_power_discounts_lines_that_repeat_one_reading():
+    # every line twice (one printed feature read as two lines): the summed reading ratio doubles and the measured
+    # power halves, so the side picking is unchanged
+    model = dataclasses.replace(measured_model(), reading_power=None, fitted_on={"side_picking": {
+        "match": gaussian("px", 0.0, 2.0).to_json(), "match_uniform_share": 0.0}})
+    one, rec = measure._reading_power(_reading_sides(model, 1), model)
+    two, _ = measure._reading_power(_reading_sides(model, 2), model)
+    assert one > 0 and rec["sides"] == 60
+    assert two == pytest.approx(one / 2, rel=1e-4)

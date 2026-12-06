@@ -125,15 +125,14 @@ def _no_region(pts: np.ndarray) -> bool:
     return len(pts) == 0 or not (np.ptp(pts[:, 0]) > 0 and np.ptp(pts[:, 1]) > 0)
 
 
-def sides_pass(p_net: np.ndarray, p_read: np.ndarray, lum: np.ndarray, model: BorderModel,
-               labels: tuple[np.ndarray, int] | None = None, sid: tuple = (),
-               turned: bool = False) -> SidesRecord | None:
+def sides_pass(p_net: np.ndarray, lum: np.ndarray, model: BorderModel, labels: tuple[np.ndarray, int] | None = None,
+               sid: tuple = (), turned: bool = False) -> SidesRecord | None:
     """Steps 1-3 of the module on one page, as sheet `sid` of its year; None with no map region (then the page stays
     out of the year and `decide` cuts it at the page edges).
 
-    `p_net` (3, h, w): the network's chances, for the border; `p_read`: the learned chances (`learned.apply` with the
-    same `labels`), for the rule lines' readings. `labels`: `rules.rule_labels(lum)`, computed when None. `turned`:
-    the scan lies on its side (`year.SheetSides`)."""
+    `p_net` (3, h, w): the network's chances, for the border and the rule lines' readings (as `measure.side_rows`
+    measured them). The page edge sits at the paper's edge (`snap.paper_runs`). `labels`: `rules.rule_labels(lum)`,
+    computed when None. `turned`: the scan lies on its side (`year.SheetSides`)."""
     if labels is None:
         labels = rules.rule_labels(lum)
     lum = np.asarray(lum, np.float32)
@@ -142,8 +141,8 @@ def sides_pass(p_net: np.ndarray, p_read: np.ndarray, lum: np.ndarray, model: Bo
     if _no_region(pts):
         return None
     fit = border.fit_rectangle(pts, shape, model.point_side)
-    lines = snap.rule_lines(labels, lum, p_read, fit.rect)
-    cands = snap.candidates_of(fit, lines, model, shape)
+    lines = snap.rule_lines(labels, lum, p_net, fit.rect)
+    cands = snap.candidates_of(fit, lines, model, shape, snap.paper_runs(lum, shape))
     return SidesRecord(pts, fit, lines, cands, shape, year.sheet_sides(sid, shape, cands, turned), labels)
 
 
@@ -202,9 +201,10 @@ def decide(
     """(Decision, Cut) of a page of luminance `lum` in [0, 1] (see the module).
 
     `p_net` (3, h, w): the network's calibrated chances (map, outside, removed block), no long-line curve; they
-    decide the frame and corners. `p_learned`: the learned chances (`learned.apply`); they give the rule and arc
-    readings and, with rules shared (`rules.share`), the removed blocks. `labels`: `rules.rule_labels(lum)`; else the
-    record's, else computed. `maps` > 1: the per-pixel cut on `p_net` with rules shared, Cut None.
+    decide the frame and corners and read the rule lines. `p_learned`: the learned chances (`learned.apply`); they
+    give the arc readings and, with rules shared (`rules.share`), the removed blocks. `labels`:
+    `rules.rule_labels(lum)`; else the record's, else computed. `maps` > 1: the per-pixel cut on `p_net` with rules
+    shared, Cut None.
 
     Year inputs, all None for a page alone: `record` its `sides_pass` (computed when None); `sheet_year` its sides
     (`year.infer_year`; None: its own choice); `year_corners` the year's corner style, used when `sheet_year.in_year`;
@@ -220,7 +220,7 @@ def decide(
     shape = lum.shape
 
     if record is None:
-        record = sides_pass(p_net, p_learned, lum, model, labels)
+        record = sides_pass(p_net, lum, model, labels)
     if record is None:
         log.info("no map region in the network's chances: the frame is the four page edges")
         frame, sides, cs = _page(shape, model)

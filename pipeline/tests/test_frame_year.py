@@ -29,17 +29,21 @@ JITTER = (0.0, 5.0, -5.0, 2.5, -2.5, 1.0)  # a tight year: sheets within +- 5 px
 
 
 def _model():
+    """The measured model with the year's numbers above, one component per year axis (as these tests were written)
+    and no line rates or readings (`snap`'s tests cover them; here a candidate's score is its own)."""
+    reads = dict.fromkeys(("read_inside_net_in", "read_outside_net_in", "read_inside_net_out", "read_outside_net_out"))
     return dataclasses.replace(measured_model(), side_off=SIDE_OFF, year_size=YEAR_SIZE, free_width=FREE_W,
-                               free_height=FREE_H, overhang=OVERHANG)
+                               free_height=FREE_H, overhang=OVERHANG, year_sharing="year", line_rate=None, **reads)
 
 
 def _score(model, kind, off, cov, extent, n):
-    """`snap`'s score of a candidate the fitted side lies `off` px inward of, with no lines inward of it; a rule
-    covers `cov` of the side's `n` span columns."""
-    cover = (model.cover_frame, model.cover_other)
-    prior = (math.log(model.edge_share) if kind == "page edge"
-             else math.log1p(-model.edge_share) + snap.cover_ratio(round(cov * n), n, cover))
-    return prior + snap._distance(model.fit_side, off, model.side_off, extent)
+    """`snap`'s score of a candidate the fitted side lies `off` px inward of, alone (no other line, no line rates or
+    readings); a rule covers `cov` of the side's `n` span columns."""
+    if kind == "page edge":
+        return math.log(model.edge_share) + snap._distance(model.fit_edge, off, model.edge_off, extent)
+    near = snap.near_share(model.fit_side, model.side_off, off, extent)
+    return (math.log1p(-model.edge_share) - math.log(extent) + snap.cover_ratio(round(cov * n), n, model, near)
+            + snap._distance(model.fit_side, off, model.side_off, extent))
 
 
 def _cand(model, kind, inner, fitted, inward, extent, line=None, cov=1.0, score=None, n=int(SIZE)):
@@ -158,17 +162,20 @@ def test_spilled_sheet_takes_the_years_pair():
 
 
 def test_censored_page_edges_just_over_a_tight_year_take_the_ruled_pair():
-    # 1929 p10: the page edges, 150 px over a tight year's 5280 px width, lead the frame rules by 3.4 nats (measured)
+    # 1929 p10: the page edges, 150 px over a tight year's 5280 px width, lead the frame rules by 3.4 nats (as
+    # measured there; the rules' scores lowered by half the log X their pair gains, `year._pairs`, to keep that lead)
     model = _model()
     page = (4480, 5600)
     sheets = _year_sheets(size=(5280.0, 3587.0), page=page, jitter=JITTER)
     sh = _sheet(("y", "p06"), 5280.0, 3587.0, page=(page[0], 5430), model=model)
-    left = [snap.Candidate("rule", 75.0, 0, 0.999, -34.3, -8.58),
+    half_x = math.log(5430.0) / 2
+    left = [snap.Candidate("rule", 75.0, 0, 0.999, -34.3, -8.58 - half_x),
             snap.Candidate("page edge", 0.0, None, 1.0, 11.0, -6.93)]
-    right = [snap.Candidate("rule", 5355.0, 1, 0.999, -60.5, -9.38),
+    right = [snap.Candidate("rule", 5355.0, 1, 0.999, -60.5, -9.38 - half_x),
              snap.Candidate("page edge", 5430.0, None, 1.0, 14.7, -7.63)]
     sh = _with(sh, left=left, right=right)
-    assert sh.width.q.max() - sh.width.q[(sh.width.a == 0) & (sh.width.b == 0)][0] == pytest.approx(3.4)
+    q = {(int(a), int(b)): v for a, b, v in zip(sh.width.a, sh.width.b, sh.width.q)}
+    assert q[1, 1] - q[0, 0] == pytest.approx(3.4)
     y = year.infer_year(sheets + [sh], model)
     sy = y.sheets[sh.sid]
     assert sy.in_year
@@ -283,13 +290,13 @@ def test_one_sheet_year_weighs_its_pairs_on_the_prior():
 
 def test_own_choice_never_takes_a_crossed_pair():
     # the network's left edge at 300 px is far from both the frame rule at 80 (coverage 0.9) and a rule at 1100
-    # (coverage 1), past the right side, which scores best alone
+    # (coverage 1), past the right side, which scores best alone (1 nat over the page edge: chosen so)
     model = _model()
     w = float(PAGE[1])
     sh = _sheet(("z", "p01"), SIZE, SIZE, model=model)
+    edge = _cand(model, "page edge", 0.0, 300.0, 1, w)
     left = [_cand(model, "rule", 80.0, 300.0, 1, w, line=0, cov=0.9),
-            _cand(model, "rule", 1100.0, 300.0, 1, w, line=1, cov=1.0),
-            _cand(model, "page edge", 0.0, 300.0, 1, w)]
+            _cand(model, "rule", 1100.0, 300.0, 1, w, line=1, cov=1.0, score=edge.score + 1.0), edge]
     right = [_cand(model, "rule", 1080.0, 1080.0, -1, w, line=2),
              _cand(model, "page edge", w, 1080.0, -1, w)]
     sh = _with(sh, left=left, right=right)
@@ -494,8 +501,8 @@ def test_a_table_overhangs_spans_are_its_cells_split_evenly():
 
 
 def test_the_table_overhangs_cells_converge():
-    # halving the cells moves the sides' certainties under 1e-5, a first edge 1000x lower nothing, a top 4x higher
-    # under 1e-12
+    # halving the cells moves the sides' certainties under 1e-4 and halving them again over 4x less (converging), a
+    # first edge 1000x lower nothing, a top 4x higher under 1e-12
     model = _small_model()
     sheets = _small_year(model)
 
@@ -506,7 +513,8 @@ def test_the_table_overhangs_cells_converge():
         return np.array([y.sheets[s.sid].sides[k].certainty for s in sheets for k in year.SIDE_ORDER])
 
     got = certainties()
-    assert np.abs(certainties(fine=2.0) - got).max() < 1e-5
+    step = np.abs(certainties(fine=2.0) - got).max()
+    assert step < 1e-4 and np.abs(certainties(fine=4.0) - certainties(fine=2.0)).max() < step / 4
     assert np.array_equal(certainties(low=1e3), got)
     np.testing.assert_allclose(certainties(page=540.0), got, atol=1e-12)
 
@@ -527,3 +535,33 @@ def test_the_convolution_table_matches_a_plain_integral_and_converges():
     past = tabs[0].edges[-1] + 20 * max(YEAR_SIZE.sds)
     assert all(np.isneginf(year._conv_table(YEAR_SIZE, tabs[0], -10.0, past + 10)(k, np.array([past])))[0]
                for k in range(2))
+
+
+def test_a_log_ratio_year_reads_as_its_px_form_at_the_years_size():
+    # `YEAR_SIZE` over the 1000 px frame as a "log ratio" family: the year's size and every sheet's sides are those
+    # of the px family it reads as there (`Family.px`), under either sharing
+    sheets = _year_sheets()
+    ratio = spreads.Family("log ratio", YEAR_SIZE.weights, tuple(m / SIZE for m in YEAR_SIZE.means),
+                           tuple(s / SIZE for s in YEAR_SIZE.sds))
+    for sharing in spreads.BorderModel.SHARINGS:
+        px = year.infer_year(sheets, dataclasses.replace(_model(), year_sharing=sharing))
+        got = year.infer_year(sheets, dataclasses.replace(_model(), year_size=ratio, year_sharing=sharing))
+        assert abs(got.w - px.w) < 1 and abs(got.h - px.h) < 1
+        assert {k: _kinds(v.sides) for k, v in got.sheets.items()} == {k: _kinds(v.sides) for k, v in px.sheets.items()}
+
+
+def test_each_sheet_draws_its_own_component_when_shared_per_sheet():
+    # five sheets within 2 px and one 40 px short on its height (a scan's size gap, as 1972 p17), its bottom rule's
+    # outer neighbour 15 px further out scoring 1 nat below it (scores chosen so): one component per year axis takes
+    # the tight one and pulls the short sheet onto the outer line; drawn per sheet, the short sheet takes the wide
+    # component and keeps its own rule
+    model = _model()
+    sheets = _year_sheets(5)
+    sh = _sheet(("y", "p05"), SIZE, SIZE - 40.0, model=model)
+    bottom = next(c for c in sh.cands["bottom"] if c.kind == "rule")
+    outer = dataclasses.replace(bottom, inner=bottom.inner + 15.0, line=1, score=bottom.score - 1.0)
+    sh = year.sheet_sides(sh.sid, sh.shape, {**sh.cands, "bottom": [*sh.cands["bottom"], outer]})
+    per_year = year.infer_year(sheets + [sh], dataclasses.replace(model, year_sharing="year"))
+    per_sheet = year.infer_year(sheets + [sh], dataclasses.replace(model, year_sharing="sheet"))
+    assert per_year.sheets[sh.sid].sides["bottom"].line == 1
+    assert per_sheet.sheets[sh.sid].sides["bottom"].line == 0

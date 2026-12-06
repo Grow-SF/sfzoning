@@ -308,8 +308,8 @@ def _load(job: PageJob) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple]:
 def sides_page(job: PageJob) -> shape.SidesRecord | None:
     """`shape.sides_pass` of the job's page (a worker), or None with no map region. The record returns without its
     rule labels (a full-page image); `_load` recomputes them in later passes."""
-    lum, p_net, p_learned, labels = _load(job)
-    record = shape.sides_pass(p_net, p_learned, lum, job.border, labels, job.sid, job.turned)
+    lum, p_net, _, labels = _load(job)
+    record = shape.sides_pass(p_net, lum, job.border, labels, job.sid, job.turned)
     return None if record is None else dataclasses.replace(record, labels=None)
 
 
@@ -529,18 +529,40 @@ def measure_borders(jobs: Sequence[BorderJob]) -> list[measure.PageMeasure]:
     return [m for m in got if m is not None]
 
 
+@dataclasses.dataclass(frozen=True, eq=False)
+class SideRowsJob:
+    """One training sheet's side rows: its `BorderJob`, its `measure.PageMeasure` and the fitted `point_side`."""
+
+    job: BorderJob
+    measured: measure.PageMeasure
+    point_side: spreads.Family
+
+
+def side_rows_page(j: SideRowsJob) -> measure.PageMeasure:
+    """`measure.with_side_rows` of a training sheet on its dev chances (a worker)."""
+    lum = data.load_luminance(j.job.page)
+    return measure.with_side_rows(j.measured, lum, chances(j.job.zs, lum.shape, j.job.temperature), j.point_side)
+
+
 def fit_border(train: Sequence[SheetId], dev: dict, temperature: float, folds: Sequence[Sequence],
                out: Path = OUT) -> dict:
-    """Measure every training sheet (`measure_borders`), write the measures to `BORDER_ROWS` (`score_dev` refits per
-    fold from them), and return `measure.fit_border_model` on all of them as JSON (`model.json`'s "border")."""
+    """Measure every training sheet (`measure_borders`), then its side rows about the network's rectangle under the
+    fitted `point_side` (`side_rows_page`), write the measures to `BORDER_ROWS` (`score_dev` refits per fold from them;
+    the rows keep the all-fold `point_side`, a second-order leak), and return `measure.fit_border_model` on all of
+    them as JSON (`model.json`'s "border")."""
     t0 = time.perf_counter()
-    measures = measure_borders(border_jobs(train, dev, temperature, folds, data.WORK, data.LABELS))
+    jobs = border_jobs(train, dev, temperature, folds, data.WORK, data.LABELS)
+    measures = measure_borders(jobs)
+    side_fit = measure.fit_point_side(measures)
+    by_sid = {tuple(j.sid): j for j in jobs}
+    measures = pool_map(side_rows_page, [SideRowsJob(by_sid[tuple(m.sid)], m, side_fit.point_side) for m in measures],
+                        label="side rows")
     d = out / MODEL_DIR
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / (BORDER_ROWS + ".tmp")
     measure.save_measures(tmp, measures)
     os.replace(tmp, d / BORDER_ROWS)
-    model = measure.fit_border_model(measures)
+    model = measure.fit_border_model(measures, side_fit)
     log.info("border model from %d of %d training sheets in %.0f s: corners %s, page-edge share %.3f", len(measures),
              len(train), time.perf_counter() - t0, model.corner_counts, model.edge_share)
     return model.to_json()
@@ -654,14 +676,16 @@ def model_stale(out: Path = OUT) -> str | None:
 
 
 def _border_stale(out: Path, meta: dict) -> str | None:
-    """Why `meta`'s border model is stale (absent, an older one without side picking's fields or with coverage on
-    the old logit scale rather than a `spreads.BetaMix`, or `BORDER_ROWS` missing), or None."""
+    """Why `meta`'s border model is stale (absent, an older one without side picking's or the year's current fields,
+    or `BORDER_ROWS` missing), or None."""
     if "border" not in meta:
         return (f"{out / MODEL_DIR / 'model.json'} has no border model: it is "
                 "fitted on its dev logits, its heads kept")
     b = meta["border"]
-    missing = [f for f in spreads.BorderModel.PAIRS + spreads.BorderModel.BETAS
-               if f not in b or (f in spreads.BorderModel.BETAS and b[f] is not None and "a" not in b[f])]
+    bm = spreads.BorderModel
+    current = bm.PAIRS + bm.BETAS + bm.LENGTHS + bm.RATES + ("fit_edge", "edge_off", "year_sharing", "read_off")
+    missing = [f for f in current
+               if f not in b or (f in bm.BETAS and b[f] is not None and "a" not in b[f])]
     if missing:
         return (f"{out / MODEL_DIR / 'model.json'}'s border model has no {', '.join(missing)} (an older one): it is "
                 "measured and fitted again on its dev logits, its heads kept")

@@ -1,15 +1,21 @@
 """Snap each side of the fitted rectangle onto a printed rule or the page edge.
 
-Candidates for a side: the rule lines of its family (`rules.rule_labels` pieces pooled per line) and the page edge.
-Score of rule k:  (1 - e) * P1(k_k | n) / P0(k_k | n) * f(off_k) * prod_j (1 - cov_j * r_j)
-Score of the edge:      e * f(off_edge) * prod_j (1 - cov_j * r_j)
-  e: share of sides on the page edge (`edge_share`); k of n: the columns of the side's span the line covers; P1, P0:
-  their beta-binomial chance for a side's frame rule and for any other line in the span (`cover_frame`,
-  `cover_other`, `spreads.BetaMix`); cov = k / n; off: fitted side's offset inward of the candidate's inner face;
-  f(off) = (1 - s) fit_side(off) + s / extent, with s = `side_off` (the network's edge says nothing) and extent the
-  page's size across the side; r_j: line j's reading on the learned chances (`learned.apply`); j runs over the
-  same-family lines between the candidate and the map (inward of it and short of the opposite side). Every number:
-  `measure.fit_border_model`; a family it could not fit (no ruled training side) adds no evidence.
+Candidates for a side: the rule lines of its family (`rules.rule_labels` pieces pooled per line) with ink in its
+span, short of the opposite network side (`span_lines`), and the page edge at the paper's edge (`paper_runs`). In e,
+the side's inward coordinate (net: the network's side; E: the paper's edge), the log score of
+  rule j:  log(1 - e) - log X - log l + log P1(k_j | n) / P0(k_j | n) + log f(off_j) + R(j)
+  edge:    log e + log f_E(off_E) + R(E)
+  e: share of sides on the page edge (`edge_share`); X: the page across the side (a flat prior 1 / X on the frame's
+  position); l: other lines per px inward of a side (`line_rate`: under the page edge, line j is one of them); k of
+  n: the columns of the span the line covers; P1: a frame rule's (`cover_frame`, beta-binomial), P0 another line's,
+  near (`cover_near`) or far (`cover_far`) by `near_share` of its offset, each a share (beta-binomial) or a length
+  (log-normal cut by the span), the form that held out better;
+  off = net - e_face; f(off) = (1 - s) fit_side(off) + s / X, s = `side_off` (the network's edge says nothing); f_E
+  the same with `fit_edge`, `edge_off`; R(c) = sum over the lines at or outward of c of log g_out(x) / g_in(x),
+  x = logit of the line's network reading, g given whether the line lies inward of the network's side, times tau
+  (`reading_ratio`; neighbouring lines read alike, so tau, measured, discounts their sum). Every number:
+  `measure.fit_border_model` on `measure.side_rows`, in the network's rectangle and spans as here; a family it could
+  not fit adds no evidence.
 `year` pairs opposite sides from these scores; a box edge takes its best candidate (`snap_edge`). A side on a rule
 runs through the rule's inner face with the slope and bow of their Gaussian posterior, the prior the labelled sides
 about the network's rectangle and the evidence the rule's own fit, spread for its length (`fit_rule_edge`,
@@ -24,6 +30,7 @@ import dataclasses
 import math
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
 from scipy import ndimage as ndi
 from scipy.special import logsumexp
@@ -31,7 +38,7 @@ from scipy.special import logsumexp
 from sfzmaps.frame import rules
 from sfzmaps.frame.border import Rect, RectFit
 from sfzmaps.frame.geometry import SIDES, Canvas, Frame, Lines, half
-from sfzmaps.frame.spreads import BetaMix, BorderModel, Family
+from sfzmaps.frame.spreads import BorderModel, Family
 
 INWARD = {"top": 1, "bottom": -1, "left": 1, "right": -1}
 OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
@@ -123,8 +130,8 @@ def rule_lines(labels: tuple[np.ndarray, int], lum: np.ndarray, p_read: np.ndarr
 def open_chance(q: np.ndarray, dtype) -> np.ndarray:
     """`q` clipped to [epsneg, 1 - epsneg] of float type `dtype` (float64 for a non-float type).
 
-    Keeps every reading strictly inside (0, 1) so no factor 1 - cov r is exactly 0 and no single rule vetoes every
-    candidate beyond it; moves no chance by more than its rounding."""
+    Keeps every reading strictly inside (0, 1), so its logit (`reading_ratio`) is finite; moves no chance by more
+    than its rounding."""
     dt = np.dtype(dtype) if np.issubdtype(np.dtype(dtype), np.floating) else np.dtype(np.float64)
     tol = float(np.finfo(dt).epsneg)
     return np.clip(q, tol, 1.0 - tol)
@@ -176,51 +183,107 @@ def _distance(family: Family, off: float, off_share: float, extent: float) -> fl
                                   float(np.log(off_share)) - math.log(extent)))
 
 
-def cover_ratio(k: int, n: int, cover: tuple[BetaMix, BetaMix]) -> float:
-    """log P1(k | n) - log P0(k | n): a line covering k of the span's n columns, its chance as a side's frame rule over
-    that as any other line in the span (`cover` = (P1, P0), `BorderModel.cover_frame`, `cover_other`). 0 when either
-    is None (the training labels had no ruled side: no coverage evidence)."""
-    if cover[0] is None or cover[1] is None:
+def near_share(fit_side: Family | None, side_off: float, off: float, extent: float) -> float:
+    """The chance a line `off` px outward of the network's side is "near" it: `fit_side`'s share of f(off) beside the
+    uniform `side_off` / extent (`measure` weighs other lines so for `cover_near`); 0 without `fit_side`."""
+    if fit_side is None:
         return 0.0
-    return float(cover[0].logpmf(k, n) - cover[1].logpmf(k, n))
+    near = math.log1p(-side_off) + float(fit_side.logpdf(off)) if side_off < 1 else -math.inf
+    far = math.log(side_off) - math.log(extent) if side_off > 0 else -math.inf
+    tot = np.logaddexp(near, far)
+    return float(math.exp(near - tot)) if np.isfinite(tot) else 0.0
 
 
-def side_candidates(fitted: float, inward: int, span: tuple[float, float], lines: list[RuleLine], horizontal: bool,
-                    family: Family, edge: float | None, edge_share: float, off_share: float, extent: float, *,
-                    opposite: float, cover: tuple[BetaMix, BetaMix]) -> list[Candidate]:
-    """Every candidate for a side at across coordinate `fitted` over the along `span` (lo, hi), scored as in the
-    module docstring.
+def cover_ratio(k: int, n: int, model: BorderModel, near: float) -> float:
+    """log P1(k | n) - log P0(k | n): a line covering k of the span's n columns, its chance as a side's frame rule
+    (`cover_frame`) over that as another line, near * `cover_near` + (1 - near) * `cover_far`. 0 without them."""
+    p1, p_near, p_far = model.cover_frame, model.cover_near, model.cover_far
+    if p1 is None or p_near is None or p_far is None:
+        return 0.0
+    with np.errstate(divide="ignore"):
+        p0 = np.logaddexp(math.log(near) + float(p_near.logpmf(k, n)) if near > 0 else -math.inf,
+                          math.log1p(-near) + float(p_far.logpmf(k, n)) if near < 1 else -math.inf)
+    return float(p1.logpmf(k, n)) - float(p0)
 
-    Candidates: each `horizontal`-family line with ink in the span (in `lines` order), then the page edge at `edge`
-    if given. `opposite`: across coordinate of the opposite side; only lines strictly between a candidate and it are
-    charged. `cover`: (P1, P0) for `cover_ratio`. Empty when there is no candidate."""
+
+LOGIT_SPAN = 2 * math.log((1 - float(np.finfo(np.float64).epsneg)) / float(np.finfo(np.float64).epsneg))
+# computational: the width of every logit a float64 reading takes (`open_chance`), a reading family's uniform's
+
+
+def reading_ratio(reading: float, inward_of_net: bool, model: BorderModel) -> float:
+    """tau (log g_out(x) - log g_in(x)), x = logit(reading): a line's reading as one at or outward of the frame's
+    side over one inward of it, given which side of the network's side it lies (`read_*_net_in` / `read_*_net_out`,
+    each (1 - s) family + s / `LOGIT_SPAN`, s its `read_off`), tau `reading_power` (None: 1); 0 without both
+    families."""
+    tag = "net_in" if inward_of_net else "net_out"
+    g_out, g_in = getattr(model, f"read_outside_{tag}"), getattr(model, f"read_inside_{tag}")
+    if g_out is None or g_in is None:
+        return 0.0
+    x = math.log(reading) - math.log1p(-reading)
+    tau = 1.0 if model.reading_power is None else model.reading_power
+    if tau == 0:
+        return 0.0
+    off = model.read_off or {}
+
+    def lg(name, g):
+        s = off.get(name, 0.0)
+        with np.errstate(divide="ignore"):
+            return float(np.logaddexp(math.log1p(-s) + float(g.logpdf(x)),
+                                      math.log(s) - math.log(LOGIT_SPAN) if s > 0 else -math.inf))
+    return tau * (lg(f"read_outside_{tag}", g_out) - lg(f"read_inside_{tag}", g_in))
+
+
+def span_lines(lines: list[RuleLine], inward: int, span: tuple[float, float], horizontal: bool,
+               opposite: float | None = None) -> list[tuple[int, int, float, float]]:
+    """(line index, covered columns, inner face across, e = inward * face) of each `horizontal`-family line with ink
+    in the along `span` (lo, hi), short of the opposite side (e < inward * `opposite`, its across coordinate: lines
+    past it lie outside the network's rectangle on the far side; None: no bound), in `lines` order."""
     n_span = math.floor(span[1]) - math.ceil(span[0]) + 1
-    cands = []  # (kind, inner, line index, coverage, offset, log prior x coverage ratio x likelihood)
+    lim = math.inf if opposite is None else inward * opposite
+    rows = []
     if n_span > 0:
         for k, ln in enumerate(lines):
             if ln.horizontal != horizontal:
                 continue
             m = _in_span(ln.cols, span)
-            if not m.any():
-                continue
-            covered = int(m.sum())
-            inner = float(np.median((ln.inner_max if inward > 0 else ln.inner_min)[m]))
-            off = inward * (fitted - inner)
-            with np.errstate(divide="ignore"):
-                base = (math.log1p(-edge_share) + cover_ratio(covered, n_span, cover)
-                        + _distance(family, off, off_share, extent))
-            cands.append(("rule", inner, k, covered / n_span, off, base))
-    if edge is not None:
-        off = inward * (fitted - edge)
-        with np.errstate(divide="ignore"):
-            base = float(np.log(edge_share)) + _distance(family, off, off_share, extent)
-        cands.append(("page edge", float(edge), None, 1.0, off, base))
-    rules_ = [(c[1], c[3], lines[c[2]].reading) for c in cands if c[0] == "rule"]
+            if m.any():
+                inner = float(np.median((ln.inner_max if inward > 0 else ln.inner_min)[m]))
+                if inward * inner < lim:
+                    rows.append((k, int(m.sum()), inner, inward * inner))
+    return rows
+
+
+def side_candidates(fitted: float, inward: int, span: tuple[float, float], lines: list[RuleLine], horizontal: bool,
+                    model: BorderModel, edge: float | None, extent: float, opposite: float | None = None, *,
+                    family: Family | None = None, off_share: float | None = None) -> list[Candidate]:
+    """Every candidate for a side at across coordinate `fitted` over the along `span` (lo, hi), scored as in the
+    module docstring: each line of `span_lines` (short of the `opposite` network side's across coordinate), then the
+    page edge at `edge` (the paper's edge, across) if given. `family`, `off_share`: a rule's offset spread (default
+    `fit_side`, `side_off`; a box edge passes its own). Empty when there is no candidate."""
+    family = model.fit_side if family is None else family
+    off_share = model.side_off if off_share is None else off_share
+    n_span = math.floor(span[1]) - math.ceil(span[0]) + 1
+    rows = span_lines(lines, inward, span, horizontal, opposite)
+    e_net = inward * fitted
+    lr = np.array([reading_ratio(lines[k].reading, e > e_net, model) for k, _, _, e in rows])
+    es = np.array([e for *_, e in rows])
+    which = -math.log(model.line_rate) if model.line_rate is not None else 0.0
+    e_edge = None if edge is None else inward * edge
     out = []
-    for kind, inner, line, cov, off, base in cands:
-        keep = sum(math.log1p(-c * r) if c * r < 1 else -math.inf
-                   for pos, c, r in rules_ if inward * (pos - inner) > 0 and inward * (opposite - pos) > 0)
-        out.append(Candidate(kind, inner, line, cov, off, float(base + keep)))
+    for k, covered, inner, e in rows:
+        off = e_net - e
+        with np.errstate(divide="ignore"):
+            score = (math.log1p(-model.edge_share) - math.log(extent) + which
+                     + cover_ratio(covered, n_span, model, near_share(model.fit_side, model.side_off, off, extent))
+                     + _distance(family, off, off_share, extent) + float(lr[es <= e].sum()))
+        out.append(Candidate("rule", inner, k, covered / n_span, off, float(score)))
+    if edge is not None:
+        off = e_net - e_edge
+        fam, share = (model.fit_edge, model.edge_off) if model.fit_edge is not None else (family, off_share)
+        with np.errstate(divide="ignore"):
+            score = (float(np.log(model.edge_share)) + _distance(fam, off, share, extent)
+                     + float(lr[es <= e_edge].sum()))
+        out.append(Candidate("page edge", float(edge), None, 1.0, off, score))
     return out
 
 
@@ -231,13 +294,12 @@ def spacing(a: Candidate, b: Candidate, side_a: str) -> float:
 
 
 def snap_edge(fitted: float, inward: int, span: tuple[float, float], lines: list[RuleLine], horizontal: bool,
-              family: Family, edge_share: float, *, opposite: float,
-              cover: tuple[BetaMix, BetaMix]) -> EdgeChoice | None:
-    """A box edge's best rule: `side_candidates` with no page edge and `side_off` 0; ties go to the first line.
-
-    None when there is no candidate or every score is -inf."""
-    cands = side_candidates(fitted, inward, span, lines, horizontal, family, None, edge_share, 0.0, 1.0,
-                            opposite=opposite, cover=cover)
+              family: Family, model: BorderModel, opposite: float | None = None) -> EdgeChoice | None:
+    """A box edge's best rule: `side_candidates` with no page edge, `family` its offset spread, no uniform (extent
+    1) and lines short of `opposite` (across); ties go to the first line. None when there is no candidate or every
+    score is -inf."""
+    cands = side_candidates(fitted, inward, span, lines, horizontal, model, None, 1.0, opposite, family=family,
+                            off_share=0.0)
     if not cands:
         return None
     score = np.array([c.score for c in cands])
@@ -302,9 +364,9 @@ def fit_rule_edge(line: RuleLine, inward: int, span: tuple[float, float],
     return float(c0), float(c1), float(c2)
 
 
-def page_edge_across(rect: Rect, side: str, span: tuple[float, float]) -> float:
-    """Across coordinate where the page (faces 0..w, 0..h) ends behind `side`: median over the span's integer
-    columns (its middle if it has none)."""
+def _edge_cols(rect: Rect, side: str, span: tuple[float, float]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(t, x, y) per integer column of the span (its middle if it has none): the across coordinate t where the image
+    (faces 0..w, 0..h) ends behind `side`, and that point's image x, y."""
     h, w = rect.shape
     cv = Canvas.page(rect.phi, h, w)
     lo_c, hi_c = math.ceil(span[0]), math.floor(span[1])
@@ -323,32 +385,62 @@ def page_edge_across(rect: Rect, side: str, span: tuple[float, float]) -> float:
             continue
         t1, t2 = (0.0 - p0) / d, (size - p0) / d
         lo, hi = np.maximum(lo, np.minimum(t1, t2)), np.minimum(hi, np.maximum(t1, t2))
-    return float(np.median(lo if INWARD[side] > 0 else hi))
+    t = lo if INWARD[side] > 0 else hi
+    return t, x0 + t * dx, y0 + t * dy
 
 
-def _side_args(fit: RectFit, lines: list[RuleLine], model: BorderModel, shape: tuple[int, int],
-               s: str) -> tuple[tuple, dict]:
-    """`side_candidates`' (args, kwargs) for side `s`: span between its neighbours, page edge behind it, the model's
-    `fit_side`, `edge_share`, `side_off`, extent (page height for top/bottom, width for left/right), the fitted
-    rectangle's opposite side and the coverage families."""
-    rect = fit.rect
+def page_edge_across(rect: Rect, side: str, span: tuple[float, float]) -> float:
+    """Across coordinate where the image ends behind `side`: median over the span's integer columns (`_edge_cols`)."""
+    return float(np.median(_edge_cols(rect, side, span)[0]))
+
+
+def paper_runs(lum: np.ndarray | None, shape) -> dict[str, np.ndarray]:
+    """Per side, how far in from the image's edge the paper begins (px), per column (top, bottom) or row (left,
+    right): the run of px from the edge at or below the page's Otsu threshold (luminance in 1/255 steps), i.e. scanner
+    background. 0 where the paper reaches the edge; all 0 when `lum` is None."""
+    h, w = int(shape[0]), int(shape[1])
+    if lum is None:
+        return {"top": np.zeros(w), "bottom": np.zeros(w), "left": np.zeros(h), "right": np.zeros(h)}
+    g = np.clip(np.rint(np.asarray(lum, np.float64) * 255.0), 0, 255).astype(np.uint8)
+    t, _ = cv2.threshold(g, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    dark = g <= t
+
+    def run(a):  # a: rows in from the edge, columns along it
+        return np.where(a.all(axis=0), a.shape[0], np.argmin(a, axis=0)).astype(np.float64)
+    return {"top": run(dark), "bottom": run(dark[::-1]), "left": run(dark.T), "right": run(dark.T[::-1])}
+
+
+def paper_edge_across(rect: Rect, side: str, span: tuple[float, float], runs: dict[str, np.ndarray]) -> float:
+    """Across coordinate where the paper begins behind `side`: per column of the span the image's edge
+    (`_edge_cols`) moved inward by the paper run (`paper_runs`) at that image column (top, bottom) or row (left,
+    right), times cos(phi) (the run is along the image's axis); the median."""
+    t, x, y = _edge_cols(rect, side, span)
+    h, w = rect.shape
+    if side in ("top", "bottom"):
+        idx = np.clip(np.floor(x), 0, w - 1).astype(np.int64)
+    else:
+        idx = np.clip(np.floor(y), 0, h - 1).astype(np.int64)
+    c = math.cos(math.radians(rect.phi))
+    return float(np.median(t + INWARD[side] * c * runs[side][idx]))
+
+
+def side_args(rect: Rect, lines: list[RuleLine], model: BorderModel, shape: tuple[int, int], s: str,
+              runs: dict[str, np.ndarray] | None = None) -> tuple:
+    """`side_candidates`' args for side `s` of `rect`: its fitted across coordinate, span between its neighbours, the
+    paper's edge behind it (`paper_edge_across` with `runs`; the image's edge without), the extent (page height for
+    top/bottom, width for left/right) and the opposite side's across coordinate."""
     inward, span = INWARD[s], rect.ends(s)
-    edge = page_edge_across(rect, s, span)
+    edge = page_edge_across(rect, s, span) if runs is None else paper_edge_across(rect, s, span, runs)
     horizontal = s in ("top", "bottom")
     o = OPPOSITE[s]
-    return ((inward * rect.beta[s], inward, span, lines, horizontal, model.fit_side, edge, model.edge_share,
-             model.side_off, float(shape[0] if horizontal else shape[1])),
-            dict(opposite=INWARD[o] * rect.beta[o], cover=(model.cover_frame, model.cover_other)))
+    return (inward * rect.beta[s], inward, span, lines, horizontal, model, edge,
+            float(shape[0] if horizontal else shape[1]), INWARD[o] * rect.beta[o])
 
 
-def candidates_of(fit: RectFit, lines: list[RuleLine], model: BorderModel,
-                  shape: tuple[int, int]) -> dict[str, list[Candidate]]:
-    """Each side's scored candidates (`side_candidates`)."""
-    out = {}
-    for s in SIDES:
-        args, kw = _side_args(fit, lines, model, shape, s)
-        out[s] = side_candidates(*args, **kw)
-    return out
+def candidates_of(fit: RectFit, lines: list[RuleLine], model: BorderModel, shape: tuple[int, int],
+                  runs: dict[str, np.ndarray] | None = None) -> dict[str, list[Candidate]]:
+    """Each side's scored candidates (`side_candidates`), the page edge at the paper's edge (`runs`, `paper_runs`)."""
+    return {s: side_candidates(*side_args(fit.rect, lines, model, shape, s, runs)) for s in SIDES}
 
 
 def snap_frame(fit: RectFit, lines: list[RuleLine], shape: tuple[int, int], chosen: dict[str, EdgeChoice],

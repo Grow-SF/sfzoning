@@ -6,7 +6,7 @@ import math
 import numpy as np
 import pytest
 from scipy import ndimage as ndi
-from synthetic_frame import RULE_READING, SIDES, make_border_page, make_page, measured_model
+from synthetic_frame import RULE_READING, SIDES, make_border_page, make_page, measured_model, year_ratio
 
 from sfzmaps.frame import corners, learned, rules, shape, snap, spreads, year
 from sfzmaps.frame import decide as pixel
@@ -20,11 +20,10 @@ BOUNDS = BlockBounds(rect_max=(225.0, 165.0), ellipse_max=(90.0, 90.0))
 PARAMS = shape.Params(lam_block=1e3)  # `run.PARAMS`
 # the measured learned long-line curve
 MEASURED_CURVE = learned.Chances(rule=(-6.03, 2.17, 1.46), ink=(0.16, 1.0))
-# the year's measured numbers (as `test_frame_year`): `year_size`'s two components, the free sizes (log share of the
-# page side) and network-off share 0.5 / 176 (Jeffreys predictive)
+# the year's measured numbers: `year_size` (`synthetic_frame.YEAR_RATIO`, each sheet's axis its own component), the
+# free sizes (log share of the page side, as `test_frame_year`)
 YEAR_MODEL = dataclasses.replace(
-    measured_model(), side_off=0.5 / 176,
-    year_size=spreads.Family("px", (0.6157, 0.3843), (0.75, -1.19), (7.21, 162.20)),
+    measured_model(), year_size=year_ratio(), year_sharing="sheet",
     free_width=spreads.Predictive("log share", 41.0, (-0.1513,), ((0.1769 ** 2,),)),
     free_height=spreads.Predictive("log share", 43.0, (-0.2217,), ((0.1126 ** 2,),)))
 
@@ -194,7 +193,7 @@ def synthetic_page():
 def _in_passes(lum, p, model, sheet_year=None, rec=None):
     """The page through the passes as its year's only sheet: (record, year, `SheetYear`, page corners, year
     corners). `sheet_year` and `rec` replace the inferred ones when given."""
-    rec = shape.sides_pass(p, p, lum, model, sid=("synthetic", 1)) if rec is None else rec
+    rec = shape.sides_pass(p, lum, model, sid=("synthetic", 1)) if rec is None else rec
     yr = year.infer_year([rec.sheet], model)
     sy = yr.sheets[rec.sheet.sid] if sheet_year is None else sheet_year
     page = shape.corners_pass(rec, p, p, lum, model, sy, L_max=float(max(lum.shape)))
@@ -224,7 +223,7 @@ def test_decide_takes_the_years_sides(synthetic_page):
     # a SheetYear giving each side its runner-up candidate on its own half of the page (the outer bar): the cut sits
     # there at the middle row and column (level page: across = px row or column less half the page size)
     lum, p = synthetic_page
-    rec = shape.sides_pass(p, p, lum, YEAR_MODEL, sid=("synthetic", 1))
+    rec = shape.sides_pass(p, lum, YEAR_MODEL, sid=("synthetic", 1))
     runner = {s: sorted((c for c in rec.cands[s] if snap.INWARD[s] * c.inner < 0), key=lambda c: -c.score)[1]
               for s in SIDES}
     sides = {s: snap.EdgeChoice(c.kind, c.inner, c.line, 0.9, 1.0, c.offset, c.coverage) for s, c in runner.items()}
@@ -247,15 +246,12 @@ def test_decide_takes_the_years_sides(synthetic_page):
         assert abs(kept[s] - (centre[s] + runner[s].inner)) <= 1.0, (s, kept[s], centre[s] + runner[s].inner)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "open (2026-12-05): the year moves the short sheet's top to the outer line of its double frame rule, 15 px out "
-    "(certainty 0.61), toward the year's size; at 20 px short it keeps its own"))
 def test_a_sheet_40_px_short_takes_the_years_corners_and_its_own_rules(synthetic_page):
     # five sheets whose frames are 40 px taller than this page's rule pair (as 1972 p17 measures against its year)
     # and a square year (radius 300 px vs the page's 105 px fillets): the page is in the year, loses its fillets and
     # keeps its own printed rules
     lum, p = synthetic_page
-    rec = shape.sides_pass(p, p, lum, YEAR_MODEL, sid=("synthetic", 1))
+    rec = shape.sides_pass(p, lum, YEAR_MODEL, sid=("synthetic", 1))
     taller = {**rec.cands, "bottom": [dataclasses.replace(c, inner=c.inner + 40.0) for c in rec.cands["bottom"]]}
     yr = year.infer_year([rec.sheet] + [year.sheet_sides(("synthetic", k), rec.shape, taller) for k in range(2, 7)],
                          YEAR_MODEL)
@@ -279,7 +275,7 @@ def test_a_page_with_no_map_region_has_no_year():
     # no map region: no sides pass, and given a year its cut records none
     lum, _, _ = make_border_page(900, 1200, 0.0, OFFS)
     p = np.broadcast_to(np.array([0.1, 0.9, 0.0], np.float32)[:, None, None], (3, 900, 1200)).copy()
-    assert shape.sides_pass(p, p, lum, YEAR_MODEL) is None
+    assert shape.sides_pass(p, lum, YEAR_MODEL) is None
     yr = year.infer_year([], YEAR_MODEL)
     _, cut = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, year_corners=corners.year_corners([], YEAR_MODEL),
                           year_frame=yr)
