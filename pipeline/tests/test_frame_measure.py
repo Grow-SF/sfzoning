@@ -161,8 +161,9 @@ def test_border_model_recovers_the_drawn_spreads(pages12):
     assert m.corner_counts == _drawn_corner_counts(12)
     rounded = sum(_kind(k) is _KINDS[0] for k in range(12))       # kind 0: four fillets of one radius
     assert m.page_counts == {"rounded": rounded, "square": 12 - rounded}
-    # the drawn radius, within the within-page spread
-    assert abs(m.radius.mean[0] - np.log(RADIUS / 1200)) < m.radius_within
+    # the drawn radius as a share of the frame's long side (its width), within the within-page spread
+    assert abs(m.radius.mean[0] - np.log(RADIUS / (SMALL[1] - SMALL_OFFS["left"] - SMALL_OFFS["right"]))) \
+        < m.radius_within
 
 
 def test_a_heavy_tailed_point_family_is_centred_on_its_core():

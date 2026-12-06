@@ -1671,6 +1671,11 @@ def overhang_fit(measures: list[PageMeasure], year_size: Family | None, free: di
     return tab, info
 
 
+def _frame_long(m: PageMeasure) -> float:
+    """The labelled frame's long side (px), as `corners` takes a snapped frame's: max(`corners._Geom.extent`)."""
+    return float(max(corners._Geom(_label_as_frame(m.label, m.shape), m.label.rect.phi, m.shape).extent()))
+
+
 def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = None) -> BorderModel:
     """The `BorderModel` of the training pages' measures.
 
@@ -1683,8 +1688,9 @@ def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = Non
       fit_box: `corners.fit_box_region` on the corner piece less the labelled box edges (px).
       fit_arc: `corners._fit_radius` on the piece less the labelled arc (`_label_arc_face`) (px), as
         `corners._arc_strokes` compares them.
-    From the labels: edge_share (Jeffreys predictive of the page-edge count), corner and page counts, box depths and
-    fillet radii (log shares of the page's long side), the printed-arc coverage at fillets and square corners. Then
+    From the labels: edge_share (Jeffreys predictive of the page-edge count), corner and page counts, box depths (log
+    shares of the page's long side), fillet radii (log shares of the frame's long side, `_frame_long`), the
+    printed-arc coverage at fillets and square corners. Then
     the year's frame (`_year_fields`, `overhang_fit`) and side picking (`_side_fields`; a labelled ruled side's slope
     taken about the pass-2 rectangle: slope + TILT_SIGN[side] tan(label phi - fitted phi)). A corner kind missing a
     family gets count 0."""
@@ -1751,7 +1757,7 @@ def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = Non
               for m, c, cl in kinds if cl.kind == "box"]
     box_depth = spreads.Predictive.of(np.array(depths).reshape(-1, 2), "log share")
     # radius: one value per rounded page, its fillets' mean log share; radius_within: the pooled within-page sd
-    per_page = [np.array([math.log(cl.radius / float(max(m.shape))) for cl in m.label.corners.values()
+    per_page = [np.array([math.log(cl.radius / _frame_long(m)) for cl in m.label.corners.values()
                           if cl.kind == "fillet"]) for m in rounded]
     radius = spreads.Predictive.of(np.array([float(r.mean()) for r in per_page]), "log share")
     n_fil = sum(len(r) for r in per_page)
@@ -1767,7 +1773,7 @@ def fit_border_model(measures: list[PageMeasure], side_fit: SideFit | None = Non
                 kind = m.label.corners[c].kind
                 if kind not in cov_v:
                     continue
-                x = corners.arc_cover(face, cv, radius, float(max(m.shape))) if len(face) else None
+                x = corners.arc_cover(face, cv, radius, _frame_long(m)) if len(face) else None
                 if x is None:
                     cov_none[kind] += 1
                 elif corners.full_cover(x):  # the whole quarter arc, counted apart

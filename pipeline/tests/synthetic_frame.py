@@ -41,16 +41,18 @@ POINT_SIDE = ((0.0585, 99.32, 141.39), (0.1373, -7.86, 31.29), (0.5870, 3.63, 8.
 
 # Label sizes, as `measure.fit_border_model` reads them. BOX_DEPTHS: the three labelled boxes' depths as shares of the
 # long side (across the box's top/bottom side, across its left/right side): 1960/1, 1975 p02, 1980-1990-zoning p01
-# (an inset 0.079 below the top page edge). PAGE_RADII: (rounded pages, mean log share, the predictive's scale
-# sd sqrt(1 + 1 / n)). RADIUS_WITHIN: pooled within-page sd of a fillet's log share (72 fillets, 54 degrees of freedom).
+# (an inset 0.079 below the top page edge). PAGE_RADII: (rounded pages, mean log share of the labelled frame's long
+# side, the predictive's scale sd sqrt(1 + 1 / n)). RADIUS_WITHIN: pooled within-page sd of a fillet's log share (72
+# fillets, 54 degrees of freedom). Both on the 54 training labels, 2026-12-06.
 BOX_DEPTHS = ((0.1860, 0.2075), (0.2074, 0.1867), (0.2690, 0.2421))
-PAGE_RADII = (18, -3.1855, 0.1914)
+PAGE_RADII = (18, -3.0164, 0.0717)
 RADIUS_WITHIN = 0.0448
-# Printed-arc coverage (`corners.arc_cover`) at the 72 labelled fillets and 94 labelled square corners: counts with
-# none and with the whole arc covered, and the log coverage of the rest (weight, mean, sd). `measure.fit_border_model`.
-COVER_COUNTS = {"fillet": 72, "fillet_none": 0, "fillet_full": 50, "square": 94, "square_none": 2, "square_full": 0}
-COVER_FILLET = ((0.4709, -1.8127, 1.3098), (0.5291, -0.0417, 0.0301))
-COVER_SQUARE = ((1.0, -4.1099, 1.5054),)
+# Printed-arc coverage (`corners.arc_cover`, on `PAGE_RADII`) at the 72 labelled fillets and 103 labelled square
+# corners: counts with none and with the whole arc covered, and the log coverage of the rest (weight, mean, sd).
+# `measure.fit_border_model` on the 54 training labels, 2026-12-06.
+COVER_COUNTS = {"fillet": 72, "fillet_none": 0, "fillet_full": 38, "square": 103, "square_none": 2, "square_full": 0}
+COVER_FILLET = ((0.5325, -2.1547, 1.1713), (0.4675, -0.0350, 0.0194))
+COVER_SQUARE = ((0.4597, -5.4884, 0.7445), (0.5403, -3.1600, 1.0700))
 # Side picking, `measure._side_fields` on the 54 training labels' side rows about the network's rectangle (216 sides:
 # 187 ruled, 29 on the page edge; 11187 lines short of the opposite side; 2026-12-06). FIT_SIDE: the network's side
 # less the matched frame rule's face (px; weight, mean, sd), SIDE_OFF its uniform share; FIT_EDGE, EDGE_OFF: the

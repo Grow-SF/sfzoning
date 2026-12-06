@@ -629,7 +629,8 @@ class BorderModel:
     labelled one. `edge_share`: chance a side is the page edge, (count + 1/2) / (sides + 1) (Jeffreys predictive).
     `corner_counts`: labelled corners by kind (`square`, `box`, `fillet`). `box_depth`: a legend box's two depths
     (across its top/bottom, across its left/right side), log shares of the page's long side (d = 2). `radius`: a
-    rounded page's radius, mean log share of its fillets; `radius_within`: a fillet's sd about its page's mean.
+    rounded page's radius, its fillets' mean log share of the frame's long side; `radius_within`: a fillet's sd
+    about its page's mean.
     `page_counts`: training pages by corner style (`rounded`, `square`). `fitted_on`: what each number was fitted on.
     `cover_fillet`, `cover_square`: log printed-arc coverage (`corners.arc_cover`) at labelled fillets and at square
     corners between framed sides, excluding those with none (`*_none` in `cover_counts`) or all (`*_full`) covered.

@@ -267,7 +267,7 @@ def test_three_square_pages_outvote_one_pages_rounded_points():
 
 
 def _flat_page(L, u0, model, L_max):
-    """`PageCorners` of a page with long side L (frame 0.75 L by L) whose corners' points peak at a fillet of log
+    """`PageCorners` of a frame 0.75 L by L (long side L) whose corners' points peak at a fillet of log
     share u0 (0.01 wide), every arc covered whole and no stroke kept."""
     radii = np.arange(1.0, math.floor(0.75 * L) + 1)
     ll = -0.5 * ((np.log(radii / L) - u0) / 0.01) ** 2
@@ -307,17 +307,21 @@ def test_year_grids_and_an_empty_year():
 
 def test_the_radius_priors_cells_are_its_mass_over_each_unit_cell():
     # against scipy's Student-t over [log((R - 1/2) / L), log((R + 1/2) / L)], CDF difference below the centre and
-    # survival difference above, R from 1 px to the side of a 6,600 px page (both far tails)
+    # survival difference above, R from 1 px to the side of a 6,600 px frame: both far tails within the support,
+    # -inf outside it (`_k_range`)
     m = measured_model()
     L = 6600.0
     R = np.arange(1.0, L + 1)
     d = student_t(m.radius.df, m.radius.mean[0], math.sqrt(m.radius.cov[0][0]))
     lo, hi = np.log((R - 0.5) / L), np.log((R + 0.5) / L)
     up = lo > m.radius.mean[0]
-    ref = np.log(np.where(up, d.sf(lo) - d.sf(hi), d.cdf(hi) - d.cdf(lo)))
+    with np.errstate(divide="ignore"):
+        ref = np.log(np.where(up, d.sf(lo) - d.sf(hi), d.cdf(hi) - d.cdf(lo)))
     got = corners._radius_prior_cells(m, R, L)
-    assert np.isfinite(ref).all()
-    assert np.allclose(got, ref, rtol=1e-12, atol=1e-12)
+    k_lo, k_hi = corners._k_range(L, m)
+    on = (R >= k_lo) & (R <= k_hi)
+    assert 1 < k_lo < k_hi < L and np.isfinite(ref[on]).all()
+    assert np.allclose(got[on], ref[on], rtol=1e-12, atol=1e-12) and np.isneginf(got[~on]).all()
 
 
 def _square_page(L, covers, model):
@@ -331,11 +335,10 @@ def _square_page(L, covers, model):
 
 def test_a_one_px_fillet_gains_nothing_over_a_square_corner():
     # read as a density on unit steps, the log-normal about R = 1 px (sd 0.045) would give a fillet that is a square
-    # corner +2.188 nats per corner; as cell masses the rounded evidence at R = 1 px is no larger than the square's
+    # corner +2.188 nats per corner; as cell masses the rounded evidence at R = 1 px, and at the year grid's smallest
+    # radius, is no larger than the square's
     m = measured_model()
     page = _square_page(2400.0, [0.0] * 4, m)
-    k = corners._grid_k(2400.0, m)
-    assert k[0] == 1.0
     assert page.joint_u[0] - page.e_sq <= 4 * np.finfo(np.float64).eps * abs(page.e_sq)
     radii = page.radii
     for c, e in page.ev.items():
