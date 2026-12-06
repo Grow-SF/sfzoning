@@ -5,6 +5,8 @@ import json
 import math
 
 import numpy as np
+import pytest
+from scipy.special import logsumexp
 
 from sfzmaps.frame import spreads
 from synthetic_frame import gaussian, measured_model
@@ -31,7 +33,7 @@ def _plain_em(x, k):
     theta = np.r_[np.full(k, 1.0 / k), np.quantile(x, (np.arange(k) + 0.5) / k), np.full(k, spreads._robust_sd(x))]
     prev, theta_prev = -np.inf, theta
     while True:
-        nxt, ll = spreads._em_step(theta, x, None, k, floor)
+        nxt, ll = spreads._em_step(theta, x, None, k, floor, np.ones(len(x)))
         if not ll > prev:
             return theta_prev, prev
         theta_prev, prev, theta = theta, ll, nxt
@@ -42,7 +44,7 @@ def test_accelerated_em_reaches_the_plain_em_fit():
     rng = np.random.default_rng(0)
     x = np.r_[rng.normal(SIDE_MEAN, SIDE_SD, 120), rng.normal(SIDE_MEAN + 30.0, SIDE_SD, 54)]
     theta, ll_plain = _plain_em(x, 2)
-    fam, share, ll = spreads._em(x, None, 2)
+    fam, share, ll = spreads._em(x, None, 2, np.ones(len(x)))
     assert share == 0.0 and ll >= ll_plain
     np.testing.assert_allclose(fam.weights, theta[:2], atol=1e-6)
     np.testing.assert_allclose(fam.means, theta[2:4], atol=1e-4)
@@ -52,7 +54,7 @@ def test_accelerated_em_reaches_the_plain_em_fit():
 def test_tied_values_take_fewer_components_not_a_crash():
     # two distinct values: a second Gaussian would collapse onto one
     x = np.r_[np.zeros(87), np.full(87, 10.0)]
-    assert spreads._em(x, None, 2) is None
+    assert spreads._em(x, None, 2, np.ones(len(x))) is None
     fam, share = spreads.fit_family(x, np.arange(SIDES) % 4, "px")
     assert len(fam.weights) == 1 and share == 0.0
     assert abs(fam.means[0] - 5.0) < 1e-9 and abs(fam.sds[0] - 5.0) < 1e-9
@@ -80,7 +82,8 @@ def test_a_fold_whose_fit_collapses_is_scored_with_fewer_components():
     rng = np.random.default_rng(1)
     x = np.r_[rng.normal(SIDE_MEAN, SIDE_SD, SIDES), 500.0, 520.0]
     g = np.r_[np.arange(SIDES) % 4, 0, 1]
-    assert spreads._em(x[g != 0], None, 2) is None and spreads._em(x[g != 1], None, 2) is None
+    for k in (0, 1):
+        assert spreads._em(x[g != k], None, 2, np.ones(int((g != k).sum()))) is None
     fam, _ = spreads.fit_family(x, g, "px")
     assert len(fam.weights) >= 2 and max(fam.means) > 400
 
@@ -104,7 +107,6 @@ def test_the_predictive_of_few_sizes_is_the_student_t():
 
 def test_a_familys_log_density_is_the_log_of_its_weighted_component_densities():
     # every measured family, out to tails where each component underflows alone, and at +-inf
-    from scipy.special import logsumexp
     from scipy.stats import norm
     m = measured_model()
     x = np.r_[np.linspace(-3e3, 3e3, 2001), -1e6, 1e6, -np.inf, np.inf]
@@ -126,6 +128,11 @@ def test_border_model_round_trips_through_json():
         free_width=spreads.Predictive.of(np.log([0.84, 0.86, 0.9, 0.81]), "log share"),
         free_height=spreads.Predictive.of(np.log([0.88, 0.8, 0.85]), "log share"), overhang=table)
     assert spreads.BorderModel.from_json(json.loads(json.dumps(m.to_json(), allow_nan=False))) == m
+    # the other lines' counts in either form (a share or a length), the year size as a log ratio shared per year
+    m = dataclasses.replace(m, cover_near=spreads.BetaMix((0.4, 0.6), (0.5, 300.0), (2.0, 1.5)),
+                            cover_far=spreads.LengthMix((1.0,), (6.4,), (0.9,)),
+                            year_size=spreads.Family("log ratio", (1.0,), (0.0,), (0.004,)), year_sharing="year")
+    assert spreads.BorderModel.from_json(json.loads(json.dumps(m.to_json(), allow_nan=False))) == m
 
 
 # the measured frame-rule coverage mixture (`synthetic_frame.COVER_FRAME`): most rules near-whole but spread to short
@@ -142,15 +149,13 @@ def _draw(rng, size):
     return rng.binomial(n, share), n
 
 
-def test_a_beta_mixtures_log_chance_is_the_beta_binomials_without_the_binomial_coefficient():
-    from scipy.special import gammaln, logsumexp
+def test_a_beta_mixtures_log_chance_is_the_beta_binomials():
     from scipy.stats import betabinom
     w, a, b = zip(*FRAME_MIX)
     mix = spreads.BetaMix(w, a, b)
     k, n = np.array([0, 3, 900, 1817, 1818, 6000]), np.array([1818, 1818, 1818, 1818, 1818, 6205])
     want = logsumexp([math.log(wj) + betabinom.logpmf(k, n, aj, bj) for wj, aj, bj in FRAME_MIX], axis=0)
-    np.testing.assert_allclose(mix.logpmf(k, n), want - (gammaln(n + 1) - gammaln(k + 1) - gammaln(n - k + 1)),
-                               rtol=1e-9)
+    np.testing.assert_allclose(mix.logpmf(k, n), want, rtol=1e-9)
 
 
 def test_a_drawn_beta_mixture_is_recovered_by_held_out_likelihood():
@@ -166,3 +171,45 @@ def test_a_drawn_beta_mixture_is_recovered_by_held_out_likelihood():
     kt, nt = _draw(rng, 5000)
     lost, lost_one = (float((truth.logpmf(kt, nt) - m.logpmf(kt, nt)).mean()) for m in (mix, one))
     assert lost < lost_one / 2
+
+
+def test_a_length_mixtures_chances_sum_to_one_over_every_count_of_a_span():
+    # lengths log-normal, cut at the span: P(k | n) over k = 1 .. n sums to 1 at any n, and a line longer than the
+    # span is whole
+    mix = spreads.LengthMix((0.5, 0.3, 0.2), (5.3, 7.5, 3.0), (0.6, 0.4, 1.5))
+    for n in (40, 1818, 6205):
+        k = np.arange(1, n + 1)
+        assert float(logsumexp(mix.logpmf(k, n))) == pytest.approx(0.0, abs=1e-9)
+    assert float(mix.logpmf(500, 500)) > float(mix.logpmf(499, 500))
+
+
+def test_a_drawn_length_mixture_is_recovered_by_held_out_likelihood():
+    # 1500 lines in 4 folds, two log-normal lengths (median 200 and 1800 px) cut by spans of 1818 .. 6205: the count
+    # comes out two and each median within 10%
+    rng = np.random.default_rng(5)
+    comp = rng.random(1500) < 0.6
+    n = rng.integers(SPANS[0], SPANS[1] + 1, 1500)
+    k = np.clip(np.round(np.exp(rng.normal(np.where(comp, math.log(200), math.log(1800)), 0.5))), 1, n)
+    mix, rec = spreads.fit_length_mix(k, n, np.arange(1500) % 4)
+    assert rec["components"] == 2
+    got = sorted(math.exp(m) for m in mix.means)
+    assert got[0] == pytest.approx(200, rel=0.1) and got[1] == pytest.approx(1800, rel=0.1)
+
+
+def test_a_weight_counts_as_that_many_copies():
+    # weights 2 and 1 fit the family that the values repeated fit: a family, a Beta mixture, a length mixture
+    rng = np.random.default_rng(2)
+    x = np.r_[rng.normal(0.0, 1.0, 60), rng.normal(5.0, 2.0, 40)]
+    g = np.arange(100) % 4
+    wt = np.where(np.arange(100) % 3 == 0, 2.0, 1.0)
+    rep = wt.astype(int)
+    a = spreads.fit_family(x, g, "px", weights=wt)[0]
+    b = spreads.fit_family(np.repeat(x, rep), np.repeat(g, rep), "px")[0]
+    np.testing.assert_allclose(a.means, b.means, rtol=1e-6)
+    np.testing.assert_allclose(a.sds, b.sds, rtol=1e-6)
+    n = rng.integers(500, 900, 100)
+    k = np.clip(rng.binomial(n, 0.4), 1, n)
+    for fit in (spreads.fit_beta_mix, spreads.fit_length_mix):
+        a = fit(k, n, g, wt)[0]
+        b = fit(np.repeat(k, rep), np.repeat(n, rep), np.repeat(g, rep))[0]
+        assert float(a.logpmf(k, n).sum()) == pytest.approx(float(b.logpmf(k, n).sum()), abs=1e-3)
