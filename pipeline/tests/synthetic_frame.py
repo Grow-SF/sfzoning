@@ -80,11 +80,12 @@ READ_OFF = {"read_outside_net_in": 0.0345664, "read_inside_net_in": 4.64887e-05,
             "read_outside_net_out": 0.00145088, "read_inside_net_out": 0.302513}
 LINE_RATE = 0.0123069
 READING_POWER = 0.281221
-# The year's size, `measure._year_fields` on the 72 labelled frame sizes of the 10 series with two or more sheets:
-# log(sheet's frame size / its year's), centred components (weight, sd), each sheet's axis drawing its own (held-out
-# log likelihood 231.98 against 230.48 for one per year axis).
-YEAR_RATIO = ((0.120852, 0.000288248), (0.196729, 0.000952479), (0.185911, 0.00206174), (0.132441, 0.00206452),
-              (0.251939, 0.00851908), (0.112127, 0.0809439))
+# The year's frame shape, `measure._year_fields` on the 54 training labels (2026-12-06): SHEET_ASPECT a sheet's log
+# aspect log(W / H) about its year's, centred components (weight, sd), each sheet drawing its own (held-out log
+# likelihood 86.30 against 81.18 for one per year), on the 36 aspects of the 10 series with two or more ruled sheets;
+# YEAR_ASPECT the Student-t predictive (df, mean, scale) of a year's log aspect from the 19 series' means.
+SHEET_ASPECT = ((0.478258, 0.000944384), (0.305114, 0.00972524), (0.216628, 0.0888978))
+YEAR_ASPECT = (18.0, -0.157000, 0.0807691)
 SIDE_SLOPE = (0.000958, 0.003553)
 SIDE_BOW = (1.0042, 3.9052)
 PIECE_SLOPE = (-0.5797, -0.7780)
@@ -181,7 +182,7 @@ def measured_model():
     the page edge; corners 129 square, 3 box, 72 fillet; pages 18 rounded, 33 square; sizes `BOX_DEPTHS`,
     `PAGE_RADII`, `RADIUS_WITHIN`; arc coverage `COVER_FILLET`, `COVER_SQUARE`; side picking `FIT_SIDE`,
     `SIDE_OFF`, `FIT_EDGE`, `EDGE_OFF`, `COVER_*`, `READ_*`, `READ_OFF`, `LINE_RATE`, `READING_POWER`, `SIDE_*`,
-    `PIECE_*` (no year: see `year_ratio`). Point families (side, box, arc): N(0, 9.5) px, since the +1.9 px offset
+    `PIECE_*` (no year: see `year_model`). Point families (side, box, arc): N(0, 9.5) px, since the +1.9 px offset
     belongs to the fitted families only (in both, the EM would remove it and the snap expect it)."""
     from sfzmaps.frame import spreads
 
@@ -223,12 +224,17 @@ def _family(scale, rows):
     return spreads.Family(scale, tuple(v / sum(w) for v in w), mu, sd)
 
 
-def year_ratio():
-    """`YEAR_RATIO` as a "log ratio" `spreads.Family`."""
+def year_model(sharing="sheet"):
+    """`measured_model` with the year's measured shape: `SHEET_ASPECT`, `YEAR_ASPECT`, under `sharing`."""
+    import dataclasses
+
     from sfzmaps.frame import spreads
 
-    w, sd = zip(*YEAR_RATIO)
-    return spreads.Family("log ratio", tuple(v / sum(w) for v in w), (0.0,) * len(w), sd)
+    w, sd = zip(*SHEET_ASPECT)
+    df, mu, sc = YEAR_ASPECT
+    return dataclasses.replace(
+        measured_model(), sheet_aspect=spreads.Family("log ratio", tuple(v / sum(w) for v in w), (0.0,) * len(w), sd),
+        year_aspect=spreads.Predictive("log ratio", df, (mu,), ((sc ** 2,),)), year_sharing=sharing)
 
 
 def _length_mix(rows):

@@ -6,9 +6,9 @@ import math
 import numpy as np
 import pytest
 from scipy import ndimage as ndi
-from synthetic_frame import RULE_READING, SIDES, make_border_page, make_page, measured_model, year_ratio
+from synthetic_frame import RULE_READING, SIDES, make_border_page, make_page, measured_model, year_model
 
-from sfzmaps.frame import corners, learned, rules, shape, snap, spreads, year
+from sfzmaps.frame import corners, learned, rules, shape, snap, year
 from sfzmaps.frame import decide as pixel
 from sfzmaps.frame.blocks import BlockBounds
 
@@ -20,12 +20,8 @@ BOUNDS = BlockBounds(rect_max=(225.0, 165.0), ellipse_max=(90.0, 90.0))
 PARAMS = shape.Params(lam_block=1e3)  # `run.PARAMS`
 # the measured learned long-line curve
 MEASURED_CURVE = learned.Chances(rule=(-6.03, 2.17, 1.46), ink=(0.16, 1.0))
-# the year's measured numbers: `year_size` (`synthetic_frame.YEAR_RATIO`, each sheet's axis its own component), the
-# free sizes (log share of the page side, as `test_frame_year`)
-YEAR_MODEL = dataclasses.replace(
-    measured_model(), year_size=year_ratio(), year_sharing="sheet",
-    free_width=spreads.Predictive("log share", 41.0, (-0.1513,), ((0.1769 ** 2,),)),
-    free_height=spreads.Predictive("log share", 43.0, (-0.2217,), ((0.1126 ** 2,),)))
+# the year's measured frame shape (`synthetic_frame.SHEET_ASPECT`, `YEAR_ASPECT`, each sheet its own component)
+YEAR_MODEL = year_model()
 
 
 def _drawn(seed):
@@ -202,21 +198,25 @@ def _in_passes(lum, p, model, sheet_year=None, rec=None):
 
 def test_decide_in_passes_with_a_one_sheet_year_equals_decide_alone(synthetic_page):
     # a lone sheet weighs its pairs on the prior, and its year corners are its own: the passes cut as `decide` alone
-    # does
+    # does. The synthetic frame is landscape (log aspect 0.27), 5 scales from the measured years' -0.157, where a lone
+    # sheet takes a page edge to leave the prior's tail; so the prior here is the measured one moved onto its shape
     lum, p = synthetic_page
-    rec, yr, sy, page, yc = _in_passes(lum, p, YEAR_MODEL)
+    w = 2400 - OFFS["left"] - OFFS["right"]
+    h = 1800 - OFFS["top"] - OFFS["bottom"]
+    pr = YEAR_MODEL.year_aspect
+    model = dataclasses.replace(YEAR_MODEL, year_aspect=dataclasses.replace(pr, mean=(math.log(w / h),)))
+    rec, yr, sy, page, yc = _in_passes(lum, p, model)
     assert sy.in_year and yc.post_u is not None
-    dec, cut = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, record=rec, sheet_year=sy, year_corners=yc,
+    dec, cut = shape.decide(p, p, lum, model, PARAMS, BOUNDS, record=rec, sheet_year=sy, year_corners=yc,
                             page_corners=page, year_frame=yr)
-    dec0, cut0 = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS)
+    dec0, cut0 = shape.decide(p, p, lum, model, PARAMS, BOUNDS)
     assert (dec.outside == dec0.outside).all() and (dec.removed == dec0.removed).all()
     assert {s: c.position for s, c in cut.sides.items()} == {s: c.position for s, c in cut0.sides.items()}
     assert {c: (g.kind, g.box, g.radius) for c, g in cut.corners.items()} == {
         c: (g.kind, g.box, g.radius) for c, g in cut0.corners.items()}
     assert all(g.kind == "fillet" for g in cut.corners.values())
     assert cut0.year is None
-    assert cut.year == dict(w=yr.w, h=yr.h, w_sd=yr.w_sd, h_sd=yr.h_sd, w_lower_only=yr.w_lower_only,
-                            h_lower_only=yr.h_lower_only, p_round=yc.p_round)
+    assert cut.year == dict(aspect=yr.aspect, aspect_sd=yr.aspect_sd, p_round=yc.p_round)
 
 
 def test_decide_takes_the_years_sides(synthetic_page):

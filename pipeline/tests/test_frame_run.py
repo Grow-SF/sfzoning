@@ -755,8 +755,8 @@ def test_series_pages_share_the_year(stub_pages, spy_infer_year):
     got = spy_infer_year[0][1]
     shapes = [_outline(out, sid)["shape"] for sid in D]
     assert shapes[0]["year"] is not None and len({json.dumps(s["year"]) for s in shapes}) == 1   # one year on each
-    assert shapes[0]["year"]["w"] == pytest.approx(got.w, nan_ok=True)
-    assert shapes[0]["year"]["h"] == pytest.approx(got.h, nan_ok=True)
+    assert shapes[0]["year"]["aspect"] == pytest.approx(got.aspect, nan_ok=True)
+    assert shapes[0]["year"]["aspect_sd"] == pytest.approx(got.aspect_sd, nan_ok=True)
 
 
 def test_sharing_pages_take_the_years_corners(stub_pages, spy_infer_year, sharing, spy_corners):

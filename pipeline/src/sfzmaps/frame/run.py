@@ -683,7 +683,8 @@ def _border_stale(out: Path, meta: dict) -> str | None:
                 "fitted on its dev logits, its heads kept")
     b = meta["border"]
     bm = spreads.BorderModel
-    current = bm.PAIRS + bm.BETAS + bm.LENGTHS + bm.RATES + ("fit_edge", "edge_off", "year_sharing", "read_off")
+    current = bm.PAIRS + bm.BETAS + bm.LENGTHS + bm.RATES + ("fit_edge", "edge_off", "year_sharing", "read_off",
+                                                              "sheet_aspect", "year_aspect")
     missing = [f for f in current
                if f not in b or (f in bm.BETAS and b[f] is not None and "a" not in b[f])]
     if missing:

@@ -5,8 +5,7 @@
 likelihood over page folds rises. Covered counts k of n columns: `BetaMix`, beta-binomial with its share from a
 Beta mixture (a frame rule), and `LengthMix`, a log-normal length mixture cut by the span (any other line);
 `fit_beta_mix`, `fit_length_mix` fit them weighted, their count chosen the same way. `Predictive`: the Student-t
-predictive of a size seen a few times. `OverhangTable`: the overhang's distribution on fixed cells. All are fitted
-by `measure.fit_border_model`.
+predictive of a value seen a few times. All are fitted by `measure.fit_border_model`.
 """
 from __future__ import annotations
 
@@ -19,8 +18,8 @@ from scipy.special import betaln, digamma, gammaln, log_ndtr, logsumexp
 from scipy.stats import norm
 
 SCALES = ("px", "log share", "log px", "log ratio", "logit")
-# "log share": log(size / page side); "log px": log(size in px); "log ratio": log(a sheet's frame size / its year's);
-# "logit": logit of a reading in (0, 1)
+# "log share": log(size / a side); "log px": log(size in px); "log ratio": a log aspect log(W / H), or a sheet's
+# about its year's; "logit": logit of a reading in (0, 1)
 NORM_LOG_C = np.log(np.sqrt(2 * np.pi))  # as `scipy.stats.norm` computes it
 
 
@@ -73,13 +72,6 @@ class Family:
         total += top
         total[np.isneginf(top)] = -np.inf  # both terms -inf
         return total
-
-    def px(self, size: float) -> Family:
-        """A "log ratio" family about a size of `size` px as px offsets (its first-order form: means and sds times
-        `size`)."""
-        if self.scale != "log ratio":
-            raise ValueError(f"px of a {self.scale!r} family")
-        return Family("px", self.weights, tuple(m * size for m in self.means), tuple(s * size for s in self.sds))
 
     def to_json(self) -> dict:
         return {"scale": self.scale, "weights": [float(v) for v in self.weights],
@@ -591,36 +583,6 @@ class Predictive:
 
 
 @dataclass(frozen=True)
-class OverhangTable:
-    """The overhang h (px of the year's frame a page edge cuts off) on fixed cells of o: `edges` 0 = o_0 < ... < o_n
-    (px), `log_masses` log mass per cell (-inf: none), `log_beyond` log mass above o_n (past every page; no term sees
-    it). Mass is even in o within the first cell, in log o within the rest (`year._h_log_mass`). Made by
-    `measure.overhang_table`."""
-
-    edges: tuple[float, ...]
-    log_masses: tuple[float, ...]
-    log_beyond: float
-
-    def __post_init__(self):
-        e = np.asarray(self.edges, np.float64)
-        if len(e) != len(self.log_masses) + 1 or len(e) < 2:
-            raise ValueError("an overhang table needs one more edge than cells, and a cell")
-        if e[0] != 0.0 or not np.all(np.diff(e) > 0):
-            raise ValueError("an overhang table's edges start at 0 and increase")
-
-    def to_json(self) -> dict:
-        lm = [None if math.isinf(v) else float(v) for v in self.log_masses]  # null: -inf (JSON has no -inf)
-        return {"form": "table", "edges": [float(v) for v in self.edges], "log_masses": lm,
-                "log_beyond": None if math.isinf(self.log_beyond) else float(self.log_beyond)}
-
-    @classmethod
-    def from_json(cls, d: dict) -> OverhangTable:
-        return cls(tuple(float(v) for v in d["edges"]),
-                   tuple(-math.inf if v is None else float(v) for v in d["log_masses"]),
-                   -math.inf if d["log_beyond"] is None else float(d["log_beyond"]))
-
-
-@dataclass(frozen=True)
 class BorderModel:
     """Every measured number of the frame decision, fitted on the training frames by `measure.fit_border_model`.
     A family with no data is None.
@@ -652,10 +614,10 @@ class BorderModel:
       `side_slope`, `side_bow` (mean, sd) of the labelled side's slope (px inward per px along) about the network's
         rectangle and of its bow (px inward at the middle); `piece_slope`, `piece_bow` (a, b) of a piece's spread
         about its whole rule, sd(L) = exp(a + b log L) for a piece of L columns (slope: px per px; bow: px).
-    Year frame (`year`): `year_size` log(sheet's frame size / the year's), centred components ("log ratio"),
-    `year_sharing` "sheet" (each sheet's axis draws its own component) or "year" (each year's axis one), chosen by
-    held-out likelihood (`measure._year_fields`); `free_width`, `free_height` log(frame size / page side); `overhang`
-    (`OverhangTable`) the px a page edge cuts off a frame (`measure.overhang_fit`)."""
+    Year frame (`year`), its shape only, no px size: `sheet_aspect` a sheet's log aspect log(W / H) about its year's,
+    centred components ("log ratio"), `year_sharing` "sheet" (each sheet draws its own component) or "year" (each
+    year one), chosen by held-out likelihood; `year_aspect` the Student-t predictive of a year's log aspect, from the
+    series' means (`measure._year_fields`)."""
 
     point_side: Family | None
     point_box: Family | None
@@ -674,10 +636,8 @@ class BorderModel:
     cover_square: Family | None = None
     cover_counts: dict | None = None
     side_off: float = 0.0
-    year_size: Family | None = None
-    free_width: Predictive | None = None
-    free_height: Predictive | None = None
-    overhang: OverhangTable | None = None
+    sheet_aspect: Family | None = None
+    year_aspect: Predictive | None = None
     cover_frame: BetaMix | None = None
     cover_near: BetaMix | LengthMix | None = None
     cover_far: BetaMix | LengthMix | None = None
@@ -697,11 +657,11 @@ class BorderModel:
     read_off: dict[str, float] | None = None
 
     FAMILIES = ("point_side", "point_box", "point_arc", "fit_side", "fit_box", "fit_arc", "cover_fillet",
-                "cover_square", "year_size", "fit_edge", "read_inside_net_in", "read_outside_net_in",
+                "cover_square", "sheet_aspect", "fit_edge", "read_inside_net_in", "read_outside_net_in",
                 "read_inside_net_out", "read_outside_net_out")
     BETAS = ("cover_frame",)
     LENGTHS = ("cover_near", "cover_far")
-    PREDICTIVES = ("box_depth", "radius", "free_width", "free_height")
+    PREDICTIVES = ("box_depth", "radius", "year_aspect")
     PAIRS = ("side_slope", "side_bow", "piece_slope", "piece_bow")
     RATES = ("line_rate", "reading_power")
     SHARINGS = ("sheet", "year")
@@ -712,7 +672,7 @@ class BorderModel:
 
     def to_json(self) -> dict:
         d = {f: (None if getattr(self, f) is None else getattr(self, f).to_json())
-             for f in self.FAMILIES + self.BETAS + self.LENGTHS + self.PREDICTIVES + ("overhang",)}
+             for f in self.FAMILIES + self.BETAS + self.LENGTHS + self.PREDICTIVES}
         d.update(edge_share=float(self.edge_share), corner_counts={k: int(v) for k, v in self.corner_counts.items()},
                  page_counts={k: int(v) for k, v in self.page_counts.items()},
                  radius_within=None if self.radius_within is None else float(self.radius_within),
@@ -730,7 +690,6 @@ class BorderModel:
         fams.update({f: (None if d[f] is None else BetaMix.from_json(d[f])) for f in cls.BETAS})
         fams.update({f: (None if d[f] is None else count_from_json(d[f])) for f in cls.LENGTHS})
         fams.update({f: (None if d[f] is None else Predictive.from_json(d[f])) for f in cls.PREDICTIVES})
-        fams["overhang"] = None if d["overhang"] is None else OverhangTable.from_json(d["overhang"])
         fams.update({f: (None if d[f] is None else (float(d[f][0]), float(d[f][1]))) for f in cls.PAIRS})
         fams.update({f: (None if d[f] is None else float(d[f])) for f in cls.RATES})
         return cls(**fams, edge_share=float(d["edge_share"]),

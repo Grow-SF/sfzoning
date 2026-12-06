@@ -4,7 +4,7 @@
 1. the largest region with p0 >= p1 + p2 in the network's chances (no long-line curve) and its contour (`border`);
 2. one rectangle fitted to it by EM, tilt included (`border.fit_rectangle`);
 3. each side onto a rule line, read on the learned chances, or the page edge (`snap`); per axis the best pair
-   (`year.own_choice`) or the year's (`year.infer_year`);
+   (`year.own_choice`) or, in a year, the pairs that fit the year's frame shape (`year.infer_year`);
 4. each corner square, a legend box or a fillet (`corners.decide_corners`), the year's style on a sheet in the year;
 5. removed blocks inside the cut on the learned chances (`blocks`), cost D = ink x (p0 - p1 - p2), D > 0 cheaper kept;
 6. kept: the largest 8-connected piece, removed blocks its only holes.
@@ -47,8 +47,8 @@ class Params:
 @dataclass
 class Cut:
     """A page's frame decision: `frame` (fillet radii in `Frame.arc`), corner `boxes`, removed `blocks`, each side's
-    and corner's choice. With a year: `year` the year's `w`, `h`, `w_sd`, `h_sd`, `w_lower_only`, `h_lower_only`
-    (`year.Year`) and `p_round` (`corners.YearCorners`), each None where not given; None for a page decided alone."""
+    and corner's choice. With a year: `year` the year's `aspect`, `aspect_sd` (`year.Year`: log(W / H) of its frame)
+    and `p_round` (`corners.YearCorners`), each None where not given; None for a page decided alone."""
 
     frame: Frame
     boxes: list[CornerBox]
@@ -174,10 +174,9 @@ def _year_of(year_frame: year.Year | None, year_corners: corners.YearCorners | N
     """`Cut.year` (see `Cut`); None with neither given."""
     if year_frame is None and year_corners is None:
         return None
-    out = dict.fromkeys(("w", "h", "w_sd", "h_sd", "w_lower_only", "h_lower_only", "p_round"))
+    out = dict.fromkeys(("aspect", "aspect_sd", "p_round"))
     if year_frame is not None:
-        out.update(w=year_frame.w, h=year_frame.h, w_sd=year_frame.w_sd, h_sd=year_frame.h_sd,
-                   w_lower_only=year_frame.w_lower_only, h_lower_only=year_frame.h_lower_only)
+        out.update(aspect=year_frame.aspect, aspect_sd=year_frame.aspect_sd)
     if year_corners is not None:
         out["p_round"] = year_corners.p_round
     return out

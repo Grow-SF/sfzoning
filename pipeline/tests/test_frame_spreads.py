@@ -121,17 +121,15 @@ def test_a_familys_log_density_is_the_log_of_its_weighted_component_densities():
 
 
 def test_border_model_round_trips_through_json():
-    # every field set; the overhang has a -inf cell and a finite mass beyond (JSON stores -inf as null)
-    table = spreads.OverhangTable((0.0, 1e-15, 2.0, 40.0, 9000.0), (-80.5, -math.inf, -0.2, -1.9), -6.25)
+    # every field set, the year's shape included
     m = dataclasses.replace(
-        measured_model(), side_off=0.21, year_size=spreads.Family("px", (0.8, 0.2), (0.0, 1.5), (2.5, 9.0)),
-        free_width=spreads.Predictive.of(np.log([0.84, 0.86, 0.9, 0.81]), "log share"),
-        free_height=spreads.Predictive.of(np.log([0.88, 0.8, 0.85]), "log share"), overhang=table)
+        measured_model(), side_off=0.21,
+        sheet_aspect=spreads.Family("log ratio", (0.8, 0.2), (0.0, 0.0), (0.001, 0.09)),
+        year_aspect=spreads.Predictive.of(np.array([-0.34, -0.31, -0.11, -0.13]), "log ratio"))
     assert spreads.BorderModel.from_json(json.loads(json.dumps(m.to_json(), allow_nan=False))) == m
-    # the other lines' counts in either form (a share or a length), the year size as a log ratio shared per year
+    # the other lines' counts in either form (a share or a length), the aspect shared per year
     m = dataclasses.replace(m, cover_near=spreads.BetaMix((0.4, 0.6), (0.5, 300.0), (2.0, 1.5)),
-                            cover_far=spreads.LengthMix((1.0,), (6.4,), (0.9,)),
-                            year_size=spreads.Family("log ratio", (1.0,), (0.0,), (0.004,)), year_sharing="year")
+                            cover_far=spreads.LengthMix((1.0,), (6.4,), (0.9,)), year_sharing="year")
     assert spreads.BorderModel.from_json(json.loads(json.dumps(m.to_json(), allow_nan=False))) == m
 
 
