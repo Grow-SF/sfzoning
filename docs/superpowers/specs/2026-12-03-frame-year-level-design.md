@@ -5,13 +5,18 @@
 >
 > 2026-12-05, later (owner approved): the 12-03 side failures came from the side picking, not from a lack of a year
 > frame. A rule's evidence was log(coverage) and a short scrap's own slant ran across the whole side. Now:
-> - a rule candidate scores log g1(cov) - log g0(cov): the coverage density of a side's frame rule over that of any
->   other line in the span, measured on the labels (the page edge scores 0);
+> - a rule candidate scores the log odds of its coverage under a side's frame rule against any other line in the
+>   span, measured on the labels (the page edge scores 0; the likelihood is in the last point);
 > - a ruled side's slope and bow are a Gaussian posterior: prior from the labelled sides about the network's
 >   rectangle, the piece's own fit with a spread measured for pieces of its length;
 > - the year's size, corner type, corner size and style stay soft priors with measured spreads (owner: sheets are
 >   "PROBABLY very similar", never a hard rule either way); each sheet's recorded way_up (inputs/page_kinds.csv) turns
->   the year's frame for scans lying on their side (1921 Section 12, 1929/1935 p15, 1980 p34).
+>   the year's frame for scans lying on their side. Whole years scanned on their side (1929, 1935, 1964-1980:
+>   way_up 90) are turned alike, so their sheets share axes; only 1921 Section 12 (90 among 0s) is turned against its
+>   year. 1980 p34 (-90 among 90s) is a half turn from its year: the same axes.
+> - a rule's coverage is a covered count k of the span's n columns under a beta-binomial whose share is drawn from
+>   a mixture of Beta distributions, one for frame rules and one for other lines (so a share means the same at any
+>   span length); the candidate scores log P1(k | n) - log P0(k | n).
 
 Date: 2026-12-03. Extends `2026-12-03-frame-from-network-border-design.md` (the per-page method, built on this
 branch through commit 5bc6b17), whose standing rules, goals and anti-goals still bind. Status: the owner asked for
