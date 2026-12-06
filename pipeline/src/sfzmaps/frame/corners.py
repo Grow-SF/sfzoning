@@ -1006,7 +1006,7 @@ def corner_evidence(frame: Frame, fit: RectFit, net_out: np.ndarray, points: np.
 
 
 def year_corners(pages: list[PageCorners], model: BorderModel) -> YearCorners:
-    """One corner style and radius for the year from its sharing pages (chosen by the caller):
+    """One corner style and radius for the year from the pages in it (chosen by the caller):
         square:  log P(square) + sum_pages e_sq
         rounded: log P(rounded) + log sum_k prior_k prod_pages exp(joint_u)
     prior_k: `_radius_prior_cells` over k's unit cell on the largest page, summed over the grid points every page holds

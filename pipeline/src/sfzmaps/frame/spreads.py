@@ -337,8 +337,8 @@ class BorderModel:
     Year frame (`year`): `side_off` the share of `fit_side`'s uniform "network edge says nothing" component (density
     1 / page size across the side), Jeffreys predictive as `edge_share`; `year_size` sheet-to-sheet spread of a
     series' frame size about its mean (px; widths and heights pooled, page-edge axes left out); `free_width`,
-    `free_height` log(frame size / page side); `exception_share` chance a sheet is not on its year's frame and
-    `overhang` (`OverhangTable`), fitted jointly by `measure.year_share_fit`."""
+    `free_height` log(frame size / page side); `overhang` (`OverhangTable`) the px a page edge cuts off a frame
+    (`measure.overhang_fit`)."""
 
     point_side: Family | None
     point_box: Family | None
@@ -360,7 +360,6 @@ class BorderModel:
     year_size: Family | None = None
     free_width: Predictive | None = None
     free_height: Predictive | None = None
-    exception_share: float = 0.0
     overhang: OverhangTable | None = None
 
     FAMILIES = ("point_side", "point_box", "point_arc", "fit_side", "fit_box", "fit_arc", "cover_fillet",
@@ -374,8 +373,7 @@ class BorderModel:
                  page_counts={k: int(v) for k, v in self.page_counts.items()},
                  radius_within=None if self.radius_within is None else float(self.radius_within),
                  cover_counts=None if self.cover_counts is None else {k: int(v) for k, v in self.cover_counts.items()},
-                 side_off=float(self.side_off), exception_share=float(self.exception_share),
-                 fitted_on=self.fitted_on)
+                 side_off=float(self.side_off), fitted_on=self.fitted_on)
         return d
 
     @classmethod
@@ -389,4 +387,4 @@ class BorderModel:
                    radius_within=None if d["radius_within"] is None else float(d["radius_within"]),
                    cover_counts=None if d["cover_counts"] is None else {k: int(v)
                                                                         for k, v in d["cover_counts"].items()},
-                   side_off=float(d["side_off"]), exception_share=float(d["exception_share"]))
+                   side_off=float(d["side_off"]))

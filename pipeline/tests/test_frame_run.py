@@ -704,15 +704,15 @@ def _outline(out, sid) -> dict:
 
 @pytest.fixture
 def sharing(monkeypatch):
-    """`sharing(sids)`: `year.infer_year` (spies kept) returns P(shares) 1 for `sids`, sides unchanged. Without it
-    every toy sheet is an exception (the toy labels measure no spread)."""
+    """`sharing(sids)`: `year.infer_year` (spies kept) puts `sids` in the year, sides unchanged. Without it no toy
+    sheet is in a year (the toy labels measure no spread)."""
     def set_sharing(sids):
         real = year.infer_year
 
         def wrapped(sheets, model, *args, **kwargs):
             got = real(sheets, model, *args, **kwargs)
             for sid in set(sids) & set(got.sheets):
-                got.sheets[sid] = year.SheetYear(1.0, got.sheets[sid].sides)
+                got.sheets[sid] = year.SheetYear(True, got.sheets[sid].sides)
             return got
         monkeypatch.setattr(year, "infer_year", wrapped)
     return set_sharing
@@ -756,12 +756,11 @@ def test_series_pages_share_the_year(stub_pages, spy_infer_year):
     assert shapes[0]["year"] is not None and len({json.dumps(s["year"]) for s in shapes}) == 1   # one year on each
     assert shapes[0]["year"]["w"] == pytest.approx(got.w, nan_ok=True)
     assert shapes[0]["year"]["h"] == pytest.approx(got.h, nan_ok=True)
-    assert [s["shares"] for s in shapes] == [got.sheets[sid].shares for sid in D]
 
 
 def test_sharing_pages_take_the_years_corners(stub_pages, spy_infer_year, sharing, spy_corners):
-    """The year's corners are weighed over the sharing sheets in sheet order and used by them; an exception
-    decides its own."""
+    """The year's corners are weighed over the year's sheets in sheet order and used by them; a sheet outside the
+    year decides its own."""
     labelled, out = stub_pages
     sharing([("d", "p0"), ("d", "p2"), ("d", "p3")])
     run.fit("cpu", out)
@@ -789,7 +788,7 @@ def test_several_map_pages_stay_out_of_the_year(stub_pages, spy_infer_year):
         outline = _outline(out, sid)
         assert outline["maps"] > 1 and outline["shape"] is None
     for sid in [("d", "p0"), ("d", "p2"), ("d", "p3")]:
-        assert _outline(out, sid)["shape"]["shares"] is not None
+        assert _outline(out, sid)["shape"]["year"] is not None
 
 
 def test_pool_order_does_not_change_the_result(stub_pages, spy_infer_year, sharing, spy_corners, monkeypatch):
@@ -819,8 +818,7 @@ def test_pool_order_does_not_change_the_result(stub_pages, spy_infer_year, shari
 
 
 def test_dev_scoring_leaves_the_fold_out_of_the_year(fake_world, spy_infer_year, monkeypatch):
-    """A held-out sheet's year: its series' pages less its fold's other sheets; `FITS_FILE` records shares and
-    year."""
+    """A held-out sheet's year: its series' pages less its fold's other sheets; `FITS_FILE` records the year."""
     labelled, out = fake_world
     monkeypatch.setattr(run, "TEMPERATURE_FOLDS", 2)              # so a fold holds two sheets of one series
     fitted = run.fit("cpu", out)
@@ -857,7 +855,7 @@ def test_dev_scoring_leaves_the_fold_out_of_the_year(fake_world, spy_infer_year,
     a = [p for p in pages if p[0] == "a"]
     assert [p for p in a if p != ("a", "s2")] in calls and [p for p in a if p != ("a", "s0")] in calls   # fold 0's
     fits = json.loads((out / run.DEV_DIR / run.FITS_FILE).read_text())
-    assert all(fits[f"{s}/{h}"]["shares"] is not None and fits[f"{s}/{h}"]["year"] is not None for s, h in labelled)
+    assert all(fits[f"{s}/{h}"]["year"] is not None for s, h in labelled)
     # held-out sheet: dev chances and fold model; other pages once each on the final model; each year inferred with
     # the held-out sheet's fold model
     fold_of = {s: k for k, f in enumerate(folds) for s in f}

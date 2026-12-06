@@ -124,6 +124,5 @@ def test_border_model_round_trips_through_json():
     m = dataclasses.replace(
         measured_model(), side_off=0.21, year_size=spreads.Family("px", (0.8, 0.2), (0.0, 1.5), (2.5, 9.0)),
         free_width=spreads.Predictive.of(np.log([0.84, 0.86, 0.9, 0.81]), "log share"),
-        free_height=spreads.Predictive.of(np.log([0.88, 0.8, 0.85]), "log share"), exception_share=0.5 / 52,
-        overhang=table)
+        free_height=spreads.Predictive.of(np.log([0.88, 0.8, 0.85]), "log share"), overhang=table)
     assert spreads.BorderModel.from_json(json.loads(json.dumps(m.to_json(), allow_nan=False))) == m

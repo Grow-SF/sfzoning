@@ -1,21 +1,18 @@
 """One frame size (W, H) per year (series): its posterior from every sheet's side candidates, and each sheet's sides.
 
 A sheet's pairs on an axis: a candidate (`snap.Candidate`) of each opposite side with spacing d > 0 (`snap.spacing`),
-score q = score_a + score_b (logs), censored if either side is a page edge. With B, B' the same on the height:
+score q = score_a + score_b (logs), censored if either side is a page edge. With B the same on the height:
     A_s^k(W) = log sum exp(q) L_k(d; W)    L_k = f_k(d - W) ruled,  (f_k * h)(W - d) censored
-    A'_s     = log sum exp(q) L'(d)        L'  = g_s(d) ruled,      (g_s * h)(d) censored
-    T_s      = logaddexp(log(1 - e) + A_s^{k_w}(W) + B_s^{k_h}(H), log e + A'_s + B'_s)
+    T_s      = A_s^{k_w}(W) + B_s^{k_h}(H)
     log p(k_w, k_h, W, H) = log pi_{k_w} + log pi_{k_h} + log g(W) + log g(H) + sum_s T_s
-  f_k, pi_k: `year_size` components (px); e: `exception_share`; h: `overhang`, the px o = S - d > 0 a page edge cuts
-  off the sheet's frame S, S - W ~ f_k; g_s(d) = t(log(d / P)) / d, `free_width`/`free_height` on page side P (the
-  prior g: on the year's median page side). All measured by `measure.fit_border_model`. No free predictive on an
-  axis: A' = -inf, flat prior. No overhang: censored pairs drop out of A and take g_s(d) in A'.
-Pairs with d <= 0 or q = -inf are dropped; a sheet with no pair on an axis stays outside the year.
-A sheet's P(shares) is (1 - e) A_s B_s integrated against the posterior without T_s, against e A'_s B'_s. Over 1/2 it
-takes per axis the pair maximising q + log of its L_k integrated against that posterior; otherwise it takes
-`own_choice`, as does a lone sheet (P(shares) = 1 - e). Sides report the pair's posterior among the axis' pairs as
-certainty and its log score less the runner-up's as log odds.
-Grid (computational; halving `step` moves P(shares) under 1e-6): see `_axis_cells` and `_conv_table`.
+  f_k, pi_k: `year_size` components (px); h: `overhang`, the px o = S - d > 0 a page edge cuts off the sheet's frame
+  S, S - W ~ f_k; g = t(log(W / P)) / W, `free_width`/`free_height` on the year's median page side P (none: flat). All
+  measured by `measure.fit_border_model`. No overhang: censored pairs drop out of A.
+Pairs with d <= 0 or q = -inf are dropped. A sheet with pairs in both A and B is in the year: per axis it takes the
+pair maximising q + log of its L_k integrated against the posterior without its T_s (a lone sheet's: the prior).
+Any other sheet takes `own_choice`. Sides report the pair's posterior among the axis' pairs as certainty and its log
+score less the runner-up's as log odds.
+Grid (computational; halving `step` moves no choice): see `_axis_cells` and `_conv_table`.
 """
 from __future__ import annotations
 
@@ -65,9 +62,9 @@ class SheetSides:
 
 @dataclass
 class SheetYear:
-    """A sheet's P(shares | data) and its sides: given the year if `shares` > 1/2, else `own_choice`."""
+    """A sheet's sides: given the year if `in_year`, else `own_choice`."""
 
-    shares: float
+    in_year: bool
     sides: dict[str, EdgeChoice]
 
 
@@ -75,8 +72,7 @@ class SheetYear:
 class Year:
     """The year's frame: `w`, `h` the (W, H) posterior mode (px), `w_sd`, `h_sd` its sds; `sheets` each `SheetYear`
     by sid. `*_lower_only`: every pair on that axis is censored, so the size is a lower bound (the largest cut of the
-    sharing sheets, else of all) with sd NaN. No year (no `year_size`, or no sheet with pairs on both axes): sizes NaN,
-    every sheet `own_choice` with `shares` 0."""
+    year's sheets) with sd NaN. No year (no `year_size`, or no sheet in it): sizes NaN, every sheet `own_choice`."""
 
     w: float
     h: float
@@ -313,19 +309,7 @@ def _pred_args(p: Predictive) -> tuple[float, float, float]:
     return float(p.mean[0]), math.sqrt(p.cov[0][0]), float(p.df)
 
 
-def _cens_hbar(p: AxisPairs, cells: _Cells, hp: OverhangTable | None) -> np.ndarray | None:
-    """log of h's mean density per px over each cell (o = W - d over the cell) for each censored pair: (pairs, cells);
-    None with no overhang or no censored pair."""
-    dc = p.d[p.censored]
-    if hp is None or len(dc) == 0:
-        return None
-    lw = np.log(np.diff(cells.edges))[None, :]
-    blk = max(1, _BLOCK // max(1, len(cells.pts)))
-    return np.concatenate([_h_log_mass(hp, cells.edges[None, :] - dc[i0:i0 + blk, None]) - lw
-                           for i0 in range(0, len(dc), blk)])
-
-
-def _share_terms(p: AxisPairs, cells: _Cells, fam: Family, conv: _Conv | None) -> np.ndarray:
+def _axis_terms(p: AxisPairs, cells: _Cells, fam: Family, conv: _Conv | None) -> np.ndarray:
     """A_s^k at the cells' points, one row per component k: ruled pairs by f_k, censored ones by `conv` (none
     without it)."""
     c = p.censored
@@ -355,22 +339,9 @@ def _gmass(cells: _Cells, page: float, free: Predictive) -> np.ndarray:
     return _log_cell_mass(z, df)
 
 
-def _free_term(p: AxisPairs, page: float, free: Predictive | None, cells: _Cells, hb: np.ndarray | None) -> float:
-    """A'_s on one axis; -inf with no free predictive or no pair.
-
-        (g * h)(d) = sum over cells of g's mass * h's mean density (`hb`, from `_cens_hbar`; None: g's density)"""
-    if free is None or len(p.d) == 0:
-        return -math.inf
-    lg = _free_log(p, page, free)
-    if hb is not None:
-        lg = lg.copy()
-        lg[p.censored] = _lse(_gmass(cells, page, free)[None, :] + hb, axis=1)
-    return _lse(p.q + lg)
-
-
 def _pair_given_year(p: AxisPairs, cells: _Cells, m: np.ndarray, fam: Family, conv: _Conv | None) -> np.ndarray:
-    """Each pair's log score given that the sheet shares, q + log sum_k sum_cells exp(m[k]) L_k; -inf for pairs that
-    cannot matter at float64 resolution.
+    """Each pair's log score given the year, q + log sum_k sum_cells exp(m[k]) L_k; -inf for pairs that cannot matter
+    at float64 resolution.
 
     Pairs are scored in order of the bound q + log sum_k exp(lse(m[k]) + max L_k) until the next bound is below the
     runner-up's score and below the best's less log(pairs / eps): the best two are then exact and the rest add under
@@ -509,15 +480,20 @@ def _cut(sides: dict[str, EdgeChoice], axis: str) -> float:
     return float(sides[b].position - sides[a].position)
 
 
+def _held(p: AxisPairs, hp: OverhangTable | None) -> bool:
+    """True if a pair enters A: a ruled pair, or a censored one with an overhang."""
+    return bool((~p.censored).any() or (hp is not None and p.censored.any()))
+
+
 def infer_year(sheets: list[SheetSides], model: BorderModel, step: float | None = None, pad: float = 0.0,
                conv_fine: float = 1.0) -> Year:
-    """The year's frame and each sheet's P(shares) and sides (module docstring).
+    """The year's frame and each sheet's sides (module docstring).
 
     `step`: lattice step, px (default min sd_k / 2); `pad`: px added to the lattice range; `conv_fine`: divides
     `_Conv`'s steps. All three only refine the computation."""
-    fam, e, hp = model.year_size, float(model.exception_share), model.overhang
-    in_year = [sh for sh in sheets if len(sh.width.d) and len(sh.height.d)]
-    out = {sh.sid: SheetYear(0.0, own_choice(sh, model)) for sh in sheets}
+    fam, hp = model.year_size, model.overhang
+    in_year = [sh for sh in sheets if _held(sh.width, hp) and _held(sh.height, hp)]
+    out = {sh.sid: SheetYear(False, own_choice(sh, model)) for sh in sheets}
     if fam is None or not in_year:
         return Year(math.nan, math.nan, math.nan, math.nan, out)
     step = min(fam.sds) / 2 if step is None else float(step)
@@ -526,23 +502,15 @@ def infer_year(sheets: list[SheetSides], model: BorderModel, step: float | None 
     ch = _axis_cells([sh.height.d for sh in in_year], fam, model.free_height, hp,
                      float(np.median([sh.shape[0] for sh in sheets])), step, pad)
     with np.errstate(divide="ignore"):
-        log_share, log_exc = math.log1p(-e), math.log(e)
         log_pi = np.log(np.asarray(fam.weights, np.float64))
     K = len(log_pi)
     combos = [(kw, kh) for kw in range(K) for kh in range(K)]
-    terms = []  # per sheet: A_s^k (k x cells W), B_s^k (k x cells H), log e + A'_s + B'_s
     vw = _year_conv(fam, hp, cw, [sh.width for sh in in_year], conv_fine)
     vh = _year_conv(fam, hp, ch, [sh.height for sh in in_year], conv_fine)
-    for sh in in_year:
-        hw, hh = _cens_hbar(sh.width, cw, hp), _cens_hbar(sh.height, ch, hp)
-        a = _share_terms(sh.width, cw, fam, vw)
-        b = _share_terms(sh.height, ch, fam, vh)
-        free = (_free_term(sh.width, sh.shape[1], model.free_width, cw, hw)
-                + _free_term(sh.height, sh.shape[0], model.free_height, ch, hh))
-        terms.append((a, b, log_exc + free))
+    terms = [(_axis_terms(sh.width, cw, fam, vw), _axis_terms(sh.height, ch, fam, vh)) for sh in in_year]
 
-    def term(a, b, x, kw, kh):  # T_s over (W, H)
-        return np.logaddexp(log_share + a[kw][:, None] + b[kh][None, :], x)
+    def term(a, b, kw, kh):  # T_s over (W, H)
+        return a[kw][:, None] + b[kh][None, :]
 
     # the log posterior as a finite sum plus a per-cell count of -inf terms, so a leave-one-out never computes
     # -inf - -inf (the count is allocated only once some term is -inf)
@@ -550,8 +518,8 @@ def infer_year(sheets: list[SheetSides], model: BorderModel, step: float | None 
     n_inf = None
     for kw, kh in combos:
         fin[kw, kh] = log_pi[kw] + log_pi[kh] + cw.lmass[:, None] + ch.lmass[None, :]
-        for a, b, x in terms:
-            t = term(a, b, x, kw, kh)
+        for a, b in terms:
+            t = term(a, b, kw, kh)
             out_t = np.isneginf(t)
             if out_t.any():
                 if n_inf is None:
@@ -565,15 +533,14 @@ def infer_year(sheets: list[SheetSides], model: BorderModel, step: float | None 
     lwh = lp[0, 0].copy()
     for kw, kh in combos[1:]:
         np.logaddexp(lwh, lp[kw, kh], out=lwh)
+    if not np.isfinite(lwh).any():
+        raise ValueError("infer_year: no frame size fits every sheet of the year")
     w, h, w_sd, h_sd = _mode_sd(lwh, cw, ch)
 
-    for sh, (a, b, x) in zip(in_year, terms):
-        if len(in_year) == 1:  # P(shares) is the prior; own choice
-            out[sh.sid] = SheetYear(float(np.exp(log_share - np.logaddexp(log_share, log_exc))), out[sh.sid].sides)
-            continue
+    for sh, (a, b) in zip(in_year, terms):
         loo = {}  # the log posterior without this sheet's T_s
         for c in combos:
-            t = term(a, b, x, *c)
+            t = term(a, b, *c)
             if n_inf is None:
                 loo[c] = fin[c] - t
             else:
@@ -587,35 +554,18 @@ def infer_year(sheets: list[SheetSides], model: BorderModel, step: float | None 
         with np.errstate(invalid="ignore"):
             ea = np.exp(a - a0) if np.isfinite(a0) else np.zeros_like(a)
             eb = np.exp(b - b0) if np.isfinite(b0) else np.zeros_like(b)
-        z = sum(float(v.sum()) for v in ex.values())
-        s = sum(float(ea[kw] @ ex[(kw, kh)] @ eb[kh]) for kw, kh in combos)
-        if s > _TINY_SUM:
-            s1 = log_share + math.log(s) + a0 + b0 - math.log(z)
-        else:  # under float64's range in exp space: redone in logs
-            s1 = log_share + _lse(np.array([_lse(a[kw][:, None] + b[kh][None, :] + loo[(kw, kh)])
-                                            for kw, kh in combos])) - (math.log(z) + top)
-        if math.isnan(s1) or math.isnan(x):
-            raise ValueError(f"infer_year: P(shares) of sheet {sh.sid} is NaN")
-        if s1 == -math.inf and x == -math.inf:  # neither branch can hold the sheet's pairs
-            shares = 0.0
-        else:
-            shares = float(np.exp(s1 - np.logaddexp(s1, x)))
-        if not shares > 0.5:
-            out[sh.sid] = SheetYear(shares, out[sh.sid].sides)
-            continue
         # weights on (k_w, W): leave-one-out posterior x own height term, summed over (k_h, H); likewise on (k_h, H)
         with np.errstate(divide="ignore"):
             mw = np.log(np.stack([sum(ex[(kw, kh)] @ eb[kh] for kh in range(K)) for kw in range(K)]))
             mh = np.log(np.stack([sum(ea[kw] @ ex[(kw, kh)] for kw in range(K)) for kh in range(K)]))
         rw = _pair_given_year(sh.width, cw, mw, fam, vw)
         rh = _pair_given_year(sh.height, ch, mh, fam, vh)
-        out[sh.sid] = SheetYear(shares, _sides(sh, rw, rh))
+        out[sh.sid] = SheetYear(True, _sides(sh, rw, rh))
 
     lower = {}
     for axis in AXES:
         if all(getattr(sh, axis).censored.all() for sh in in_year):
-            cuts = [_cut(out[sh.sid].sides, axis) for sh in in_year if out[sh.sid].shares > 0.5]
-            lower[axis] = max(cuts or [_cut(out[sh.sid].sides, axis) for sh in in_year])
+            lower[axis] = max(_cut(out[sh.sid].sides, axis) for sh in in_year)
     if "width" in lower:
         w, w_sd = lower["width"], math.nan
     if "height" in lower:

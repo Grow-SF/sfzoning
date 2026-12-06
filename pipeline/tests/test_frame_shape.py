@@ -21,9 +21,9 @@ PARAMS = shape.Params(lam_block=1e3)  # `run.PARAMS`
 # the measured learned long-line curve
 MEASURED_CURVE = learned.Chances(rule=(-6.03, 2.17, 1.46), ink=(0.16, 1.0))
 # the year's measured numbers (as `test_frame_year`): `year_size`'s two components, the free sizes (log share of the
-# page side), exception share 0.5 / 52 and network-off share 0.5 / 176 (Jeffreys predictives)
+# page side) and network-off share 0.5 / 176 (Jeffreys predictive)
 YEAR_MODEL = dataclasses.replace(
-    measured_model(), side_off=0.5 / 176, exception_share=0.5 / 52,
+    measured_model(), side_off=0.5 / 176,
     year_size=spreads.Family("px", (0.6157, 0.3843), (0.75, -1.19), (7.21, 162.20)),
     free_width=spreads.Predictive("log share", 41.0, (-0.1513,), ((0.1769 ** 2,),)),
     free_height=spreads.Predictive("log share", 43.0, (-0.2217,), ((0.1126 ** 2,),)))
@@ -197,20 +197,20 @@ def _in_passes(lum, p, model, sheet_year=None, rec=None):
 
 
 def test_decide_in_passes_with_a_one_sheet_year_equals_decide_alone(synthetic_page):
-    # a lone sheet shares at the prior and takes its own choice, and its year corners are its own: the passes cut
-    # as `decide` alone does
+    # a lone sheet weighs its pairs on the prior, and its year corners are its own: the passes cut as `decide` alone
+    # does
     lum, p = synthetic_page
     rec, yr, sy, page, yc = _in_passes(lum, p, YEAR_MODEL)
-    assert sy.shares > 0.5 and yc.post_u is not None  # the sharing path
+    assert sy.in_year and yc.post_u is not None
     dec, cut = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, record=rec, sheet_year=sy, year_corners=yc,
                             page_corners=page, year_frame=yr)
     dec0, cut0 = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS)
     assert (dec.outside == dec0.outside).all() and (dec.removed == dec0.removed).all()
-    assert cut.sides == cut0.sides == year.own_choice(rec.sheet, YEAR_MODEL)
+    assert {s: c.position for s, c in cut.sides.items()} == {s: c.position for s, c in cut0.sides.items()}
     assert {c: (g.kind, g.box, g.radius) for c, g in cut.corners.items()} == {
         c: (g.kind, g.box, g.radius) for c, g in cut0.corners.items()}
     assert all(g.kind == "fillet" for g in cut.corners.values())
-    assert cut.shares == sy.shares and cut0.shares is None and cut0.year is None
+    assert cut0.year is None
     assert cut.year == dict(w=yr.w, h=yr.h, w_sd=yr.w_sd, h_sd=yr.h_sd, w_lower_only=yr.w_lower_only,
                             h_lower_only=yr.h_lower_only, p_round=yc.p_round)
 
@@ -223,13 +223,13 @@ def test_decide_takes_the_years_sides(synthetic_page):
     runner = {s: sorted((c for c in rec.cands[s] if snap.INWARD[s] * c.inner < 0), key=lambda c: -c.score)[1]
               for s in SIDES}
     sides = {s: snap.EdgeChoice(c.kind, c.inner, c.line, 0.9, 1.0, c.offset, c.coverage) for s, c in runner.items()}
-    rec, yr, sy, page, yc = _in_passes(lum, p, YEAR_MODEL, year.SheetYear(0.99, sides), rec=rec)
+    rec, yr, sy, page, yc = _in_passes(lum, p, YEAR_MODEL, year.SheetYear(True, sides), rec=rec)
     dec, cut = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, record=rec, sheet_year=sy, year_corners=yc,
                             page_corners=page, year_frame=yr)
     own = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS)[1].sides
     with pytest.raises(ValueError):  # page corners from another frame
         shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, record=rec,
-                     sheet_year=year.SheetYear(0.99, year.own_choice(rec.sheet, YEAR_MODEL)), year_corners=yc,
+                     sheet_year=year.SheetYear(True, year.own_choice(rec.sheet, YEAR_MODEL)), year_corners=yc,
                      page_corners=page, year_frame=yr)
     h, w = lum.shape
     rows = np.flatnonzero(~dec.deleted[:, w // 2])
@@ -242,36 +242,40 @@ def test_decide_takes_the_years_sides(synthetic_page):
         assert abs(kept[s] - (centre[s] + runner[s].inner)) <= 1.0, (s, kept[s], centre[s] + runner[s].inner)
 
 
-def test_an_exception_sheet_decides_its_corners_alone(synthetic_page):
-    # an exception (P(shares) 0.3) with corners on a larger grid (L_max 3000 > 2400) and a square year (radius
-    # 300 px vs the page's 105 px fillets) cuts as the page alone; sharing that year, it loses its fillets
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
+    "open (2026-12-05): the year moves the short sheet's top to the outer line of its double frame rule, 15 px out "
+    "(certainty 0.61), toward the year's size; at 20 px short it keeps its own"))
+def test_a_sheet_40_px_short_takes_the_years_corners_and_its_own_rules(synthetic_page):
+    # five sheets whose frames are 40 px taller than this page's rule pair (as 1972 p17 measures against its year)
+    # and a square year (radius 300 px vs the page's 105 px fillets): the page is in the year, loses its fillets and
+    # keeps its own printed rules
     lum, p = synthetic_page
     rec = shape.sides_pass(p, p, lum, YEAR_MODEL, sid=("synthetic", 1))
-    own = year.own_choice(rec.sheet, YEAR_MODEL)
-    exc = year.SheetYear(0.3, own)
-    page = shape.corners_pass(rec, p, p, lum, YEAR_MODEL, exc, L_max=3000.0)
-    assert page.L == 2400.0 and page.L_max == 3000.0
+    taller = {**rec.cands, "bottom": [dataclasses.replace(c, inner=c.inner + 40.0) for c in rec.cands["bottom"]]}
+    yr = year.infer_year([rec.sheet] + [year.sheet_sides(("synthetic", k), rec.shape, taller) for k in range(2, 7)],
+                         YEAR_MODEL)
+    sy = yr.sheets[rec.sheet.sid]
+    assert sy.in_year
+    page = shape.corners_pass(rec, p, p, lum, YEAR_MODEL, sy, L_max=float(max(lum.shape)))
     yc = corners.year_corners([page], YEAR_MODEL)
     at = np.zeros(len(yc.u))
     at[int(np.argmin(np.abs(np.exp(yc.u) * page.L - 300.0)))] = 1.0
-    other = dataclasses.replace(yc, log_round=-math.inf, log_square=0.0, post_u=at)
-    dec, cut = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, record=rec, sheet_year=exc, year_corners=other,
-                            page_corners=page)
-    dec0, cut0 = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS)
-    assert (dec.outside == dec0.outside).all() and (dec.removed == dec0.removed).all()
-    assert cut.sides == cut0.sides and cut.corners == cut0.corners and cut.shares == 0.3
-    shared = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, record=rec, sheet_year=year.SheetYear(0.9, own),
-                          year_corners=other, page_corners=page)[1]
-    assert all(c.kind == "fillet" for c in cut0.corners.values())
-    assert all(c.kind != "fillet" for c in shared.corners.values())
+    square = dataclasses.replace(yc, log_round=-math.inf, log_square=0.0, post_u=at)
+    _, cut = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, record=rec, sheet_year=sy, year_corners=square,
+                          page_corners=page, year_frame=yr)
+    _, alone = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS)
+    assert all(c.kind == "fillet" for c in alone.corners.values())
+    assert all(c.kind != "fillet" for c in cut.corners.values())
+    assert {s: (c.kind, c.position) for s, c in cut.sides.items()} == {
+        s: (c.kind, c.position) for s, c in alone.sides.items()}
 
 
 def test_a_page_with_no_map_region_has_no_year():
-    # no map region: no sides pass, and given a year its cut records neither shares nor year
+    # no map region: no sides pass, and given a year its cut records none
     lum, _, _ = make_border_page(900, 1200, 0.0, OFFS)
     p = np.broadcast_to(np.array([0.1, 0.9, 0.0], np.float32)[:, None, None], (3, 900, 1200)).copy()
     assert shape.sides_pass(p, p, lum, YEAR_MODEL) is None
     yr = year.infer_year([], YEAR_MODEL)
     _, cut = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, year_corners=corners.year_corners([], YEAR_MODEL),
                           year_frame=yr)
-    assert cut.shares is None and cut.year is None
+    assert cut.year is None

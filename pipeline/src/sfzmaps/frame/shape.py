@@ -5,7 +5,7 @@
 2. one rectangle fitted to it by EM, tilt included (`border.fit_rectangle`);
 3. each side onto a rule line, read on the learned chances, or the page edge (`snap`); per axis the best pair
    (`year.own_choice`) or the year's (`year.infer_year`);
-4. each corner square, a legend box or a fillet (`corners.decide_corners`), the year's style on a sharing sheet;
+4. each corner square, a legend box or a fillet (`corners.decide_corners`), the year's style on a sheet in the year;
 5. removed blocks inside the cut on the learned chances (`blocks`), cost D = ink x (p0 - p1 - p2), D > 0 cheaper kept;
 6. kept: the largest 8-connected piece, removed blocks its only holes.
 Over a series: `sides_pass` per page, `year.infer_year`, `corners_pass` per page, `corners.year_corners`, `decide`.
@@ -47,16 +47,14 @@ class Params:
 @dataclass
 class Cut:
     """A page's frame decision: `frame` (fillet radii in `Frame.arc`), corner `boxes`, removed `blocks`, each side's
-    and corner's choice. With a year: `shares` the sheet's P(shares | data); `year` the year's `w`, `h`, `w_sd`,
-    `h_sd`, `w_lower_only`, `h_lower_only` (`year.Year`) and `p_round` (`corners.YearCorners`), each None where not
-    given. Both None for a page decided alone."""
+    and corner's choice. With a year: `year` the year's `w`, `h`, `w_sd`, `h_sd`, `w_lower_only`, `h_lower_only`
+    (`year.Year`) and `p_round` (`corners.YearCorners`), each None where not given; None for a page decided alone."""
 
     frame: Frame
     boxes: list[CornerBox]
     blocks: list[blk.Block]
     sides: dict[str, snap.EdgeChoice]
     corners: dict[tuple, corners.CornerChoice]
-    shares: float | None = None
     year: dict | None = None
 
     def least(self) -> tuple[str, float | None, float]:
@@ -206,11 +204,11 @@ def decide(
     readings and, with rules shared (`rules.share`), the removed blocks. `labels`: `rules.rule_labels(lum)`; else the
     record's, else computed. `maps` > 1: the per-pixel cut on `p_net` with rules shared, Cut None.
 
-    Year inputs, all None for a page alone: `record` its `sides_pass` (computed when None); `sheet_year` its sides and
-    P(shares) (`year.infer_year`; None: its own choice); `year_corners` the year's corner style, used when
-    `sheet_year.shares` > 1/2; `page_corners` its `corners_pass` for `sheet_year` (computed when None; ValueError if
-    from another frame); `year_frame` the `year.Year`, recorded in `Cut.year`. A page with no map region gets the page
-    edges and no `shares` or `year`."""
+    Year inputs, all None for a page alone: `record` its `sides_pass` (computed when None); `sheet_year` its sides
+    (`year.infer_year`; None: its own choice); `year_corners` the year's corner style, used when `sheet_year.in_year`;
+    `page_corners` its `corners_pass` for `sheet_year` (computed when None; ValueError if from another frame);
+    `year_frame` the `year.Year`, recorded in `Cut.year`. A page with no map region gets the page edges and no
+    `year`."""
     if labels is None:
         labels = record.labels if record is not None else rules.rule_labels(lum)
     if maps > 1:
@@ -221,7 +219,6 @@ def decide(
 
     if record is None:
         record = sides_pass(p_net, p_learned, lum, model, labels)
-    shares = None
     if record is None:
         log.info("no map region in the network's chances: the frame is the four page edges")
         frame, sides, cs = _page(shape, model)
@@ -230,14 +227,13 @@ def decide(
         frame, sides = _framed(record, model, sheet_year)
         if page_corners is not None and page_corners.frame != frame:
             raise ValueError("the page corners were computed on another frame than the sides given decide")
-        shared = sheet_year is not None and sheet_year.shares > 0.5 and year_corners is not None
+        shared = sheet_year is not None and sheet_year.in_year and year_corners is not None
         cs = corners.decide_corners(frame, record.fit, _net_out(p_net), record.points, lum, p_learned, record.lines,
                                     model, shape, year=year_corners if shared else None, page=page_corners)
         for c, ch in cs.items():
             if ch.kind == "fillet":
                 frame.arc[c] = ch.radius
         boxes = [ch.box for ch in cs.values() if ch.kind == "box"]
-        shares = None if sheet_year is None else float(sheet_year.shares)
 
     K = frame.mask(shape) & ~boxes_mask(boxes, shape)
     p_blk = rules.share(p_learned, lum, labels)
@@ -257,8 +253,8 @@ def decide(
         float(ink[dropped].sum(dtype=np.float64)),
         float(ink[removed].sum(dtype=np.float64)),
     )
-    cut = Cut(frame, boxes, bs, sides, cs, shares, None if record is None else _year_of(year_frame, year_corners))
-    log.info("frame: sides %s; corners %s; %d boxes, %d blocks%s",
+    cut = Cut(frame, boxes, bs, sides, cs, None if record is None else _year_of(year_frame, year_corners))
+    log.info("frame: sides %s; corners %s; %d boxes, %d blocks",
              ", ".join(f"{s} {sides[s].kind}" for s in SIDES), ", ".join(cs[c].kind for c in CORNERS), len(boxes),
-             len(bs), "" if shares is None else f"; P(shares) {shares:.3f}")
+             len(bs))
     return dec, cut

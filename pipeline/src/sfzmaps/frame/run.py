@@ -351,8 +351,8 @@ def _choices(cut: shape.Cut | None) -> dict:
 
 def fit_json(cut: shape.Cut) -> dict:
     """The cut as JSON, px and degrees rounded to 3 decimals: frame (angle; per side offset, tilt, bow or "page
-    edge"; per corner arc radius), boxes, blocks, `_choices` (unrounded, as `rank_pages` compares them), `shares` and
-    `year` (`shape.Cut`)."""
+    edge"; per corner arc radius), boxes, blocks, `_choices` (unrounded, as `rank_pages` compares them) and `year`
+    (`shape.Cut`)."""
     fr = cut.frame
     sides = {s: {"offset": _r(fr.offset[s]), "tilt": _r(fr.tilt[s]), "bow": _r(fr.bow[s])} if fr.framed(s)
              else "page edge" for s in SIDES}
@@ -362,8 +362,7 @@ def fit_json(cut: shape.Cut) -> dict:
                        "inner": {s: _r(v) for s, v in b.inner.items()}} for b in cut.boxes],
             "blocks": [{"kind": b.kind, "cx": _r(b.cx), "cy": _r(b.cy), "theta": _r(b.theta),
                         "p": [_r(v) for v in b.p]} for b in cut.blocks],
-            "sides": ch["sides"], "corners": ch["corners"],
-            "shares": None if cut.shares is None else float(cut.shares), "year": cut.year}
+            "sides": ch["sides"], "corners": ch["corners"], "year": cut.year}
 
 
 def _decide(job: PageJob, params: shape.Params, out: Path) -> tuple:
@@ -764,8 +763,8 @@ def _with_years(groups: Sequence[YearGroup], sources: dict, label: str) -> dict:
     2. per group `year.infer_year` over its members with a sides record, sorted by sheet id (workers); pages of
        several maps or no map region are decided alone, and so is every page of a group none of whose `decide` pages
        has a record; L_max the largest page side in the year;
-    3. `corners_page` per page for each year it shares (P(shares) > 1/2) or is decided in (workers);
-    4. per group `corners.year_corners` over its sharing pages, sorted by sheet id.
+    3. `corners_page` per page for each year it is in or decided in (workers);
+    4. per group `corners.year_corners` over the pages in its year, sorted by sheet id.
     Results are keyed and sorted, so independent of page and pool order."""
     keys = sorted({k for g in groups for k in g.members if sources[k].maps == 1})
     records = dict(zip(keys, pool_map(sides_page, [sources[k] for k in keys], label=f"{label} sides")))
@@ -784,7 +783,7 @@ def _with_years(groups: Sequence[YearGroup], sources: dict, label: str) -> dict:
     for i in todo:
         for k in in_year[i]:
             sy = years[i].sheets[_sid(k)]
-            if sy.shares > 0.5 or k in groups[i].decide:
+            if sy.in_year or k in groups[i].decide:
                 tasks.setdefault(k, []).append((i, (groups[i].model, sy, l_max[i])))
     order = sorted(tasks)
     got = pool_map(corners_page, [CornersJob(sources[k], records[k], tuple(t for _, t in tasks[k])) for k in order],
@@ -797,7 +796,7 @@ def _with_years(groups: Sequence[YearGroup], sources: dict, label: str) -> dict:
         if i not in years:
             continue
         yr = years[i]
-        yc = corners.year_corners([page_corners[(i, k)] for k in in_year[i] if yr.sheets[_sid(k)].shares > 0.5],
+        yc = corners.year_corners([page_corners[(i, k)] for k in in_year[i] if yr.sheets[_sid(k)].in_year],
                                   g.model)
         frame = dataclasses.replace(yr, sheets={})
         for k in in_year[i]:

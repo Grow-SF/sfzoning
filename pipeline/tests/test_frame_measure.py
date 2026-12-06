@@ -1,5 +1,5 @@
 """Tests for `measure`: reading labels, the border model's families and counts, and the year's frame (size spread,
-exception share, overhang). "Table row" numbers come from "Measured values the tests draw from" in
+free size, overhang). "Table row" numbers come from "Measured values the tests draw from" in
 docs/superpowers/plans/2026-12-03-frame-from-network-border.md."""
 import math
 from types import SimpleNamespace
@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 from scipy.special import logsumexp
 from scipy.stats import norm
-from scipy.stats import t as t_dist
 
 from sfzmaps.frame import measure, spreads, year
 from synthetic_frame import LABEL_SCATTER, SIDES, make_border_page, synthetic_label
@@ -243,9 +242,8 @@ def test_year_size_leaves_out_page_edge_axes(synthetic_series_measures_with_edge
                                                   "C": {"width": 1, "height": 2}}
 
 
-def test_free_size_and_exception_share(synthetic_series_measures_with_edge):
-    # the three page-edge sheets run 70-180 px past their series' frame (x < 0, kept): they are exceptions, as is
-    # C's other sheet; A's and B's ruled sheets share; e is the expected count's Jeffreys predictive
+def test_free_size_and_overhang_values(synthetic_series_measures_with_edge):
+    # the three page-edge sheets run 70-180 px past their series' frame (x < 0, kept)
     ms = synthetic_series_measures_with_edge
     m = measure.fit_border_model(ms)
     widths = [-(q.label.rect.beta["left"] + q.label.rect.beta["right"]) for q in ms
@@ -253,25 +251,8 @@ def test_free_size_and_exception_share(synthetic_series_measures_with_edge):
     assert m.free_width.df == len(widths) - 1
     assert m.free_width.mean[0] == pytest.approx(np.mean(np.log(np.array(widths) / SMALL[1])))
     assert m.free_height.df == sum(not (q.label.edge["top"] or q.label.edge["bottom"]) for q in ms) - 1
-    on = m.fitted_on["exception_share"]
-    edged = {f"{q.sid[0]}/{q.sid[1]}" for q in ms if any(q.label.edge.values())}
-    assert isinstance(m.overhang, spreads.OverhangTable) and len(edged) == 3
+    assert isinstance(m.overhang, spreads.OverhangTable)
     assert m.fitted_on["overhang"]["values"] == 3 and all(v[3] < 0 for v in m.fitted_on["overhang"]["by_value"])
-    assert edged <= set(on["exceptions (P(shares) < 1/2)"])
-    assert all(p > 0.99 for sid, p in on["p_shares"].items() if sid[0] in "AB" and sid not in edged)
-    n = on["sheets"]
-    assert n == len(on["p_shares"]) == len(ms)
-    assert m.exception_share == pytest.approx((sum(1 - p for p in on["p_shares"].values()) + 0.5) / (n + 1),
-                                              abs=1e-11)
-
-
-def test_exception_share_is_the_zero_count_value_when_every_sheet_shares(synthetic_series_measures):
-    # every sheet within a few px of its series' frame: e is the zero-count value
-    m = measure.fit_border_model(synthetic_series_measures)
-    n = len(synthetic_series_measures)
-    assert m.fitted_on["exception_share"]["sheets"] == n
-    assert m.fitted_on["exception_share"]["exceptions (P(shares) < 1/2)"] == []
-    assert 0.0 <= m.exception_share * (n + 1) - 0.5 < 0.01  # an expected count of exceptions under 1/100
 
 
 def _axes_measure(sid, width, width_edge=False, height=1000.0, page=(1300, 1300)):
@@ -284,36 +265,6 @@ def _axes_measure(sid, width, width_edge=False, height=1000.0, page=(1300, 1300)
 TIGHT = spreads.Family("px", (1.0,), (0.0,), (3.0,))  # a tight year: sheets within a few px of its frame
 FREE = {"width": spreads.Predictive("log share", 41.0, (math.log(1000 / 1300),), ((0.18 ** 2,),)),
         "height": spreads.Predictive("log share", 43.0, (math.log(1000 / 1300),), ((0.11 ** 2,),))}
-
-
-def _shares_series(off=None):
-    """Series S (six sheets) and T (four) at 1000 x 1000 px +- 2; `off`: S's last sheet's width."""
-    jit = (0.0, 2.0, -2.0, 1.0, -1.0, 0.5)
-    ms = [_axes_measure(("S", f"p{k}"), 1000.0 + jit[k], height=1000.0 - jit[k]) for k in range(6)]
-    ms += [_axes_measure(("T", f"p{k}"), 1000.0 - jit[k], height=1000.0 + jit[k]) for k in range(4)]
-    if off is not None:
-        ms[5] = _axes_measure(("S", "p5"), off)
-    return ms
-
-
-def test_exception_share_counts_a_sheet_far_off_its_year():
-    # S's sixth sheet 300 px wider than its tight year: the one exception
-    ms = _shares_series(off=1300.0)
-    e, on = measure.exception_share_field(ms, TIGHT, FREE, None)
-    zero = 0.5 / (len(ms) + 1)
-    assert on["exceptions (P(shares) < 1/2)"] == ["S/p5"]
-    assert e == pytest.approx((1 + 0.5) / (len(ms) + 1), rel=1e-3)  # one exception, all others sharing
-    assert e > 2 * zero
-    assert e == pytest.approx((sum(1 - p for p in on["p_shares"].values()) + 0.5) / (len(ms) + 1), abs=1e-11)
-
-
-def test_exception_share_where_all_share_and_a_lone_sheet_changes_nothing():
-    ms = _shares_series()
-    e, on = measure.exception_share_field(ms, TIGHT, FREE, None)
-    assert 0.0 <= e * (len(ms) + 1) - 0.5 < 0.01  # the zero-count value, an expected count under 1/100
-    assert on["exceptions (P(shares) < 1/2)"] == []
-    e2, on2 = measure.exception_share_field(ms + [_axes_measure(("U", "p0"), 900.0)], TIGHT, FREE, None)
-    assert on2["sheets"] == len(ms) and e2 == e  # a lone sheet is left out
 
 
 # ------------------------------------------------------------------------------------ the overhang under the year model
@@ -352,7 +303,7 @@ def _drawn_values(n_groups=10, per=3, seed=7, extra=()):
 @pytest.fixture(scope="module")
 def drawn_fit():
     vals = _drawn_values(extra=(("s0", -3.0),))  # x <= 0 is kept like any value
-    return vals, measure.overhang_posterior(vals, OH_YEAR, OH_FREE, 0.02)
+    return vals, measure.overhang_posterior(vals, OH_YEAR, OH_FREE)
 
 
 def test_overhang_posterior_recovers_the_drawn_overhang(drawn_fit):
@@ -371,9 +322,9 @@ def test_overhang_posterior_grid_refinement_and_padding_move_nothing(drawn_fit):
     # halving every step moves h's quantiles under 1e-4 relative; padding the grid by 3 sds moves nothing
     vals, (h, info, _, _) = drawn_fit
     q = np.array(info["o_quantiles (10, 50, 90)"])
-    _, fine, _, _ = measure.overhang_posterior(vals, OH_YEAR, OH_FREE, 0.02, fine=2.0)
+    _, fine, _, _ = measure.overhang_posterior(vals, OH_YEAR, OH_FREE, fine=2.0)
     np.testing.assert_allclose(fine["o_quantiles (10, 50, 90)"], q, rtol=1e-4)
-    _, padded, _, _ = measure.overhang_posterior(vals, OH_YEAR, OH_FREE, 0.02, pad=3.0)
+    _, padded, _, _ = measure.overhang_posterior(vals, OH_YEAR, OH_FREE, pad=3.0)
     np.testing.assert_allclose(padded["o_quantiles (10, 50, 90)"], q, rtol=1e-12)
     assert padded["components"] == info["components"]
 
@@ -383,14 +334,13 @@ def test_the_jeffreys_prior_matches_a_plain_fisher_information(drawn_fit, mu, ls
     # I from x-cell chances (norm.cdf differences) and central differences in (c, t) = (-mu / S, log sigma),
     # S = sqrt(sigma^2 + 1), less log S; at the peak, wider, far down the mu -> -inf ridge and far up in sigma
     _, (_, _, _, lik) = drawn_fit
-    e = 0.02
     lo = np.log(lik.edges[1:])
 
     def chances(c, t):
         sig = math.exp(t)
         cdf = norm.cdf((lo + c * math.sqrt(sig * sig + 1)) / sig)
         mass = np.r_[cdf[0], np.diff(cdf)]
-        return [mass @ ((1 - e) * kf + e * kg) for kf, kg in zip(lik.kf, lik.kg)]
+        return [mass @ kf for kf in lik.kf]
 
     c0 = -mu / math.sqrt(math.exp(2 * ls) + 1)
     d = 1e-6
@@ -401,34 +351,32 @@ def test_the_jeffreys_prior_matches_a_plain_fisher_information(drawn_fit, mu, ls
         ok = p > 1e-12
         i += (g[:, ok] / p[ok]) @ g[:, ok].T
     plain = 0.5 * math.log(np.linalg.det(i)) - 0.5 * math.log(math.exp(2 * ls) + 1)
-    assert lik.log_prior(np.array([mu]), np.array([ls]), e)[0] == pytest.approx(plain, abs=1e-3)
+    assert lik.log_prior(np.array([mu]), np.array([ls]))[0] == pytest.approx(plain, abs=1e-3)
 
 
 def test_overhang_posterior_sums_match_a_plain_integral(drawn_fit):
-    # (f' * h)(x) and (g * h)(d) at the posterior mean against fine plain sums over log o
+    # (f' * h)(x) at the posterior mean against fine plain sums over log o
     vals, (h, info, grid, lik) = drawn_fit
     mu, ls = info["posterior_mean (mu, log sigma)"]
     t = lik.terms(np.array([mu]), np.array([ls]))[0]
     u = np.arange(mu - 12 * math.exp(ls), mu + 12 * math.exp(ls), 1e-4)
     lh = norm.logpdf(u, mu, math.exp(ls)) + math.log(1e-4)
     sp = OH_YEAR.sds[0] * math.sqrt(1 + 1 / 3)
-    f = OH_FREE["width"]
     for i in (0, 7, len(vals) - 1):
-        v = vals[i]
-        share = logsumexp(lh + norm.logpdf(np.exp(u) - v.x, 0.0, sp))
-        s = np.log((v.d + np.exp(u)) / v.page)
-        exc = logsumexp(lh + t_dist.logpdf(s, f.df, f.mean[0], math.sqrt(f.cov[0][0])) - np.log(v.d + np.exp(u)))
-        np.testing.assert_allclose(t[i], [share, exc], atol=2e-3)
+        plain = logsumexp(lh + norm.logpdf(np.exp(u) - vals[i].x, 0.0, sp))
+        np.testing.assert_allclose(t[i], [plain], atol=2e-3)
 
 
-def _grid_log_mass(lik, grid, e):
-    return float(logsumexp(measure._oh_post(lik, grid, e) + grid.lj))
+def _grid_log_mass(lik, grid):
+    return float(logsumexp(measure._oh_post(lik, grid) + grid.lj))
 
 
 @pytest.mark.parametrize("case", ["drawn", "loose"])
 def test_overhang_posterior_is_proper_as_its_grid_widens(drawn_fit, case):
-    # padding the grid by 6 sds adds under 1e-12 of the mass. "loose": a 160 px year explains the values with no
-    # overhang, so the likelihood has a sizeable plateau where h degenerates; the Jeffreys prior still closes it
+    # padding the grid by 6 sds adds under 1e-9 of the mass (measured: none for "drawn", 3.3e-10 for "loose", a bump
+    # toward sigma -> 0 past the located grid), and padding by 12 nothing more. "loose": a 160 px year explains the
+    # values with no overhang, so the likelihood has a sizeable plateau where h degenerates; the Jeffreys prior still
+    # closes it
     if case == "drawn":
         vals, (_, info, grid, lik) = drawn_fit
         year_size = OH_YEAR
@@ -436,11 +384,13 @@ def test_overhang_posterior_is_proper_as_its_grid_widens(drawn_fit, case):
         year_size = spreads.Family("px", (1.0,), (0.0,), (160.0,))
         vals = [measure.OverhangValue("s", f"p{k}", "width", x, 4000.0 - x, 1, 5000.0)
                 for k, x in enumerate((250.0, 90.0, 120.0, 35.0, 145.0))]
-        _, info, grid, lik = measure.overhang_posterior(vals, year_size, OH_FREE, 0.02)
+        _, info, grid, lik = measure.overhang_posterior(vals, year_size, OH_FREE)
         assert info["likelihood_plateau_over_its_peak_on_the_grid"] > 1e-3
-    _, _, wide, _ = measure.overhang_posterior(vals, year_size, OH_FREE, 0.02, pad=6.0, lik=lik)
-    assert set(zip(grid.mu, grid.ls)) <= set(zip(wide.mu, wide.ls))
-    assert _grid_log_mass(lik, wide, 0.02) - _grid_log_mass(lik, grid, 0.02) < 1e-12
+    _, _, wide, _ = measure.overhang_posterior(vals, year_size, OH_FREE, pad=6.0)
+    _, _, wider, _ = measure.overhang_posterior(vals, year_size, OH_FREE, pad=12.0)
+    assert set(zip(grid.mu, grid.ls)) <= set(zip(wide.mu, wide.ls)) <= set(zip(wider.mu, wider.ls))
+    assert _grid_log_mass(lik, wide) - _grid_log_mass(lik, grid) < 1e-9
+    assert _grid_log_mass(lik, wider) - _grid_log_mass(lik, wide) < 1e-12
 
 
 def _total(tab):
@@ -448,19 +398,16 @@ def _total(tab):
     return math.exp(np.logaddexp(logsumexp(tab.log_masses), tab.log_beyond))
 
 
-def test_year_share_fit_reaches_the_joint_fixed_point():
+def test_overhang_fit_on_cropped_sheets():
     # three series of ruled sheets plus page-edge sheets cropped 20-120 px inside their year's frame
     jit = (0.0, 2.0, -2.0, 1.0)
     ms = [_axes_measure((s, f"p{k}"), 1000.0 + jit[k], height=1000.0 - jit[k]) for s in "STU" for k in range(4)]
     crops = {"S": (20.0, 45.0, 80.0, 35.0, 60.0), "T": (30.0, 60.0, 110.0, 50.0, 90.0),
              "U": (25.0, 70.0, 120.0, 40.0, 55.0)}
     ms += [_axes_measure((s, f"c{k}"), 1000.0 - o, True) for s in crops for k, o in enumerate(crops[s])]
-    e, h, on_e, on_h = measure.year_share_fit(ms, TIGHT, FREE)
+    h, on_h = measure.overhang_fit(ms, TIGHT, FREE)
     assert isinstance(h, spreads.OverhangTable) and on_h["values"] == 15
-    assert _total(h) == pytest.approx(1.0, abs=1e-12) and on_h["table_halving_move"] < 1e-5
-    assert on_e["exceptions (P(shares) < 1/2)"] == [] and on_e["steps"] < measure._FIXED_POINT_CAP
-    step, _ = measure._share_step(measure._labelled_series(ms), len(ms), TIGHT, FREE, h, e)
-    assert e == pytest.approx(step, abs=1e-11)  # e is its own step's value given h
+    assert _total(h) == pytest.approx(1.0, abs=1e-12)
     assert 20.0 < on_h["o_quantiles (10, 50, 90)"][1] < 110.0
 
 
