@@ -374,27 +374,55 @@ class _Singular(Exception):
     """A component collapsed onto one value or emptied."""
 
 
-def _em_step(theta: np.ndarray, x: np.ndarray, log_bg: np.ndarray | None, k: int, floor: float, wt: np.ndarray):
+class _Data:
+    """One EM problem's values and reused work arrays (components in rows, values in columns)."""
+
+    def __init__(self, x: np.ndarray, bg: np.ndarray | None, k: int, wt: np.ndarray):
+        self.x, self.k, self.wt = x, k, wt
+        self.log_bg = np.log(bg) if bg is not None else None
+        self.floor = len(x) * np.spacing(np.abs(x).max())  # narrower than a mean's rounding error: on one value
+        n = len(x)
+        self.a = np.empty((k + (bg is not None), n))
+        self.d = np.empty((k, n))
+        self.top, self.s = np.empty(n), np.empty(n)
+        self.wsum = float(wt.sum())
+
+
+def _em_step(theta: np.ndarray, p: _Data):
     """One EM step, value i weighted wt_i: (next theta, weighted log likelihood at `theta`), theta = (k weights
-    [+ uniform's], k means, k sds). Raises `_Singular`."""
+    [+ uniform's], k means, k sds). The responsibilities' log-sum-exp is shifted by each value's largest term (one
+    exp, in place). Raises `_Singular`."""
+    k, x, a = p.k, p.x, p.a
     w, mu, sd = theta[:-2 * k], theta[-2 * k:-k], theta[-k:]
     with np.errstate(divide="ignore"):
         lw = np.log(w)
-    z = (x[:, None] - mu) / sd
-    lj = lw[:k] - np.log(sd) - _HALF_LOG_2PI - 0.5 * z * z
-    if log_bg is not None:
-        lj = np.column_stack([lj, lw[k] + log_bg])
-    lli = logsumexp(lj, axis=1)
-    r = np.exp(lj - lli[:, None]) * wt[:, None]
-    nk = r.sum(axis=0)
+    g = a[:k]
+    np.subtract(x, mu[:, None], out=g)
+    g /= sd[:, None]
+    np.multiply(g, g, out=g)
+    g *= -0.5
+    g += (lw[:k] - np.log(sd) - _HALF_LOG_2PI)[:, None]
+    if p.log_bg is not None:
+        np.add(p.log_bg, lw[k], out=a[k])
+    np.max(a, axis=0, out=p.top)
+    top = np.where(np.isfinite(p.top), p.top, 0.0)
+    a -= top
+    np.exp(a, out=a)
+    np.sum(a, axis=0, out=p.s)
+    with np.errstate(divide="ignore"):
+        ll = float(p.wt @ (np.log(p.s) + top))
+    a *= p.wt / p.s
+    nk = a.sum(axis=1)
     if not np.all(nk[:k] > 0):
         raise _Singular
-    g = r[:, :k]
-    mu1 = (g * x[:, None]).sum(axis=0) / nk[:k]
-    sd1 = np.sqrt((g * (x[:, None] - mu1) ** 2).sum(axis=0) / nk[:k])
-    if not np.all(sd1 > floor):
+    mu1 = (g @ x) / nk[:k]
+    d = p.d
+    np.subtract(x, mu1[:, None], out=d)
+    np.multiply(d, d, out=d)
+    sd1 = np.sqrt(np.einsum("ij,ij->i", g, d) / nk[:k])
+    if not np.all(sd1 > p.floor):
         raise _Singular
-    return np.r_[nk / wt.sum(), mu1, sd1], float(wt @ lli)
+    return np.r_[nk / p.wsum, mu1, sd1], ll
 
 
 def _valid(theta: np.ndarray, k: int, floor: float) -> bool:
@@ -409,39 +437,37 @@ def _em(x: np.ndarray, bg: np.ndarray | None, k: int, wt: np.ndarray) -> tuple[F
     Start: means at the k-quantiles (weighted), sds the robust sd, equal weights. Accelerated by SQUAREM (Varadhan
     and Roland 2008), falling back to plain steps when it would not raise the likelihood; stops when the likelihood
     stops rising at float64 resolution."""
-    n = len(x)
+    p = _Data(x, bg, k, wt)
     ncomp = k + (bg is not None)
-    log_bg = np.log(bg) if bg is not None else None
-    floor = n * np.spacing(np.abs(x).max())  # narrower than a mean's rounding error: sits on one value
-    p = (np.arange(k) + 0.5) / k
+    q = (np.arange(k) + 0.5) / k
     if np.all(wt == wt[0]):
-        q = np.quantile(x, p)
+        q = np.quantile(x, q)
     else:  # weighted: each value at the middle of its weight's share of the cumulative weight
         order = np.argsort(x, kind="stable")
-        q = np.interp(p, (np.cumsum(wt[order]) - wt[order] / 2) / wt.sum(), x[order])
+        q = np.interp(q, (np.cumsum(wt[order]) - wt[order] / 2) / wt.sum(), x[order])
     theta = np.r_[np.full(ncomp, 1.0 / ncomp), q, np.full(k, _robust_sd(x[wt > 0]))]
-    if not _valid(theta, k, floor):
+    if not _valid(theta, k, p.floor):
         return None
     step_max = 1.0
     try:
-        t1, ll = _em_step(theta, x, log_bg, k, floor, wt)
+        t1, ll = _em_step(theta, p)
         while True:
-            t2, ll1 = _em_step(t1, x, log_bg, k, floor, wt)
+            t2, ll1 = _em_step(t1, p)
             r, v = t1 - theta, t2 - 2 * t1 + theta
             nv = np.sqrt(v @ v)
             alpha = float(np.clip(np.sqrt(r @ r) / nv, 1.0, step_max)) if nv > 0 else 1.0
             new = theta + 2 * alpha * r + alpha * alpha * v
             nxt = None
-            if _valid(new, k, floor):
+            if _valid(new, k, p.floor):
                 try:
-                    t_new, _ = _em_step(new, x, log_bg, k, floor, wt)
-                    t_next, ll_new = _em_step(t_new, x, log_bg, k, floor, wt)
+                    t_new, _ = _em_step(new, p)
+                    t_next, ll_new = _em_step(t_new, p)
                     if ll_new >= ll1:
                         nxt = (t_new, t_next, ll_new)
                 except _Singular:
                     pass
             if nxt is None:
-                t_next, ll2 = _em_step(t2, x, log_bg, k, floor, wt)
+                t_next, ll2 = _em_step(t2, p)
                 nxt = (t2, t_next, ll2)
                 if alpha == step_max:
                     step_max = max(1.0, step_max / _MSTEP)

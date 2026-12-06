@@ -28,12 +28,11 @@ def test_one_gaussian_is_recovered_from_the_measured_side_spread():
 
 def _plain_em(x, k):
     """Plain EM (no SQUAREM) from `_em`'s start until the log likelihood stops rising."""
-    n = len(x)
-    floor = n * np.spacing(np.abs(x).max())
     theta = np.r_[np.full(k, 1.0 / k), np.quantile(x, (np.arange(k) + 0.5) / k), np.full(k, spreads._robust_sd(x))]
+    data = spreads._Data(x, None, k, np.ones(len(x)))
     prev, theta_prev = -np.inf, theta
     while True:
-        nxt, ll = spreads._em_step(theta, x, None, k, floor, np.ones(len(x)))
+        nxt, ll = spreads._em_step(theta, data)
         if not ll > prev:
             return theta_prev, prev
         theta_prev, prev, theta = theta, ll, nxt
