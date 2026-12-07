@@ -148,16 +148,13 @@ whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, 
   needs more memory than the machine has. So each other switched series' `warp-<series>` also reads 1921's street
   crossings and frame cuts.
   Before it, for the switched series and the 2000 map (`switch.placed_series()`): `frame` cuts their pages with the
-  frame cutter's model (`sfzmaps frame --predict-only --series S ...`, into `data/frame/<series>/`; each year's
-  pages share one frame shape (its width over its height; each scan's size is its own, since one year's scans differ
-  in resolution) and one corner style (the radius a share of the frame's long side), each scan read on the map's own
-  axes by its recorded `way_up` (`inputs/page_kinds.csv`; 1921 Section 12 is the one sheet turned against its year),
-  a side cut by the paper's edge predicted from the other axis and the shape; duplicate scans
-  (`inputs/<series>/duplicate_scans.csv`) are left out; each side weighs every printed rule short of the opposite
-  side and the paper's edge by the odds of the columns a rule covers (a frame rule's share against another line's),
-  the network's reading of every line outward of it (discounted by a measured power, since neighbouring lines read
-  alike) and its distance from the network's edge, and takes the rule's slant only as far as its length supports,
-  all measured on the frame labels in the network's own rectangle);
+  frame cutter's model (`sfzmaps frame --predict-only --series S ...`, into `data/frame/<series>/`). Each page's
+  frame is the rectangle holding the most log odds of "inside the frame" in the network's output alone (no printed
+  rule is looked for): every tilt on the network's own grid, then finer to page px; the page's edge adds nothing, so
+  a side the scan cuts off runs to the page edge. Each corner is square, a legend box (its edges from the network's
+  map/not-map output) or rounded, one corner style and radius per year (the radius a share of the frame's long
+  side); legends and compass roses inside the frame are cut as removed blocks. Duplicate scans
+  (`inputs/<series>/duplicate_scans.csv`) are left out;
   `streets-<series>` reads each sheet with the street finder and finds its street crossings (`sfzmaps place streets
   <series>`, into `data/find/runs/all-pieces/sheets/<series>/` and `data/streets/<series>/`); `place-reference`
   measures today's crossings, the allowances and the stretch on the 2000 map (`sfzmaps place reference`, into
@@ -175,8 +172,9 @@ whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, 
   refit it deliberately (`sfzmaps frame`, or `sfzmaps find train --run all-pieces`), then record it with `sfzmaps
   build --force frame-model find-model`, which only checks that the files are there. A page added anywhere, or new
   frame labels, make the model stale: `frame` then refuses, naming that refit. The frame model also holds the border
-  model (the cut's measured spreads and year model, fitted on the training pages); a model without it is stale, so
-  `frame` refuses until `sfzmaps frame` refits it.
+  model (the corners' measured spreads, fitted on the training pages about each page's rectangle) and the learned
+  chances; a model without the current ones is stale, so `frame` refuses until `sfzmaps frame` refits them (the
+  heads are kept when they are current).
 - **Stale** means a stage's code (`src/sfzmaps`, except the editor), its inputs
   (`inputs/<series>`), the scans, the reference data or its own outputs changed. Inside a
   stage, the pipeline's own checks decide what is recomputed: sheets whose placement is
