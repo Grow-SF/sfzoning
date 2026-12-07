@@ -9,25 +9,10 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from sfzmaps.frame import (
-    calibrate,
-    corners,
-    data,
-    decide,
-    layout,
-    learned,
-    measure,
-    rules,
-    run,
-    scores,
-    shape,
-    spreads,
-    year,
-)
+from sfzmaps.frame import calibrate, corners, data, decide, layout, learned, measure, run, scores, shape, spreads
 from synthetic_frame import measured_model
 
 H, W = 40, 48
-REAL_RUN = rules.RUN
 RULE = 4            # the toy frame rule's distance in from the page edge
 B = RULE + 2        # the label's edge: map is [B, W - B] x [B, H - B], outlines included
 
@@ -41,7 +26,6 @@ def quick(monkeypatch):
     monkeypatch.setattr(layout, "HEAD_MAX_STEPS", 5)
     monkeypatch.setattr(layout, "HEAD_SEEDS", (0, 1))
     monkeypatch.setattr(run, "PROCESSES", 1)
-    monkeypatch.setattr(rules, "RUN", 15)          # the toy pages' rules are 32-40 px long
 
 
 def _labelled_lum(seed: int) -> np.ndarray:
@@ -116,8 +100,8 @@ def fake_world(tmp_path, monkeypatch, tiny_backbone):
     return sorted(labelled), tmp_path / "out"
 
 
-def _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, **year_):
-    """Stand-in for `shape.decide` in orchestration tests: the per-pixel cut, year arguments ignored."""
+def _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps=1, **year_):
+    """Stand-in for `shape.decide` in orchestration tests: the per-pixel cut, page and year arguments ignored."""
     return decide.decide(p_net, lum, maps), None
 
 
@@ -290,12 +274,11 @@ def test_a_fit_that_stops_part_way_leaves_no_model(fake_world, monkeypatch):
 def test_score_pool_matches_one_process(fake_world, tmp_path, monkeypatch):
     """Spawned workers (real `shape.decide`) give what one process gives."""
     labelled, out = fake_world
-    monkeypatch.setattr(rules, "RUN", REAL_RUN)                  # as the spawned workers import it
     rng = np.random.default_rng(0)
     jobs = [run.PageJob(sid=sid, page=data.page_path(*sid, work=data.WORK), labels=data.LABELS,
                         zs=tuple(rng.normal(size=(3, 6, 7)).astype(np.float32) for _ in range(2)),
                         temperature=1.0, maps=1, bounds=run.blk.BlockBounds((20.0, 10.0), (10.0, 8.0)),
-                        chances=learned.Chances(rule=(-6.0, 2.0, 1.5), ink=(0.2, 1.0)), border=measured_model())
+                        chances=learned.Chances(ink=(0.2, 1.0)), border=measured_model())
             for sid in labelled[:3]]
     one = run.pool_map(run.score_page, jobs, run.PARAMS, tmp_path / "one")
     monkeypatch.setattr(run, "PROCESSES", 2)
@@ -375,14 +358,12 @@ def test_predict_cuts_every_page_with_the_fitted_model(fake_world):
     assert {(p["series"], p["sheet"]) for p in pages} == every
     assert not any("held_out" in p for p in pages)
     assert [p["rank"] for p in pages] == list(range(1, len(pages) + 1)) and pages == run.rank_pages(pages)
-    # no toy side is on the page edge, yet its share stays positive (Jeffreys: 0.5 / (24 sides + 1)), so a side
-    # whose only candidate is the page edge still has a posterior
-    border = json.loads((out / run.MODEL_DIR / "model.json").read_text())["border"]
-    assert border["fitted_on"]["page_edge_sides"] == 0 and border["edge_share"] == 0.5 / 25
     for p in pages:
         outline = json.loads((run.sheet_dir(out, (p["series"], p["sheet"])) / run.OUTLINE_FILE).read_text())
-        assert p["sides"] == outline["shape"]["sides"] and p["corners"] == outline["shape"]["corners"]
-        choices = [*p["sides"].values(), *p["corners"].values()]
+        assert p["corners"] == outline["shape"]["corners"]
+        assert {s: v == "page edge" for s, v in p["sides"].items()} == \
+            {s: v == "page edge" for s, v in outline["shape"]["frame"]["sides"].items()}
+        choices = list(p["corners"].values())
         assert not any(math.isnan(c["certainty"]) for c in choices)
         assert min(shape._odds(c["log_odds"], c["certainty"]) for c in choices) == \
             shape._odds(p["least"]["log_odds"], p["least"]["certainty"])
@@ -566,10 +547,9 @@ def test_the_border_is_measured_on_every_training_sheet_held_out(fake_world, mon
     labelled, out = fake_world
     seen, real = [], measure.page_measure
 
-    def spy(sid, fold, p_net, polygon, lum, turned):
+    def spy(sid, fold, p_net, polygon, lum, rect):
         seen.append((tuple(sid), fold, np.array(p_net)))
-        assert not turned                                   # page_kinds.csv has no way_up: every scan upright
-        return real(sid, fold, p_net, polygon, lum, turned)
+        return real(sid, fold, p_net, polygon, lum, rect)
     monkeypatch.setattr(measure, "page_measure", spy)
     fitted = run.fit("cpu", out)
     logits = run.load_dev_logits(out)
@@ -596,7 +576,7 @@ def test_dev_scores_use_a_border_model_without_the_scored_fold(fake_world, pixel
     monkeypatch.setattr(measure, "fit_border_model", spy)
     used = {}
 
-    def stub(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, **year_):
+    def stub(p_net, p_learned, lum, model, params, bounds, maps=1, **year_):
         used[len(used)] = model
         return _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps)
     monkeypatch.setattr(shape, "decide", stub)
@@ -617,8 +597,8 @@ def spy_apply(monkeypatch):
     """Records each real `learned.apply` call: its input chances, fit and result."""
     calls, real = [], learned.apply
 
-    def spy(p, lum, chances, labels=None):
-        q = real(p, lum, chances, labels)
+    def spy(p, chances):
+        q = real(p, chances)
         calls.append({"p": np.array(p), "chances": chances, "q": q})
         return q
     monkeypatch.setattr(learned, "apply", spy)
@@ -631,7 +611,7 @@ def test_dev_and_test_pages_use_the_learned_chances(fake_world, spy_apply, monke
     labelled, out = fake_world
     decided = []
 
-    def stub(p_net, p_learned, lum, model, params, bounds, maps=1, labels=None, **year_):
+    def stub(p_net, p_learned, lum, model, params, bounds, maps=1, **year_):
         decided.append((np.array(p_net), p_learned, model))         # by identity: `check` finds its apply call
         return _pixel_shape(p_net, p_learned, lum, model, params, bounds, maps)
     monkeypatch.setattr(shape, "decide", stub)
@@ -687,94 +667,46 @@ def stub_pages(fake_world):
 
 
 @pytest.fixture
-def spy_infer_year(monkeypatch):
-    """Records each real `year.infer_year` call: (sheet ids in order, year, border model)."""
-    calls, real = [], year.infer_year
+def spy_years(monkeypatch):
+    """Records each first pass (`run.pass_page`: sheet id, job, results) and each `corners.year_corners` call (the
+    sheets of its pages, in order, its result, its model)."""
+    got = {"passes": [], "years": []}
+    real_pass, real_year = run.pass_page, corners.year_corners
+    owner = {}
 
-    def spy(sheets, model, *args, **kwargs):
-        got = real(sheets, model, *args, **kwargs)
-        calls.append(([sh.sid for sh in sheets], got, model))
-        return got
-    monkeypatch.setattr(year, "infer_year", spy)
-    return calls
+    def pass_page(pj):
+        res = real_pass(pj)
+        got["passes"].append((pj.job.sid, pj.job, res))
+        for pp in res:
+            if pp is not None:
+                owner[id(pp.corners)] = pj.job.sid
+        return res
+
+    def year_corners(pages, model):
+        yc = real_year(pages, model)
+        got["years"].append(([owner[id(pc)] for pc in pages], yc, model))
+        return yc
+    monkeypatch.setattr(run, "pass_page", pass_page)
+    monkeypatch.setattr(corners, "year_corners", year_corners)
+    return got
 
 
 def _outline(out, sid) -> dict:
     return json.loads((run.sheet_dir(out, sid) / run.OUTLINE_FILE).read_text())
 
 
-@pytest.fixture
-def sharing(monkeypatch):
-    """`sharing(sids)`: `year.infer_year` (spies kept) puts `sids` in the year, sides unchanged. Without it no toy
-    sheet is in a year (the toy labels measure no spread)."""
-    def set_sharing(sids):
-        real = year.infer_year
-
-        def wrapped(sheets, model, *args, **kwargs):
-            got = real(sheets, model, *args, **kwargs)
-            for sid in set(sids) & set(got.sheets):
-                got.sheets[sid] = year.SheetYear(True, got.sheets[sid].sides)
-            return got
-        monkeypatch.setattr(year, "infer_year", wrapped)
-    return set_sharing
-
-
-@pytest.fixture
-def spy_corners(monkeypatch):
-    """Records the real corner passes: `pages` id(result) -> sheet of each `shape.corners_pass`; `years` (sheets in
-    order, result) of each `corners.year_corners`; `decided` the year given each `corners.decide_corners` (None:
-    alone)."""
-    got = {"pages": {}, "years": [], "decided": []}
-    real_pass, real_year, real_decide = shape.corners_pass, corners.year_corners, corners.decide_corners
-
-    def corners_pass(record, *args, **kwargs):
-        pc = real_pass(record, *args, **kwargs)
-        got["pages"][id(pc)] = record.sheet.sid
-        return pc
-
-    def year_corners(pages, model):
-        yc = real_year(pages, model)
-        got["years"].append(([got["pages"][id(pc)] for pc in pages], yc))
-        return yc
-
-    def decide_corners(*args, year=None, **kwargs):
-        got["decided"].append(year)
-        return real_decide(*args, year=year, **kwargs)
-    monkeypatch.setattr(shape, "corners_pass", corners_pass)
-    monkeypatch.setattr(corners, "year_corners", year_corners)
-    monkeypatch.setattr(corners, "decide_corners", decide_corners)
-    return got
-
-
-def test_series_pages_share_the_year(stub_pages, spy_infer_year):
-    """One year over the series' pages, sorted by sheet; every page's outline records it."""
+def test_series_pages_share_the_years_corners(stub_pages, spy_years):
+    """One corner year over the series' pages, sorted by sheet; every page's outline records it."""
     labelled, out = stub_pages
     run.fit("cpu", out)
+    spy_years["years"].clear()
     run.predict_series("cpu", ["d"], out)
-    assert [sids for sids, *_ in spy_infer_year] == [D]
-    got = spy_infer_year[0][1]
-    shapes = [_outline(out, sid)["shape"] for sid in D]
-    assert shapes[0]["year"] is not None and len({json.dumps(s["year"]) for s in shapes}) == 1   # one year on each
-    assert shapes[0]["year"]["aspect"] == pytest.approx(got.aspect, nan_ok=True)
-    assert shapes[0]["year"]["aspect_sd"] == pytest.approx(got.aspect_sd, nan_ok=True)
+    assert [sids for sids, *_ in spy_years["years"]] == [D]
+    yc = spy_years["years"][0][1]
+    assert all(_outline(out, sid)["shape"]["year"] == {"p_round": yc.p_round} for sid in D)
 
 
-def test_sharing_pages_take_the_years_corners(stub_pages, spy_infer_year, sharing, spy_corners):
-    """The year's corners are weighed over the year's sheets in sheet order and used by them; a sheet outside the
-    year decides its own."""
-    labelled, out = stub_pages
-    sharing([("d", "p0"), ("d", "p2"), ("d", "p3")])
-    run.fit("cpu", out)
-    run.predict_series("cpu", ["d"], out)
-    assert [sids for sids, _ in spy_corners["years"]] == [[("d", "p0"), ("d", "p2"), ("d", "p3")]]
-    yc = spy_corners["years"][0][1]
-    shapes = {sid: _outline(out, sid)["shape"] for sid in D}
-    assert all(s["year"]["p_round"] == yc.p_round for s in shapes.values())
-    assert sorted(y is yc for y in spy_corners["decided"]) == [False, True, True, True]   # d/p1 alone
-    assert [y for y in spy_corners["decided"] if y is not yc] == [None]
-
-
-def test_several_map_pages_stay_out_of_the_year(stub_pages, spy_infer_year):
+def test_several_map_pages_stay_out_of_the_year(stub_pages, spy_years):
     """Pages of several maps get the per-pixel cut and stay out of the year; a series of only those has no year."""
     labelled, out = stub_pages
     a_pages = [("a", h) for h in ("s0", "s1", "s2", "u0")]
@@ -783,8 +715,9 @@ def test_several_map_pages_stay_out_of_the_year(stub_pages, spy_infer_year):
         rows = rows.replace(f"{s},{h},map,test,", f"{s},{h},map,test,3")
     data.PAGE_KINDS.write_text(rows)
     run.fit("cpu", out)
+    spy_years["years"].clear()
     run.predict_series("cpu", ["a", "d"], out)
-    assert [sids for sids, *_ in spy_infer_year] == [[("d", "p0"), ("d", "p2"), ("d", "p3")]]    # no year for a
+    assert [sids for sids, *_ in spy_years["years"]] == [[("d", "p0"), ("d", "p2"), ("d", "p3")]]   # no year for a
     for sid in [("d", "p1"), *a_pages]:
         outline = _outline(out, sid)
         assert outline["maps"] > 1 and outline["shape"] is None
@@ -792,19 +725,15 @@ def test_several_map_pages_stay_out_of_the_year(stub_pages, spy_infer_year):
         assert _outline(out, sid)["shape"]["year"] is not None
 
 
-def test_pool_order_does_not_change_the_result(stub_pages, spy_infer_year, sharing, spy_corners, monkeypatch):
-    """Reversed page and pool order give the same years, corner years and output bytes."""
+def test_pool_order_does_not_change_the_result(stub_pages, spy_years, monkeypatch):
+    """Reversed page and pool order give the same corner years and output bytes."""
     labelled, out = stub_pages
-    sharing([("b", "s0"), ("b", "s2"), ("d", "p0"), ("d", "p2"), ("d", "p3")])
     run.fit("cpu", out)
+    spy_years["years"].clear()
     run.predict_series("cpu", ["b", "d"], out)
     first = {p: p.read_bytes() for s in "bd" for p in sorted((out / s).rglob("*")) if p.is_file()}
-    years = [(sids, repr(y)) for sids, y, _ in spy_infer_year]
-    corner_years = [(sids, repr(y)) for sids, y in spy_corners["years"]]
-    assert sorted(sids for sids, _ in corner_years) == [[("b", "s0"), ("b", "s2")],
-                                                        [("d", "p0"), ("d", "p2"), ("d", "p3")]]
-    spy_infer_year.clear()
-    spy_corners["years"].clear()
+    years = sorted((sids, repr(y)) for sids, y, _ in spy_years["years"])
+    spy_years["years"].clear()
     real_pages, real_pool = data.map_pages, run.pool_map
     monkeypatch.setattr(data, "map_pages", lambda *a, **k: real_pages(*a, **k)[::-1])
 
@@ -812,61 +741,37 @@ def test_pool_order_does_not_change_the_result(stub_pages, spy_infer_year, shari
         return real_pool(fn, list(items)[::-1], *args, **kwargs)[::-1]
     monkeypatch.setattr(run, "pool_map", backwards)
     run.predict_series("cpu", ["b", "d"], out)
-    assert len(years) == 2 and sorted((sids, repr(y)) for sids, y, _ in spy_infer_year) == sorted(years)
-    assert all(sids == sorted(sids) for sids, *_ in spy_infer_year)
-    assert sorted((sids, repr(y)) for sids, y in spy_corners["years"]) == sorted(corner_years)
+    assert sorted((sids, repr(y)) for sids, y, _ in spy_years["years"]) == years
     assert {p: p.read_bytes() for p in first} == first
 
 
-def test_dev_scoring_leaves_the_fold_out_of_the_year(fake_world, spy_infer_year, monkeypatch):
-    """A held-out sheet's year: its series' pages less its fold's other sheets; `FITS_FILE` records the year."""
+def test_dev_scoring_leaves_the_fold_out_of_the_year(fake_world, spy_years, monkeypatch):
+    """A held-out sheet's corner year: its series' pages less its fold's other sheets, the held-out sheet on its dev
+    logits and fold model, the rest on the final heads; each year weighed with the fold's model."""
     labelled, out = fake_world
     monkeypatch.setattr(run, "TEMPERATURE_FOLDS", 2)              # so a fold holds two sheets of one series
     fitted = run.fit("cpu", out)
     folds = [[tuple(s) for s in f] for f in fitted["folds"]]
     assert {("a", "s0"), ("a", "s2")} <= set(folds[0])
-    # fold models: copies of the final one, told apart by identity (the toy sheets measure no spread)
     border, fold_models = spreads.BorderModel.from_json(fitted["border"]), []
 
     def fold_fit(measures):
         fold_models.append(dataclasses.replace(border))
         return fold_models[-1]
     monkeypatch.setattr(measure, "fit_border_model", fold_fit)
-    sides_jobs, real_sides = [], run.sides_page
-
-    def spy_sides(job):
-        sides_jobs.append(job)
-        return real_sides(job)
-    monkeypatch.setattr(run, "sides_page", spy_sides)
-    no_region, real = set(), shape.sides_pass
-
-    def spy(p_net, lum, model, labels=None, sid=(), turned=False):
-        got = real(p_net, lum, model, labels, sid, turned)
-        if got is None:
-            no_region.add(sid)
-        return got
-    monkeypatch.setattr(shape, "sides_pass", spy)
+    spy_years["years"].clear()
+    spy_years["passes"].clear()
     run.score_dev(out)
-    assert not no_region & set(labelled)                         # only the toy's blank pages lack a map region
-    pages = [p for p in data.map_pages(data.PAGE_KINDS, data.WORK) if p not in no_region]
-    want = sorted(sorted({p for p in pages if p[0] == s[0] and p not in fold} | {s}) for fold in folds for s in fold)
-    assert sorted(sids for sids, *_ in spy_infer_year) == want
-    assert all(sids == sorted(sids) for sids, *_ in spy_infer_year)
-    calls = [sids for sids, *_ in spy_infer_year]
-    a = [p for p in pages if p[0] == "a"]
-    assert [p for p in a if p != ("a", "s2")] in calls and [p for p in a if p != ("a", "s0")] in calls   # fold 0's
-    fits = json.loads((out / run.DEV_DIR / run.FITS_FILE).read_text())
-    assert all(fits[f"{s}/{h}"]["year"] is not None for s, h in labelled)
-    # held-out sheet: dev chances and fold model; other pages once each on the final model; each year inferred with
-    # the held-out sheet's fold model
+    with_rect = {sid for sid, _, res in spy_years["passes"] if res[0] is not None}
+    pages = [p for p in data.map_pages(data.PAGE_KINDS, data.WORK) if p in with_rect]
+    want = sorted(sorted({p for p in pages if p[0] == s[0] and p not in fold} | {s}) for fold in folds for s in fold
+                  if s in with_rect)
+    assert sorted(sids for sids, *_ in spy_years["years"]) == want
     fold_of = {s: k for k, f in enumerate(folds) for s in f}
+    for sids, _, model in spy_years["years"]:
+        held = [s for s in sids if s in fold_of and not any(t in folds[fold_of[s]] for t in sids if t != s)]
+        assert any(model is fold_models[fold_of[s]] for s in held)
     logits = run.load_dev_logits(out)
-    dev = [j for j in sides_jobs if j.sid in fold_of and np.array_equal(j.zs[0], logits[j.sid][0])]
-    rest = [j for j in sides_jobs if j not in dev]
-    assert sorted(j.sid for j in dev) == labelled and all(j.border is fold_models[fold_of[j.sid]] for j in dev)
-    assert sorted(j.sid for j in rest) == sorted(set(data.map_pages(data.PAGE_KINDS, data.WORK)))
-    assert all(j.border == border and not any(j.border is m for m in fold_models) for j in rest)
-    for k, fold in enumerate(folds):
-        for s in fold:
-            want_s = sorted({p for p in pages if p[0] == s[0] and p not in fold} | {s})
-            assert [m for sids, _, m in spy_infer_year if sids == want_s] == [fold_models[k]]
+    dev = [(sid, j) for sid, j, _ in spy_years["passes"] if sid in fold_of and np.array_equal(j.zs[0], logits[sid][0])]
+    assert sorted(sid for sid, _ in dev) == labelled
+    assert all(j.border is fold_models[fold_of[sid]] for sid, j in dev)

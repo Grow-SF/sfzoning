@@ -1,13 +1,13 @@
-"""The network's border and the rectangle fitted to it: the first step of the frame decision.
+"""The network's border, rectangles on a page, and the border points' shares about a rectangle.
 
-Kept region: the largest 8-connected region with p0 >= p1 + p2. Border: every px of its outer contour.
-`fit_rectangle` fits one rectangle (tilt phi, four betas) to the border points by EM, each point on a side or
-elsewhere, with per-page shares:
+Kept region: the largest 8-connected region with p0 >= p1 + p2. Border: every px of its outer contour (the corners'
+evidence, `corners`). Each point lies on a side or elsewhere, with per-page shares:
     side s:     share_s * family(e_s - beta_s) / extent_s   (extent: page width for top/bottom, height for left/right)
     elsewhere:  share_e / (h w)                              (corner pieces, wobbles over blank paper)
-family: `BorderModel.point_side` (`measure.fit_border_model`). The tilt is unbounded.
-Coordinates as `geometry`: phi degrees about the page centre (`Canvas.page`), e from `geometry.e_along`, a side keeps
-e - beta >= 0. Points are page (column, row), taken at px centres.
+`side_shares`: the shares about a fixed rectangle (the frame's, `sumrect`), family `BorderModel.point_side`.
+`fit_rectangle`: a rectangle (tilt and four betas) fitted by EM with one Gaussian of fitted sd, for a label's outline
+(`measure.label_frame`). Coordinates as `geometry`: phi degrees about the page centre (`Canvas.page`), e from
+`geometry.e_along`, a side keeps e - beta >= 0. Points are page (column, row), taken at px centres.
 """
 from __future__ import annotations
 
@@ -79,22 +79,16 @@ class RectFit:
 
 
 class _Problem:
-    """One page's border points for the EM: offsets from the page centre and the side family's components
-    (`family=None`: one Gaussian at mean 0 whose sd the EM fits)."""
+    """One outline's points for the EM: offsets from the page centre; one Gaussian at mean 0 whose sd the EM fits."""
 
-    def __init__(self, points: np.ndarray, shape: tuple[int, int], family: Family | None):
+    def __init__(self, points: np.ndarray, shape: tuple[int, int]):
         h, w = shape
         self.dx = points[:, 0] + 0.5 - w / 2.0  # the centre rule of `Canvas.uv`
         self.dy = points[:, 1] + 0.5 - h / 2.0
         self.log_area = math.log(h * w)
         # along density: uniform over the page's extent, not the side's length, which would let the fit collapse
         self.log_along = np.log(np.array([w, w, h, h], np.float64))
-        self.fitted_sd = family is None
-        if family is None:
-            self.w, self.mu, self.sd = np.ones(1), np.zeros(1), np.ones(1)
-        else:
-            self.w, self.mu = np.asarray(family.weights), np.asarray(family.means)
-            self.sd = np.asarray(family.sds)
+        self.w, self.mu, self.sd = np.ones(1), np.zeros(1), np.ones(1)
 
     def e(self, phi: float) -> tuple[np.ndarray, np.ndarray]:
         """(N, 4) e per side (SIDES order) at tilt `phi`, and de/dphi per degree."""
@@ -174,18 +168,14 @@ def _m_step_shape(pb: _Problem, phi: float, beta: np.ndarray, nested: np.ndarray
             t /= 2
 
 
-def fit_rectangle(points: np.ndarray, shape: tuple[int, int], family: Family | None) -> RectFit:
-    """The rectangle fitted by EM (module docstring) to border `points` (N, 2) of a page of `shape` (h, w).
-
-    `family`: points about a side, in px; None fits one Gaussian at mean 0 and its sd. The fitted-sd EM always runs
-    first, from tilt 0, each side at the points' extreme, equal shares, sd the RMS offset from the nearest side; a
-    given family then starts from its rectangle, since a fixed narrow family started at the extremes stays on a thin
-    map-read reach to the page edge. Each EM stops when the log likelihood stops rising. ValueError with no points or
-    no rectangle."""
+def fit_rectangle(points: np.ndarray, shape: tuple[int, int]) -> RectFit:
+    """The rectangle fitted by EM (module docstring, one Gaussian of fitted sd) to `points` (N, 2) of a page of
+    `shape` (h, w): from tilt 0, each side at the points' extreme, equal shares, sd the RMS offset from the nearest
+    side; stops when the log likelihood stops rising. ValueError with no points or no rectangle."""
     pts = np.asarray(points, np.float64).reshape(-1, 2)
     if len(pts) == 0:
         raise ValueError("no border points: there is no rectangle to fit")
-    pb = _Problem(pts, shape, None)
+    pb = _Problem(pts, shape)
     e, _ = pb.e(0.0)
     beta = e.min(axis=0)
     if not np.all(_lengths(beta) > 0):
@@ -193,12 +183,30 @@ def fit_rectangle(points: np.ndarray, shape: tuple[int, int], family: Family | N
     # sd floor: the rounding of a mean of the points' coordinates
     floor = len(pts) * np.spacing(np.abs(e).max())
     pb.sd = np.array([max(float(np.sqrt(((e - beta).min(axis=1) ** 2).mean())), floor)])
-    fit = _em(pb, 0.0, beta, floor, shape)
-    if family is None:
-        return _upright(fit)
-    start = fit.rect
-    return _upright(_em(_Problem(pts, shape, family), start.phi, np.array([start.beta[s] for s in SIDES]), floor,
-                        shape))
+    return _upright(_em(pb, 0.0, beta, floor, shape))
+
+
+def side_shares(points: np.ndarray, rect: Rect, family: Family) -> RectFit:
+    """The shares (module docstring) of border `points` (N, 2) about the fixed `rect`, sides scored by `family`: EM on
+    the shares alone from equal ones, until the log likelihood stops rising. `RectFit(rect, elsewhere share, resp)`."""
+    pts = np.asarray(points, np.float64).reshape(-1, 2)
+    h, w = rect.shape
+    d = rect.distances(pts[:, 0], pts[:, 1])
+    lf = np.column_stack([family.logpdf(d[s]) for s in SIDES]) - np.log(np.array([w, w, h, h], np.float64))
+    share, best, out = np.full(5, 0.2), -math.inf, None
+    while True:
+        with np.errstate(divide="ignore"):
+            lk = np.column_stack([np.log(share[:4]) + lf, np.full(len(pts), math.log(share[4]) - math.log(h * w))])
+        lli = logsumexp(lk, axis=1)
+        ll = float(lli.sum())
+        if not ll > best:
+            break
+        resp = np.exp(lk - lli[:, None])
+        best, out = ll, (share, resp)
+        share = resp.mean(axis=0)
+    if out is None:
+        return RectFit(rect, 1.0, np.zeros((len(pts), 5)))
+    return RectFit(rect, float(out[0][4]), out[1])
 
 
 # side renaming for phi +- 90 degrees: (top, bottom, left, right) take the old sides at these indices
@@ -230,10 +238,9 @@ def _em(pb: _Problem, phi: float, beta: np.ndarray, floor: float, shape: tuple[i
         share1 = resp.mean(axis=0)
         phi1, beta1 = _m_step_shape(pb, phi, beta, nested)
         sd0 = pb.sd
-        if pb.fitted_sd:
-            e, _ = pb.e(phi1)
-            sd = math.sqrt(float((resp[:, :4] * (e - beta1) ** 2).sum() / n_side.sum()))
-            pb.sd = np.array([max(sd, floor)])
+        e, _ = pb.e(phi1)
+        sd = math.sqrt(float((resp[:, :4] * (e - beta1) ** 2).sum() / n_side.sum()))
+        pb.sd = np.array([max(sd, floor)])
         nxt = _e_step(pb, phi1, beta1, share1)
         if nxt is None or not nxt[2] > ll:
             pb.sd = sd0

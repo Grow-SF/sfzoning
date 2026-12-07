@@ -1,11 +1,8 @@
 """`spreads`: family fits (count by held-out likelihood, "elsewhere" share), the Student-t predictive, the border
 model's JSON. Spreads are drawn about the side offsets measured on the training frames."""
-import dataclasses
 import json
-import math
 
 import numpy as np
-import pytest
 from scipy.special import logsumexp
 
 from sfzmaps.frame import spreads
@@ -120,93 +117,6 @@ def test_a_familys_log_density_is_the_log_of_its_weighted_component_densities():
 
 
 def test_border_model_round_trips_through_json():
-    # every field set, the year's shape included
-    m = dataclasses.replace(
-        measured_model(), side_off=0.21,
-        sheet_aspect=spreads.Family("log ratio", (0.8, 0.2), (0.0, 0.0), (0.001, 0.09)),
-        year_aspect=spreads.Predictive.of(np.array([-0.34, -0.31, -0.11, -0.13]), "log ratio"))
+    m = measured_model()
     assert spreads.BorderModel.from_json(json.loads(json.dumps(m.to_json(), allow_nan=False))) == m
-    # the other lines' counts in either form (a share or a length), the aspect shared per year
-    m = dataclasses.replace(m, cover_near=spreads.BetaMix((0.4, 0.6), (0.5, 300.0), (2.0, 1.5)),
-                            cover_far=spreads.LengthMix((1.0,), (6.4,), (0.9,)), year_sharing="year")
-    assert spreads.BorderModel.from_json(json.loads(json.dumps(m.to_json(), allow_nan=False))) == m
-
-
-# the measured frame-rule coverage mixture (`synthetic_frame.COVER_FRAME`): most rules near-whole but spread to short
-# pieces, a third whole; spans as measured on the training sides, 1818 .. 6205 columns
-FRAME_MIX = ((0.664, 0.5626, 0.0778), (0.336, 265.1, 0.4625))
-SPANS = (1818, 6205)
-
-
-def _draw(rng, size):
-    """`size` sides: each share drawn from FRAME_MIX, each span uniform over SPANS, k ~ Binomial(n, share)."""
-    comp = rng.choice(2, size, p=[r[0] for r in FRAME_MIX])
-    share = rng.beta(np.array([r[1] for r in FRAME_MIX])[comp], np.array([r[2] for r in FRAME_MIX])[comp])
-    n = rng.integers(SPANS[0], SPANS[1] + 1, size)
-    return rng.binomial(n, share), n
-
-
-def test_a_beta_mixtures_log_chance_is_the_beta_binomials():
-    from scipy.stats import betabinom
-    w, a, b = zip(*FRAME_MIX)
-    mix = spreads.BetaMix(w, a, b)
-    k, n = np.array([0, 3, 900, 1817, 1818, 6000]), np.array([1818, 1818, 1818, 1818, 1818, 6205])
-    want = logsumexp([math.log(wj) + betabinom.logpmf(k, n, aj, bj) for wj, aj, bj in FRAME_MIX], axis=0)
-    np.testing.assert_allclose(mix.logpmf(k, n), want, rtol=1e-9)
-
-
-def test_a_drawn_beta_mixture_is_recovered_by_held_out_likelihood():
-    # 600 drawn sides in 4 page folds; on 5000 fresh draws the fit loses under half the log chance per side that the
-    # best single Beta loses against the drawn mixture (measured: 0.002-0.023 against 0.08-0.10 nats over 4 draws)
-    rng = np.random.default_rng(3)
-    k, n = _draw(rng, 600)
-    mix, on = spreads.fit_beta_mix(k, n, np.arange(len(k)) % 4)
-    one, one_on = spreads.fit_beta_mix(k, n, np.zeros(len(k)))      # one group: one Beta
-    assert on["components"] >= 2 and on["values"] == 600 and one_on["components"] == 1
-    w, a, b = zip(*FRAME_MIX)
-    truth = spreads.BetaMix(w, a, b)
-    kt, nt = _draw(rng, 5000)
-    lost, lost_one = (float((truth.logpmf(kt, nt) - m.logpmf(kt, nt)).mean()) for m in (mix, one))
-    assert lost < lost_one / 2
-
-
-def test_a_length_mixtures_chances_sum_to_one_over_every_count_of_a_span():
-    # lengths log-normal, cut at the span: P(k | n) over k = 1 .. n sums to 1 at any n, and a line longer than the
-    # span is whole
-    mix = spreads.LengthMix((0.5, 0.3, 0.2), (5.3, 7.5, 3.0), (0.6, 0.4, 1.5))
-    for n in (40, 1818, 6205):
-        k = np.arange(1, n + 1)
-        assert float(logsumexp(mix.logpmf(k, n))) == pytest.approx(0.0, abs=1e-9)
-    assert float(mix.logpmf(500, 500)) > float(mix.logpmf(499, 500))
-
-
-def test_a_drawn_length_mixture_is_recovered_by_held_out_likelihood():
-    # 1500 lines in 4 folds, two log-normal lengths (median 200 and 1800 px) cut by spans of 1818 .. 6205: the count
-    # comes out two and each median within 10%
-    rng = np.random.default_rng(5)
-    comp = rng.random(1500) < 0.6
-    n = rng.integers(SPANS[0], SPANS[1] + 1, 1500)
-    k = np.clip(np.round(np.exp(rng.normal(np.where(comp, math.log(200), math.log(1800)), 0.5))), 1, n)
-    mix, rec = spreads.fit_length_mix(k, n, np.arange(1500) % 4)
-    assert rec["components"] == 2
-    got = sorted(math.exp(m) for m in mix.means)
-    assert got[0] == pytest.approx(200, rel=0.1) and got[1] == pytest.approx(1800, rel=0.1)
-
-
-def test_a_weight_counts_as_that_many_copies():
-    # weights 2 and 1 fit the family that the values repeated fit: a family, a Beta mixture, a length mixture
-    rng = np.random.default_rng(2)
-    x = np.r_[rng.normal(0.0, 1.0, 60), rng.normal(5.0, 2.0, 40)]
-    g = np.arange(100) % 4
-    wt = np.where(np.arange(100) % 3 == 0, 2.0, 1.0)
-    rep = wt.astype(int)
-    a = spreads.fit_family(x, g, "px", weights=wt)[0]
-    b = spreads.fit_family(np.repeat(x, rep), np.repeat(g, rep), "px")[0]
-    np.testing.assert_allclose(a.means, b.means, rtol=1e-6)
-    np.testing.assert_allclose(a.sds, b.sds, rtol=1e-6)
-    n = rng.integers(500, 900, 100)
-    k = np.clip(rng.binomial(n, 0.4), 1, n)
-    for fit in (spreads.fit_beta_mix, spreads.fit_length_mix):
-        a = fit(k, n, g, wt)[0]
-        b = fit(np.repeat(k, rep), np.repeat(n, rep), np.repeat(g, rep))[0]
-        assert float(a.logpmf(k, n).sum()) == pytest.approx(float(b.logpmf(k, n).sum()), abs=1e-3)
+    assert set(m.to_json()) == set(spreads.BorderModel.KEYS)

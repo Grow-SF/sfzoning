@@ -53,44 +53,6 @@ RADIUS_WITHIN = 0.0448
 COVER_COUNTS = {"fillet": 72, "fillet_none": 0, "fillet_full": 38, "square": 103, "square_none": 2, "square_full": 0}
 COVER_FILLET = ((0.5325, -2.1547, 1.1713), (0.4675, -0.0350, 0.0194))
 COVER_SQUARE = ((0.4597, -5.4884, 0.7445), (0.5403, -3.1600, 1.0700))
-# Side picking, `measure._side_fields` on the 54 training labels' side rows about the network's rectangle (216 sides:
-# 187 ruled, 29 on the page edge; 11187 lines short of the opposite side; 2026-12-06). FIT_SIDE: the network's side
-# less the matched frame rule's face (px; weight, mean, sd), SIDE_OFF its uniform share; FIT_EDGE, EDGE_OFF: the
-# network's side less the paper's edge on page-edge sides. COVER_FRAME: the frame rule's covered columns k of the
-# span's n, a beta-binomial mixture (weight, a, b); COVER_NEAR another line's near the network's side, a share
-# (beta-binomial, held out -903.5 against -994.2 as a length); COVER_FAR one's far from it, a length (log-normal
-# mixture, weight, mean, sd of log px, cut by the span; -74353.6 against -75583.7 as a share). READ_*: logit of a
-# line's network reading, outside (at or outward of the labelled side) or inside, inward of the network's side
-# (NET_IN) or not (NET_OUT), each beside a uniform over every float64 logit of share READ_OFF. LINE_RATE: other
-# lines per px across inward of the labelled side. READING_POWER: the power on the readings' summed log ratio that
-# best picks the labelled sides' own candidates (`_reading_power`).
-# Counts by held-out likelihood over the 4 page folds.
-FIT_SIDE = ((1.0, 1.89484, 9.2404),)
-SIDE_OFF = 0.0327603
-FIT_EDGE = ((0.838442, -2.27191, 0.159905), (0.161558, -0.963792, 0.34361))
-EDGE_OFF = 0.150065
-COVER_FRAME = ((0.671704, 1.04472, 0.0992359), (0.328296, 567.326, 1.56188))
-COVER_NEAR = ((0.18218, 1.492, 1015.64), (0.518261, 0.521435, 3.06621), (0.29956, 86.5822, 0.67267))
-COVER_FAR = ((0.986502, -21.3517, 7.19172), (0.00971941, 6.20125, 0.849417), (0.00377906, 5.37709, 0.10362))
-READ_OUTSIDE_NET_IN = ((1.0, 0.041861, 0.786808),)
-READ_INSIDE_NET_IN = ((0.380589, -12.4358, 1.771), (0.558075, -8.39451, 2.65367), (0.0613358, -1.06643, 5.22134))
-READ_OUTSIDE_NET_OUT = ((0.437345, 1.70986, 0.776394), (0.44441, 9.58955, 3.32081), (0.118245, 14.6203, 1.45319))
-READ_INSIDE_NET_OUT = ((1.0, 1.07874, 1.00946),)
-READ_OFF = {"read_outside_net_in": 0.0345664, "read_inside_net_in": 4.64887e-05,
-            "read_outside_net_out": 0.00145088, "read_inside_net_out": 0.302513}
-LINE_RATE = 0.0123069
-READING_POWER = 0.281221
-# The year's frame shape, `measure._year_fields` on the 54 training labels (2026-12-06): SHEET_ASPECT a sheet's log
-# aspect log(W / H) about its year's, centred components (weight, sd), each sheet drawing its own (held-out log
-# likelihood 86.30 against 81.18 for one per year), on the 36 aspects of the 10 series with two or more ruled sheets;
-# YEAR_ASPECT the Student-t predictive (df, mean, scale) of a year's log aspect from the 19 series' means.
-SHEET_ASPECT = ((0.478258, 0.000944384), (0.305114, 0.00972524), (0.216628, 0.0888978))
-YEAR_ASPECT = (18.0, -0.157000, 0.0807691)
-SIDE_SLOPE = (0.000958, 0.003553)
-SIDE_BOW = (1.0042, 3.9052)
-PIECE_SLOPE = (-0.5797, -0.7780)
-PIECE_BOW = (15.6055, -1.7660)
-
 
 def point_side_family():
     """`POINT_SIDE` as a `spreads.Family`."""
@@ -178,12 +140,9 @@ def make_page(h=900, w=1200, phi=1.2, offset=None, blocks=False, seed=0):
 def measured_model():
     """The measured-values table as a `spreads.BorderModel`.
 
-    Fitted box edge: N(1.9, 9.5) px (174 rule sides of 51 pages); fitted arc: `FIT_ARC`; 30 of 204 sides on
-    the page edge; corners 129 square, 3 box, 72 fillet; pages 18 rounded, 33 square; sizes `BOX_DEPTHS`,
-    `PAGE_RADII`, `RADIUS_WITHIN`; arc coverage `COVER_FILLET`, `COVER_SQUARE`; side picking `FIT_SIDE`,
-    `SIDE_OFF`, `FIT_EDGE`, `EDGE_OFF`, `COVER_*`, `READ_*`, `READ_OFF`, `LINE_RATE`, `READING_POWER`, `SIDE_*`,
-    `PIECE_*` (no year: see `year_model`). Point families (side, box, arc): N(0, 9.5) px, since the +1.9 px offset
-    belongs to the fitted families only (in both, the EM would remove it and the snap expect it)."""
+    Fitted box edge: N(1.9, 9.5) px (174 rule sides of 51 pages); fitted arc: `FIT_ARC`; corners 129 square, 3 box,
+    72 fillet; pages 18 rounded, 33 square; sizes `BOX_DEPTHS`, `PAGE_RADII`, `RADIUS_WITHIN`; arc coverage
+    `COVER_FILLET`, `COVER_SQUARE`. Point families (side, box, arc): N(0, 9.5) px."""
     from sfzmaps.frame import spreads
 
     side = gaussian("px", 1.9, 9.5)
@@ -191,23 +150,14 @@ def measured_model():
     w, mu, sd = zip(*FIT_ARC)
     fit_arc = spreads.Family("px", tuple(v / sum(w) for v in w), mu, sd)
     return spreads.BorderModel(
-        point_side=point, point_box=point, point_arc=point, fit_side=_family("px", FIT_SIDE), fit_box=side,
-        fit_arc=fit_arc, side_off=SIDE_OFF,
-        edge_share=30 / 204,
+        point_side=point, point_box=point, point_arc=point, fit_box=side, fit_arc=fit_arc,
         corner_counts={"square": 129, "box": 3, "fillet": 72},
         box_depth=spreads.Predictive.of(np.log(BOX_DEPTHS), "log share"),
         radius=spreads.Predictive("log share", PAGE_RADII[0] - 1, (PAGE_RADII[1],), ((PAGE_RADII[2] ** 2,),)),
-        fitted_on={"source": "plan table", "pages": 51, "sides": 174},
+        fitted_on={"source": "plan table", "pages": 51},
         page_counts={"rounded": 18, "square": 33}, radius_within=RADIUS_WITHIN,
         cover_fillet=_family("log share", COVER_FILLET), cover_square=_family("log share", COVER_SQUARE),
-        cover_counts=dict(COVER_COUNTS), cover_frame=_beta_mix(COVER_FRAME), cover_near=_beta_mix(COVER_NEAR),
-        cover_far=_length_mix(COVER_FAR), side_slope=SIDE_SLOPE, side_bow=SIDE_BOW, piece_slope=PIECE_SLOPE,
-        piece_bow=PIECE_BOW, fit_edge=_family("px", FIT_EDGE), edge_off=EDGE_OFF,
-        read_outside_net_in=_family("logit", READ_OUTSIDE_NET_IN),
-        read_inside_net_in=_family("logit", READ_INSIDE_NET_IN),
-        read_outside_net_out=_family("logit", READ_OUTSIDE_NET_OUT),
-        read_inside_net_out=_family("logit", READ_INSIDE_NET_OUT), line_rate=LINE_RATE,
-        read_off=dict(READ_OFF), reading_power=READING_POWER)
+        cover_counts=dict(COVER_COUNTS))
 
 
 def gaussian(scale, mean, sd):
@@ -222,33 +172,6 @@ def _family(scale, rows):
 
     w, mu, sd = zip(*rows)
     return spreads.Family(scale, tuple(v / sum(w) for v in w), mu, sd)
-
-
-def year_model(sharing="sheet"):
-    """`measured_model` with the year's measured shape: `SHEET_ASPECT`, `YEAR_ASPECT`, under `sharing`."""
-    import dataclasses
-
-    from sfzmaps.frame import spreads
-
-    w, sd = zip(*SHEET_ASPECT)
-    df, mu, sc = YEAR_ASPECT
-    return dataclasses.replace(
-        measured_model(), sheet_aspect=spreads.Family("log ratio", tuple(v / sum(w) for v in w), (0.0,) * len(w), sd),
-        year_aspect=spreads.Predictive("log ratio", df, (mu,), ((sc ** 2,),)), year_sharing=sharing)
-
-
-def _length_mix(rows):
-    from sfzmaps.frame import spreads
-
-    w, mu, sd = zip(*rows)
-    return spreads.LengthMix(tuple(v / sum(w) for v in w), mu, sd)
-
-
-def _beta_mix(rows):
-    from sfzmaps.frame import spreads
-
-    w, a, b = zip(*rows)
-    return spreads.BetaMix(tuple(v / sum(w) for v in w), a, b)
 
 
 def make_border_page(h, w, phi, offset, border=None, wobble=None, inner_line=None, unruled=(), box=None, arcs=None,

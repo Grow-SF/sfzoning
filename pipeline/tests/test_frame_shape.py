@@ -1,74 +1,66 @@
-"""`shape.decide` end to end. Numbers come from the "Measured values the tests draw from" table of
-docs/superpowers/plans/2026-12-03-frame-from-network-border.md unless a comment says otherwise."""
-import dataclasses
+"""`shape`: the frame from the network's rectangle, its corners and blocks, end to end on synthetic pages. Numbers come
+from the measured-values table (`synthetic_frame`) unless a comment says otherwise."""
 import math
 
+import cv2
 import numpy as np
 import pytest
 from scipy import ndimage as ndi
-from synthetic_frame import RULE_READING, SIDES, make_border_page, make_page, measured_model, year_model
+from synthetic_frame import SIDES, make_border_page, make_page, measured_model
 
-from sfzmaps.frame import corners, learned, rules, shape, snap, year
+from sfzmaps.frame import corners, layout, shape, sumrect
 from sfzmaps.frame import decide as pixel
 from sfzmaps.frame.blocks import BlockBounds
+from sfzmaps.frame.border import Rect
 
 # frame offsets, px: top 81 (0.045 of 1800, the 1964 frame rule), bottom 140, left 180, right 150
 OFFS = {"top": 81.0, "bottom": 140.0, "left": 180.0, "right": 150.0}
-SIDE_MEAN, SIDE_SD = 1.9, 9.5  # "fitted side about the labelled side": median +1.9 px inward, sd 9.5 px
 # the generators' legend (150 x 110 px) and badge (60 px across), widened by half
 BOUNDS = BlockBounds(rect_max=(225.0, 165.0), ellipse_max=(90.0, 90.0))
 PARAMS = shape.Params(lam_block=1e3)  # `run.PARAMS`
-# the measured learned long-line curve
-MEASURED_CURVE = learned.Chances(rule=(-6.03, 2.17, 1.46), ink=(0.16, 1.0))
-# the year's measured frame shape (`synthetic_frame.SHEET_ASPECT`, `YEAR_ASPECT`, each sheet its own component)
-YEAR_MODEL = year_model()
 
 
-def _drawn(seed):
-    """Four border offsets (px inward of each side) drawn from the measured side spread."""
-    return dict(zip(SIDES, np.random.default_rng(seed).normal(SIDE_MEAN, SIDE_SD, 4)))
+def _patch_logits(p):
+    """One head's patch logits of page chances `p`: log of each patch's mean chances on the network's grid."""
+    rows, cols = layout.grid(p.shape[1:])
+    return [np.log(np.stack([cv2.resize(np.ascontiguousarray(c), (cols, rows), interpolation=cv2.INTER_AREA)
+                             for c in p])).astype(np.float32)]
 
 
-def _learned(p_net, lum):
-    """`learned.apply` with the measured curve."""
-    return learned.apply(p_net, lum, MEASURED_CURVE)
+def _cut(lum, p, model=None, maps=1):
+    """`shape.decide` after `shape.page_pass` on the rectangle of `p`'s patch logits, the learned chances = `p`."""
+    model = model or measured_model()
+    got = sumrect.fit(_patch_logits(p), 1.0, lum.shape)
+    page = shape.page_pass(None if got is None else got.rect, p, p, lum, model)
+    return shape.decide(p, p, lum, model, PARAMS, BOUNDS, maps, page=page)
 
 
-def test_1964_like_page_keeps_the_ocean_band_upright():
-    # 1964 sheet 4's inner line (reading 0.225, 0.414 of the span, 0.090 of the page in): the learned curve calls it
-    # frame, but the frame is decided on the network's chances; blocks still go on the learned ones
-    lum, p_net, tr = make_border_page(1800, 2400, 0.0, OFFS, border=_drawn(11), blocks=True,
-                                      inner_line=dict(share_from_edge=0.090, length_share=0.414, start_share=0.256,
-                                                      thick=11, reading=0.225))
-    p_learned = _learned(p_net, lum)
-    assert (p_learned[1:].sum(0)[tr["inner_line"]] > 0.5).all()   # the curve reads the line as frame
-    dec, cut = shape.decide(p_net, p_learned, lum, measured_model(), PARAMS, BOUNDS)
-    assert abs(cut.frame.phi) < 0.05 and ((~dec.deleted) ^ (tr["cls"] == 0)).mean() < 0.002
-    assert not dec.deleted[tr["inner_line"]].any()
-    assert sorted(b.kind for b in cut.blocks) == ["ellipse", "rect"]
-
-
-def test_decision_is_one_region_with_only_block_holes():
-    lum, p, tr = make_border_page(1800, 2400, 0.4, OFFS, border=_drawn(12), blocks=True)
-    dec, cut = shape.decide(p, p, lum, measured_model(), PARAMS, BOUNDS)
+def test_a_tilted_frame_is_cut_with_one_region_and_only_block_holes():
+    lum, p, tr = make_border_page(1800, 2400, 0.4, OFFS, blocks=True)
+    dec, cut = _cut(lum, p)
     assert sorted(b.kind for b in cut.blocks) == ["ellipse", "rect"]
     kept = ~dec.deleted
     assert not (dec.outside & dec.removed).any()
-    _, n = ndi.label(kept, structure=np.ones((3, 3)))
-    assert n == 1
-
-    def border_pieces(m):  # 4-connected pieces of m: (labels, count, labels touching the page border)
-        lab, n = ndi.label(m)
-        return lab, n, set(np.unique(np.r_[lab[0], lab[-1], lab[:, 0], lab[:, -1]])) - {0}
-
-    lab, n, border = border_pieces(dec.outside)
-    assert border == set(range(1, n + 1))  # every outside piece reaches the page border
-    lab, n, border = border_pieces(dec.deleted)
+    assert ndi.label(kept, structure=np.ones((3, 3)))[1] == 1
+    lab, n = ndi.label(dec.deleted)
+    border = set(np.unique(np.r_[lab[0], lab[-1], lab[:, 0], lab[:, -1]])) - {0}
     holes = np.isin(lab, [k for k in range(1, n + 1) if k not in border])
-    assert holes.any() and (holes <= dec.removed).all()  # the only holes are removed blocks
-    assert (kept ^ (tr["cls"] == 0)).mean() < 0.002
-    assert dec.filled_ink == 0.0 and dec.dropped_ink == 0.0
-    assert dec.removed_ink == pytest.approx(float((1 - lum)[dec.removed].sum()), rel=1e-6)
+    assert holes.any() and (holes <= dec.removed).all()        # the only holes are removed blocks
+    # within the network's own resolution: a patch is 2400 / 111 = 21.6 px
+    assert (kept ^ (tr["cls"] == 0)).mean() < 0.01
+    assert abs(cut.frame.phi - 0.4) < math.degrees(math.atan(1 / 1200)) * 4
+
+
+def test_the_frame_of_a_rectangle():
+    # a side outside the page at its edge's middle is the page edge; a rectangle with no side on the page is the page
+    h, w = 900, 1200
+    r = Rect(0.3, {"top": -400.0, "bottom": -460.0, "left": -550.0, "right": -500.0}, (h, w))
+    fr = shape.frame_of(r)
+    c = math.cos(math.radians(0.3))
+    assert fr.phi == 0.3 and fr.offset["top"] == pytest.approx(-400 + c * 450)
+    assert not fr.framed("bottom") and fr.offset["bottom"] == 0.0
+    whole = shape.frame_of(Rect(20.0, {s: -2000.0 for s in SIDES}, (h, w)))
+    assert whole.phi == 0.0 and not any(whole.framed(s) for s in SIDES)
 
 
 def _two_panel_page():
@@ -82,201 +74,53 @@ def _two_panel_page():
 
 
 def test_multi_map_page_keeps_the_per_pixel_decision():
-    # the network's chances decide (rules shared); the learned ones, all map here, would cut otherwise
     lum, p_net, panels = _two_panel_page()
-    p_learned = np.broadcast_to(np.array([0.9, 0.1, 0.0], np.float32)[:, None, None], p_net.shape).copy()
-    dec, cut = shape.decide(p_net, p_learned, lum, measured_model(), PARAMS, BOUNDS, maps=2)
-    want = pixel.decide(rules.share(p_net, lum), lum, 2)
+    dec, cut = shape.decide(p_net, p_net, lum, measured_model(), PARAMS, BOUNDS, maps=2)
+    want = pixel.decide(p_net, lum, 2)
     assert cut is None and (dec.outside == want.outside).all() and (dec.removed == want.removed).all()
-    assert (want.outside != pixel.decide(rules.share(p_learned, lum), lum, 2).outside).any()
     kept = ~dec.deleted
     for K in panels:                                   # both maps kept, the frames deleted
         assert (kept & K).sum() >= 0.999 * K.sum()
-    assert not (kept & ~(panels[0] | panels[1])).any()
 
 
-def test_a_frame_rule_half_read_as_map_does_not_tilt_the_cut():
-    # a level frame whose top rule's right half reads as map (2000-digital-su p11: deletion chance 0.97 at the left,
-    # 0.17-0.38 at the right), so the border bulges out by the rule's width there
-    lum, p, tr = make_border_page(1800, 2400, 0.0, OFFS, border=_drawn(13))
-    top = int(tr["offset"]["top"])
-    rule = np.zeros(lum.shape, bool)
-    rule[top - 5:top] = lum[top - 5:top] < 0.5  # the 5 px rule just outside the kept region
-    right = rule.copy()
-    right[:, : lum.shape[1] // 2] = False
-    p[:, right] = np.array([0.8, 0.18, 0.02], np.float32)[:, None]
-    dec, cut = shape.decide(p, p, lum, measured_model(), PARAMS, BOUNDS)
-    assert abs(cut.frame.phi) <= 0.05 and abs(cut.frame.tilt["top"]) <= 0.05
-    # the rule is cut away but for its innermost row: on a 2400 px side the straight rule's own bow is measured to
-    # ~9 px (`PIECE_BOW`), so the side takes most of the labelled sides' +1 px bow prior (`SIDE_BOW`) and its middle
-    # sits up to 1 px outward of the rule's face; the bulge this test guards against is the rule's whole 5 px
-    inner = np.zeros(lum.shape, bool)
-    inner[top - 1] = True
-    assert dec.deleted[rule & ~inner].all(), (~dec.deleted[rule & ~inner]).sum()
-
-
-def test_a_page_read_all_outside_keeps_the_page_and_ranks_first():
+def test_a_page_read_all_outside_keeps_the_page():
     lum, _, _ = make_border_page(900, 1200, 0.0, OFFS)
     p = np.broadcast_to(np.array([0.1, 0.9, 0.0], np.float32)[:, None, None], (3, 900, 1200)).copy()
-    model = measured_model()
-    dec, cut = shape.decide(p, p, lum, model, PARAMS, BOUNDS)
-    assert not dec.outside.any() and all(cut.sides[s].certainty == model.edge_share for s in SIDES)
-    assert all(cut.sides[s].kind == "page edge" and cut.sides[s].log_odds is None for s in SIDES)
-    what, log_odds, certainty = cut.least()
-    assert what in SIDES and log_odds is None and certainty == model.edge_share
+    dec, cut = _cut(lum, p)
+    assert not dec.outside.any() and not any(cut.frame.framed(s) for s in SIDES)
+    assert all(c.kind == "square" for c in cut.corners.values())
 
 
-def test_the_least_certain_is_by_log_odds_else_logit():
-    # a side at log odds 0.5 vs a corner with no log odds at certainty 0.6 (logit 0.41): the corner is less certain;
-    # sole candidates (certainty 1, no log odds) never are
-    def side(log_odds, certainty):
-        return snap.EdgeChoice("rule", 0.0, 0, certainty, log_odds, 0.0, 1.0)
+def test_the_least_certain_corner_is_by_log_odds_else_logit():
+    # a corner at log odds 0.5 against one with no log odds at certainty 0.6 (logit 0.41); NaN comes first
+    def corner(k, certainty, log_odds=None):
+        return corners.CornerChoice(k, "square", certainty, log_odds, None, 0.0)
 
-    def corner(k, certainty):
-        return corners.CornerChoice(k, "square", certainty, None, None, 0.0)
-
-    sides = {"top": side(0.5, 0.62), "bottom": side(None, 1.0), "left": side(3.0, 0.95), "right": side(None, 1.0)}
-    cs = {k: corner(k, 1.0) for k in shape.CORNERS} | {("bottom", "left"): corner(("bottom", "left"), 0.6)}
-    cut = shape.Cut(shape.Frame(), [], [], sides, cs)
+    cs = {k: corner(k, 1.0) for k in shape.CORNERS} | {("top", "left"): corner(("top", "left"), 0.62, 0.5),
+                                                       ("bottom", "left"): corner(("bottom", "left"), 0.6)}
+    cut = shape.Cut(shape.Frame(), [], [], cs)
     assert cut.least() == ("bottom left", None, 0.6)
-    cs[("bottom", "left")] = corner(("bottom", "left"), 1.0)
-    assert cut.least() == ("top", 0.5, 0.62)
-
-
-def test_a_side_or_corner_with_no_posterior_is_the_least_certain():
-    # a NaN after finite values: a plain `min` over NaN keys would skip it
-    def side(log_odds, certainty):
-        return snap.EdgeChoice("rule", 0.0, 0, certainty, log_odds, 0.0, 1.0)
-
-    sides = {"top": side(0.5, 0.62), "bottom": side(None, 1.0), "left": side(3.0, 0.95), "right": side(None, math.nan)}
-    cs = {k: corners.CornerChoice(k, "square", 1.0, None, None, 0.0) for k in shape.CORNERS}
-    cut = shape.Cut(shape.Frame(), [], [], sides, cs)
-    what, log_odds, certainty = cut.least()
-    assert what == "right" and log_odds is None and math.isnan(certainty)
-    sides["right"] = side(None, 1.0)
-    sides["left"] = side(math.nan, 0.95)
-    assert cut.least()[0] == "left"
-
-
-def test_all_ink_page_does_not_crash():
-    rng = np.random.default_rng(4)
-    p = rng.dirichlet((1.0, 1.0, 1.0), (900, 1200)).transpose(2, 0, 1).astype(np.float32)
-    lum = np.zeros((900, 1200), np.float32)
-    dec, cut = shape.decide(p, p, lum, measured_model(), PARAMS, BOUNDS)
-    # solid ink holds no thin rule (`rules.rule_labels`): every side the page edge, the page upright
-    assert all(cut.sides[s].kind == "page edge" for s in SIDES) and cut.frame.phi == 0.0
-    assert dec.outside.shape == lum.shape
+    cs[("top", "right")] = corner(("top", "right"), math.nan)
+    assert cut.least()[0] == "top right"
 
 
 def test_frameless_page_only_loses_its_blocks():
     lum, p, tr = make_page(offset=dict.fromkeys(SIDES), blocks=True)
-    dec, cut = shape.decide(p, p, lum, measured_model(), PARAMS, BOUNDS)
-    assert all(cut.frame.offset[s] == 0.0 for s in SIDES) and cut.boxes == []
+    dec, cut = _cut(lum, p)
+    assert not any(cut.frame.framed(s) for s in SIDES) and cut.boxes == []
     assert not dec.outside.any()
     truth = tr["cls"] == 2
     assert (dec.removed & truth).sum() >= 0.999 * truth.sum()
     assert (dec.removed & ~truth).sum() <= 0.05 * truth.sum()
 
 
-@pytest.fixture(scope="module")
-def synthetic_page():
-    """(lum, p) of a level page with 105 px fillets (one printed arc ring) and rules read at `RULE_READING`."""
-    lum, p, _ = make_border_page(1800, 2400, 0.0, OFFS, border=_drawn(6), arcs=dict(radius=105, rings=1, gap=10),
-                                 rule_reading=RULE_READING)
-    return lum, p
-
-
-def _in_passes(lum, p, model, sheet_year=None, rec=None):
-    """The page through the passes as its year's only sheet: (record, year, `SheetYear`, page corners, year
-    corners). `sheet_year` and `rec` replace the inferred ones when given."""
-    rec = shape.sides_pass(p, lum, model, sid=("synthetic", 1)) if rec is None else rec
-    yr = year.infer_year([rec.sheet], model)
-    sy = yr.sheets[rec.sheet.sid] if sheet_year is None else sheet_year
-    page = shape.corners_pass(rec, p, p, lum, model, sy, L_max=float(max(lum.shape)))
-    return rec, yr, sy, page, corners.year_corners([page], model)
-
-
-def test_decide_in_passes_with_a_one_sheet_year_equals_decide_alone(synthetic_page):
-    # a lone sheet weighs its pairs on the prior, and its year corners are its own: the passes cut as `decide` alone
-    # does. The synthetic frame is landscape (log aspect 0.27), 5 scales from the measured years' -0.157, where a lone
-    # sheet takes a page edge to leave the prior's tail; so the prior here is the measured one moved onto its shape
-    lum, p = synthetic_page
-    w = 2400 - OFFS["left"] - OFFS["right"]
-    h = 1800 - OFFS["top"] - OFFS["bottom"]
-    pr = YEAR_MODEL.year_aspect
-    model = dataclasses.replace(YEAR_MODEL, year_aspect=dataclasses.replace(pr, mean=(math.log(w / h),)))
-    rec, yr, sy, page, yc = _in_passes(lum, p, model)
-    assert sy.in_year and yc.post_u is not None
-    dec, cut = shape.decide(p, p, lum, model, PARAMS, BOUNDS, record=rec, sheet_year=sy, year_corners=yc,
-                            page_corners=page, year_frame=yr)
-    dec0, cut0 = shape.decide(p, p, lum, model, PARAMS, BOUNDS)
-    assert (dec.outside == dec0.outside).all() and (dec.removed == dec0.removed).all()
-    assert {s: c.position for s, c in cut.sides.items()} == {s: c.position for s, c in cut0.sides.items()}
-    assert {c: (g.kind, g.box, g.radius) for c, g in cut.corners.items()} == {
-        c: (g.kind, g.box, g.radius) for c, g in cut0.corners.items()}
-    assert all(g.kind == "fillet" for g in cut.corners.values())
-    assert cut0.year is None
-    assert cut.year == dict(aspect=yr.aspect, aspect_sd=yr.aspect_sd, p_round=yc.p_round)
-
-
-def test_decide_takes_the_years_sides(synthetic_page):
-    # a SheetYear giving each side its runner-up candidate on its own half of the page (the outer bar): the cut sits
-    # there at the middle row and column (level page: across = px row or column less half the page size)
-    lum, p = synthetic_page
-    rec = shape.sides_pass(p, lum, YEAR_MODEL, sid=("synthetic", 1))
-    runner = {s: sorted((c for c in rec.cands[s] if snap.INWARD[s] * c.inner < 0), key=lambda c: -c.score)[1]
-              for s in SIDES}
-    sides = {s: snap.EdgeChoice(c.kind, c.inner, c.line, 0.9, 1.0, c.offset, c.coverage) for s, c in runner.items()}
-    rec, yr, sy, page, yc = _in_passes(lum, p, YEAR_MODEL, year.SheetYear(True, sides), rec=rec)
-    dec, cut = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, record=rec, sheet_year=sy, year_corners=yc,
-                            page_corners=page, year_frame=yr)
-    own = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS)[1].sides
-    with pytest.raises(ValueError):  # page corners from another frame
-        shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, record=rec,
-                     sheet_year=year.SheetYear(True, year.own_choice(rec.sheet, YEAR_MODEL)), year_corners=yc,
-                     page_corners=page, year_frame=yr)
-    h, w = lum.shape
-    rows = np.flatnonzero(~dec.deleted[:, w // 2])
-    cols = np.flatnonzero(~dec.deleted[h // 2])
-    kept = {"top": rows[0], "bottom": rows[-1] + 1, "left": cols[0], "right": cols[-1] + 1}
-    centre = {"top": h / 2, "bottom": h / 2, "left": w / 2, "right": w / 2}
-    for s in SIDES:
-        assert (cut.sides[s].kind, cut.sides[s].line) == (runner[s].kind, runner[s].line)
-        assert cut.sides[s].position != own[s].position
-        assert abs(kept[s] - (centre[s] + runner[s].inner)) <= 1.0, (s, kept[s], centre[s] + runner[s].inner)
-
-
-def test_a_sheet_40_px_short_takes_the_years_corners_and_its_own_rules(synthetic_page):
-    # five sheets whose frames are 40 px taller than this page's rule pair (as 1972 p17 measures against its year)
-    # and a square year (radius 300 px vs the page's 105 px fillets): the page is in the year, loses its fillets and
-    # keeps its own printed rules
-    lum, p = synthetic_page
-    rec = shape.sides_pass(p, lum, YEAR_MODEL, sid=("synthetic", 1))
-    taller = {**rec.cands, "bottom": [dataclasses.replace(c, inner=c.inner + 40.0) for c in rec.cands["bottom"]]}
-    yr = year.infer_year([rec.sheet] + [year.sheet_sides(("synthetic", k), rec.shape, taller) for k in range(2, 7)],
-                         YEAR_MODEL)
-    sy = yr.sheets[rec.sheet.sid]
-    assert sy.in_year
-    page = shape.corners_pass(rec, p, p, lum, YEAR_MODEL, sy, L_max=float(max(lum.shape)))
-    yc = corners.year_corners([page], YEAR_MODEL)
-    at = np.zeros(len(yc.u))
-    at[int(np.argmin(np.abs(np.exp(yc.u) * page.L - 300.0)))] = 1.0
-    square = dataclasses.replace(yc, log_round=-math.inf, log_square=0.0, post_u=at)
-    _, cut = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, record=rec, sheet_year=sy, year_corners=square,
-                          page_corners=page, year_frame=yr)
-    _, alone = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS)
-    assert all(c.kind == "fillet" for c in alone.corners.values())
-    assert all(c.kind != "fillet" for c in cut.corners.values())
-    assert {s: (c.kind, c.position) for s, c in cut.sides.items()} == {
-        s: (c.kind, c.position) for s, c in alone.sides.items()}
-
-
-def test_a_page_with_no_map_region_has_no_year():
-    # no map region: no sides pass, and given a year its cut records none
-    lum, _, _ = make_border_page(900, 1200, 0.0, OFFS)
-    p = np.broadcast_to(np.array([0.1, 0.9, 0.0], np.float32)[:, None, None], (3, 900, 1200)).copy()
-    assert shape.sides_pass(p, lum, YEAR_MODEL) is None
-    yr = year.infer_year([], YEAR_MODEL)
-    _, cut = shape.decide(p, p, lum, YEAR_MODEL, PARAMS, BOUNDS, year_corners=corners.year_corners([], YEAR_MODEL),
-                          year_frame=yr)
-    assert cut.year is None
+def test_a_one_page_year_decides_its_corners_as_alone():
+    lum, p, _ = make_border_page(1800, 2400, 0.0, OFFS, arcs=dict(radius=105, rings=1, gap=10))
+    model = measured_model()
+    page = shape.page_pass(sumrect.fit(_patch_logits(p), 1.0, lum.shape).rect, p, p, lum, model)
+    year = corners.year_corners([page.corners], model)
+    _, alone = shape.decide(p, p, lum, model, PARAMS, BOUNDS, page=page)
+    _, in_year = shape.decide(p, p, lum, model, PARAMS, BOUNDS, page=page, year_corners=year)
+    assert {c: (g.kind, g.radius) for c, g in alone.corners.items()} == \
+        {c: (g.kind, g.radius) for c, g in in_year.corners.items()}
+    assert in_year.year == {"p_round": year.p_round} and alone.year is None

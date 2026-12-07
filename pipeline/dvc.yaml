@@ -1635,13 +1635,11 @@ stages:
       - src/sfzmaps/frame/layout.py
       - src/sfzmaps/frame/learned.py
       - src/sfzmaps/frame/measure.py
-      - src/sfzmaps/frame/rules.py
       - src/sfzmaps/frame/run.py
       - src/sfzmaps/frame/scores.py
       - src/sfzmaps/frame/shape.py
-      - src/sfzmaps/frame/snap.py
       - src/sfzmaps/frame/spreads.py
-      - src/sfzmaps/frame/year.py
+      - src/sfzmaps/frame/sumrect.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/threads.py
       - pyproject.toml

@@ -1,15 +1,13 @@
-"""The frame cut of a one-map page: a rectangle fitted to the network's border, its sides snapped to printed rules.
+"""The frame cut of a one-map page: the network's rectangle, its corners and its removed blocks.
 
-`decide`, every number from the measured `spreads.BorderModel`:
-1. the largest region with p0 >= p1 + p2 in the network's chances (no long-line curve) and its contour (`border`);
-2. one rectangle fitted to it by EM, tilt included (`border.fit_rectangle`);
-3. each side onto a rule line, read on the learned chances, or the page edge (`snap`); per axis the best pair
-   (`year.own_choice`) or, in a year, the pairs that fit the year's frame shape (`year.infer_year`);
-4. each corner square, a legend box or a fillet (`corners.decide_corners`), the year's style on a sheet in the year;
-5. removed blocks inside the cut on the learned chances (`blocks`), cost D = ink x (p0 - p1 - p2), D > 0 cheaper kept;
-6. kept: the largest 8-connected piece, removed blocks its only holes.
-Over a series: `sides_pass` per page, `year.infer_year`, `corners_pass` per page, `corners.year_corners`, `decide`.
-Typed numbers: `Params.lam_block`, the block bounds, `rules.ANGLE_MAX`. Several maps: `decide.decide` per pixel.
+1. the rectangle (`sumrect.fit`, on the network's logits) as the frame (`frame_of`): a side whose line lies outside
+   the page at the page edge's middle is the page edge and cuts nothing; a rectangle with no side on the page is the
+   page itself (tilt 0: nothing on the page says how it turns);
+2. each corner square, a legend box or a fillet (`corners`), the year's style and radius on a page in a year;
+3. removed blocks inside the cut on the learned chances (`blocks`), cost D = ink x (p0 - p1 - p2), D > 0 cheaper kept;
+4. kept: the largest 8-connected piece, removed blocks its only holes.
+Over a series: `page_pass` per page (frame, border points' shares, corner evidence), `corners.year_corners`, then
+`decide`. Typed numbers: `Params.lam_block`, the block bounds. Several maps: `decide.decide` per pixel.
 """
 
 from __future__ import annotations
@@ -22,20 +20,14 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from sfzmaps.frame import blocks as blk
-from sfzmaps.frame import border, corners, rules, snap, year
+from sfzmaps.frame import border, corners
 from sfzmaps.frame import decide as pixel
-from sfzmaps.frame.geometry import (
-    CORNERS,
-    SIDES,
-    CornerBox,
-    Frame,
-    boxes_mask,
-    cost_field,
-    half,
-)
+from sfzmaps.frame.border import Rect, RectFit
+from sfzmaps.frame.geometry import CORNERS, SIDES, CornerBox, Frame, boxes_mask, cost_field, half
 from sfzmaps.frame.spreads import BorderModel
 
 log = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class Params:
@@ -46,23 +38,19 @@ class Params:
 
 @dataclass
 class Cut:
-    """A page's frame decision: `frame` (fillet radii in `Frame.arc`), corner `boxes`, removed `blocks`, each side's
-    and corner's choice. With a year: `year` the year's `aspect`, `aspect_sd` (`year.Year`: log(W / H) of its frame)
-    and `p_round` (`corners.YearCorners`), each None where not given; None for a page decided alone."""
+    """A page's frame decision: `frame` (fillet radii in `Frame.arc`), corner `boxes`, removed `blocks`, each corner's
+    choice; `year` {"p_round"} of the year's corners (`corners.YearCorners`), None for a page decided alone."""
 
     frame: Frame
     boxes: list[CornerBox]
     blocks: list[blk.Block]
-    sides: dict[str, snap.EdgeChoice]
     corners: dict[tuple, corners.CornerChoice]
     year: dict | None = None
 
     def least(self) -> tuple[str, float | None, float]:
-        """(what, log_odds, certainty) of the least certain side or corner ("top", "top left").
-
-        Ordered by `_odds`, then certainty; a NaN in either comes first. Ties: sides in `SIDES` order, then corners."""
-        items = [(s, c.log_odds, c.certainty) for s, c in self.sides.items()]
-        items += [(" ".join(k), c.log_odds, c.certainty) for k, c in self.corners.items()]
+        """(what, log_odds, certainty) of the least certain corner ("top left"), by `_odds` then certainty; a NaN in
+        either comes first. Ties: `CORNERS` order."""
+        items = [(" ".join(k), c.log_odds, c.certainty) for k, c in self.corners.items()]
 
         def key(t):
             odds = _odds(t[1], t[2])
@@ -83,6 +71,18 @@ def _odds(log_odds: float | None, certainty: float) -> float:
     return math.log(certainty) - math.log1p(-certainty)
 
 
+def frame_of(rect: Rect) -> Frame:
+    """The frame of a rectangle: per side its offset inward of the page edge's middle, beta + cos(phi) half(side)
+    (`geometry`), the page edge (offset 0, cuts nothing) where that is <= 0; with no side on the page, the page
+    (`Frame()`, tilt 0)."""
+    h, w = rect.shape
+    c = math.cos(math.radians(rect.phi))
+    off = {s: rect.beta[s] + c * half(s, h, w) for s in SIDES}
+    if not any(v > 0 for v in off.values()):
+        return Frame()
+    return Frame(rect.phi, {s: (v if v > 0 else 0.0) for s, v in off.items()})
+
+
 def _one_region(K: np.ndarray, removed: np.ndarray) -> np.ndarray:
     """The largest 8-connected piece of `K & ~removed` (a box or block can cut a piece off; the map is one region)."""
     inside = K & ~removed
@@ -94,92 +94,37 @@ def _one_region(K: np.ndarray, removed: np.ndarray) -> np.ndarray:
     return comp == int(np.argmax(sizes))
 
 
-def _page(shape: tuple[int, int], model: BorderModel) -> tuple[Frame, dict, dict]:
-    """(frame, sides, corners) of a page with no map region: every side the page edge at certainty
-    `model.edge_share`, no log odds; every corner square, certainty 1."""
-    h, w = shape
-    rect = border.Rect(0.0, {s: -half(s, h, w) for s in SIDES}, (int(h), int(w)))
-    sides = {s: snap.EdgeChoice("page edge", snap.page_edge_across(rect, s, rect.ends(s)), None,
-                                float(model.edge_share), None, 0.0, 1.0) for s in SIDES}
-    cs = {c: corners.CornerChoice(c, "square", 1.0, None, None, 0.0) for c in CORNERS}
-    return Frame(), sides, cs
-
-
-@dataclass
-class SidesRecord:
-    """A page's `sides_pass`, reused by the later passes: border `points` ((N, 2) page x, y), the rectangle `fit`,
-    rule `lines` in its frame, each side's `cands`, the page `shape` (h, w), the pair options `sheet`
-    (`year.sheet_sides`) and the rule `labels` (`rules.rule_labels`; `decide` reuses them for the blocks)."""
-
-    points: np.ndarray
-    fit: border.RectFit
-    lines: list[snap.RuleLine]
-    cands: dict[str, list[snap.Candidate]]
-    shape: tuple[int, int]
-    sheet: year.SheetSides
-    labels: tuple[np.ndarray, int]
-
-
-def _no_region(pts: np.ndarray) -> bool:
-    """True with no border points, or all on one row or column (no rectangle fits)."""
-    return len(pts) == 0 or not (np.ptp(pts[:, 0]) > 0 and np.ptp(pts[:, 1]) > 0)
-
-
-def sides_pass(p_net: np.ndarray, lum: np.ndarray, model: BorderModel, labels: tuple[np.ndarray, int] | None = None,
-               sid: tuple = (), turned: bool = False) -> SidesRecord | None:
-    """Steps 1-3 of the module on one page, as sheet `sid` of its year; None with no map region (then the page stays
-    out of the year and `decide` cuts it at the page edges).
-
-    `p_net` (3, h, w): the network's chances, for the border and the rule lines' readings (as `measure.side_rows`
-    measured them). The page edge sits at the paper's edge (`snap.paper_runs`). `labels`: `rules.rule_labels(lum)`,
-    computed when None. `turned`: the scan lies on its side (`year.SheetSides`)."""
-    if labels is None:
-        labels = rules.rule_labels(lum)
-    lum = np.asarray(lum, np.float32)
-    shape = (int(lum.shape[0]), int(lum.shape[1]))
-    pts = border.border_points(border.network_kept(p_net))
-    if _no_region(pts):
-        return None
-    fit = border.fit_rectangle(pts, shape, model.point_side)
-    lines = snap.rule_lines(labels, lum, p_net, fit.rect)
-    cands = snap.candidates_of(fit, lines, model, shape, snap.paper_runs(lum, shape))
-    return SidesRecord(pts, fit, lines, cands, shape, year.sheet_sides(sid, shape, cands, turned), labels)
-
-
-def _framed(record: SidesRecord, model: BorderModel,
-            sheet_year: year.SheetYear | None) -> tuple[Frame, dict[str, snap.EdgeChoice]]:
-    """(frame, sides) snapped (`snap.snap_frame`) on `sheet_year.sides`, or with no year on `year.own_choice`."""
-    chosen = year.own_choice(record.sheet, model) if sheet_year is None else sheet_year.sides
-    return snap.snap_frame(record.fit, record.lines, record.shape, chosen, model)
-
-
 def _net_out(p_net: np.ndarray) -> np.ndarray:
     """Bool, the network's outside: p1 + p2 > p0."""
     return np.asarray(p_net[0]) < np.asarray(p_net[1]) + np.asarray(p_net[2])
 
 
-def corners_pass(record: SidesRecord, p_net: np.ndarray, p_read: np.ndarray, lum: np.ndarray, model: BorderModel,
-                 sheet_year: year.SheetYear, L_max: float) -> corners.PageCorners:
-    """The page's corner evidence (`corners.corner_evidence`) on the frame `decide` snaps for `sheet_year`.
+@dataclass
+class PagePass:
+    """A page's first pass, reused by `decide`: its `frame` (`frame_of`), the rectangle with its border points'
+    shares `fit` (`border.side_shares`), the network's border `points` ((N, 2) page x, y) and its corner evidence
+    `corners` (`corners.corner_evidence`)."""
 
-    `L_max`: the largest long side of the year's pages, px (sets the radius grid). `p_net`: the network's chances, for
-    the corner pieces; `p_read`: the learned chances, for the arc strokes' readings. `PageCorners.frame` records the
-    frame; `decide` refuses evidence from another frame."""
-    frame, _ = _framed(record, model, sheet_year)
-    return corners.corner_evidence(frame, record.fit, _net_out(p_net), record.points, np.asarray(lum, np.float32),
-                                   p_read, record.lines, model, record.shape, L_max=L_max)
+    frame: Frame
+    fit: RectFit
+    points: np.ndarray
+    corners: corners.PageCorners
 
 
-def _year_of(year_frame: year.Year | None, year_corners: corners.YearCorners | None) -> dict | None:
-    """`Cut.year` (see `Cut`); None with neither given."""
-    if year_frame is None and year_corners is None:
+def page_pass(rect: Rect | None, p_net: np.ndarray, p_learned: np.ndarray, lum: np.ndarray, model: BorderModel,
+              L_max: float | None = None) -> PagePass | None:
+    """The page's `PagePass` on its rectangle `rect` (None: no map region, and None back). `p_net` (3, h, w): the
+    network's chances (border points, corner pieces); `p_learned`: the learned chances (arc readings); `L_max`: the
+    year's largest page side, px (the radius grid's reference; None: the frame's long side)."""
+    if rect is None:
         return None
-    out = dict.fromkeys(("aspect", "aspect_sd", "p_round"))
-    if year_frame is not None:
-        out.update(aspect=year_frame.aspect, aspect_sd=year_frame.aspect_sd)
-    if year_corners is not None:
-        out["p_round"] = year_corners.p_round
-    return out
+    lum = np.asarray(lum, np.float32)
+    shape = (int(lum.shape[0]), int(lum.shape[1]))
+    pts = border.border_points(border.network_kept(p_net))
+    fit = border.side_shares(pts, rect, model.point_side)
+    frame = frame_of(rect)
+    ev = corners.corner_evidence(frame, fit, _net_out(p_net), pts, lum, p_learned, model, shape, L_max=L_max)
+    return PagePass(frame, fit, pts, ev)
 
 
 def decide(
@@ -190,56 +135,36 @@ def decide(
     params: Params,
     bounds: blk.BlockBounds,
     maps: int = 1,
-    labels: tuple[np.ndarray, int] | None = None,
-    record: SidesRecord | None = None,
-    sheet_year: year.SheetYear | None = None,
+    page: PagePass | None = None,
     year_corners: corners.YearCorners | None = None,
-    page_corners: corners.PageCorners | None = None,
-    year_frame: year.Year | None = None,
 ) -> tuple[pixel.Decision, Cut | None]:
     """(Decision, Cut) of a page of luminance `lum` in [0, 1] (see the module).
 
-    `p_net` (3, h, w): the network's calibrated chances (map, outside, removed block), no long-line curve; they
-    decide the frame and corners and read the rule lines. `p_learned`: the learned chances (`learned.apply`); they
-    give the arc readings and, with rules shared (`rules.share`), the removed blocks. `labels`:
-    `rules.rule_labels(lum)`; else the record's, else computed. `maps` > 1: the per-pixel cut on `p_net` with rules
-    shared, Cut None.
-
-    Year inputs, all None for a page alone: `record` its `sides_pass` (computed when None); `sheet_year` its sides
-    (`year.infer_year`; None: its own choice); `year_corners` the year's corner style, used when `sheet_year.in_year`;
-    `page_corners` its `corners_pass` for `sheet_year` (computed when None; ValueError if from another frame);
-    `year_frame` the `year.Year`, recorded in `Cut.year`. A page with no map region gets the page edges and no
-    `year`."""
-    if labels is None:
-        labels = record.labels if record is not None else rules.rule_labels(lum)
+    `p_net` (3, h, w): the network's calibrated chances (map, outside, removed block); `p_learned`: the learned chances
+    (`learned.apply`), for the arc readings and the removed blocks. `maps` > 1: the per-pixel cut on `p_net`, Cut None.
+    `page`: its `page_pass` (None: no map region, the frame is the four page edges and every corner square);
+    `year_corners`: its year's corner style and radius (None: the page's own)."""
     if maps > 1:
         log.info("%d maps on the page: the per-pixel decision (the frame cut fits one map)", maps)
-        return pixel.decide(rules.share(p_net, lum, labels), lum, maps), None
+        return pixel.decide(p_net, lum, maps), None
     lum = np.asarray(lum, np.float32)
     shape = lum.shape
-
-    if record is None:
-        record = sides_pass(p_net, lum, model, labels)
-    if record is None:
+    if page is None:
         log.info("no map region in the network's chances: the frame is the four page edges")
-        frame, sides, cs = _page(shape, model)
-        boxes = []
+        frame, boxes = Frame(), []
+        cs = {c: corners.CornerChoice(c, "square", 1.0, None, None, 0.0) for c in CORNERS}
     else:
-        frame, sides = _framed(record, model, sheet_year)
-        if page_corners is not None and page_corners.frame != frame:
-            raise ValueError("the page corners were computed on another frame than the sides given decide")
-        shared = sheet_year is not None and sheet_year.in_year and year_corners is not None
-        cs = corners.decide_corners(frame, record.fit, _net_out(p_net), record.points, lum, p_learned, record.lines,
-                                    model, shape, year=year_corners if shared else None, page=page_corners)
+        frame = Frame(page.frame.phi, dict(page.frame.offset))
+        cs = corners.decide_corners(frame, page.fit, _net_out(p_net), page.points, lum, p_learned, model, shape,
+                                    year=year_corners, page=page.corners)
         for c, ch in cs.items():
             if ch.kind == "fillet":
                 frame.arc[c] = ch.radius
         boxes = [ch.box for ch in cs.values() if ch.kind == "box"]
 
     K = frame.mask(shape) & ~boxes_mask(boxes, shape)
-    p_blk = rules.share(p_learned, lum, labels)
-    D = cost_field(p_blk, lum)
-    cands = blk.candidates(p_blk, D, K, frame, bounds)
+    D = cost_field(p_learned, lum)
+    cands = blk.candidates(p_learned, D, K, frame, bounds)
     removed, bs = blk.accept(cands, D, K, params.lam_block)
     removed &= K
 
@@ -247,15 +172,11 @@ def decide(
     outside = ~kept & ~removed
     dropped = K & ~removed & ~kept
     ink = 1.0 - lum
-    dec = pixel.Decision(
-        outside,
-        removed,
-        0.0,
-        float(ink[dropped].sum(dtype=np.float64)),
-        float(ink[removed].sum(dtype=np.float64)),
-    )
-    cut = Cut(frame, boxes, bs, sides, cs, None if record is None else _year_of(year_frame, year_corners))
+    dec = pixel.Decision(outside, removed, 0.0, float(ink[dropped].sum(dtype=np.float64)),
+                         float(ink[removed].sum(dtype=np.float64)))
+    year = None if year_corners is None or page is None else {"p_round": year_corners.p_round}
+    cut = Cut(frame, boxes, bs, cs, year)
     log.info("frame: sides %s; corners %s; %d boxes, %d blocks",
-             ", ".join(f"{s} {sides[s].kind}" for s in SIDES), ", ".join(cs[c].kind for c in CORNERS), len(boxes),
-             len(bs))
+             ", ".join(f"{s} {'frame' if frame.framed(s) else 'page edge'}" for s in SIDES),
+             ", ".join(cs[c].kind for c in CORNERS), len(boxes), len(bs))
     return dec, cut
