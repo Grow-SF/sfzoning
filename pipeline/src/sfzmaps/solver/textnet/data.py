@@ -86,9 +86,8 @@ those of the whole page, cropped.
 
 A sheet's placement (`data/warp/<series>/<sheet>/transform.json`, and the correction it names) is read for the
 areas it holds out and for the sheet's scale (`ft_per_px`, the scores' feet); a detector trained on the whole of every
-map needs neither, and reads its sheets without it (`load_sheets(..., placement=False)`).  A page that has no placement
-(`load_sheets(..., placed_sheets=)`: a series placed by the stitch places only its zoning pages, `place.placed`) is read
-whole without one and holds nothing out (`SheetData.placed` False): trained on whole, never scored in feet.
+map needs neither, and reads its sheets without it (`load_sheets(..., placement=False)`).  A stage that holds areas
+out or scores in feet reads only the pages that have a placement (`load_sheets(..., placed_sheets=)`, `place.placed`).
 """
 import dataclasses
 import json
@@ -240,8 +239,6 @@ class SheetData:
                              # without the placement
     held: tuple = ()         # the areas held out (MapRect, Quarter, GridArea): no loss there, no crop centred there
     point_radius: int = READ_POINT_RADIUS   # px around each of Sol's points that are unknown (outside every word)
-    placed: bool = True      # the page has a placement; False: it has none (`load_sheets(placed_sheets=)`), so it is
-                             # read without one and holds nothing out (`hold_out`)
     line_bits: np.ndarray = dataclasses.field(default_factory=lambda: np.zeros((0, 0), np.uint8))
                              # uint8, packed as `ink_bits`: the line px (`linerules.line_px` grown by 1 px, the 8
                              # around each), for the label rule "lines-unknown"; (0, 0) until `zones.prepare` fills it
@@ -383,10 +380,8 @@ def load_sheets(series_list, hold_out_validation: bool, placement: bool = True,
     """Every sheet Terra read (`paths.TEXT_SHEETS`) of the maps in `series_list`, map by map in that order and in the
     sheets' order, with VALIDATION_AREA held out or not, with their placements or not, and with `point_radius` px
     around Sol's points unknown, and each sheet's grey levels kept with `grey` (`sheet_data`); LOAD_THREADS sheets at a time.  Stops (ValueError) when the sheet
-    lists differ from the saved answers (`boxes.check_text_sheets`) or a map has none.  `placed_sheets(series, sheets)`
-    gives those of a map's sheets that have a placement (`place.placed.placed_sheets`; None: every one): a sheet
-    without is read without one and holding nothing out (`SheetData.placed` False); one with is read as asked, a
-    missing placement file failing."""
+    lists differ from the saved answers (`boxes.check_text_sheets`) or a map has none.  With `placed_sheets(series,
+    sheets)` (`place.placed.placed_sheets`) only the sheets it gives are read."""
     if hold_out_validation and not placement:
         raise ValueError("the validation area is held out by the sheets' placements: read them (placement=True)")
     unknown = [s for s in series_list if s not in paths.TEXT_SHEETS]
@@ -402,16 +397,13 @@ def load_sheets(series_list, hold_out_validation: bool, placement: bool = True,
         for f in _other_files():
             for b in saved.answers(f"{OTHER_PASSES}/{f.name.removesuffix('.jsonl.gz')}"):
                 others.setdefault(b.get("sheet"), []).append(b)
-    jobs = [(s, name) for s in series_list for name in paths.TEXT_SHEETS[s]]
-    placed = {s: set(paths.TEXT_SHEETS[s] if placed_sheets is None else placed_sheets(s, paths.TEXT_SHEETS[s]))
-              for s in series_list}
+    jobs = [(s, name) for s in series_list
+            for name in (paths.TEXT_SHEETS[s] if placed_sheets is None else placed_sheets(s, paths.TEXT_SHEETS[s]))]
 
     def one(job):
         s, name = job
-        has = name in placed[s]
-        sd = sheet_data(s, name, hold_out_validation and has, by_sheet.get(job, []),
-                        others.get(name, []) if s == paths.SERIES_2000 else [], placement and has, point_radius, grey)
-        return sd if has else dataclasses.replace(sd, placed=False)
+        return sheet_data(s, name, hold_out_validation, by_sheet.get(job, []),
+                          others.get(name, []) if s == paths.SERIES_2000 else [], placement, point_radius, grey)
 
     with ThreadPoolExecutor(LOAD_THREADS) as pool:
         return list(pool.map(one, jobs))
@@ -419,13 +411,12 @@ def load_sheets(series_list, hold_out_validation: bool, placement: bool = True,
 
 def hold_out(sheets: list[SheetData], areas) -> list[SheetData]:
     """The sheets holding `areas` out (MapRect, Quarter, GridArea), in place of what they held; everything else, the
-    arrays too, shared with `sheets`.  A page with no placement (`SheetData.placed` False) holds nothing out; a placed
-    one read without its placement can hold nothing out (ValueError)."""
+    arrays too, shared with `sheets`.  A sheet read without its placement can hold nothing out (ValueError)."""
     areas = tuple(areas)
-    bare = [f"{sd.series} {sd.sheet}" for sd in sheets if areas and sd.placed and not sd.world.size]
+    bare = [f"{sd.series} {sd.sheet}" for sd in sheets if areas and not sd.world.size]
     if bare:
         raise ValueError(f"areas are held out by the sheets' placements: {bare[0]} was read without its placement")
-    return [dataclasses.replace(sd, held=areas if sd.placed else ()) for sd in sheets]
+    return [dataclasses.replace(sd, held=areas) for sd in sheets]
 
 
 def page_ink(sd: SheetData) -> np.ndarray:

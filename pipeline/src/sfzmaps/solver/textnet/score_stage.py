@@ -26,11 +26,9 @@ SCORES_FILE = "scores.json"
 def load_placed(series) -> tuple[list[data.SheetData], dict]:
     """The drawings of `series` that have a placement (`place.placed`), read whole, and per map how many pages are
     `scored` and how many are left out for having `no_placement`."""
-    read = data.load_sheets(series, hold_out_validation=False, placed_sheets=placed.placed_sheets)
-    sheets = [sd for sd in read if sd.placed]
-    pages = {s: {"scored": sum(sd.series == s for sd in sheets),
-                 "no_placement": sum(sd.series == s and not sd.placed for sd in read)} for s in series}
-    return sheets, pages
+    sheets = data.load_sheets(series, hold_out_validation=False, placed_sheets=placed.placed_sheets)
+    scored = {s: sum(sd.series == s for sd in sheets) for s in series}
+    return sheets, {s: {"scored": n, "no_placement": len(paths.TEXT_SHEETS[s]) - n} for s, n in scored.items()}
 
 
 def build_scores(device: str | None = None) -> dict:

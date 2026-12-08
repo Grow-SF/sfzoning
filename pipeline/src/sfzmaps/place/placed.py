@@ -1,6 +1,7 @@
 """Which of a series' pages have a placement (`data/warp/<series>/<sheet>/transform.json` and the correction it names):
-the one answer for the stages that read pages' placements file by file (the text detector's scores, the code reader's
-detectors: `solver.textnet`) and for the stage table that declares those files (`sfzmaps.build`).
+the one answer for which pages the text work that needs placements reads (the text detector's scores and trials, the
+code reader's detectors: `solver.textnet`; the other pages are left out) and for the stage table that declares their
+files (`sfzmaps.build`).
 
 A series placed by the stitch (`switch.SWITCHED`) has a placement for the sheets the stitch places: its zoning pages
 less its duplicate scans (`find.pages.series_sheets`); its other pages (height, special use, sign districts) have none.

@@ -177,15 +177,15 @@ def stages() -> dict[str, Stage]:
     # sheet only its page and Sol's label points, and of the saved answers Terra's boxes and the 2000 sheets' other
     # text passes.  Trained on the whole of each map, it reads no placement, so a warp retrains nothing; the 2000
     # pages it scores are among those it reads.  Its scores (`sfzmaps solver text-scores`) read its model and the test
-    # drawings' sheets, with the placements of those that have one (the long lines are measured in each sheet's feet;
-    # a page with none is not scored).  Both cut `runs`
-    # too: they take only its folder swap, which decides how their outputs are put in place, never what they are.  The
-    # detector's stage also cuts the placements' code (`sfzmaps.transform`, which changes often): it reads no
+    # drawings' sheets that have a placement, with it (the long lines are measured in each sheet's feet).  Both cut
+    # `runs` too: they take only its folder swap, which decides how their outputs are put in place, never what they
+    # are.  The detector's stage also cuts the placements' code (`sfzmaps.transform`, which changes often): it reads no
     # placement, so that code never runs in it, and a change there must not retrain the detector.  Which pages have a
-    # placement (`place.placed`) is one rule, read by the stages and here (`_text_placement_files`): its answer is the
-    # list of placement files declared, so it reaches a stage only through its deps, and is cut from their code (with
-    # the page tables and the switch it reads); the page tables (inputs/page_kinds.csv, the duplicate scans) are not
-    # deps either.  A change to them that changes which pages are placed changes the deps, and reruns the stage.
+    # placement (`place.placed`) is one rule, read by the stages and here (`_placed_text_files`): its answer is the
+    # list of page and placement files declared, so it reaches a stage only through its deps, and is cut from their
+    # code (with the page tables and the switch it reads); the page tables (inputs/page_kinds.csv, the duplicate
+    # scans) are not deps either.  A change to them that changes which pages are placed changes the deps, and reruns
+    # the stage.
     from sfzmaps.solver import paths
     text_cut = (*OUTPUT_NEUTRAL, "sfzmaps.solver.runs", "sfzmaps.place.placed")
     terra = "saved-reads/answers/text-on-every-sheet.jsonl.gz"
@@ -199,21 +199,21 @@ def stages() -> dict[str, Stage]:
         "solver-text-scores", (), (), ("solver-text", *(f"warp-{s}" for s in paths.TEXT_TEST_SERIES)),
         command=("solver", "text-scores"),
         reads=("data/solver/text/model.pt",
-               *_text_sheet_files("data/work", paths.TEXT_TEST_SERIES, ("page.png", "district_labels.json")),
-               *_text_placement_files(paths.TEXT_TEST_SERIES, ("transform.json", "correction.npz")), terra),
+               *_placed_text_files("data/work", paths.TEXT_TEST_SERIES, ("page.png", "district_labels.json")),
+               *_placed_text_files("data/warp", paths.TEXT_TEST_SERIES, ("transform.json", "correction.npz")), terra),
         writes=("data/solver/text-scores",), code=("sfzmaps.solver.textnet.score_stage",), cut=text_cut)
     # The code reader's detectors (`sfzmaps solver text-reader`): four, each with a quarter of the city and the
-    # answered blocks held out on every training map, by map area.  So they read, beside what the detector's stage
-    # reads, each training sheet's placement (the warp's transform.json and correction.npz, file by file; a page with
-    # none, `place.placed`, is trained on whole, holding nothing out), and for the
+    # answered blocks held out on every training map, by map area.  So they read what the detector's stage reads of
+    # each training sheet that has a placement (`place.placed`; the others are left out), and its placement (the
+    # warp's transform.json and correction.npz, file by file), and for the
     # answered blocks what `codereader.labels.load_labels` reads: the prints (prints.parquet and the Terra boxes), the
     # lots (each grid px's nearest lot and each lot's block) and the owner's answers (the code-check cases).
     code_check = "inputs/code-check-2000"
     out["solver-text-reader"] = Stage(
         "solver-text-reader", (), (), ("solver-lots", "solver-prints", *(f"warp-{s}" for s in paths.TEXT_TRAIN_SERIES)),
         command=("solver", "text-reader"),
-        reads=(*_text_sheet_files("data/work", paths.TEXT_TRAIN_SERIES, ("page.png", "district_labels.json")),
-               *_text_placement_files(paths.TEXT_TRAIN_SERIES, ("transform.json", "correction.npz")), terra,
+        reads=(*_placed_text_files("data/work", paths.TEXT_TRAIN_SERIES, ("page.png", "district_labels.json")),
+               *_placed_text_files("data/warp", paths.TEXT_TRAIN_SERIES, ("transform.json", "correction.npz")), terra,
                "saved-reads/answers/experiments-2000/text-positions", "data/solver/prints/prints.parquet",
                "data/solver/prints/terra_boxes.json", "data/solver/lots/lots.npz", "data/solver/lots/table.parquet",
                f"{code_check}/codecheck_cases_published.json", f"{code_check}/codecheck_answers.json"),
@@ -549,15 +549,13 @@ def _text_sheet_files(root: str, series_list, names: tuple[str, ...]) -> tuple[s
     return tuple(f"{root}/{s}/{sheet}/{name}" for s in series_list for sheet in paths.TEXT_SHEETS[s] for name in names)
 
 
-def _text_placement_files(series_list, names: tuple[str, ...]) -> tuple[str, ...]:
-    """data/warp/<series>/<sheet>/<name> for each series of `series_list`, each sheet Terra read of it
-    (`paths.TEXT_SHEETS`) that has a placement (`place.placed.placed_sheets`, the rule the stages read the placements
-    by, on the tree's own page tables, pipeline/inputs: dvc.yaml is the commit's, as `_present`) and each of `names`:
-    by series, then by sheet."""
+def _placed_text_files(root: str, series_list, names: tuple[str, ...]) -> tuple[str, ...]:
+    """`_text_sheet_files` of only the sheets that have a placement (`place.placed.placed_sheets`, the rule the stages
+    read their pages by, on the tree's own page tables, pipeline/inputs: dvc.yaml is the commit's, as `_present`)."""
     from sfzmaps.place import placed
     from sfzmaps.solver import paths
     inputs = config.PIPELINE_DIR / "inputs"
-    return tuple(f"data/warp/{s}/{sheet}/{name}" for s in series_list
+    return tuple(f"{root}/{s}/{sheet}/{name}" for s in series_list
                  for sheet in placed.placed_sheets(s, paths.TEXT_SHEETS[s], inputs) for name in names)
 
 

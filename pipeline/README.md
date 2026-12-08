@@ -685,21 +685,20 @@ sheet's own feet: a stand-in for district-line ink called text, which needs the 
 that have a placement are scored (`place.placed`: of a series placed by the stitch, its zoning pages less duplicates;
 every page of another series), since the scores need the sheet's scale; `pages` in `scores.json` says, per map, how
 many pages were scored (`scored`) and how many were left out for having none (`no_placement`). It reads the model and,
-of each test sheet, `page.png` and `district_labels.json`, and of each placed one `transform.json` and
-`correction.npz` (for the sheet's scale), file by file. Nothing in it is a time: the same chances give the same bytes.
+of each placed test sheet, `page.png`, `district_labels.json`, `transform.json` and `correction.npz` (for the sheet's
+scale), file by file. Nothing in it is a time: the same chances give the same bytes.
 
 **The code reader's detectors** (`sfzmaps solver text-reader [--device cpu|mps]`, stage `solver-text-reader`, after
 `solver-lots`, `solver-prints` and the training maps' warps; `solver/textnet/reader_stage.py`) are four more
 detectors, one per quarter of the city, for the code reader alone (`solver/codereader/`): the walls' detector trained
 on every px, so at each label its kind and direction are fitted to Terra's box, not predicted. Each is trained by the
-stage's recipe (`stage.DEFAULT_RECIPE`, seed 0) on all 87 training sheets with its quarter held out (`grid.quarter_of`,
+stage's recipe (`stage.DEFAULT_RECIPE`, seed 0) on the training sheets with its quarter held out (`grid.quarter_of`,
 the solve's split), and the answered blocks held out of all four (every block the owner's code-check answers reach,
 `codereader.labels.held_out_blocks`; a px is in one when the nearest lot, `lots.npz` `grown`, of the grid px holding its
 map point is). Both are held out by map area on every training map at once, through each px's map point, as a trial
 holds the validation area out (`data.SheetData.held`). A training page with no placement (`place.placed`: of a series
-placed by the stitch, a page not typed zoning, such as 1964's and 1968's height and special-use pages) is trained on
-whole by all four, nothing held out, and all its code words are measured for the radius below; `held.json` lists those
-pages (`no_placement`). Around each of Sol's points the unknown disc reaches the longest
+placed by the stitch, a page not typed zoning, such as 1964's and 1968's height and special-use pages) is left out:
+which of its px lie in a held-out area is not known. Around each of Sol's points the unknown disc reaches the longest
 printed code word, not 30 px, so a point label's whole word is taught neither way: the longest of the training maps'
 Terra words of kind "zoning code" whose centre is in no answered block, in page px, rounded up, one radius for every
 map. Then every 2000 sheet is scored, each px by the detector whose held-out quarter holds it (`predict.outputs`). It
@@ -709,7 +708,7 @@ writes `data/solver/text-reader/`: `models/<q>.pt`; per sheet `<sheet>/chance.pn
 (the quarters, the answered blocks, the radius and the word that set it, the recipe and the seed); and `scores.json`
 (each detector on its own quarter of the 2000 sheets: words found by kind and the ink px's scores, as
 `textnet.scores` counts them, the long lines aside). The four trainings and the scoring run in one exclusive turn on
-the GPU. Its reads are each training sheet's page, Sol's points and, when it has one, its placement (`transform.json`,
+the GPU. Its reads are each placed training sheet's page, Sol's points and placement (`transform.json`,
 `correction.npz`), Terra's boxes and the other passes, and for the answered blocks the prints (`prints.parquet`, `terra_boxes.json`), the
 lots (`lots.npz`, `table.parquet`) and the code-check cases and answers. The same inputs give the same bytes (the
 `.npz` files are written with a fixed date).
@@ -784,8 +783,8 @@ with Terra's word (174 labels) it reads 0.851; boxes merged with linework read 0
 recipe is chosen; it is no stage. `--set` (repeatable) makes one recipe from settings over the old recipe (the quarter models', `Recipe()`), and each
 `--recipe` another (its settings apart by spaces; `default` for the old recipe; `stage`, alone or first, starts from the
 stage's recipe instead, as in `"stage iterations=2000"`); with neither, the old recipe. Two that are one
-recipe (prefetch aside) are a usage error: they would write one folder. The training sheets are read once with the
-validation area held out; then each recipe in turn trains and predicts in its own exclusive GPU turn (only the tiles
+recipe (prefetch aside) are a usage error: they would write one folder. The training sheets that have a placement
+(`place.placed`; the others are left out) are read once with the validation area held out; then each recipe in turn trains and predicts in its own exclusive GPU turn (only the tiles
 holding validation px) and is scored on the validation area (the long lines found once per sheet for all of them).
 Each writes `data/solver/experiments/text-<Recipe.name()>/` (`-train=<maps>` after it when `--train-series` names
 some of the training maps only, `-seed=N` for a seed other than 0): `model.pt`, `recipe.json`, `scores.json` (the

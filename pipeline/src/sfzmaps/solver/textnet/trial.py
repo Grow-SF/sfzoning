@@ -1,5 +1,6 @@
 """Trying recipes for the text detector (`sfzmaps solver text-trial`): each trained on every sheet Terra read of the
-training maps (`paths.TEXT_TRAIN_SERIES`, or some of them: `training_maps`) with the validation area held out, and
+training maps (`paths.TEXT_TRAIN_SERIES`, or some of them: `training_maps`) that has a placement (`place.placed`; the
+others are left out) with the validation area held out, and
 scored on that area alone (and, when asked, on whole test drawings).  Not a stage: each recipe's run goes in its own
 experiment folder (`folder`: data/solver/experiments/text-<Recipe.name()>/, with -train=<maps> after it when trained
 on some of the maps only and -seed=<n> for a seed other than 0), never a stage's output and never shipped:
@@ -271,8 +272,7 @@ def run_trials(recipes: list[train.Recipe], device: str | None = None, seed: int
             _check_saved(out / FILES[0], r, seed)
     t0 = time.perf_counter()
     sheets = data.load_sheets(maps, hold_out_validation=True, placed_sheets=placed.placed_sheets)
-    placed_only = [sd for sd in sheets if sd.placed]     # a page with no placement has no validation area
-    scopes = validation_scopes(placed_only)
+    scopes = validation_scopes(sheets)
     test_sheets, test_pages = score_stage.load_placed(tests) if tests else ([], {})
     lines = read_line_masks(sheets + test_sheets)
     load = (time.perf_counter() - t0) / 60
@@ -301,7 +301,7 @@ def run_trials(recipes: list[train.Recipe], device: str | None = None, seed: int
             t0 = time.perf_counter()
             train.settle_torch()
             net = predict.load_model(work / FILES[0], device)
-            chances = validation_chances(net, placed_only, scopes, device)
+            chances = validation_chances(net, sheets, scopes, device)
             minutes["predict"] = (time.perf_counter() - t0) / 60
             t0 = time.perf_counter()
             test_chances = {(sd.series, sd.sheet): predict.chance(net, data.page_ink(sd), device)
@@ -309,8 +309,8 @@ def run_trials(recipes: list[train.Recipe], device: str | None = None, seed: int
             test_seconds = time.perf_counter() - t0
             del net
         t0 = time.perf_counter()
-        got = scores.score_sheets(chances, "validation", placed_only)
-        keep_line_masks(placed_only)
+        got = scores.score_sheets(chances, "validation", sheets)
+        keep_line_masks(sheets)
         minutes["score"] = (time.perf_counter() - t0) / 60
         del chances
         tested = None

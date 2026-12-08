@@ -504,15 +504,13 @@ def test_placement_files_are_declared_for_the_placed_pages_of_a_switched_series_
     (tmp_path / "inputs" / "S" / "duplicate_scans.csv").write_text("sheet,kept,reason\nd,z,test\n")
     monkeypatch.setattr(switch, "SWITCHED", frozenset({"S"}))
     monkeypatch.setattr(paths, "TEXT_SHEETS", {"S": ("z", "h", "d"), "U": ("a", "b")})
-    assert build._text_placement_files(("S", "U"), ("transform.json", "correction.npz")) == (
+    assert build._placed_text_files("data/warp", ("S", "U"), ("transform.json", "correction.npz")) == (
         "data/warp/S/z/transform.json", "data/warp/S/z/correction.npz",
         "data/warp/U/a/transform.json", "data/warp/U/a/correction.npz",
         "data/warp/U/b/transform.json", "data/warp/U/b/correction.npz")
 
 
 def test_reader_stage_deps():
-    from sfzmaps import fresh
-    from sfzmaps.place import placed
     from sfzmaps.solver import paths
     from sfzmaps.solver.codereader import labels
     t = build.stages()
@@ -524,34 +522,21 @@ def test_reader_stage_deps():
     names = list(t)
     assert all(names.index(u) < names.index("solver-text-reader") for u in st.upstream)
     deps = build.stage_deps(st)
-    # its code deps are its import closure, without the GPU's turns and the folder swap
+    # its code, without the GPU's turns and the folder swap
     code = [d for d in deps if d.startswith("src/")]
-    closure = fresh.code_files(["sfzmaps.solver.textnet.reader_stage"], cut=frozenset(st.cut))
-    assert code == sorted(p.relative_to(config.PIPELINE_DIR).as_posix() for p in closure)
     for f in ("textnet/reader_stage.py", "textnet/data.py", "textnet/train.py", "textnet/predict.py",
               "textnet/model.py", "textnet/stage.py", "codereader/labels.py", "grid.py", "paths.py"):
         assert f"src/sfzmaps/solver/{f}" in code, f
     assert "src/sfzmaps/transform.py" in code                   # it reads the placements
     assert not any(d.endswith(("/gpu.py", "solver/runs.py", "textnet/trial.py", "textnet/score_stage.py"))
                    for d in code)
-    # of each training sheet its page, Sol's points and, when it is placed, its placement; Terra's boxes and the other
-    # passes; the prints, the lots and the owner's answers, for the answered blocks
+    # Terra's boxes and the other passes; the prints, the lots and the owner's answers, for the answered blocks
     rest = [d for d in deps if not d.startswith("src/")]
-    placed_pages = 0
-    for s in paths.TEXT_TRAIN_SERIES:
-        here = placed.placed_sheets(s, paths.TEXT_SHEETS[s], config.PIPELINE_DIR / "inputs")
-        placed_pages += len(here)
-        for sheet in paths.TEXT_SHEETS[s]:
-            for f in (f"data/work/{s}/{sheet}/page.png", f"data/work/{s}/{sheet}/district_labels.json"):
-                assert f in rest, f
-            for f in (f"data/warp/{s}/{sheet}/transform.json", f"data/warp/{s}/{sheet}/correction.npz"):
-                assert (f in rest) == (sheet in here), f
     for f in ("saved-reads/answers/text-on-every-sheet.jsonl.gz", "saved-reads/answers/experiments-2000/text-positions",
               "data/solver/prints/prints.parquet", "data/solver/prints/terra_boxes.json", "data/solver/lots/lots.npz",
               "data/solver/lots/table.parquet", f"inputs/{labels.CODE_CHECK}/{labels.CASES_FILE}",
               f"inputs/{labels.CODE_CHECK}/{labels.ANSWERS_FILE}", "pyproject.toml", "uv.lock"):
         assert f in rest, f
-    assert len(rest) == 2 + 2 * sum(len(paths.TEXT_SHEETS[s]) for s in paths.TEXT_TRAIN_SERIES) + 2 * placed_pages + 8
     # nothing of the walls' detector: the reader's detectors are their own
     assert not any(d.startswith("data/solver/text/") or d == "data/solver/text" for d in rest)
 

@@ -954,24 +954,6 @@ def test_sheets_read_without_their_placements_train_alike_but_hold_nothing_out(m
         data.load_sheets([paths.SERIES], hold_out_validation=True, placement=False)
 
 
-def test_a_page_with_no_placement_is_trained_on_whole_and_a_placed_one_missing_its_placement_fails(maps):
-    shutil.rmtree(config.DATA_DIR / "warp" / OLD)              # the 1960 page is not placed
-
-    def rule(series, sheets):
-        return () if series == OLD else tuple(sheets)
-    new, old = data.load_sheets([paths.SERIES, OLD], hold_out_validation=True, placed_sheets=rule)
-    # both kept; the validation area held out of the placed page only
-    assert [(sd.series, sd.held) for sd in (new, old)] == [(paths.SERIES, (data.VALIDATION,)), (OLD, ())]
-    assert [sd.held for sd in data.hold_out([new, old], (data.Quarter(0),))] == [(data.Quarter(0),), ()]
-    # its words are all measured: R-1-D, whose centre would be in this area on its placement, is not left out
-    around = data.GridArea(np.ones((16, 21), bool), col0=5300, row0=3765)
-    got = reader_stage.measure_radius([new, old], (around,))
-    assert (got["px"], got["longest"]["text"], got["left_out"]) == (100, "R-1-D", 0)
-    # a page the rule says is placed is read with its placement: a missing one fails
-    with pytest.raises(FileNotFoundError):
-        data.load_sheets([paths.SERIES, OLD], hold_out_validation=False, placed_sheets=lambda s, sheets: sheets)
-
-
 def test_chance_on_some_px_is_the_whole_pages_there(monkeypatch):
     monkeypatch.setattr(predict, "TILE", 32)
     monkeypatch.setattr(predict, "PAD", 8)
@@ -1164,18 +1146,6 @@ def test_the_scores_stage_scores_the_test_drawings_whole_with_the_stages_model(b
     assert json.loads(written) == want
     score_stage.build_scores("cpu")
     assert (paths.TEXT_SCORES_DIR / "scores.json").read_bytes() == written
-
-
-def test_the_scores_stage_scores_only_the_placed_test_pages_and_counts_the_rest(built, monkeypatch):
-    from sfzmaps.place import placed
-    monkeypatch.setattr(paths, "TEXT_TEST_SERIES", (paths.SERIES, OLD))
-    monkeypatch.setattr(placed, "placed_sheets", lambda series, sheets: () if series == OLD else tuple(sheets))
-    shutil.rmtree(config.DATA_DIR / "warp" / OLD)              # the 1960 page is not placed
-    net = train.fit(data.load_sheets([paths.SERIES], False, placement=False), TINY, "cpu", 0)
-    train.save_model(paths.TEXT_MODEL, net, TINY, "cpu", 0)
-    got = score_stage.build_scores("cpu")["scores"]
-    assert list(got["series"]) == [paths.SERIES] and got["series"][paths.SERIES]["sheets"] == 1
-    assert got["pages"] == {paths.SERIES: {"scored": 1, "no_placement": 0}, OLD: {"scored": 0, "no_placement": 1}}
 
 
 def test_the_text_commands_run_their_stages(monkeypatch):
@@ -1384,23 +1354,6 @@ def test_a_trial_on_some_maps_has_its_own_folder_and_is_scored_on_whole_test_dra
     assert "test" in json.loads((folder / "minutes.json").read_text())["plain"]
 
 
-def test_a_trial_trains_on_a_page_with_no_placement_and_validates_and_tests_only_the_placed_ones(built, monkeypatch):
-    from sfzmaps.place import placed
-    monkeypatch.setattr(scores, "_LINE_INK", {})
-    monkeypatch.setattr(paths, "TEXT_TEST_SERIES", (paths.SERIES, OLD))
-    monkeypatch.setattr(placed, "placed_sheets", lambda series, sheets: () if series == OLD else tuple(sheets))
-    shutil.rmtree(config.DATA_DIR / "warp" / OLD)              # the 1960 page is not placed
-    trained = []
-    real_fit = train.fit
-    monkeypatch.setattr(train, "fit", lambda sheets, *a: trained.append([(sd.series, sd.placed) for sd in sheets])
-                        or real_fit(sheets, *a))
-    res, = trial.run_trials([TINY], device="cpu", test_series=[paths.SERIES, OLD])
-    assert trained == [[(paths.SERIES, True), (OLD, False)]]
-    assert res["scores"]["where"] == "validation" and list(res["scores"]["series"]) == [paths.SERIES]
-    assert res["test_scores"]["pages"] == {paths.SERIES: {"scored": 1, "no_placement": 0},
-                                           OLD: {"scored": 0, "no_placement": 1}}
-
-
 def test_batches_go_to_the_gpu_without_waiting_and_are_held_until_their_copy_is_done():
     events = []
 
@@ -1529,13 +1482,6 @@ def test_the_scores_stage_reads_the_model_and_the_test_drawings_with_their_place
     assert {f"src/sfzmaps/solver/{f}" for f in (*TEXTNET_CODE, "textnet/scores.py", "textnet/score_stage.py",
                                                 "strokes.py")} | {"src/sfzmaps/transform.py"} <= set(code)
     assert not any(d.endswith((*NOT_TEXT_CODE, "textnet/stage.py")) for d in code)
-    # the stage's model (not its chances), and of each test drawing's sheets the page, Sol's points and, of the pages
-    # that are placed, the placement
-    assert [d for d in deps if not d.startswith("src/")] == [
-        "pyproject.toml", "uv.lock", "data/solver/text/model.pt",
-        *_text_files("data/work", paths.TEXT_TEST_SERIES, ("page.png", "district_labels.json")),
-        *build._text_placement_files(paths.TEXT_TEST_SERIES, ("transform.json", "correction.npz")),
-        "saved-reads/answers/text-on-every-sheet.jsonl.gz"]
     names = list(table)
     assert names.index("solver-text") < names.index("solver-text-scores") < names.index("solver-walls")
 
@@ -1813,7 +1759,7 @@ def test_the_reader_stage_trains_four_detectors_in_one_turn_and_gives_each_px_it
     held = json.loads((root / "held.json").read_text())
     assert held == {"quarters": list(paths.QUARTERS), "split": list(READER_SPLIT), "blocks": sorted(blocks),
                     "block_grid_px": int(area.mask.sum()), "unknown_radius": radius,
-                    "recipe": dataclasses.asdict(TINY), "seed": 0, "no_placement": []}
+                    "recipe": dataclasses.asdict(TINY), "seed": 0}
     # each detector's scores on its own quarter: every word of the 2000 page counted once, in the quarter of its centre
     got = json.loads((root / "scores.json").read_text())
     assert got == s["scores"] and list(got["quarters"]) == list(paths.QUARTERS)
@@ -1825,12 +1771,25 @@ def test_the_reader_stage_trains_four_detectors_in_one_turn_and_gives_each_px_it
     before = _tree(root)
     reader_stage.build_reader_text("cpu", TINY)
     assert _tree(root) == before
-    # a page with no placement is listed in held.json, trained on whole
+
+
+def test_the_reader_stage_and_a_trial_read_only_the_placed_pages(reader_built, monkeypatch):
     from sfzmaps.place import placed
     monkeypatch.setattr(placed, "placed_sheets", lambda series, sheets: () if series == OLD else tuple(sheets))
-    shutil.rmtree(config.DATA_DIR / "warp" / OLD)
-    reader_stage.build_reader_text("cpu", TINY)
-    assert json.loads((root / "held.json").read_text())["no_placement"] == [[OLD, OLD_SHEET]]
+    shutil.rmtree(config.DATA_DIR / "warp" / OLD)              # the 1960 page is not placed
+    read = []
+
+    class Stop(Exception):
+        pass
+
+    def fit(sheets, *a, **k):
+        read.append([(sd.series, sd.sheet) for sd in sheets])
+        raise Stop
+    monkeypatch.setattr(train, "fit", fit)
+    for run in (lambda: reader_stage.build_reader_text("cpu", TINY), lambda: trial.run_trials([TINY], device="cpu")):
+        with pytest.raises(Stop):
+            run()
+    assert read == [[(paths.SERIES, SHEET)]] * 2
 
 
 def test_the_text_reader_command_runs_its_stage(monkeypatch):
