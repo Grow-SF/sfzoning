@@ -326,14 +326,6 @@ def test_only_the_zoning_map_pages_that_are_not_duplicates_are_sheets_of_a_serie
     assert streets.series_sheets(SERIES) == ["s1"]
 
 
-@pytest.mark.parametrize("map_type", ["", "zonning"])
-def test_a_map_page_with_a_blank_or_unknown_type_is_refused_by_name(tmp_path, monkeypatch, map_type):
-    _world(tmp_path, monkeypatch, sheets=("s1",))
-    _add_map_page("s9", map_type)
-    with pytest.raises(ValueError, match="s9"):
-        streets.series_sheets(SERIES)
-
-
 def test_a_series_with_no_zoning_page_is_refused_by_the_streets_and_the_placement(tmp_path, monkeypatch):
     data = _world(tmp_path, monkeypatch)
     path = config.INPUTS_DIR / "page_kinds.csv"

@@ -90,10 +90,18 @@ def _no_vision_api(request, monkeypatch, tmp_path):
 
 
 @pytest.fixture
+def on_the_per_sheet_warp(monkeypatch):
+    """1964, the example of an edition still placed by the per-sheet warp, is not in `switch.SWITCHED` for the test,
+    whatever the real set is."""
+    from sfzmaps.place import switch
+    monkeypatch.setattr(switch, "SWITCHED", switch.SWITCHED - {"1964"})
+
+
+@pytest.fixture
 def page_types():
     """`page_types(series, sheets, map_type="zoning")`: types the `map` pages `sheets` (a list, or {sheet: map_type})
     of `series` in the test's inputs/page_kinds.csv, which a call creates when there is none; calls add up.  A zoning
-    edition's layer (`stitch.layer_sheets`) and its manifest refuse a placed page the table does not list."""
+    edition's layer (`stitch.layer_sheets`) refuses a placed page the table does not list."""
     def write(series, sheets, map_type="zoning"):
         path = config.INPUTS_DIR / "page_kinds.csv"
         path.parent.mkdir(parents=True, exist_ok=True)

@@ -24,8 +24,7 @@ def _score(passed, p50=3.0, p95=9.0, reason=None):
 
 
 @pytest.fixture
-def work(tmp_path, monkeypatch):
-    monkeypatch.setattr(switch, "SWITCHED", switch.SWITCHED - {"1964"})      # 1964: a series on the per-sheet warp
+def work(tmp_path, monkeypatch, on_the_per_sheet_warp):
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
     monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
     return tmp_path

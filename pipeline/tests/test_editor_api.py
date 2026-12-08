@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from sfzmaps import inputs, config, runner
-from sfzmaps.place import switch
 from sfzmaps.editor import demo as demo_mod
 from sfzmaps.editor import server
 from sfzmaps.transform import SheetTransform
@@ -195,12 +194,6 @@ def test_deep_zoom_tiles(env):
     assert (demo.work_dir / demo.series / demo.sheet_id / "dz").is_dir()
     assert c.get(url(demo, "/image/0/5/5.png")).status_code == 404
     assert c.get(url(demo, f"/image/{z + 1}/0/0.png")).status_code == 404
-
-
-@pytest.fixture
-def on_the_per_sheet_warp(monkeypatch):
-    """1964, the example of an edition still placed by the per-sheet warp, is not in `switch.SWITCHED` for the test"""
-    monkeypatch.setattr(switch, "SWITCHED", switch.SWITCHED - {"1964"})
 
 
 def test_rebuild_series_failing_steps_do_not_raise(monkeypatch, tmp_path, caplog, on_the_per_sheet_warp):

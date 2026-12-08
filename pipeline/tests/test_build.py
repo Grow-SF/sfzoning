@@ -10,13 +10,6 @@ from sfzmaps.districts.series import SERIES
 from sfzmaps.place import switch
 
 
-@pytest.fixture
-def on_the_per_sheet_warp(monkeypatch):
-    """1964, the example of an edition still placed by the per-sheet warp (`warp-1964`, `edition-1964` publishing its
-    own tiles), is not in `switch.SWITCHED` for the test, whatever the real set is."""
-    monkeypatch.setattr(switch, "SWITCHED", switch.SWITCHED - {"1964"})
-
-
 def test_every_series_is_in_exactly_one_stage():
     table = build.stages()
     owned = [s for st in table.values() for s in st.series]
