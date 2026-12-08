@@ -110,15 +110,13 @@ scans) are read for streets and placed (`find.pages.series_sheets`); a `map` pag
 
 `inputs/districts.csv` (`district,west,south,east,north,covers`): named boxes in degrees. A map
 sheet's `district` in `inputs/page_kinds.csv` names one or more (";" between them); the rough
-start lays the sheet's kept frame (its frame cut) on the box round them. The atlas sheets of
-1921, 1929, 1935 and 1948 name `section_1` ... `section_14`: the box round the ground that
-section's sheet's kept frame covers, read by eye on the 1935 sheets (the same plates as 1929)
-from printed streets laid on today's. Where one series' sheet keeps other ground, it has a row
-of its own, read on that sheet (its scale read too): the 1948 photographs keep the whole printed
-frame, which on Sections 4 and 14 holds the legend and ocean panel the 1935 frame cut leaves
-out, and 1948's sheets 2, 3, 5A and 6A print more ground per frame (`section_2_1948`,
-`section_3_1948`, `section_4_1948`, `section_5a_1948`, `section_6a_1948`, `section_14_1948`).
-`covers` says in words what each box reaches and which printed streets it was read from.
+start lays the sheet's kept frame (its frame cut) on the box round them. Most atlas sheets of
+1921, 1929, 1935 and 1948 name a box the years share, `section_<n>`: the box round the ground
+that section's sheet's kept frame covers, read by eye on the 1935 sheet from printed streets
+laid on today's. A sheet whose kept frame covers other ground names its year's own box,
+`section_<n>_<year>`: the sides read on that sheet itself are the ones its row's `covers` names,
+and the others are as read on 1935. `covers` says in words what each box reaches and which
+printed streets it was read from.
 Each zoning sheet of 1960, 1964, 1968, 1972, 1975 and 1980 names a box of its own,
 `<series>_zoning_sheet_<n>`, read by eye on that sheet from its printed edge streets: at each side of the
 kept frame, the last printed streets there and how far the frame runs past them, counted in those streets'
