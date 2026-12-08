@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 
 from sfzmaps.frame import calibrate, corners, data, decide, layout, learned, measure, run, scores, shape, spreads
-from synthetic_frame import measured_model
+from synthetic_frame import LABEL_SCATTER, measured_model
 
 H, W = 40, 48
 RULE = 4            # the toy frame rule's distance in from the page edge
@@ -76,7 +76,12 @@ def fake_world(tmp_path, monkeypatch, tiny_backbone):
     for i, (s, sheet, kind) in enumerate(pages):
         if sheet.startswith("s"):
             _save(_labelled_lum(i), data.page_path(s, sheet, work))
-            label = {"polygons": [[[B, B], [W - B, B], [W - B, H - B], [B, H - B]]]}
+            # a hand's label: each vertex scattered by `LABEL_SCATTER`, so the network's border points (on the px
+            # grid) lie at a spread of offsets from it, as on the real labels; an exact lattice rectangle can put
+            # every point at one offset and leave `point_side` nothing to fit
+            jitter = np.random.default_rng(i).normal(0.0, LABEL_SCATTER, (4, 2))
+            corners_ = np.array([[B, B], [W - B, B], [W - B, H - B], [B, H - B]], np.float64) + jitter
+            label = {"polygons": [corners_.tolist()]}
             if sheet == "s1":
                 label["remove"] = [[[29, 29], [37, 29], [37, 35], [29, 35]]]
             (labels / s).mkdir(parents=True, exist_ok=True)
