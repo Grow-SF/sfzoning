@@ -1,12 +1,8 @@
 """The frame stage (`frame.run`): one small page end to end with a hand-made model, and model staleness."""
-import dataclasses
-import json
-
 import numpy as np
 from PIL import Image
-from synthetic_frame import measured_model
 
-from sfzmaps.frame import blocks, corners, learned, run
+from sfzmaps.frame import blocks, learned, run
 from sfzmaps.frame.geometry import Canvas
 
 H, W, ROWS, COLS = 300, 240, 30, 24          # a small page on a coarse network grid (10 px patches)
@@ -29,12 +25,8 @@ def test_the_stage_writes_the_cut_placement_reads(tmp_path):
     d = np.minimum.reduce([pv - BETA["top"], -pv - BETA["bottom"], pu - BETA["left"], -pu - BETA["right"]])
     t = np.clip(d / (W / COLS), -1, 1)
     z = np.stack([6 * t, -6 * t, np.full(t.shape, -6.0)]).astype(np.float32)
-    model = measured_model()
     job = run.PageJob(sid=("s", "p"), page=page, zs=(z,), temperature=1.0, maps=1,
-                      bounds=blocks.BlockBounds((0.0, 0.0), (0.0, 0.0)), chances=learned.Chances(ink=(0.0, 1.0)),
-                      border=model)
-    [pp] = run.pass_page(run.PassJob(job, ((model, float(max(H, W))),)))
-    job = dataclasses.replace(job, page_pass=pp, year_corners=corners.year_corners([pp.corners], model))
+                      bounds=blocks.BlockBounds((0.0, 0.0), (0.0, 0.0)), chances=learned.Chances(ink=(0.0, 1.0)))
     run._decide(job, run.PARAMS, tmp_path / "out")
     d = run.sheet_dir(tmp_path / "out", ("s", "p"))
     with Image.open(d / run.OUTSIDE_PNG) as im:
@@ -46,11 +38,6 @@ def test_the_stage_writes_the_cut_placement_reads(tmp_path):
 
 
 def test_an_old_model_is_stale(tmp_path):
-    (tmp_path / run.MODEL_DIR).mkdir()
-    (tmp_path / run.MODEL_DIR / run.BORDER_ROWS).write_bytes(b"")
-    new = {"chances": {"ink": [0.0, 1.0], "fitted_on": {}}, "border": measured_model().to_json()}
-    assert run._chances_stale(tmp_path, new) is None and run._border_stale(tmp_path, new) is None
-    old = json.loads(json.dumps(new))
-    old["chances"]["rule"] = [-6.0, 2.0, 1.5]          # the rule-line curve
-    old["border"]["fit_side"] = None                    # a side-picking family
-    assert run._chances_stale(tmp_path, old) and run._border_stale(tmp_path, old)
+    assert run._chances_stale(tmp_path, {"chances": {"ink": [0.0, 1.0], "fitted_on": {}}}) is None
+    old = {"chances": {"rule": [-6.0, 2.0, 1.5], "ink": [0.0, 1.0], "fitted_on": {}}}   # with the rule-line curve
+    assert run._chances_stale(tmp_path, old)

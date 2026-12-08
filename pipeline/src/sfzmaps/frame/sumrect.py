@@ -15,7 +15,7 @@ adds nothing at any tilt and only printed evidence turns the rectangle. It maxim
 At one tilt, ties go to the smaller rectangle, so a side the scan cuts off runs past the page's edge and stops at its
 first cell wholly off the page (`shape.frame_of` then takes it as the page edge); across tilts a tie keeps the tilt
 found first (the coarse sweep's lowest, a fine level's current). A best sum <= 0 is no rectangle: an empty one scores 0.
-No scan is upside down and a quarter turn only renames the sides (`border._QUARTER`), so (-45, 45] covers every
+No scan is upside down and a quarter turn only renames the sides (`_QUARTER`), so (-45, 45] covers every
 rectangle. No number here is set by hand: `CHUNK` only bounds memory.
 """
 from __future__ import annotations
@@ -29,10 +29,21 @@ import shapely
 import torch
 from torch.nn import functional as F
 
-from sfzmaps.frame.border import _QUARTER, Rect
 from sfzmaps.frame.geometry import SIDES
 
 CHUNK = 1 << 20  # computational (memory only): lattice cells sampled at a time, and max-sum rows' working block
+# a quarter turn's side renaming: for phi +- 90 degrees, (top, bottom, left, right) take the old sides at these indices
+_QUARTER = {+1: (3, 2, 0, 1), -1: (2, 3, 1, 0)}
+
+
+@dataclass(frozen=True)
+class Rect:
+    """A rectangle on a page of `shape` (h, w), turned `phi` degrees about the page centre; side s keeps
+    e_s - beta[s] >= 0 (e from `geometry.e_along` on `Canvas.page(phi, h, w)`)."""
+
+    phi: float
+    beta: dict[str, float]
+    shape: tuple[int, int]
 
 
 @dataclass(frozen=True)
@@ -200,7 +211,7 @@ def ascend(L: np.ndarray, r0: int, r1: int, c0: int, c1: int) -> tuple[float, in
 
 
 def _upright(phi: float, beta: dict[str, float]) -> tuple[float, dict[str, float]]:
-    """The same rectangle with phi in (-45, 45], its sides renamed by quarter turns (`border._QUARTER`)."""
+    """The same rectangle with phi in (-45, 45], its sides renamed by quarter turns (`_QUARTER`)."""
     b = [beta[s] for s in SIDES]
     while not -45.0 < phi <= 45.0:
         turn = 1 if phi <= -45.0 else -1
@@ -209,12 +220,18 @@ def _upright(phi: float, beta: dict[str, float]) -> tuple[float, dict[str, float
     return phi, dict(zip(SIDES, b))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Fit:
-    """The fitted `rect` and its summed log odds `score` (on page px)."""
+    """The fitted `rect`, its summed log odds `score`, and the page-px `lattice` it was found on with its cells' L
+    (`log_odds`), the rectangle's `cells` (r0, r1, c0, c1) there and the network's `patch` (height, width, px), for
+    the corners (`corners.decide`)."""
 
     rect: Rect
     score: float
+    lattice: Lattice
+    L: np.ndarray
+    cells: tuple[int, int, int, int]
+    patch: tuple[float, float]
 
 
 def fit(zs: Sequence[np.ndarray], temperature: float, shape: tuple[int, int]) -> Fit | None:
@@ -252,5 +269,6 @@ def fit(zs: Sequence[np.ndarray], temperature: float, shape: tuple[int, int]) ->
         rect = tried[1]
         level += 1
     lat = Lattice.of(rect.phi, 1.0, 1.0, (h, w))
-    sc, *idx = ascend(log_odds(zs, temperature, lat), *lat.cells(rect))
-    return Fit(lat.rect(*idx), sc) if sc > 0 else None
+    L = log_odds(zs, temperature, lat)
+    sc, *idx = ascend(L, *lat.cells(rect))
+    return Fit(lat.rect(*idx), sc, lat, L, tuple(idx), (sv, su)) if sc > 0 else None
