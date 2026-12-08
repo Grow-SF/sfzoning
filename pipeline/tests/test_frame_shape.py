@@ -2,13 +2,12 @@
 from the measured-values table (`synthetic_frame`) unless a comment says otherwise."""
 import math
 
-import cv2
 import numpy as np
 import pytest
 from scipy import ndimage as ndi
-from synthetic_frame import SIDES, make_border_page, make_page, measured_model
+from synthetic_frame import SIDES, make_border_page, make_page, measured_model, patch_logits
 
-from sfzmaps.frame import corners, layout, shape, sumrect
+from sfzmaps.frame import corners, shape, sumrect
 from sfzmaps.frame import decide as pixel
 from sfzmaps.frame.blocks import BlockBounds
 from sfzmaps.frame.border import Rect
@@ -20,17 +19,10 @@ BOUNDS = BlockBounds(rect_max=(225.0, 165.0), ellipse_max=(90.0, 90.0))
 PARAMS = shape.Params(lam_block=1e3)  # `run.PARAMS`
 
 
-def _patch_logits(p):
-    """One head's patch logits of page chances `p`: log of each patch's mean chances on the network's grid."""
-    rows, cols = layout.grid(p.shape[1:])
-    return [np.log(np.stack([cv2.resize(np.ascontiguousarray(c), (cols, rows), interpolation=cv2.INTER_AREA)
-                             for c in p])).astype(np.float32)]
-
-
 def _cut(lum, p, model=None, maps=1):
     """`shape.decide` after `shape.page_pass` on the rectangle of `p`'s patch logits, the learned chances = `p`."""
     model = model or measured_model()
-    got = sumrect.fit(_patch_logits(p), 1.0, lum.shape)
+    got = sumrect.fit(patch_logits(p), 1.0, lum.shape)
     page = shape.page_pass(None if got is None else got.rect, p, p, lum, model)
     return shape.decide(p, p, lum, model, PARAMS, BOUNDS, maps, page=page)
 
@@ -117,7 +109,7 @@ def test_frameless_page_only_loses_its_blocks():
 def test_a_one_page_year_decides_its_corners_as_alone():
     lum, p, _ = make_border_page(1800, 2400, 0.0, OFFS, arcs=dict(radius=105, rings=1, gap=10))
     model = measured_model()
-    page = shape.page_pass(sumrect.fit(_patch_logits(p), 1.0, lum.shape).rect, p, p, lum, model)
+    page = shape.page_pass(sumrect.fit(patch_logits(p), 1.0, lum.shape).rect, p, p, lum, model)
     year = corners.year_corners([page.corners], model)
     _, alone = shape.decide(p, p, lum, model, PARAMS, BOUNDS, page=page)
     _, in_year = shape.decide(p, p, lum, model, PARAMS, BOUNDS, page=page, year_corners=year)

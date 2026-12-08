@@ -1,5 +1,5 @@
-"""Tests for `corners`: square, a legend box from the corner piece, or a fillet on the innermost printed arc. Numbers are the
-measured values in `synthetic_frame` unless a comment says otherwise."""
+"""Tests for `corners`: square, a legend box from the corner piece, or a fillet on the innermost printed arc. Numbers
+are the measured values in `synthetic_frame` unless a comment says otherwise."""
 import math
 from types import SimpleNamespace
 
@@ -17,8 +17,6 @@ from synthetic_frame import COVER_SQUARE, RULE_READING, SIDES, gaussian, make_bo
 # frame offsets (px): top 81 (0.045 of 1800, the 1964 frame rule), bottom 140, left 180, right 150
 OFFS = {"top": 81.0, "bottom": 140.0, "left": 180.0, "right": 150.0}
 SIDE_MEAN, SIDE_SD = 1.9, 9.5  # fitted side about the labelled side: median +1.9 px inward, sd 9.5 px
-FIT_BOX_MEASURED = (-472.0, 547.0)  # the measured box-edge spread (fit_box): mean, sd px
-P06_READING = (0.9996, 0.99996)  # 1935 p06's top frame rule and the rule outward of it, on the learned chances
 
 
 def _drawn(seed):
@@ -27,9 +25,10 @@ def _drawn(seed):
 
 
 def _chain(lum, p):
-    """`corners.decide_corners`'s arguments from the network's chances: the rectangle of the network's border (the
-    outline fit, standing in for `sumrect` on chances without logits) as the frame (`shape.frame_of`), the points'
-    shares about it. Arc strokes are read on `p` (the learned chances in the pipeline)."""
+    """`corners.decide_corners`'s arguments from the network's chances: the rectangle of the network's border at page
+    px (`border.fit_rectangle`, standing in for `sumrect`, whose patch logits these page chances do not have) as the
+    frame (`shape.frame_of`), the points' shares about it. Arc strokes are read on `p` (the learned chances in the
+    pipeline)."""
     model = measured_model()
     pts = border.border_points(border.network_kept(p))
     rect = border.fit_rectangle(pts, lum.shape).rect
@@ -83,14 +82,12 @@ def _size_factor_on_a_dense_grid(prior, fitted, sizes, L):
                  + 2 * math.log(g[1] - g[0]))
 
 
-@pytest.mark.parametrize("fit", ["narrow", "measured"])
 @pytest.mark.parametrize("shares", [(0.186, 0.2075), (0.109, 0.117), (0.27, 0.24)])
-def test_the_size_factor_matches_a_dense_grid(fit, shares):
+def test_the_size_factor_matches_a_dense_grid(shares):
     # a 6,600 px page (the scans' long side); depths of 1960/1's labelled box, a small synthetic box and about
-    # 1980-1990-zoning p01's. Fitted spread narrow (the side spread, sd 9.5 px: a spike on a 1,200 px depth) or as
-    # measured (wide enough that depths of no px count)
+    # 1980-1990-zoning p01's; the measured box-edge spread (sd 15 px: a spike on a 1,200 px depth)
     m = measured_model()
-    f = m.fit_box if fit == "narrow" else gaussian("px", *FIT_BOX_MEASURED)
+    f = m.fit_box
     L = 6600.0
     sizes = [v * L for v in shares]
     got = corners._size_factor(m.box_depth, f, sizes, L)
@@ -107,18 +104,16 @@ def test_a_fillet_the_points_cannot_tell_from_a_square_adds_nothing():
     assert p_round == pytest.approx(prior, rel=1e-6)
 
 
-@pytest.mark.xfail(strict=True, reason="net-only cut: with box edges from the corner piece (no printed rule needed) "
-                   "the stray disc at the top left fits a box better than the page's fillet (-110.4 against the "
-                   "fillet at the page radius); open, see the net-only cut report")
+@pytest.mark.xfail(strict=True, reason="net-only cut: a corner's radius is its arc's face about the frame's sides, "
+                   "which lie on the network's edge (here top 12.5, bottom 19.5 px inside the printed line), so the "
+                   "corners read 110.5-117.5 px and the messy one lands 1.6 px past the others; with every side on "
+                   "the line the disc is cut as a box instead (box edges come from the corner piece)")
 def test_one_messy_corner_takes_the_pages_rounded_style_and_radius():
     # radius 105 px (0.0437 x 2400); at the top left the network also calls a disc 22.5 px (the side spread's p95)
     # beyond the arc outside, so that corner's own points do not give the arc
     lum, p, tr = make_border_page(1800, 2400, 0.0, OFFS, border=_drawn(6), arcs=dict(radius=105, rings=1, gap=10),
                                   rule_reading=RULE_READING, stray=dict(corner=("top", "left"), radius=105 + 22.5))
-    # The radii are read about the snapped sides. On this 2400 px page each straight side takes part of the measured
-    # bow prior (`SIDE_BOW`, +1 px; a 2000-column rule's own bow is measured to ~9 px, `PIECE_BOW`), so its ends sit
-    # up to ~1 px outward of the rule and every fillet reads ~3.4 px per px wider (1 / (1 - 1/sqrt 2)); on a sheet's
-    # 5000-6600 px sides the rule's own bow dominates. The messy corner takes the page's style and radius.
+    # the messy corner takes the page's style and radius
     got = _corners(lum, p)
     assert all(c.kind == "fillet" for c in got.values())
     others = [c.radius for k, c in got.items() if k != ("top", "left")]
@@ -228,7 +223,7 @@ def messy_fillet_page():
 
 @pytest.fixture(scope="module")
 def box_page():
-    """The chain of `test_a_corner_box_edge_lies_on_the_rule_nearer_the_map`'s page."""
+    """The chain of `test_a_corner_box_edge_is_the_corner_pieces`' page."""
     lum, p, _ = make_border_page(1800, 2400, 0.5, OFFS, border=_drawn(5), rule_reading=RULE_READING,
                                  box=dict(corner=("bottom", "right"), du=262, dv=281, double=True))
     return _chain(lum, p)
@@ -249,9 +244,6 @@ def test_a_one_sheet_year_decides_its_page_as_alone(fixture, request):
     assert year.p_round == pytest.approx(p_alone, rel=1e-12, abs=0.0)
 
 
-@pytest.mark.xfail(strict=True, reason="net-only cut: the frame lies on the network's edge, not the rule's face, so "
-                   "a square page's corners hold weaker evidence (0.76-0.86 square alone); three of them no longer "
-                   "outweigh one confidently rounded page (year p_round 0.95); open, see the net-only cut report")
 def test_three_square_pages_outvote_one_pages_rounded_points():
     # 4 pages with square printed corners; the fourth's network border is rounded (radius 105 px). Alone it reads
     # rounded; in the year its corners are square
@@ -360,4 +352,7 @@ def test_a_year_of_square_corners_stays_square():
     year = corners.year_corners([_square_page(2400.0, cv, m) for cv in covers], m)
     odds = m.page_counts["rounded"] / m.page_counts["square"] * math.exp(sum(map(sum, covers)))
     assert year.p_round < 0.5
-    assert year.p_round <= odds / (1 + odds) * (1 + 1e-12)
+    # float rounding: one ulp per summed term (each page's four corners and its total, and the prior) at the log
+    # evidence's size
+    slack = (5 * len(covers) + 1) * np.finfo(np.float64).eps * abs(math.log(odds))
+    assert year.p_round <= odds / (1 + odds) * (1 + slack)

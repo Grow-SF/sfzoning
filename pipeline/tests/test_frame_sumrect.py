@@ -7,7 +7,8 @@ import math
 import numpy as np
 import pytest
 
-from sfzmaps.frame import sumrect
+from sfzmaps.frame import shape, sumrect
+from sfzmaps.frame.border import Rect
 from sfzmaps.frame.geometry import Canvas
 
 
@@ -27,11 +28,12 @@ def _brute(L):
 @pytest.mark.parametrize("seed", range(12))
 def test_max_sum_rect_is_the_brute_force_best(seed):
     rng = np.random.default_rng(seed)
-    L = rng.normal(size=(rng.integers(1, 7), rng.integers(1, 7)))
+    # a random page with a margin of cells off the page (0), so larger rectangles tie the best sum
+    L = np.pad(rng.normal(size=(rng.integers(1, 6), rng.integers(1, 6))), 1)
     sc, r0, r1, c0, c1 = sumrect.max_sum_rect(L)
-    best, _ = _brute(L)
+    best, area = _brute(L)
     assert sc == pytest.approx(best)
-    assert L[r0:r1 + 1, c0:c1 + 1].sum() == pytest.approx(best)
+    assert L[r0:r1 + 1, c0:c1 + 1].sum() == pytest.approx(best) and (r1 - r0 + 1) * (c1 - c0 + 1) == area
 
 
 def test_ties_go_to_the_smallest_rectangle():
@@ -85,6 +87,29 @@ def test_a_side_the_scan_cut_off_runs_past_the_page():
     zs = _logits(h, w, 0.0, beta, 111, 86)
     got = sumrect.fit(zs, 1.0, (h, w))
     assert -got.rect.beta["bottom"] == pytest.approx(h / 2)    # stops at the page's edge, not past it
+
+
+def test_a_tilted_frame_with_a_side_cut_off_reports_that_side_as_the_page_edge():
+    h, w, phi = 900, 700, 1.5
+    beta = {"top": -380.0, "bottom": -520.0, "left": -290.0, "right": -300.0}   # bottom 70 px past the page
+    got = sumrect.fit(_logits(h, w, phi, beta, 111, 86), 1.0, (h, w))
+    frame = shape.frame_of(got.rect)
+    assert not frame.framed("bottom") and all(frame.framed(s) for s in ("top", "left", "right"))
+    assert max(abs(got.rect.beta[s] - beta[s]) for s in ("top", "left", "right")) < w / 86 / 2 + 1
+    assert abs(got.rect.phi - phi) < math.degrees(math.atan(1 / (h / 2))) * 2
+
+
+def test_a_quarter_turn_past_45_degrees_renames_the_sides():
+    # turning the frame by -90 degrees: the side that faced the top now faces the right (u' = -v, v' = u)
+    beta = {"top": -300.0, "bottom": -320.0, "left": -500.0, "right": -480.0}
+    phi, got = sumrect._upright(50.0, beta)
+    assert phi == pytest.approx(-40.0)
+    assert got == {"top": beta["left"], "bottom": beta["right"], "left": beta["bottom"], "right": beta["top"]}
+    rng = np.random.default_rng(4)
+    x, y = rng.uniform(0, 700, 20), rng.uniform(0, 900, 20)
+    d0, d1 = Rect(50.0, beta, (900, 700)).distances(x, y), Rect(phi, got, (900, 700)).distances(x, y)
+    assert all(np.allclose(d1[s], d0[t]) for s, t in (("top", "left"), ("bottom", "right"), ("left", "bottom"),
+                                                     ("right", "top")))
 
 
 def test_a_page_with_no_map_has_no_rectangle():

@@ -486,11 +486,11 @@ def test_model_files_are_every_file_the_model_is_loaded_and_checked_from(fake_wo
 
 def _row(sheet, log_odds, certainty, dropped):
     """A `PAGES_FILE` row whose least certain choice has `log_odds` (None: sole candidate) and `certainty`."""
-    return {"series": "s", "sheet": sheet, "least": {"what": "top", "log_odds": log_odds, "certainty": certainty},
+    return {"series": "s", "sheet": sheet, "least": {"what": "top left", "log_odds": log_odds, "certainty": certainty},
             "dropped_ink": dropped}
 
 
-def test_pages_rank_by_their_least_certain_side_or_corner():
+def test_pages_rank_by_their_least_certain_corner():
     rows = [_row("0", -1.0, 0.9, 5.0), _row("1", 4.0, 0.99, 0.0), _row("2", -1.0, 0.9, 9.0), _row("3", None, 0.15, 7.0)]
     got = run.rank_pages(rows)
     assert [r["sheet"] for r in got] == ["3", "2", "0", "1"]

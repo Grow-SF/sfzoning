@@ -109,14 +109,3 @@ def test_small_and_narrow_regions_stay_bounded_and_upright(rows, cols):
 def test_no_points_is_an_error():
     with pytest.raises(ValueError):
         border.fit_rectangle(np.zeros((0, 2)), (100, 100))
-
-
-def test_a_quarter_turn_renames_the_sides():
-    rect = border.Rect(-53.0, {"top": -300.0, "bottom": -320.0, "left": -500.0, "right": -480.0}, (900, 1200))
-    back = border._upright(border.RectFit(rect, 0.0, np.zeros((3, 5)))).rect
-    rng = np.random.default_rng(4)
-    x, y = rng.uniform(0, 1200, 50), rng.uniform(0, 900, 50)
-    d0, d1 = rect.distances(x, y), back.distances(x, y)
-    assert -45.0 < back.phi <= 45.0
-    assert sorted(np.round(np.concatenate([d0[s] for s in SIDES]), 6)) == \
-        sorted(np.round(np.concatenate([d1[s] for s in SIDES]), 6))

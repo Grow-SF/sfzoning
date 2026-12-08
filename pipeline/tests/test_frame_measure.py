@@ -1,12 +1,11 @@
 """Tests for `measure`: reading labels, the border model's families and counts. "Table row" numbers come from
 "Measured values the tests draw from" in docs/superpowers/plans/2026-12-03-frame-from-network-border.md."""
-import cv2
 import numpy as np
 import pytest
 from scipy.stats import norm
 
-from sfzmaps.frame import layout, measure, sumrect
-from synthetic_frame import LABEL_SCATTER, SIDES, make_border_page, synthetic_label
+from sfzmaps.frame import measure, sumrect
+from synthetic_frame import LABEL_SCATTER, SIDES, make_border_page, patch_logits, synthetic_label
 
 # frame offsets: top 81 px (0.045 of 1800, the 1964 frame rule), bottom 140, left 180, right 150
 OFFS = {"top": 81.0, "bottom": 140.0, "left": 180.0, "right": 150.0}
@@ -52,10 +51,8 @@ def _pages(n):
 
 
 def _rect(p):
-    """The page's rectangle (`sumrect.fit`) from one head's patch logits: log of each patch's mean chances."""
-    rows, cols = layout.grid(p.shape[1:])
-    z = np.log(np.stack([cv2.resize(np.ascontiguousarray(c), (cols, rows), interpolation=cv2.INTER_AREA) for c in p]))
-    return sumrect.fit([z.astype(np.float32)], 1.0, p.shape[1:]).rect
+    """The page's rectangle (`sumrect.fit`) from its chances' patch logits."""
+    return sumrect.fit(patch_logits(p), 1.0, p.shape[1:]).rect
 
 
 def _measured(pages, folds=None):
