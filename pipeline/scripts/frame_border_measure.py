@@ -30,7 +30,7 @@ import numpy as np  # noqa: E402
 from scipy.stats import norm  # noqa: E402
 
 from sfzmaps.frame import data, layout, measure, run  # noqa: E402
-from sfzmaps.frame.border import fit_rectangle  # noqa: E402
+from sfzmaps.frame.border import side_shares  # noqa: E402
 from sfzmaps.frame.geometry import SIDES  # noqa: E402
 
 
@@ -73,10 +73,13 @@ def _label_row(sid, lf: measure.LabelFrame, shape) -> dict:
 
 
 def _runs(m: measure.PageMeasure, point_side) -> list[float]:
-    """Lengths (px) of the runs along each labelled framed side with no border point the page's fitted rectangle puts
-    on that side; runs reaching either end of the side's stretch (away from corner shapes) left out."""
+    """Lengths (px) of the runs along each labelled framed side with no border point that the page's rectangle
+    (`PageMeasure.rect`, the decision's) puts on that side (`border.side_shares`); runs reaching either end of the
+    side's stretch (away from corner shapes) left out. None for a page with no rectangle."""
+    if m.rect is None:
+        return []
     pts = m.points.astype(np.float64)
-    fit = fit_rectangle(pts, m.shape, point_side)
+    fit = side_shares(pts, m.rect, point_side)
     owner = np.argmax(fit.resp, axis=1)
     part, side = measure._parts(m.label, pts[:, 0], pts[:, 1])
     al = measure._along(m.label.rect, pts[:, 0], pts[:, 1])
