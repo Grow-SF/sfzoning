@@ -185,6 +185,7 @@ def test_a_missing_or_malformed_list_of_lots_carrying_no_label_is_named(tmp_path
 
 def test_a_series_without_lot_labels_is_a_usage_error(monkeypatch):
     monkeypatch.setattr(pages, "SOURCES", CHECKED_IN)
+    monkeypatch.setattr(pages, "sheets", lambda series: [])    # no local data in this test
     for series in ("1921", "no-such-series"):
         r = invoke(["find", "labels", "--series", series])
         assert r.exit_code == 2 and "--series" in r.output, r.output
