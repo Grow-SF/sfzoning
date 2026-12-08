@@ -159,7 +159,13 @@ whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, 
   needs more memory than the machine has. So each other switched series' `warp-<series>` also reads 1921's street
   crossings and frame cuts.
   Before it, for the switched series and the 2000 map (`switch.placed_series()`): `frame` cuts their pages with the
-  frame cutter's model (`sfzmaps frame --predict-only --series S ...`, into `data/frame/<series>/`);
+  frame cutter's model (`sfzmaps frame --predict-only --series S ...`, into `data/frame/<series>/`). Each page's
+  frame is the rectangle holding the most log odds of "inside the frame" in the network's output alone (no printed
+  rule is looked for): every tilt on the network's own grid, then finer to page px; the page's edge adds nothing, so
+  a side the scan cuts off runs to the page edge. Each corner, on its own, is square, rounded or a box, whichever
+  keeps the most of the same log odds (a cut at least one network patch deep); legends and compass roses inside the
+  frame are cut as removed blocks. Duplicate scans
+  (`inputs/<series>/duplicate_scans.csv`) are left out;
   `streets-<series>` reads each sheet with the street finder and finds its street crossings (`sfzmaps place streets
   <series>`, into `data/find/runs/all-pieces/sheets/<series>/` and `data/streets/<series>/`); `place-reference`
   measures today's crossings, the allowances and the stretch on the 2000 map (`sfzmaps place reference`, into
@@ -176,7 +182,9 @@ whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, 
   (`data/find/runs/all-pieces/model.pt`) are frozen: a build never refits them, it only reads them. To change one,
   refit it deliberately (`sfzmaps frame`, or `sfzmaps find train --run all-pieces`), then record it with `sfzmaps
   build --force frame-model find-model`, which only checks that the files are there. A page added anywhere, or new
-  frame labels, make the model stale: `frame` then refuses, naming that refit.
+  frame labels, make the model stale: `frame` then refuses, naming that refit. The frame model also holds the learned
+  chances; a model without the current ones is stale, so `frame` refuses until `sfzmaps frame` refits them (the
+  heads are kept when they are current).
 - **Stale** means a stage's code (`src/sfzmaps`, except the editor), its inputs
   (`inputs/<series>`), the scans, the reference data or its own outputs changed. Inside a
   stage, the pipeline's own checks decide what is recomputed: sheets whose placement is

@@ -113,12 +113,24 @@ def page_path(series: str, sheet: str, work: Path = WORK) -> Path:
     return work / series / sheet / "page.png"
 
 
-def map_pages(kinds_csv: Path = PAGE_KINDS, work: Path = WORK) -> list[SheetId]:
-    """Every sheet under `work` whose kind is `map`; KeyError if a page has no row."""
+def duplicate_scans(inputs: Path = INPUTS_DIR) -> set[SheetId]:
+    """The duplicate scans: every `sheet` of `inputs/<series>/duplicate_scans.csv` (columns sheet, kept, reason; as
+    `place.inputs.duplicate_scans` reads them)."""
+    out = set()
+    for path in sorted(inputs.glob("*/duplicate_scans.csv")):
+        with open(path, newline="") as f:
+            out.update((path.parent.name, r["sheet"].strip()) for r in csv.DictReader(f))
+    return out
+
+
+def map_pages(kinds_csv: Path = PAGE_KINDS, work: Path = WORK, inputs: Path | None = INPUTS_DIR) -> list[SheetId]:
+    """Every sheet under `work` whose kind is `map`, less the duplicate scans listed under `inputs`
+    (`duplicate_scans`; None: kept); KeyError if a page has no row."""
     with open(kinds_csv, newline="") as f:
         kinds = {(r["series"], r["sheet"]): r["kind"] for r in csv.DictReader(f)}
     pages = sorted((p.parent.parent.name, p.parent.name) for p in work.glob("*/*/page.png"))
     missing = [f"{s}/{h}" for s, h in pages if (s, h) not in kinds]
     if missing:
         raise KeyError(f"pages with no row in {kinds_csv}: {', '.join(missing)}")
-    return [sid for sid in pages if kinds[sid] == "map"]
+    dups = set() if inputs is None else duplicate_scans(inputs)
+    return [sid for sid in pages if kinds[sid] == "map" and sid not in dups]

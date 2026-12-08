@@ -5,8 +5,8 @@ The chances are p = (p0, p1, p2): map, outside the frame, removed block (a legen
 "SECTION N" badge printed inside the frame, deleted wherever it sits).  There is no cost ratio (amendment 6: the
 earlier 3:1, frame ink left in counted three times map ink cut, was a guess, not a decision): the more likely answer
 wins, so a pixel is deleted where p1 + p2 > p0, the `level` of one half, and the cost field is ink x (p0 - p1 - p2).
-The chances it is applied to are the learned ones (`learned.apply`: how often a whole printed rule, and other ink,
-really is frame or box given the model's reading, fitted on the training sheets).
+The chances it is applied to are the learned ones (`learned.apply`: how often ink really is frame or box given the
+model's reading, fitted on the training sheets).
 
 The pixel-wise answer can leave holes or stray islands, so the decision applies the definitions:
 1. Outside the frame means connected to the page edge.  Outside is the part of the cut (p1 + p2 > level) reachable

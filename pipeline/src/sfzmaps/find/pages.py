@@ -65,7 +65,7 @@ def sheets_and_duplicates(series: str | None = None) -> tuple[list[SheetId], lis
     """The map pages of the series (None: all) the finder reads, and its duplicate scans, never read, each with the
     scan kept in its place (`duplicate_scans`).  FileNotFoundError names every page read with no frame
     cut."""
-    found = frame_data.map_pages(frame_data.PAGE_KINDS, frame_data.WORK)
+    found = frame_data.map_pages(frame_data.PAGE_KINDS, frame_data.WORK, inputs=None)
     skip: dict[str, dict] = {}
     out, dups = [], []
     for s, h in found:

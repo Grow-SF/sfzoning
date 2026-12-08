@@ -32,8 +32,8 @@ def _sheet_world(tmp_path, monkeypatch, sheets=("A", "B"), frames=("A", "B"), du
         Image.fromarray(cut, "L").save(frame / "s" / h / "outside.png")
     monkeypatch.setattr(fdata, "WORK", work)
     monkeypatch.setattr(fdata, "OUT", frame)
-    monkeypatch.setattr(fdata, "map_pages", lambda kinds=None, work=None: [("s", h) for h in sorted(set(sheets) |
-                                                                                                    set(dups or {}))])
+    monkeypatch.setattr(fdata, "map_pages", lambda kinds=None, work=None, inputs=None:
+                        [("s", h) for h in sorted(set(sheets) | set(dups or {}))])
     monkeypatch.setattr(pages, "duplicate_scans", lambda series: dict(dups or {}))
     monkeypatch.setattr(pages, "OUT", tmp_path / "find")
     (tmp_path / "find" / "runs" / "r").mkdir(parents=True)
@@ -105,6 +105,7 @@ def test_a_series_with_no_sheet_read_is_refused(tmp_path, monkeypatch):
     _sheet_world(tmp_path, monkeypatch, sheets=("A",), frames=("A",), dups={"D": "A"})
     r = invoke(["find", "read", "--run", "r", "--series", "nobody", "--device", "cpu"])     # an unknown series
     assert r.exit_code == 1 and "no sheets in series nobody" in r.output, r.output
-    monkeypatch.setattr(fdata, "map_pages", lambda kinds=None, work=None: [("s", "D")])   # a series of duplicates only
+    # a series of duplicates only
+    monkeypatch.setattr(fdata, "map_pages", lambda kinds=None, work=None, inputs=None: [("s", "D")])
     r = invoke(["find", "read", "--run", "r", "--series", "s", "--device", "cpu"])
     assert r.exit_code == 1 and "no sheets in series s" in r.output, r.output

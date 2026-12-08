@@ -1,62 +1,14 @@
-"""The frame finder's run (issue #71; design spec amendments 3 to 6): the model fit, the dev and test scores, and
-every map page's outputs.  It orchestrates only: the layout is `layout`, the decision `shape` (per-pixel: `decide`),
-the scores `scores` and the temperature `calibrate`.
+"""The frame finder's run: fit the model, score the dev and test sheets, cut every map page.
 
-The training sheets are the labels under `data.LABELS`; the test sheets, under `data.TEST_LABELS`, are never trained
-on and never used to fit a number (`data.check_split` refuses a sheet in both, before anything else runs).
-
-`fit` makes the model:
-1. `layout.extract_all` over every map page and the training and test sheets: the frozen backbone's reduced
-   features, on the run's device.  Reused when the page list is the reducer's; only `fit` may fit a reducer;
-2. the training sheets dealt round-robin, in sorted order, into `TEMPERATURE_FOLDS` folds; per fold,
-   `layout.HEAD_SEEDS` heads trained on the other folds (one padded batch on the run's device, one head after
-   another), and the held sheets' patch logits per seed kept: the dev logits, `model/dev_logits.npz`;
-3. the final heads, one per seed, on every training sheet.  Steps 1 to 3 run inside the caller's `turn` (the CLI's GPU
-   turn);
-4. one temperature fitted on ink-weighted samples of the dev logits upsampled to each page (`calibrate`), with its
-   sheet-bootstrap interval;
-5. the learned chances (`learned`, amendment 6): each training sheet's dev chances and label give its rule and ink
-   rows (on the workers), and `learned.fit` on all of them the two curves;
-6. `model/model.json`, written last: the temperature, the learned chances (`"chances"`, with the rules and ink they
-   were fitted on), the folds, the block bounds of every label, the reducer record (sha256 and page list) and the
-   training sheets.  A fit deletes it first, so one that stops part way leaves no model.
-A model whose heads, dev logits, training sheets and reducer record are current but which has no learned chances (an
-older model's) gets steps 5 and 6 only: the heads, dev logits and temperature are kept.
-
-The model is stale (`model_stale`) when `model.json` is missing or has no learned chances, or its training sheets or
-reducer record are not the current ones.  The shape decision's numbers are the constants `PARAMS`, not searched.
-
-Every page's chances are corrected by `learned.apply` before the decision (`shape.decide`, or the per-pixel one on a
-page of several maps), which cuts at even odds; the corrected chances are the ones written.  `score_dev` cuts each
-training sheet from its dev logits (block bounds from its fold's other sheets, as its heads); `score_test` cuts each
-test sheet with the final heads.  Both score the cuts against the labels apart by what is
-deleted (`scores.split_scores`: frame ink, label-box ink, map ink cut by the frame and by boxes), and write under
-`out/dev/` or `out/test/` the sheets' outputs, `scores.json` (per sheet and pooled) and `fits.json` (each sheet's
-fitted frame, notches and boxes, `fit_json`).  `format_split` is the table for the owner.
-
-`predict_all` decides every map page with the final heads, the training sheets too.  The dev and test outputs are for
-scoring only: nothing reads them to make a page's cut.
-
-The page work (the shape decisions) runs on `PROCESSES` spawned worker processes, each pinned to one maths thread.  A
-job carries everything it needs (the page's path, its patch logits, the temperature, the label folder), and its
-worker loads the page, makes the chances and lets them go when the job ends.  `PROCESSES = 1` runs everything in this
-process.
-
-Outputs, all under `out` (default `data/frame`):
-- `reducer.npz` and `features/<series>/<sheet>.npy`: the layout's features (`layout.extract_all`);
-- `[dev/|test/]<series>/<sheet>/outside.png` (`OUTSIDE_PNG`): 1-bit, the deletion (`Decision.deleted`: outside the
-  frame or a removed block);
-- `.../outside_prob.npz` (`PROB_FILE`): key `q`, the learned chance of deletion p1 + p2 as uint8 levels
-  round(255 q), for reading and placement to weigh ink by;
-- `.../erased.png` (`ERASED_PNG`): the scan in its own mode (1-bit as 8-bit grey) with the deleted px painted plain
-  paper, the per-channel median of the kept px: for looking only;
-- `.../outline.json` (`OUTLINE_FILE`): {"polygons": the kept region (`decide.outline`), "maps": n, "shape": the
-  fitted frame, notches and blocks, or null where the per-pixel cut decided (a page of several maps)};
-- `dev/` and `test/` (`DEV_DIR`, `TEST_DIR`): `scores.json` (`SCORES_FILE`) and `fits.json` (`FITS_FILE`), deleted
-  when a scoring run starts;
-- `model/head-<seed>.pt`, `model/dev_logits.npz` (`DEV_LOGITS`: per training sheet "series/sheet", float32
-  (seeds, classes, rows, cols)) and `model/model.json` (`MODEL_DIR`);
-- `pages.json` (`PAGES_FILE`): every map page's side ink left and dropped ink, with both ranks, the pages to look at.
+`fit`: features (`layout.extract_all`); the training sheets (`data.LABELS`) dealt into `TEMPERATURE_FOLDS` folds, per
+fold `layout.HEAD_SEEDS` heads trained on the other folds give the held-out dev logits; final heads on every training
+sheet; then the temperature (`calibrate`) and the learned chances (`learned.fit`), on the dev logits; `model/model.json`
+last. Test sheets (`data.TEST_LABELS`) fit nothing (`data.check_split`).
+Each page on its own (`shape.decide`): the rectangle and its corners from the network's logits alone (`sumrect.fit`,
+`corners`), the removed blocks on the learned chances (`learned.apply`).
+Page work runs on `PROCESSES` spawned workers, one maths thread each.
+Outputs under `out` (default `data/frame`): `PAGE_FILES` per page in `<series>/<sheet>/` (`write_outputs`; scored sheets
+under `DEV_DIR` or `TEST_DIR`, with `SCORES_FILE` and `FITS_FILE`), the model in `MODEL_DIR`, `PAGES_FILE`.
 """
 from __future__ import annotations
 
@@ -78,32 +30,31 @@ import torch
 from PIL import Image
 
 from sfzmaps.frame import blocks as blk
-from sfzmaps.frame import calibrate, data, decide, layout, learned, rules, scores, shape
+from sfzmaps.frame import calibrate, data, decide, layout, learned, scores, shape, sumrect
 from sfzmaps.frame.data import OUT, SheetId
 from sfzmaps.frame.geometry import CORNERS, SIDES
 from sfzmaps.solver import threads
 
 log = logging.getLogger(__name__)
 
-TEMPERATURE_FOLDS = 4   # computational: folds of the training sheets for the dev logits and the temperature
-# the shape decision's numbers behind the cuts the owner approved (spec amendment 4); constants, not searched
-PARAMS = shape.Params(lam_notch=1e4, beta=3, lam_block=1e3)
-PROCESSES = 4           # computational: worker processes for the page decisions
-THREADS = 4             # computational: torch threads in this process (upsampling, head logits)
-MIN_FREE_GB = 20        # computational safety margin: `predict_all` refuses with less free disk under `out`
+TEMPERATURE_FOLDS = 4   # computational: folds of the training sheets for the dev logits
+PARAMS = shape.Params(lam_block=1e3)   # typed: the removed-block price, not yet measured
+PROCESSES = 4           # computational: worker processes for the page work
+THREADS = 4             # computational: torch threads in this process
+MIN_FREE_GB = 20        # computational: free disk `predict_all` needs under `out`
 
-MODEL_DIR = "model"
-DEV_LOGITS = "dev_logits.npz"
+MODEL_DIR = "model"                   # head-<seed>.pt, DEV_LOGITS, model.json
+DEV_LOGITS = "dev_logits.npz"         # per training sheet "series/sheet": float32 (seeds, classes, rows, cols)
 DEV_DIR = "dev"
 TEST_DIR = "test"
-SCORES_FILE = "scores.json"
-FITS_FILE = "fits.json"
-REDUCER_FILE = "reducer.npz"          # `layout.extract_all`'s file
-OUTSIDE_PNG = "outside.png"
-PROB_FILE = "outside_prob.npz"
-ERASED_PNG = "erased.png"
-OUTLINE_FILE = "outline.json"
-PAGES_FILE = "pages.json"
+SCORES_FILE = "scores.json"           # per sheet and pooled (`scores.split_scores`)
+FITS_FILE = "fits.json"               # per sheet `fit_json`
+REDUCER_FILE = "reducer.npz"          # `layout.extract_all`'s
+OUTSIDE_PNG = "outside.png"           # 1-bit: deleted (outside the frame or a removed block)
+PROB_FILE = "outside_prob.npz"        # key q: learned p1 + p2 as uint8 round(255 q), for weighing ink downstream
+ERASED_PNG = "erased.png"             # the scan in its mode (1-bit as 8-bit grey), deleted px the kept px's median
+OUTLINE_FILE = "outline.json"         # {"polygons": `decide.outline`, "maps": n, "shape": `fit_json` or null}
+PAGES_FILE = "pages.json"             # every map page's corners, ink and seconds, in page order
 PAGE_FILES = (OUTSIDE_PNG, PROB_FILE, ERASED_PNG, OUTLINE_FILE)
 
 
@@ -112,7 +63,7 @@ class DiskFull(RuntimeError):
 
 
 class StaleFeatures(RuntimeError):
-    """The model is stale (`model_stale`): its features, reducer or training sheets are not the current ones."""
+    """The model is stale (`model_stale`)."""
 
 
 class NoMapPage(ValueError):
@@ -169,8 +120,7 @@ def _sheet_lists() -> tuple[list[SheetId], list[SheetId]]:
 # ---------------------------------------------------------------------------------------------------------------
 
 def _init_worker() -> None:
-    """A spawned worker: one thread for OpenCV and torch (BLAS is pinned by the environment it started with), and
-    its warnings shown."""
+    """Worker setup: one OpenCV and torch thread (BLAS is pinned by `_pinned_environment`), warnings logged."""
     import cv2
 
     cv2.setNumThreads(1)
@@ -180,8 +130,8 @@ def _init_worker() -> None:
 
 @contextlib.contextmanager
 def _pinned_environment():
-    """`threads.ONE_THREAD` (and its quiet pools) in this process's environment while it lasts, so the workers it
-    spawns start pinned; this process's own libraries read theirs when they loaded, and keep them."""
+    """Set `threads.ONE_THREAD` and `threads.QUIET_POOLS` in the environment for the duration, so spawned workers
+    start pinned; this process's already-loaded libraries are unaffected."""
     pins = {**threads.ONE_THREAD, **threads.QUIET_POOLS}
     saved = {k: os.environ.get(k) for k in pins}
     os.environ.update(pins)
@@ -197,9 +147,8 @@ def _pinned_environment():
 
 def pool_map(fn: Callable, items: Sequence, *args, label: str = "",
              describe: Callable[[object], str] | None = None) -> list:
-    """`[fn(item, *args) for item in items]`, in order, on up to `PROCESSES` spawned workers (here when
-    `PROCESSES` <= 1 or there is one item).  `fn` must be a module-level function.  With a `label`, each result is
-    logged as it completes (one line, with `describe(result)` when given)."""
+    """`[fn(item, *args) for item in items]`, in order, on up to `PROCESSES` spawned workers (in this process when
+    `PROCESSES` <= 1 or one item). `fn` must be module-level. With a `label`, logs each result as it completes."""
     items = list(items)
     n = len(items)
     t0 = time.perf_counter()
@@ -231,16 +180,16 @@ def pool_map(fn: Callable, items: Sequence, *args, label: str = "",
 
 
 def feature_pages(sheets: Sequence[SheetId]) -> list[SheetId]:
-    """The pages the reducer is fitted over: every map page and `sheets` (the training and test sheets), sorted.  The
-    fit, the scoring and the prediction use the same list, so the features are extracted once."""
+    """Every map page and `sheets` (training and test), sorted: the reducer's pages, shared by fit, scoring and
+    prediction."""
     return sorted(set(data.map_pages(data.PAGE_KINDS, data.WORK)) | set(sheets))
 
 
 def extract_features(sheets: Sequence[SheetId], device: str, out: Path = OUT, record: dict | None = None) -> dict:
-    """`layout.extract_all` over `feature_pages(sheets)` on `device` (a no-op when they are all there); returns the
-    reducer's record (`file`, `sha256`, `pages`).  With a `record` (a model's), it refuses (`StaleFeatures`) before
-    extracting when the page list differs, and after when the reducer is not that record's: only `fit` fits a
-    reducer."""
+    """`layout.extract_all` over `feature_pages(sheets)`; returns the reducer record (`file`, `sha256`, `pages`).
+
+    With a model's `record`: `StaleFeatures` if the page list differs (before extracting) or the reducer's sha256
+    does (after). Only `fit` fits a reducer."""
     pages = feature_pages(sheets)
     if record is not None and record.get("pages") != _names(pages):
         raise StaleFeatures("the pages changed since the model was fitted: refit it")
@@ -256,7 +205,7 @@ def load_features(out: Path, sid: SheetId) -> np.ndarray:
 
 
 def _features_and_targets(labelled: Sequence[SheetId], out: Path) -> tuple[dict, dict]:
-    """Each labelled sheet's features and patch targets (`layout.patch_targets`), in sorted order."""
+    """({sid: features}, {sid: `layout.patch_targets`}) of the labelled sheets."""
     feats, targets = {}, {}
     for sid in labelled:
         f = load_features(out, sid)
@@ -276,13 +225,13 @@ def _train(feats: dict, targets: dict, rest: Sequence[SheetId], seed: int, devic
 
 
 def _head_device(device: str) -> str:
-    """Heads train on the run's device: mps where it is the device, else cpu."""
+    """mps if `device` is mps, else cpu."""
     return "mps" if device == "mps" else "cpu"
 
 
 def chances(zs: Sequence[np.ndarray], shape_: tuple[int, int], temperature: float) -> np.ndarray:
-    """`layout.combine` of the patch logits `zs` upsampled to the page (`layout.page_logits`), the same sums in the
-    same order, but one upsampled logits array alive at a time."""
+    """(3, h, w) chances: `layout.combine` of each seed's patch logits `zs` upsampled to `shape_`, one seed in memory
+    at a time (same sums, same order)."""
     total = None
     for z in zs:
         q = layout.combine([layout.page_logits(z, shape_)], temperature)
@@ -296,8 +245,7 @@ def chances(zs: Sequence[np.ndarray], shape_: tuple[int, int], temperature: floa
 
 def sample_patch_logits(zs: Sequence[np.ndarray], cls: np.ndarray, lum: np.ndarray, rng,
                         n: int) -> tuple[np.ndarray, np.ndarray]:
-    """`calibrate.sample` of the patch logits `zs` upsampled to the page, the same px, but one upsampled seed alive at
-    a time."""
+    """`calibrate.sample` of the patch logits `zs` upsampled to the page, one seed in memory at a time (same px)."""
     idx = calibrate.draw(lum, rng, n)
     z = np.stack([layout.page_logits(a, lum.shape).reshape(a.shape[0], -1)[:, idx] for a in zs]).astype(np.float32)
     return z, np.asarray(cls).ravel()[idx].astype(np.uint8)
@@ -310,8 +258,8 @@ def sample_patch_logits(zs: Sequence[np.ndarray], cls: np.ndarray, lum: np.ndarr
 
 @dataclasses.dataclass(frozen=True, eq=False)
 class PageJob:
-    """What a worker needs for one page: its id and scan, each head's patch logits, the temperature, the number of
-    maps on it, the block bounds, the learned chances, and the label folder (labelled sheets: to score)."""
+    """One page's work: scan, each head's patch logits `zs`, temperature, maps, block bounds, learned chances, and
+    `labels` (the label folder, for scoring)."""
 
     sid: SheetId
     page: Path
@@ -324,73 +272,73 @@ class PageJob:
 
 
 def _load(job: PageJob) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The page's luminance, its learned chances (`learned.apply` on the model's) and its rule labels
-    (`rules.rule_labels`), found once for both `learned.apply` and `shape.decide`."""
+    """(lum, network chances, learned chances) of the job's page."""
     lum = data.load_luminance(job.page)
-    labels = rules.rule_labels(lum)
-    p = learned.apply(chances(job.zs, lum.shape, job.temperature), lum, job.chances, labels)
-    return lum, p, labels
+    p_net = chances(job.zs, lum.shape, job.temperature)
+    return lum, p_net, learned.apply(p_net, job.chances)
 
 
 def _r(x) -> float:
     return round(float(x), 3)
 
 
-def fit_json(fr, ns, bs) -> dict:
-    """A sheet's fit as plain JSON numbers rounded to 3 decimals: the frame's `angle` (degrees), per side its offset,
-    tilt and bow, or "page edge" where the side is unframed, and per corner its arc (`geometry.Frame`); the notches
-    and the boxes (`notches.Notch`, `blocks.Block`, without their gains)."""
-    sides = {s: {"offset": _r(fr.offset[s]), "tilt": _r(fr.tilt[s]), "bow": _r(fr.bow[s])} if fr.framed(s)
-             else "page edge" for s in SIDES}
+def _corners(cut: shape.Cut | None) -> dict | None:
+    """{"top-left": {kind, radius, box (depths across its top/bottom and left/right sides) or None, cut (summed L
+    removed)}, ...}; None without a `cut`."""
+    if cut is None:
+        return None
+    return {"-".join(c): {"kind": ch.kind, "radius": _r(ch.radius),
+                          "box": [_r(v) for v in ch.size] if ch.kind == "box" else None, "cut": _r(ch.cut)}
+            for c, ch in cut.corners.items()}
+
+
+def fit_json(cut: shape.Cut) -> dict:
+    """The cut as JSON, px and degrees rounded to 3 decimals: frame (angle; per side offset or "page edge"; per
+    corner arc radius), boxes, blocks and each corner (`_corners`)."""
+    fr = cut.frame
+    sides = {s: _r(fr.offset[s]) if fr.framed(s) else "page edge" for s in SIDES}
     return {"frame": {"angle": _r(fr.phi), "sides": sides, "arcs": {"-".join(c): _r(fr.arc[c]) for c in CORNERS}},
-            "notches": [{"side": n.side, "psi": _r(n.psi), "a0": _r(n.a0), "a1": _r(n.a1), "d": _r(n.d)}
-                        for n in ns],
-            "boxes": [{"kind": b.kind, "cx": _r(b.cx), "cy": _r(b.cy), "theta": _r(b.theta),
-                       "p": [_r(v) for v in b.p]} for b in bs]}
+            "boxes": [{"corner": "-".join(b.corner), "angle": _r(b.phi),
+                       "inner": {s: _r(v) for s, v in b.inner.items()}} for b in cut.boxes],
+            "blocks": [{"kind": b.kind, "cx": _r(b.cx), "cy": _r(b.cy), "theta": _r(b.theta),
+                        "p": [_r(v) for v in b.p]} for b in cut.blocks],
+            "corners": _corners(cut)}
 
 
-def _shape_json(fr, ns, bs) -> dict:
-    """The fitted frame, notches and blocks as JSON (page px and degrees; see `geometry.Frame`, `notches.Notch`,
-    `blocks.Block`)."""
-    frame = {"phi": fr.phi, "offset": fr.offset, "tilt": fr.tilt, "bow": fr.bow,
-             "arc": {"-".join(c): r for c, r in fr.arc.items()}}
-    return {"frame": frame, "notches": [dataclasses.asdict(n) for n in ns],
-            "blocks": [dataclasses.asdict(b) for b in bs]}
+def _decide(job: PageJob, params: shape.Params, out: Path) -> tuple:
+    """`shape.decide` of the job's page on its rectangle (`sumrect.fit`), outputs written under `out`: (lum, Decision,
+    Cut or None)."""
+    lum, p_net, p_learned = _load(job)
+    fit = None if job.maps > 1 else sumrect.fit(job.zs, job.temperature, lum.shape)
+    dec, cut = shape.decide(p_net, p_learned, lum, fit, params, job.bounds, job.maps)
+    del fit, p_net
+    write_outputs(out, job.sid, p_learned, dec, job.maps, page=job.page, cut=cut)
+    return lum, dec, cut
 
 
 def score_page(job: PageJob, params: shape.Params, out: Path) -> dict:
-    """A labelled page (its label under `job.labels`): the shape decision at `params`, its outputs written under
-    `out`, scored against the label (`scores.split_scores`); its fit (`fit_json`), ink figures and side ink left."""
-    lum, p, labels = _load(job)
-    dec, fr, ns, bs = shape.decide(p, lum, params, job.bounds, job.maps, labels=labels)
-    del labels
-    fitted = (fr, ns, bs) if job.maps == 1 else None
-    write_outputs(out, job.sid, p, dec, job.maps, page=job.page, fitted=fitted)
-    side = shape.side_ink_left(p, lum, fr)
+    """`_decide` a labelled page and score it against its label under `job.labels` (`scores.split_scores`): its
+    scores row, with `fit_json`."""
+    lum, dec, cut = _decide(job, params, out)
     split = scores.split_scores(dec.outside, dec.removed, data.load_label(*job.sid, root=job.labels),
                                 data.load_remove(*job.sid, root=job.labels), lum)
     return {"series": job.sid[0], "sheet": job.sid[1], "maps": job.maps, "split": split,
             "filled_ink": dec.filled_ink, "dropped_ink": dec.dropped_ink, "removed_ink": dec.removed_ink,
-            "side_ink_left": side, "side_ink_left_total": float(sum(side.values())),
-            "bounds": dataclasses.asdict(job.bounds), "fit": fit_json(fr, ns, bs)}
+            "bounds": dataclasses.asdict(job.bounds), "fit": None if cut is None else fit_json(cut)}
 
 
 def predict_page(job: PageJob, params: shape.Params, out: Path) -> dict:
-    """An unlabelled page: the shape decision, its outputs written; its ink figures and the side ink left."""
-    lum, p, labels = _load(job)
-    dec, fr, ns, bs = shape.decide(p, lum, params, job.bounds, job.maps, labels=labels)
-    del labels
-    write_outputs(out, job.sid, p, dec, job.maps, page=job.page, fitted=(fr, ns, bs) if job.maps == 1 else None)
-    side = shape.side_ink_left(p, lum, fr)
-    return {"filled_ink": dec.filled_ink, "dropped_ink": dec.dropped_ink, "removed_ink": dec.removed_ink,
-            "side_ink_left": side, "side_ink_left_total": float(sum(side.values())), "notches": len(ns),
-            "blocks": len(bs)}
+    """`_decide` a page: its `PAGES_FILE` row (corners, dropped and removed ink, block count or None, seconds)."""
+    t0 = time.perf_counter()
+    _, dec, cut = _decide(job, params, out)
+    return {"corners": _corners(cut), "dropped_ink": dec.dropped_ink, "removed_ink": dec.removed_ink,
+            "blocks": None if cut is None else len(cut.blocks), "seconds": time.perf_counter() - t0}
 
 
 def write_outputs(out: Path, sid: SheetId, p: np.ndarray, decision: decide.Decision, maps: int,
-                  page: Path | None = None, fitted: tuple | None = None) -> None:
-    """The page's four files (see the module): `p` its (3, h, w) chances, `decision` the cut made from them, `page`
-    its scan (default: under `data.WORK`), `fitted` the shape decision's (frame, notches, blocks) or None."""
+                  page: Path | None = None, cut: shape.Cut | None = None) -> None:
+    """Write `PAGE_FILES` (see the constants). `p`: (3, h, w) learned chances; `page`: the scan (default under
+    `data.WORK`); `cut`: None for the per-pixel cut."""
     d = sheet_dir(out, sid)
     d.mkdir(parents=True, exist_ok=True)
     deleted = decision.deleted
@@ -410,23 +358,22 @@ def write_outputs(out: Path, sid: SheetId, p: np.ndarray, decision: decide.Decis
     replace(PROB_FILE, save_q)
 
     with Image.open(page) as im:
-        # 1-bit as 8-bit grey (paper's median may not be 0 or 1); a palette has no median of its indices
+        # 1-bit as 8-bit grey (the median may fall between 0 and 1); palette as RGB (no median of indices)
         a = np.array(im.convert({"1": "L", "P": "RGB"}.get(im.mode, im.mode)))
     if a.shape[:2] != deleted.shape:
         raise ValueError(f"{sid}: page is {a.shape[:2]}, the decision {deleted.shape}")
-    kept = a[~deleted] if not deleted.all() else a.reshape(-1, *a.shape[2:])   # nothing kept: the whole page's
+    kept = a[~deleted] if not deleted.all() else a.reshape(-1, *a.shape[2:])   # nothing kept: the whole page's median
     a[deleted] = np.round(np.median(kept, axis=0)).astype(a.dtype)
     replace(ERASED_PNG, lambda f: Image.fromarray(a).save(f, format="PNG"))
 
     outline = {"polygons": decide.outline(deleted), "maps": maps,
-               "shape": _shape_json(*fitted) if fitted is not None else None}
+               "shape": fit_json(cut) if cut is not None else None}
     replace(OUTLINE_FILE, lambda f: f.write_text(json.dumps(outline, default=_json_default)))
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
 class RowsJob:
-    """What a worker needs for one training sheet's learned-chance rows: its id, scan and label folder, its dev
-    logits (each seed's) and the temperature."""
+    """One training sheet's learned-chance rows: scan, label folder, dev logits per seed, temperature."""
 
     sid: SheetId
     page: Path
@@ -436,38 +383,26 @@ class RowsJob:
 
 
 def chance_rows(job: RowsJob) -> dict:
-    """A training sheet's `learned.rule_rows` and `learned.ink_rows` on its dev chances and its label."""
+    """`learned.ink_rows` of a training sheet's dev chances and label (a worker)."""
     lum = data.load_luminance(job.page)
     p = chances(job.zs, lum.shape, job.temperature)
-    cls = _cls(job.sid, lum.shape, job.labels)
-    labels = rules.rule_labels(lum)
-    return {"series": job.sid[0], "sheet": job.sid[1], "rules": learned.rule_rows(p, lum, cls, labels),
-            "ink": learned.ink_rows(p, lum, cls, labels)}
-
-
-def _rows_line(r: dict) -> str:
-    return (f"{r['series']}/{r['sheet']}: {len(r['rules'])} rules (ink {r['rules'][:, 0].sum():.0f}), other ink "
-            f"{r['ink'][:, 0].sum():.0f}")
+    return {"series": job.sid[0], "sheet": job.sid[1],
+            "ink": learned.ink_rows(p, lum, _cls(job.sid, lum.shape, job.labels))}
 
 
 def fit_chances(train: Sequence[SheetId], dev: dict, temperature: float) -> dict:
-    """The learned chances (`learned.fit`) from every training sheet's dev chances (`dev`: its dev logits) at
-    `temperature` and its label, the rows made on `PROCESSES` workers (one log line per sheet): the two curves and
-    what they were fitted on, as `model.json` keeps them."""
+    """`learned.fit` on every training sheet's dev chances (`dev` logits at `temperature`) and label: the
+    `model.json` "chances" entry, with what it was fitted on."""
     t0 = time.perf_counter()
     jobs = [RowsJob(sid=sid, page=data.page_path(*sid, work=data.WORK), zs=tuple(dev[sid]),
                     temperature=float(temperature), labels=data.LABELS) for sid in train]
-    rows = pool_map(chance_rows, jobs, label="chances sheet", describe=_rows_line)
-    rule = np.concatenate([r["rules"] for r in rows])
+    rows = pool_map(chance_rows, jobs, label="chances sheet")
     ink = np.sum([r["ink"] for r in rows], axis=0)
-    got = learned.fit(rule, ink)
-    a, b, g = got.rule
+    got = learned.fit(ink)
     i0, i1 = got.ink
-    log.info("learned chances from %d sheets (%d rules) in %.0f s: rules sigmoid(%.3f + %.3f logit(reading) + %.3f "
-             "log(length px)); other ink sigmoid(%.3f + %.3f logit(reading)), even odds at a reading of %.3f",
-             len(rows), len(rule), time.perf_counter() - t0, a, b, g, i0, i1, 1.0 / (1.0 + np.exp(i0 / i1)))
-    return {**got.to_json(), "fitted_on": {"sheets": len(rows), "rules": int(len(rule)),
-                                           "rule_ink": float(rule[:, 0].sum()), "other_ink": float(ink[:, 0].sum())}}
+    log.info("learned chances from %d sheets in %.0f s: ink sigmoid(%.3f + %.3f logit(reading)), even odds at a "
+             "reading of %.3f", len(rows), time.perf_counter() - t0, i0, i1, 1.0 / (1.0 + np.exp(i0 / i1)))
+    return {**got.to_json(), "fitted_on": {"sheets": len(rows), "ink": float(ink[:, 0].sum())}}
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -483,12 +418,11 @@ def _save_head(head, path: Path) -> None:
 
 def fit(device: str, out: Path = OUT,
         turn: Callable[[], contextlib.AbstractContextManager] = contextlib.nullcontext) -> dict:
-    """Fit the model (see the module): the dev logits, the temperature, the final heads and the learned chances;
-    returns what it writes to `out/model/model.json`.  Refuses (ValueError) a sheet that is both a training and a test
-    sheet, before anything is read or written.  The features (extracted, or refitted when the page list changed: the
-    only place that may) and the heads run on `device` inside `turn()` (the CLI's GPU turn); the rest runs on cpu
-    after it.  A model current but for its learned chances keeps its heads, dev logits and temperature and gets the
-    chances only (no turn taken)."""
+    """Fit the model (see the module) and return `model.json` as written.
+
+    ValueError, before any I/O, for a sheet both training and test. Features and heads run on `device` inside
+    `turn()`; the rest on cpu. `model.json` is deleted first, so an interrupted fit leaves no model. A model stale only
+    for its learned chances (`_heads_stale` None) gets those alone, heads and temperature kept."""
     train, test = _sheet_lists()
     data.check_split(train, test)
     if len(train) < TEMPERATURE_FOLDS:
@@ -497,11 +431,12 @@ def fit(device: str, out: Path = OUT,
     torch.set_num_threads(THREADS)
     if _heads_stale(out) is None:
         meta = json.loads((d / "model.json").read_text())
-        if "chances" not in meta:
+        if _chances_stale(out, meta) is not None:
             log.info("the heads, dev logits and temperature (%.3f) are current: fitting the learned chances only",
                      meta["temperature"])
             meta["chances"] = fit_chances(train, load_dev_logits(out), float(meta["temperature"]))
             meta["level"] = decide.cut_level()
+            meta["params"] = dataclasses.asdict(PARAMS)
             _write_json(d / "model.json", meta)
             return json.loads((d / "model.json").read_text())
     (d / "model.json").unlink(missing_ok=True)
@@ -558,19 +493,26 @@ def fit(device: str, out: Path = OUT,
 
 
 def model_stale(out: Path = OUT) -> str | None:
-    """Why the model under `out/model/` is stale, or None when it is current: `model.json` missing (or an older
-    model's), its training sheets not the labels' now, its reducer record not the pages' now or not `reducer.npz`,
-    a file it needs missing, or no learned chances (`fit` then fits only those)."""
+    """Why the model under `out` is stale, or None: `_heads_stale` or `_chances_stale`."""
     reason = _heads_stale(out)
-    if reason is None and "chances" not in json.loads((out / MODEL_DIR / "model.json").read_text()):
-        return (f"{out / MODEL_DIR / 'model.json'} has no learned chances (amendment 6): they are fitted on its dev "
+    if reason is not None:
+        return reason
+    meta = json.loads((out / MODEL_DIR / "model.json").read_text())
+    return _chances_stale(out, meta)
+
+
+def _chances_stale(out: Path, meta: dict) -> str | None:
+    """Why `meta`'s learned chances are stale (absent, or not exactly `learned.Chances`' fields), or None."""
+    want = set(learned.Chances((0.0, 0.0)).to_json()) | {"fitted_on"}
+    if set(meta.get("chances") or ()) != want:
+        return (f"{out / MODEL_DIR / 'model.json'} has no current learned chances: they are fitted on its dev "
                 "logits, its heads kept")
-    return reason
+    return None
 
 
 def _heads_stale(out: Path) -> str | None:
-    """`model_stale` but for the learned chances: why the heads, dev logits, temperature, training sheets or reducer
-    record under `out/model/` are not current, or None."""
+    """Why the heads are stale, or None: `model.json` missing or old, the training sheets or page list changed, the
+    reducer not the recorded one, or a head or the dev logits missing."""
     d = out / MODEL_DIR
     f = d / "model.json"
     if not f.exists():
@@ -606,7 +548,7 @@ def _require_current(out: Path) -> None:
 
 
 def load_model(out: Path) -> tuple[list, dict]:
-    """The final heads (eval, cpu) and `model.json`, from `out/model/`."""
+    """(final heads in eval mode on cpu, `model.json`) from `out/model/`."""
     d = out / MODEL_DIR
     if not (d / "model.json").exists():
         raise FileNotFoundError(f"{d / 'model.json'} is missing: fit the model first (`sfzmaps frame`)")
@@ -623,19 +565,16 @@ def load_model(out: Path) -> tuple[list, dict]:
 
 
 def model_files(out: Path = OUT) -> list[Path]:
-    """Every file `load_model` and `model_stale` read under `out`: `model/model.json`, `model/dev_logits.npz`, each
-    `model/head-<seed>.pt` of the seeds `model.json` names (none when it is missing or names none) and `reducer.npz`.
-    What the recorded model is (stage `frame-model`)."""
+    """The files of stage `frame-model`, all `load_model`, `model_stale` and `score_dev` read: model.json, DEV_LOGITS,
+    each head `model.json` names, REDUCER_FILE."""
     d = out / MODEL_DIR
-    seeds = []
-    if (d / "model.json").is_file():
-        seeds = json.loads((d / "model.json").read_text()).get("head_seeds", [])
-    return [d / "model.json", d / DEV_LOGITS, *(d / f"head-{s}.pt" for s in seeds), out / REDUCER_FILE]
+    meta = json.loads((d / "model.json").read_text()) if (d / "model.json").is_file() else {}
+    return [d / "model.json", d / DEV_LOGITS, *(d / f"head-{s}.pt" for s in meta.get("head_seeds", [])),
+            out / REDUCER_FILE]
 
 
 def load_dev_logits(out: Path = OUT) -> dict[SheetId, np.ndarray]:
-    """Each training sheet's dev logits (`DEV_LOGITS`): float32 (seeds, classes, rows, cols), from the heads of the
-    fold that held it out."""
+    """{sid: dev logits} from `DEV_LOGITS`: float32 (seeds, classes, rows, cols) from the heads that held it out."""
     with np.load(out / MODEL_DIR / DEV_LOGITS) as z:
         return {tuple(k.split("/", 1)): z[k] for k in z.files}
 
@@ -650,7 +589,7 @@ def _bounds(meta_bounds: dict) -> blk.BlockBounds:
 
 
 def _deleted_boxes(boxes: list[dict]) -> int:
-    """The labelled boxes most of whose ink is deleted (a reporting count; each box's share is in `scores.json`)."""
+    """Count of labelled boxes with more than half their ink deleted (for the log line)."""
     return sum(1 for b in boxes if b["deleted_share"] > 0.5)
 
 
@@ -662,13 +601,13 @@ def _split_line(name: str, shares: dict, boxes: list[dict]) -> str:
 
 
 def sheet_line(row: dict) -> str:
-    """A scored sheet's line of `format_split`."""
+    """One scored sheet's line of `format_split`."""
     return _split_line(f"{row['series']}/{row['sheet']}", scores.pooled_split([row["split"]]), row["split"]["boxes"])
 
 
 def format_split(result: dict) -> str:
-    """A `score_dev` or `score_test` result for the owner: one line per sheet, then the pooled line (summed ink over
-    summed ink)."""
+    """A `score_dev` or `score_test` result as text: one line per sheet, then the pooled line (summed ink over summed
+    ink)."""
     rows = result["sheets"]
     lo, hi = result["temperature_interval"]
     lines = [f"{result['set']}: {len(rows)} sheets, temperature {result['temperature']:.3f} ({lo:.3f}-{hi:.3f})"]
@@ -679,8 +618,8 @@ def format_split(result: dict) -> str:
 
 
 def _score_set(name: str, jobs: list[PageJob], where: Path, meta: dict) -> dict:
-    """`score_page` on every job (`PROCESSES` workers, one log line per finished sheet), then `SCORES_FILE` and
-    `FITS_FILE` under `where`; returns what `SCORES_FILE` holds."""
+    """`score_page` on every job, then write `SCORES_FILE` and `FITS_FILE` under `where`; returns `SCORES_FILE`'s
+    content."""
     for f in (SCORES_FILE, FITS_FILE):
         (where / f).unlink(missing_ok=True)
     rows = pool_map(score_page, jobs, PARAMS, where, label=f"{name} sheet", describe=sheet_line)
@@ -693,46 +632,46 @@ def _score_set(name: str, jobs: list[PageJob], where: Path, meta: dict) -> dict:
     return json.loads((where / SCORES_FILE).read_text())
 
 
+def _final_jobs(sids: Sequence[SheetId], heads: list, meta: dict, out: Path, counts: dict,
+                labels: Path | None = None) -> dict[SheetId, PageJob]:
+    """{sid: `PageJob`} on the final heads' patch logits and the model's temperature, bounds and learned chances."""
+    bounds, fitted = _bounds(meta["bounds"]), learned.Chances.from_json(meta["chances"])
+    return {sid: PageJob(sid=sid, page=data.page_path(*sid, work=data.WORK),
+                         zs=tuple(layout.head_logits(h, load_features(out, sid)) for h in heads),
+                         temperature=float(meta["temperature"]), maps=counts[sid], bounds=bounds, chances=fitted,
+                         labels=labels) for sid in sids}
+
+
+
 def score_dev(out: Path = OUT) -> dict:
-    """Each training sheet cut from its dev logits at the model's temperature, corrected by the learned chances, with
-    block bounds from its fold's other sheets (as its heads), and scored against its label; written under `out/dev/` (see the module).  Refuses
-    (`StaleFeatures`) a stale model."""
+    """Cut and score each training sheet on its dev logits (heads that did not train on it) and the block bounds of
+    the other folds' labels, written under `out/dev/`. `StaleFeatures` if stale."""
     _require_current(out)
-    meta = json.loads((out / MODEL_DIR / "model.json").read_text())
+    _, meta = load_model(out)
     torch.set_num_threads(THREADS)
     train = [tuple(s) for s in meta["sheets"]]
     logits = load_dev_logits(out)
     counts = data.map_counts(data.PAGE_KINDS)
+    fitted = learned.Chances.from_json(meta["chances"])
     jobs = []
     for fold in meta["folds"]:
         held = [tuple(s) for s in fold]
         bounds = blk.block_bounds([s for s in train if s not in set(held)], root=data.LABELS)
         jobs += [PageJob(sid=sid, page=data.page_path(*sid, work=data.WORK), zs=tuple(logits[sid]),
-                         temperature=float(meta["temperature"]), maps=counts[sid], bounds=bounds,
-                         chances=learned.Chances.from_json(meta["chances"]), labels=data.LABELS)
-                 for sid in held]
-    jobs.sort(key=lambda j: j.sid)
-    return _score_set("dev", jobs, out / DEV_DIR, meta)
+                         temperature=float(meta["temperature"]), maps=counts[sid], bounds=bounds, chances=fitted,
+                         labels=data.LABELS) for sid in held]
+    return _score_set("dev", sorted(jobs, key=lambda j: j.sid), out / DEV_DIR, meta)
 
 
 def score_test(out: Path = OUT) -> dict:
-    """Each test sheet cut by the final heads at the model's temperature, corrected by the learned chances, and
-    scored against its label (under
-    `data.TEST_LABELS`); written under `out/test/` (see the module).  Refuses (`StaleFeatures`) a stale model."""
+    """Cut each test sheet with the final model and score it against `data.TEST_LABELS`, written under `out/test/`.
+    `StaleFeatures` if stale."""
     _require_current(out)
     heads, meta = load_model(out)
     torch.set_num_threads(THREADS)
     _, test = _sheet_lists()
-    counts = data.map_counts(data.PAGE_KINDS)
-    bounds = _bounds(meta["bounds"])
-    jobs = []
-    for sid in test:
-        f = load_features(out, sid)
-        jobs.append(PageJob(sid=sid, page=data.page_path(*sid, work=data.WORK),
-                            zs=tuple(layout.head_logits(h, f) for h in heads), temperature=float(meta["temperature"]),
-                            maps=counts[sid], bounds=bounds, chances=learned.Chances.from_json(meta["chances"]),
-                            labels=data.TEST_LABELS))
-    return _score_set("test", jobs, out / TEST_DIR, meta)
+    jobs = _final_jobs(test, heads, meta, out, data.map_counts(data.PAGE_KINDS), labels=data.TEST_LABELS)
+    return _score_set("test", [jobs[sid] for sid in test], out / TEST_DIR, meta)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -741,7 +680,7 @@ def score_test(out: Path = OUT) -> dict:
 
 
 def check_disk(out: Path) -> None:
-    """Raise `DiskFull` with less than `MIN_FREE_GB` free under `out` (or its nearest existing parent)."""
+    """`DiskFull` with less than `MIN_FREE_GB` free under `out` (or its nearest existing parent)."""
     where = out
     while not where.exists() and where != where.parent:
         where = where.parent
@@ -751,23 +690,10 @@ def check_disk(out: Path) -> None:
                        "free (a safety margin): free some space first")
 
 
-def rank_pages(rows: list[dict]) -> list[dict]:
-    """The rows ordered by `side_ink_left_total`, highest first (ties: more `dropped_ink` first, then as given),
-    each with its `side_rank` and its `dropped_rank` (by `dropped_ink`, highest first), both from 1."""
-    rows = sorted(rows, key=lambda r: (-r["side_ink_left_total"], -r["dropped_ink"]))
-    for i, r in enumerate(rows, 1):
-        r["side_rank"] = i
-    for i, r in enumerate(sorted(rows, key=lambda r: -r["dropped_ink"]), 1):
-        r["dropped_rank"] = i
-    return rows
-
-
 def predict_all(device: str, out: Path = OUT,
                 turn: Callable[[], contextlib.AbstractContextManager] = contextlib.nullcontext) -> None:
-    """Every map page, the training sheets too, decided with the final heads at the model's temperature and
-    `PARAMS`.  Then `PAGES_FILE` (`rank_pages`).  Refuses (`DiskFull`) with less than
-    `MIN_FREE_GB` free, and (`StaleFeatures`, before any extraction) a stale model.  Missing feature files are
-    extracted on `device` inside `turn()`."""
+    """Cut every map page with the final model (`_predict`) and write `PAGES_FILE`. Missing features are extracted on
+    `device` inside `turn()`. `DiskFull`, or `StaleFeatures` before any extraction."""
     check_disk(out)
     _require_current(out)
     heads, meta = load_model(out)
@@ -775,24 +701,21 @@ def predict_all(device: str, out: Path = OUT,
     train, test = _sheet_lists()
     with turn():
         extract_features(train + test, device, out, meta["reducer"])
-    bounds = _bounds(meta["bounds"])
-    counts = data.map_counts(data.PAGE_KINDS)
     pages = data.map_pages(data.PAGE_KINDS, data.WORK)
-    jobs = []
-    for sid in pages:
-        f = load_features(out, sid)
-        jobs.append(PageJob(sid=sid, page=data.page_path(*sid, work=data.WORK),
-                            zs=tuple(layout.head_logits(h, f) for h in heads), temperature=float(meta["temperature"]),
-                            maps=counts[sid], bounds=bounds, chances=learned.Chances.from_json(meta["chances"])))
-    stats = pool_map(predict_page, jobs, PARAMS, out, label="page")
+    stats = _predict(pages, heads, meta, out)
     rows = [{"series": s, "sheet": h, **v} for (s, h), v in zip(pages, stats)]
-    _write_json(out / PAGES_FILE, rank_pages(rows))
+    _write_json(out / PAGES_FILE, rows)
+
+
+def _predict(pages: Sequence[SheetId], heads: list, meta: dict, out: Path) -> list[dict]:
+    """`predict_page` of `pages`, each on its own; rows in the order of `pages`."""
+    jobs = _final_jobs(pages, heads, meta, out, data.map_counts(data.PAGE_KINDS))
+    return pool_map(predict_page, [jobs[sid] for sid in pages], PARAMS, out, label="page")
 
 
 def _extract_again(sids: Sequence[SheetId], device: str, out: Path) -> None:
-    """Every one of `sids` extracted on `device` from its page as it is now, with the recorded reducer (`reducer.npz`,
-    never refitted: only `fit` fits one), as `layout.extract_all`'s second pass writes it: a page whose content
-    changed under the same name gets the features of its new content.  An unchanged page's file comes out the same."""
+    """Re-extract the features of `sids` from their pages as they are now, with the recorded reducer (never
+    refitted); an unchanged page's file comes out the same."""
     fdir = layout.features_dir(out)
     reducer = layout.Reducer.load(out / REDUCER_FILE)
     backbone = layout.load_backbone(device)
@@ -804,10 +727,8 @@ def _extract_again(sids: Sequence[SheetId], device: str, out: Path) -> None:
 
 
 def _remove_left_out(out: Path, series: Sequence[str], pages: Sequence[SheetId], featured: Sequence[SheetId]) -> None:
-    """In each of `series`' folders of the stage's outputs, remove what belongs to a sheet that has left it: under
-    `out/<series>/` the outputs of a page no longer one of its map pages (`pages`), under the features' folder the
-    file of a page no longer one the reducer was fitted over (`featured`).  Another series' folders are never
-    touched."""
+    """For each of `series` only: delete outputs under `out/<series>/` of pages not in `pages`, and feature files of
+    pages not in `featured`."""
     for s in series:
         keep = {h for t, h in pages if t == s}
         for d in sorted((out / s).iterdir()) if (out / s).is_dir() else []:
@@ -831,13 +752,11 @@ STALE_FOR_THE_STAGE = ("pull the shipped data (`sfzmaps pull`) or refit the mode
 
 def predict_series(device: str, series: Sequence[str], out: Path = OUT,
                    turn: Callable[[], contextlib.AbstractContextManager] = contextlib.nullcontext) -> None:
-    """`predict_all` for the map pages of `series` only (stage `frame`): the model is still checked against every
-    page and label (`model_stale`), and a stale one is refused (`StaleFeatures`, naming `STALE_FOR_THE_STAGE`) before
-    anything is extracted; then these pages' feature files are extracted again from the pages as they are, on
-    `device` inside `turn()`, with the recorded reducer (never refitted), and only these pages are decided and
-    written.  What a sheet that left one of these series had in their folders is removed (`_remove_left_out`).  No
-    `PAGES_FILE` (it ranks every page).  Refuses (`DiskFull`) with less than `MIN_FREE_GB` free, and (`NoMapPage`) a
-    series with no map page."""
+    """`predict_all` for the map pages of `series` only (stage `frame`), with no `PAGES_FILE`.
+
+    The model is checked against every page and label first (`StaleFeatures`, with `STALE_FOR_THE_STAGE`). Then
+    `_remove_left_out`, these pages' features re-extracted inside `turn()` (`_extract_again`), and `_predict`.
+    `DiskFull`; `NoMapPage` for a series with no map page."""
     check_disk(out)
     reason = model_stale(out)
     if reason is not None:
@@ -854,19 +773,13 @@ def predict_series(device: str, series: Sequence[str], out: Path = OUT,
     _remove_left_out(out, series, pages, feature_pages(train + test))
     with turn():
         _extract_again(pages, device, out)
-    bounds = _bounds(meta["bounds"])
-    counts = data.map_counts(data.PAGE_KINDS)
-    jobs = [PageJob(sid=sid, page=data.page_path(*sid, work=data.WORK),
-                    zs=tuple(layout.head_logits(h, load_features(out, sid)) for h in heads),
-                    temperature=float(meta["temperature"]), maps=counts[sid], bounds=bounds,
-                    chances=learned.Chances.from_json(meta["chances"])) for sid in pages]
-    pool_map(predict_page, jobs, PARAMS, out, label="page")
+    _predict(pages, heads, meta, out)
 
 
 def predict_stage(series: Sequence[str], device: str | None = None, out: Path = OUT) -> None:
-    """Stage `frame` (`sfzmaps frame --predict-only --series S ...`): what the stage decides, here so that the
-    stage's code (this module's import closure) holds it: the device (`device`, else the Mac's GPU where there is one,
-    else the CPU), the labels' split checked (`data.check_split`), then `predict_series` in one exclusive GPU turn."""
+    """Stage `frame` (`sfzmaps frame --predict-only --series S ...`): `device` (default mps if available, else cpu),
+    `data.check_split`, then `predict_series` in one GPU turn. Here so the stage's code (this import closure)
+    holds it."""
     from sfzmaps import gpu
 
     device = device or ("mps" if torch.backends.mps.is_available() else "cpu")
