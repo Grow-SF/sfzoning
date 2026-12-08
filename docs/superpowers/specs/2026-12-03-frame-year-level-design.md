@@ -10,6 +10,11 @@
 > candidates and side picking, the year's frame shape (each sheet's rectangle is its own), and the model numbers
 > that fed them. Kept: the corners (one style and radius per year; a legend box's edges now come from the network's
 > map/not-map output, never from rules), the removed blocks, and the learned chances (one curve for all ink).
+> Later the same day (owner: "Why do you keep overriding the network output when it's basically the only thing that
+> is reliable?"): the corners follow the network too. Each corner, on its own, is square, rounded or a box, whichever
+> keeps the most of the same log odds (searched exactly to the pixel, a cut at least one network patch deep, since a
+> thinner one lies between the network's cells). Gone: printed-arc strokes, border-point families, the corner model
+> and the year's shared corner style (no sharing across a year in this build; the owner judges the sheets).
 > The sections below describe the earlier design.
 
 > 2026-12-05: the exception branch (P(shares), the exception share e) is dropped. Every sheet of a year has the same
