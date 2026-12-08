@@ -10,7 +10,8 @@ STAGE`) once those have run and been recorded, and doesn't run when what they wr
 A stage is the smallest unit whose writes don't cross another's (DVC refuses two stages writing
 into one tracked folder, and a height series' districts write into its zoning series' out/):
 
-  edition-<E>   one series (1921 ... 1980): run, paper, districts
+  edition-<E>   one series (1921 ... 1980): run, paper, districts; for a switched series run --no-publish and
+                districts --no-review-page (publish-<S> publishes it)
   period-<P>    a period's zoning, height and special-use series (1980-1990 ...): run and paper
                 for each, then districts for height before zoning (zoning reads the heights)
   today         districts for today's DataSF zoning
@@ -183,11 +184,11 @@ def stages() -> dict[str, Stage]:
     # placement, so that code never runs in it, and a change there must not retrain the detector.  Which pages have a
     # placement (`place.placed`) is one rule, read by the stages and here (`_placed_text_files`): its answer is the
     # list of page and placement files declared, so it reaches a stage only through its deps, and is cut from their
-    # code (with the page tables and the switch it reads); the page tables (inputs/page_kinds.csv, the duplicate
-    # scans) are not deps either.  A change to them that changes which pages are placed changes the deps, and reruns
-    # the stage.
+    # code (with its package, the page tables and the switch it reads); the page tables (inputs/page_kinds.csv, the
+    # duplicate scans) are not deps either.  A change to them that changes which pages are placed changes the deps,
+    # and reruns the stage.
     from sfzmaps.solver import paths
-    text_cut = (*OUTPUT_NEUTRAL, "sfzmaps.solver.runs", "sfzmaps.place.placed")
+    text_cut = (*OUTPUT_NEUTRAL, "sfzmaps.solver.runs", "sfzmaps.place", "sfzmaps.place.placed")
     terra = "saved-reads/answers/text-on-every-sheet.jsonl.gz"
     out["solver-text"] = Stage(
         "solver-text", (), (), tuple(dict.fromkeys(owner[s] for s in paths.TEXT_TRAIN_SERIES)),
@@ -625,7 +626,7 @@ def _draws_a_zoning_layer(st: Stage) -> bool:
     the manifest."""
     from sfzmaps.districts.series import SERIES
 
-    return any(c[0] in ("run", "paper") and "--no-publish" not in c and SERIES[c[2]].role == "use"
+    return any("--no-publish" not in c and SERIES[c[2]].role == "use"
                for c in stage_commands_of(st) if c[0] in ("run", "paper"))
 
 

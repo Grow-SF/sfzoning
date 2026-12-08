@@ -4090,7 +4090,6 @@ stages:
     deps:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
-      - src/sfzmaps/place/__init__.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/frame.py
       - src/sfzmaps/solver/grid.py
@@ -4276,7 +4275,6 @@ stages:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
       - src/sfzmaps/llm.py
-      - src/sfzmaps/place/__init__.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codereader/__init__.py
       - src/sfzmaps/solver/codereader/labels.py
@@ -4743,7 +4741,6 @@ stages:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
       - src/sfzmaps/llm.py
-      - src/sfzmaps/place/__init__.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codereader/__init__.py
       - src/sfzmaps/solver/codereader/glyphs.py
@@ -4964,7 +4961,6 @@ stages:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
       - src/sfzmaps/llm.py
-      - src/sfzmaps/place/__init__.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codereader/__init__.py
       - src/sfzmaps/solver/codereader/labels.py

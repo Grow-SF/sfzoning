@@ -144,8 +144,9 @@ holds the content hash of every input and output of every stage, so a checkout c
 whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, or
 `uv tool run --from dvc==3.67.1 dvc status`).
 
-- **Stages** (`sfzmaps build --list`): one per edition (`edition-1948`: run, paper,
-  districts), one per 1980–2000 period (`period-1980-1990`: its zoning, height and
+- **Stages** (`sfzmaps build --list`): one per edition (`edition-1948`: run, paper and
+  districts; for a series placed by the stitch, `run --no-publish` and `districts --no-review-page`,
+  its tiles and review page being `publish-<series>`'s), one per 1980–2000 period (`period-1980-1990`: its zoning, height and
   special-use series, heights read before zoning), `today`, and `shared`, the merged
   archive the site reads. `pipeline/dvc.yaml` is generated from `sfzmaps.build`
   (`sfzmaps build --write-dvc-yaml`); a test keeps them equal.
