@@ -25,7 +25,6 @@ from sfzmaps.frame.decide import COST_FRAME, COST_MAP
 SIDES = ("top", "bottom", "left", "right")
 CORNERS = (("top", "left"), ("top", "right"), ("bottom", "left"), ("bottom", "right"))
 INWARD = {"top": 1, "bottom": -1, "left": 1, "right": -1}  # e = INWARD x the side's across coordinate (v or u)
-OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
 
 
 def cost_field(p: np.ndarray, lum: np.ndarray) -> np.ndarray:
@@ -157,9 +156,6 @@ class Lines:
         self.beta = {s: fr.offset[s] - c * half(s, h, w) if fr.framed(s) else -float(self.cv.EA(s)[0]) for s in SIDES}
         self.slope = {s: math.tan(math.radians(fr.tilt[s])) if fr.framed(s) else 0.0 for s in SIDES}
         self.bow = {s: fr.bow[s] if fr.framed(s) else 0.0 for s in SIDES}
-
-    def offset_of(self, side: str, beta: float) -> float:
-        return beta + math.cos(math.radians(self.fr.phi)) * half(side, self.h, self.w)
 
     def ends(self, side: str) -> tuple[float, float]:
         b = self.beta

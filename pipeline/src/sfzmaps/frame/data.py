@@ -109,21 +109,6 @@ def map_counts(kinds_csv: Path = PAGE_KINDS) -> dict[SheetId, int]:
         return {(r["series"], r["sheet"]): int(r["maps"] or 1) for r in csv.DictReader(f)}
 
 
-def turned_sheets(kinds_csv: Path = PAGE_KINDS) -> set[SheetId]:
-    """The scans lying on their side: `way_up` (the page-kinds file's quarter turn bringing the map's north to the
-    top, as `place.rough.way_up` reads it) 90 or -90. Blank, no column or 0: upright. ValueError for any other
-    value."""
-    out = set()
-    with open(kinds_csv, newline="") as f:
-        for r in csv.DictReader(f):
-            v = (r.get("way_up") or "").strip()
-            if v in ("90", "-90"):
-                out.add((r["series"], r["sheet"]))
-            elif v not in ("", "0"):
-                raise ValueError(f"{kinds_csv}: {r['series']}/{r['sheet']} has way_up {v!r}, not 0, 90 or -90")
-    return out
-
-
 def page_path(series: str, sheet: str, work: Path = WORK) -> Path:
     return work / series / sheet / "page.png"
 

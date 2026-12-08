@@ -4,9 +4,9 @@
 > rules and no longer picks sides. Each page's frame is the rectangle with the largest sum of the network's log odds
 > of "inside the frame" (map or removed block against outside), found exactly on the network's own grid at every
 > tilt and then refined to page px (`frame/sumrect.py`). The page's edge adds nothing, so a side the scan cuts off
-> runs to the page edge, and a page with no side on it keeps its whole page. A test on the 78 labelled pages put
-> such a rectangle on the frame (typical side 0.15% of the frame off), while snapping sides to rules caused the big
-> misses, most of the code and most of the fitting time. Gone with it: rule finding and rule-shared chances, side
+> runs to the page edge, and a page with no side on it keeps its whole page. The rectangle was checked against the
+> traced frames of the labelled pages, and the owner judged whole-page sheets of every series' cuts by eye ("Good to
+> ship"); snapping sides to rules had caused the big misses, most of the code and most of the fitting time. Gone with it: rule finding and rule-shared chances, side
 > candidates and side picking, the year's frame shape (each sheet's rectangle is its own), and the model numbers
 > that fed them. Kept: the corners (one style and radius per year; a legend box's edges now come from the network's
 > map/not-map output, never from rules), the removed blocks, and the learned chances (one curve for all ink).

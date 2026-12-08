@@ -12,8 +12,9 @@ adds nothing at any tilt and only printed evidence turns the rectangle. It maxim
 2. fine: per level the cells and the tilt step halve, the tilts best - dk, best, best + dk each start from the
    level before's rectangle and climb (`ascend`: each side's exact 1-D best, the others held, until none moves);
    while cells are over 1 px; then the sides alone on page px at the best tilt.
-Ties go to the smaller rectangle, so a side the scan cuts off runs past the page's edge and stops at its first cell
-wholly off the page (`Frame` then takes it as the page edge). A best sum <= 0 is no rectangle: an empty one scores 0.
+At one tilt, ties go to the smaller rectangle, so a side the scan cuts off runs past the page's edge and stops at its
+first cell wholly off the page (`shape.frame_of` then takes it as the page edge); across tilts a tie keeps the tilt
+found first (the coarse sweep's lowest, a fine level's current). A best sum <= 0 is no rectangle: an empty one scores 0.
 No scan is upside down and a quarter turn only renames the sides (`border._QUARTER`), so (-45, 45] covers every
 rectangle. No number here is set by hand: `CHUNK` only bounds memory.
 """

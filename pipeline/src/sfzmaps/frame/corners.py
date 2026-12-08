@@ -1,16 +1,16 @@
 """Decide each corner of the frame: square, legend box, or fillet.
 
 Corner piece: the network's outside inside the frame (4-connected) holding the frame's corner px. The border points
-8-adjacent to it, each weighted w = 1 / patch px, are scored under each shape about the fitted rectangle's sides:
+8-adjacent to it, each weighted w = 1 / patch px, are scored under each shape about the rectangle's sides:
     sum_b w log(pi_on f(d_b) / perimeter + pi_else / (h w))
-  pi_on, pi_else: the rectangle EM's shares on the outline and elsewhere; d_b: inward distance to the nearer of the
-  rectangle's sides (f = `point_side`) and the shape (box's inner edges: `point_box`; arc: `point_arc`).
+  pi_on, pi_else: the points' shares on the outline and elsewhere (`border.side_shares`); d_b: inward distance to the
+  nearer of the rectangle's sides (f = `point_side`) and the shape (box's inner edges: `point_box`; arc: `point_arc`).
 A box's inner edges are the piece's best box (`fit_box_region`: legend boxes have no printed edges); a fillet's radius
-is a printed arc stroke's inner face (`_arc_strokes`, ink 1 - lum > `INK`). A page's corners share one style (square or rounded) and one radius, a box being any corner's
-exception (`_page_decision`); a year's sheets share them, the radius as a share of each frame's long side
-(`year_corners`), so a scan's resolution or crop does not move it. The frame is the network's rectangle (`sumrect`),
-its page-edge sides unframed. Every number is measured (`BorderModel`) except
-the computational constants below.
+is a printed arc stroke's inner face (`_arc_strokes`, ink 1 - lum > `INK`). A page's corners share one style (square
+or rounded) and one radius, a box being any corner's exception (`_page_decision`); a year's sheets share them, the
+radius as a share of each frame's long side (`year_corners`), so a scan's resolution or crop does not move it. The
+frame is the network's rectangle (`sumrect`), its page-edge sides unframed. Every number is measured (`BorderModel`)
+except `INK` and the computational constants below.
 Coordinates: the fitted rectangle's frame (`Canvas.page(rect.phi, h, w)`); per side inward e and along
 (`geometry.e_along`); a px's inward distance from a side is e less the side's line (`Lines.bound`) or the page edge.
 """
