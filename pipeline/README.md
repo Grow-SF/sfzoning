@@ -114,9 +114,9 @@ start lays the sheet's kept frame (its frame cut) on the box round them. Most at
 1921, 1929, 1935 and 1948 name a box the years share, `section_<n>`: the box round the ground
 that section's sheet's kept frame covers, read by eye on the 1935 sheet from printed streets
 laid on today's. A sheet whose kept frame covers other ground names its year's own box,
-`section_<n>_<year>`: the sides read on that sheet itself are the ones its row's `covers` names,
-and the others are as read on 1935. `covers` says in words what each box reaches and which
-printed streets it was read from.
+`section_<n>_<year>`: its row's `covers` names the sides read on that sheet itself and says where
+the others were read (1935's sheet, or for most of 1948's boxes its own). `covers` says in words
+what each box reaches and which printed streets it was read from.
 Each zoning sheet of 1960, 1964, 1968, 1972, 1975 and 1980 names a box of its own,
 `<series>_zoning_sheet_<n>`, read by eye on that sheet from its printed edge streets: at each side of the
 kept frame, the last printed streets there and how far the frame runs past them, counted in those streets'
@@ -145,8 +145,8 @@ whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, 
 `uv tool run --from dvc==3.67.1 dvc status`).
 
 - **Stages** (`sfzmaps build --list`): one per edition (`edition-1948`: run, paper and
-  districts; for a series placed by the stitch, `run --no-publish` and `districts --no-review-page`,
-  its tiles and review page being `publish-<series>`'s), one per 1980–2000 period (`period-1980-1990`: its zoning, height and
+  districts; for a series placed by the stitch, `run --no-publish` and `districts --no-review-page`
+  and no `paper`, its tiles and review page being `publish-<series>`'s), one per 1980–2000 period (`period-1980-1990`: its zoning, height and
   special-use series, heights read before zoning), `today`, and `shared`, the merged
   archive the site reads. `pipeline/dvc.yaml` is generated from `sfzmaps.build`
   (`sfzmaps build --write-dvc-yaml`); a test keeps them equal.

@@ -11,7 +11,7 @@ A stage is the smallest unit whose writes don't cross another's (DVC refuses two
 into one tracked folder, and a height series' districts write into its zoning series' out/):
 
   edition-<E>   one series (1921 ... 1980): run, paper, districts; for a switched series run --no-publish and
-                districts --no-review-page (publish-<S> publishes it)
+                districts --no-review-page, no paper (publish-<S> publishes it)
   period-<P>    a period's zoning, height and special-use series (1980-1990 ...): run and paper
                 for each, then districts for height before zoning (zoning reads the heights)
   today         districts for today's DataSF zoning
