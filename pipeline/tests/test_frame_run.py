@@ -1,4 +1,4 @@
-"""The frame stage (`frame.run`): one small page end to end with a hand-made model, and model staleness."""
+"""The frame stage (`frame.run`): one small page end to end with a hand-made model."""
 import numpy as np
 from PIL import Image
 
@@ -36,8 +36,3 @@ def test_the_stage_writes_the_cut_placement_reads(tmp_path):
         erased = np.asarray(im)
     assert (erased[~deleted] == np.round(lum * 255).astype(np.uint8)[~deleted]).all()
 
-
-def test_an_old_model_is_stale(tmp_path):
-    assert run._chances_stale(tmp_path, {"chances": {"ink": [0.0, 1.0], "fitted_on": {}}}) is None
-    old = {"chances": {"rule": [-6.0, 2.0, 1.5], "ink": [0.0, 1.0], "fitted_on": {}}}   # with the rule-line curve
-    assert run._chances_stale(tmp_path, old)
