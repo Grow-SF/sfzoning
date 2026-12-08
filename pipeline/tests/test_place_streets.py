@@ -93,14 +93,14 @@ def test_crossings_round_trip_through_their_file(tmp_path):
 
 def test_the_finders_reads_and_crossings_of_a_sheet_that_left_the_series_are_removed(tmp_path, monkeypatch):
     # s2 was read and crossed before it was listed as a duplicate scan; another series' reads are never touched
-    from sfzmaps.find import read, wholesheet
-    size = 201                                              # the stage tests' synthetic page (test_place_stage.py)
+    from sfzmaps.find import pages, read, wholesheet
+    size = 201                                             # the stage tests' synthetic page (test_place_stage.py)
     run = tmp_path / "find" / "runs" / streets.RUN
     run.mkdir(parents=True)
     (run / "model.pt").write_bytes(b"weights")
     cut = tmp_path / "outside.png"
     cut.write_bytes(b"cut")
-    monkeypatch.setattr(streets, "series_sheets", lambda series: ["s1"])
+    monkeypatch.setattr(pages, "series_sheets", lambda series: ["s1"])
     monkeypatch.setattr(streets, "frame_cut_path", lambda series, sheet: cut)
     monkeypatch.setattr(wholesheet, "check", lambda sid: None)
     monkeypatch.setattr(streets, "_network", lambda path: "net")

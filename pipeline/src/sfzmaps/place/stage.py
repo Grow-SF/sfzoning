@@ -45,7 +45,8 @@ from sfzmaps import config
 from sfzmaps.place import compose, composeworker, crossings, pairs, placeref, rough, stitch, stitched, whole
 from sfzmaps.place import inputs as place_inputs
 from sfzmaps.place.crossings import save_npz
-from sfzmaps.place.streets import frame_cut_path, series_sheets, sha256
+from sfzmaps.find.pages import series_sheets
+from sfzmaps.place.streets import frame_cut_path, sha256
 from sfzmaps.sheetwarp import probabilistic
 
 log = logging.getLogger(__name__)

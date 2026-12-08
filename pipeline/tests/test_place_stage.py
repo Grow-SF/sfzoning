@@ -19,7 +19,7 @@ from PIL import Image
 from place_synthetic import (OFFSET_FT, allowance_table, empty_evidence, plus_mask, synth_chain, synth_two_sheets,
                              two_far_apart)
 from sfzmaps import config
-from sfzmaps.find import read, wholesheet
+from sfzmaps.find import pages, read, wholesheet
 from sfzmaps.frame import data as frame_data
 from sfzmaps.place import (compose, crossings, fingerprint, pairs, placeref, rough, stage, stitch, streets, warpkind,
                            whole)
@@ -304,7 +304,7 @@ def test_the_streets_of_a_series_leave_a_duplicate_out_and_refuse_an_uncut_sheet
     monkeypatch.setattr(streets, "_network", lambda path: "net")
     monkeypatch.setattr(wholesheet, "read_sheet", _stub_read)
     assert streets.streets_series(SERIES, root=data, device="cpu") == {"s1": 1, "s3": 1}
-    assert streets.series_sheets(SERIES) == ["s1", "s3"]
+    assert pages.series_sheets(SERIES) == ["s1", "s3"]
     assert sorted(p.name for p in (data / "streets" / SERIES).iterdir()) == ["s1.json", "s1.npz", "s3.json", "s3.npz"]
     meta = crossings.meta(crossings.path(data / "streets", SERIES, "s3"))
     assert meta["frame_cut_sha256"] == streets.sha256(data / "frame" / SERIES / "s3" / "outside.png")
@@ -323,7 +323,7 @@ def test_only_the_zoning_map_pages_that_are_not_duplicates_are_sheets_of_a_serie
     _world(tmp_path, monkeypatch, sheets=("s1",), dups={"s2": "s1"})
     _add_map_page("h", "height")
     _add_map_page("g", "sign")
-    assert streets.series_sheets(SERIES) == ["s1"]
+    assert pages.series_sheets(SERIES) == ["s1"]
 
 
 def test_a_series_with_no_zoning_page_is_refused_by_the_streets_and_the_placement(tmp_path, monkeypatch):

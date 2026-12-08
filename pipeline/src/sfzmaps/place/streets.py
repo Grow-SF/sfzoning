@@ -16,7 +16,7 @@ The crossings come out in the spike's order: ties are indexed by position, and t
 ties by order, so `skeleton_graph` reproduces skan's node ids and branch order exactly and `street_crossings` builds
 its junction set and groups in the spike's Python order.
 
-Stage `streets-<series>` (`streets_series`, `sfzmaps place streets`): every sheet of `series_sheets` (the `map` pages of `map_type`
+Stage `streets-<series>` (`streets_series`, `sfzmaps place streets`): every sheet of `find.pages.series_sheets` (the `map` pages of `map_type`
 `zoning`) read by the
 finder's recorded run (RUN) in one exclusive GPU turn, then its crossings on the CPU, written to
 `data/streets/<series>/<sheet>.npz` with what they were made from (`place.crossings`). This module imports only the
@@ -37,7 +37,6 @@ from skimage.morphology import skeletonize
 
 from sfzmaps import config
 from sfzmaps.find import pages, read, wholesheet
-from sfzmaps.find.pages import series_sheets   # the stage's sheets; kept in `find.pages`, which `place.placed` reads
 from sfzmaps.frame import data as frame_data
 from sfzmaps.place import crossings
 from sfzmaps.place.crossings import Crossings
@@ -383,7 +382,7 @@ def _network(model_path: Path):
 
 
 def streets_series(series: str, root: Path = config.DATA_DIR, device: str | None = None) -> dict[str, int]:
-    """Stage `streets-<series>`: every sheet of `series_sheets` read whole by the finder's run RUN
+    """Stage `streets-<series>`: every sheet of `pages.series_sheets` read whole by the finder's run RUN
     (`root`/find/runs/RUN/model.pt; the reads written to `root`/find/runs/RUN/sheets/<series>/, all in one exclusive
     GPU turn), then each sheet's crossings on the CPU (`street_mask`, `street_crossings`), written to
     `root`/streets/<series>/<sheet>.npz with a sidecar naming what they were made from (`run`, `model_sha256`, the
@@ -393,7 +392,7 @@ def streets_series(series: str, root: Path = config.DATA_DIR, device: str | None
     (default: mps where there is one). Returns sheet -> its number of crossings."""
     from sfzmaps import gpu
     from sfzmaps.find.device import default_device
-    sheets = series_sheets(series)
+    sheets = pages.series_sheets(series)
     run_folder = Path(root) / "find" / "runs" / RUN
     model_path = run_folder / "model.pt"
     refused = [why for why in (wholesheet.check((series, s)) for s in sheets) if why]

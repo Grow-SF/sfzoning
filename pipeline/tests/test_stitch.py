@@ -145,8 +145,8 @@ def test_polygonal_drops_lines_from_collections():
 
 
 def test_black_ink_is_not_nodata(work, page_types):
-    page_types("1929", ["a"])
     """A source carrying nodata=0 must not make pure-black ink transparent in the stitch."""
+    page_types("1929", ["a"])
     w = config.WORK_DIR / "1929"
     _tif(w / "a" / "warped.tif", 6_000_000, 0)          # solid black, opaque
     with rasterio.open(w / "a" / "warped.tif", "r+") as ds:
@@ -186,7 +186,7 @@ def test_a_zoning_layer_refuses_a_placed_page_the_type_table_does_not_list(work,
 
 def test_height_series_keeps_its_height_sheets(work):
     w = config.WORK_DIR / "1980-1990-height"
-    for i, (sid, num) in enumerate([("a", "1H"), ("b", "2H")]):
+    for i, sid in enumerate(("a", "b")):
         _tif(w / sid / "warped.tif", 6_000_000 + 45 * i, 100)
         _score(w / sid, True, 3.0)
     assert sorted(_sid(s) for s in _sources(stitch.build_vrt("1980-1990-height"))) == ["a", "b"]
