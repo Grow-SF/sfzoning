@@ -32438,9 +32438,9 @@ stages:
       size: 4956939
     - path: data/frame/1921
       hash: md5
-      md5: f26158335997478ea5e4546aee0d577a.dir
-      size: 28163992
-      nfiles: 64
+      md5: f6e605a3688cf00bd9c9595e1da96b07.dir
+      size: 23099192
+      nfiles: 56
     - path: data/work/1921
       hash: md5
       md5: 1dae8be3e123bc140cd43a3907ab831c.dir
@@ -32452,8 +32452,8 @@ stages:
       size: 241
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: f0ccac657bec42ddfdebd132b49028b7
-      size: 133569
+      md5: e7f39fb31c618573e34e67f92c4f52f4
+      size: 163438
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -32532,8 +32532,8 @@ stages:
       size: 4593
     - path: src/sfzmaps/find/pages.py
       hash: md5
-      md5: 318236b0407e3c1cbb0498e56b9f6ef4
-      size: 5913
+      md5: acca1e38f60c8c82fde210be4e11a115
+      size: 5926
     - path: src/sfzmaps/find/placeblocks.py
       hash: md5
       md5: 78d5a2a81481ea773c789de7cd76029e
@@ -32556,12 +32556,12 @@ stages:
       size: 3495
     - path: src/sfzmaps/frame/__init__.py
       hash: md5
-      md5: 14286687a0a60bdb0e03a4f1c6c11807
-      size: 1371
+      md5: b24767a697c4cd789f9fc281e315bedf
+      size: 1281
     - path: src/sfzmaps/frame/data.py
       hash: md5
-      md5: 252d30e7f289b5d1a2e44a296a36a3e7
-      size: 5107
+      md5: c81d412ba5ad751aeb2c5345f01d76c1
+      size: 5767
     - path: src/sfzmaps/inputs.py
       hash: md5
       md5: 218d49c7f1fd0d64ba1f0d5603bfe90b
@@ -32653,13 +32653,13 @@ stages:
     outs:
     - path: data/find/runs/all-pieces/sheets/1921
       hash: md5
-      md5: 871287b9803e408b7c59909ac061bc77.dir
-      size: 117380297
+      md5: 564426dfb5594f63d3014abfd85cdba1.dir
+      size: 117756183
       nfiles: 28
     - path: data/streets/1921
       hash: md5
-      md5: 071eaf9ad229fc6989baa982393b2bde.dir
-      size: 18831963
+      md5: 835c3ace0e3ac5bb62c4d3899c190fb7.dir
+      size: 18833780
       nfiles: 28
   streets-2000-digital-zoning:
     cmd: uv run --frozen sfzmaps stage streets-2000-digital-zoning
@@ -33248,9 +33248,9 @@ stages:
       size: 4956939
     - path: data/frame/1929
       hash: md5
-      md5: 1aabedd9f266d99e78bf7629e963e351.dir
-      size: 37873013
-      nfiles: 48
+      md5: 171c12bfaa31cc48a5fd7a24bebbeafd.dir
+      size: 34534971
+      nfiles: 44
     - path: data/work/1929
       hash: md5
       md5: 458de34b5d6dcd2ef871548fe001412e.dir
@@ -33262,8 +33262,8 @@ stages:
       size: 161
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: f0ccac657bec42ddfdebd132b49028b7
-      size: 133569
+      md5: e7f39fb31c618573e34e67f92c4f52f4
+      size: 163438
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -33342,8 +33342,8 @@ stages:
       size: 4593
     - path: src/sfzmaps/find/pages.py
       hash: md5
-      md5: 318236b0407e3c1cbb0498e56b9f6ef4
-      size: 5913
+      md5: acca1e38f60c8c82fde210be4e11a115
+      size: 5926
     - path: src/sfzmaps/find/placeblocks.py
       hash: md5
       md5: 78d5a2a81481ea773c789de7cd76029e
@@ -33366,12 +33366,12 @@ stages:
       size: 3495
     - path: src/sfzmaps/frame/__init__.py
       hash: md5
-      md5: 14286687a0a60bdb0e03a4f1c6c11807
-      size: 1371
+      md5: b24767a697c4cd789f9fc281e315bedf
+      size: 1281
     - path: src/sfzmaps/frame/data.py
       hash: md5
-      md5: 252d30e7f289b5d1a2e44a296a36a3e7
-      size: 5107
+      md5: c81d412ba5ad751aeb2c5345f01d76c1
+      size: 5767
     - path: src/sfzmaps/inputs.py
       hash: md5
       md5: 218d49c7f1fd0d64ba1f0d5603bfe90b
@@ -33463,13 +33463,13 @@ stages:
     outs:
     - path: data/find/runs/all-pieces/sheets/1929
       hash: md5
-      md5: 235cfa19725ac4df889b5f3c87296204.dir
-      size: 182361066
+      md5: cd57cf6e898393a98a02211dd96cac29.dir
+      size: 183450987
       nfiles: 22
     - path: data/streets/1929
       hash: md5
-      md5: 225b00a2a92ec7573c875331ab41e588.dir
-      size: 31260830
+      md5: 9c5f01a323ae4a5442a955aa96c14915.dir
+      size: 31266591
       nfiles: 22
   streets-1935:
     cmd: uv run --frozen sfzmaps stage streets-1935
@@ -33480,9 +33480,9 @@ stages:
       size: 4956939
     - path: data/frame/1935
       hash: md5
-      md5: a6847f20b02a115c80c5bed4b8a1967c.dir
-      size: 46483095
-      nfiles: 60
+      md5: ae4ea7a1cb5654b40e6163c54046251d.dir
+      size: 44589801
+      nfiles: 56
     - path: data/work/1935
       hash: md5
       md5: 1078a78144f4bfeb229321b64a1c95c0.dir
@@ -33494,8 +33494,8 @@ stages:
       size: 139
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: f0ccac657bec42ddfdebd132b49028b7
-      size: 133569
+      md5: e7f39fb31c618573e34e67f92c4f52f4
+      size: 163438
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -33574,8 +33574,8 @@ stages:
       size: 4593
     - path: src/sfzmaps/find/pages.py
       hash: md5
-      md5: 318236b0407e3c1cbb0498e56b9f6ef4
-      size: 5913
+      md5: acca1e38f60c8c82fde210be4e11a115
+      size: 5926
     - path: src/sfzmaps/find/placeblocks.py
       hash: md5
       md5: 78d5a2a81481ea773c789de7cd76029e
@@ -33598,12 +33598,12 @@ stages:
       size: 3495
     - path: src/sfzmaps/frame/__init__.py
       hash: md5
-      md5: 14286687a0a60bdb0e03a4f1c6c11807
-      size: 1371
+      md5: b24767a697c4cd789f9fc281e315bedf
+      size: 1281
     - path: src/sfzmaps/frame/data.py
       hash: md5
-      md5: 252d30e7f289b5d1a2e44a296a36a3e7
-      size: 5107
+      md5: c81d412ba5ad751aeb2c5345f01d76c1
+      size: 5767
     - path: src/sfzmaps/inputs.py
       hash: md5
       md5: 218d49c7f1fd0d64ba1f0d5603bfe90b
@@ -33695,13 +33695,13 @@ stages:
     outs:
     - path: data/find/runs/all-pieces/sheets/1935
       hash: md5
-      md5: 934fd4d64e8bea8812345d3a69207543.dir
-      size: 234575070
+      md5: 6accf77ebca282612157e0e34d5c9812.dir
+      size: 235862119
       nfiles: 28
     - path: data/streets/1935
       hash: md5
-      md5: 5634be912c651c372c1dee2453449ca2.dir
-      size: 40003550
+      md5: 83f94ebb87b1b7accc7909456e4a8aa4.dir
+      size: 40009247
       nfiles: 28
   streets-1948:
     cmd: uv run --frozen sfzmaps stage streets-1948
@@ -33712,8 +33712,8 @@ stages:
       size: 4956939
     - path: data/frame/1948
       hash: md5
-      md5: 0001e8bebad9b86fc9c2e23acf74054d.dir
-      size: 572307833
+      md5: d17a9e5a74240760fd315d344264e7dc.dir
+      size: 579059079
       nfiles: 56
     - path: data/work/1948
       hash: md5
@@ -33722,8 +33722,8 @@ stages:
       nfiles: 389
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: f0ccac657bec42ddfdebd132b49028b7
-      size: 133569
+      md5: e7f39fb31c618573e34e67f92c4f52f4
+      size: 163438
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -33802,8 +33802,8 @@ stages:
       size: 4593
     - path: src/sfzmaps/find/pages.py
       hash: md5
-      md5: 318236b0407e3c1cbb0498e56b9f6ef4
-      size: 5913
+      md5: acca1e38f60c8c82fde210be4e11a115
+      size: 5926
     - path: src/sfzmaps/find/placeblocks.py
       hash: md5
       md5: 78d5a2a81481ea773c789de7cd76029e
@@ -33826,12 +33826,12 @@ stages:
       size: 3495
     - path: src/sfzmaps/frame/__init__.py
       hash: md5
-      md5: 14286687a0a60bdb0e03a4f1c6c11807
-      size: 1371
+      md5: b24767a697c4cd789f9fc281e315bedf
+      size: 1281
     - path: src/sfzmaps/frame/data.py
       hash: md5
-      md5: 252d30e7f289b5d1a2e44a296a36a3e7
-      size: 5107
+      md5: c81d412ba5ad751aeb2c5345f01d76c1
+      size: 5767
     - path: src/sfzmaps/inputs.py
       hash: md5
       md5: 218d49c7f1fd0d64ba1f0d5603bfe90b
@@ -33923,13 +33923,13 @@ stages:
     outs:
     - path: data/find/runs/all-pieces/sheets/1948
       hash: md5
-      md5: 28593c477c58629a74634d3ea2400bdd.dir
-      size: 862578833
+      md5: afacadd608136764dc38758f9ed67a27.dir
+      size: 866167747
       nfiles: 28
     - path: data/streets/1948
       hash: md5
-      md5: 901aa25a19167bea33d0efa3077dae68.dir
-      size: 57395858
+      md5: b1199b8a3d28e479b2d77a53a29fa8e2.dir
+      size: 57399922
       nfiles: 28
   publish-1929:
     cmd: uv run --frozen sfzmaps stage publish-1929
@@ -34696,8 +34696,8 @@ stages:
       size: 4956939
     - path: data/frame/1960
       hash: md5
-      md5: 912e6258d49bfb907c3b5e37e2e66b73.dir
-      size: 32773414
+      md5: 0e82e341bad60dfdfde52bebaafbba65.dir
+      size: 33622664
       nfiles: 52
     - path: data/work/1960
       hash: md5
@@ -34706,8 +34706,8 @@ stages:
       nfiles: 380
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: f0ccac657bec42ddfdebd132b49028b7
-      size: 133569
+      md5: e7f39fb31c618573e34e67f92c4f52f4
+      size: 163438
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -34786,8 +34786,8 @@ stages:
       size: 4593
     - path: src/sfzmaps/find/pages.py
       hash: md5
-      md5: 318236b0407e3c1cbb0498e56b9f6ef4
-      size: 5913
+      md5: acca1e38f60c8c82fde210be4e11a115
+      size: 5926
     - path: src/sfzmaps/find/placeblocks.py
       hash: md5
       md5: 78d5a2a81481ea773c789de7cd76029e
@@ -34810,12 +34810,12 @@ stages:
       size: 3495
     - path: src/sfzmaps/frame/__init__.py
       hash: md5
-      md5: 14286687a0a60bdb0e03a4f1c6c11807
-      size: 1371
+      md5: b24767a697c4cd789f9fc281e315bedf
+      size: 1281
     - path: src/sfzmaps/frame/data.py
       hash: md5
-      md5: 252d30e7f289b5d1a2e44a296a36a3e7
-      size: 5107
+      md5: c81d412ba5ad751aeb2c5345f01d76c1
+      size: 5767
     - path: src/sfzmaps/inputs.py
       hash: md5
       md5: 218d49c7f1fd0d64ba1f0d5603bfe90b
@@ -34907,13 +34907,13 @@ stages:
     outs:
     - path: data/find/runs/all-pieces/sheets/1960
       hash: md5
-      md5: bd845e77f9dcf98c012d616ae25aa8d0.dir
-      size: 188805722
+      md5: d5a6d39f46d80bc5f43f3b1a1563be33.dir
+      size: 189753079
       nfiles: 26
     - path: data/streets/1960
       hash: md5
-      md5: 2f8e9ae32a3d9046721a9992b1977dad.dir
-      size: 57160224
+      md5: f5898cdbc9ba523f2c01a75f6796e94b.dir
+      size: 57160897
       nfiles: 26
   publish-1960:
     cmd: uv run --frozen sfzmaps stage publish-1960
@@ -35171,8 +35171,8 @@ stages:
       size: 4956939
     - path: data/frame/1964
       hash: md5
-      md5: 321b95a9f892702e35c5fb70b1e24c98.dir
-      size: 42704818
+      md5: b8567d2b3033452e4e49e55b17bc338f.dir
+      size: 43524757
       nfiles: 68
     - path: data/work/1964
       hash: md5
@@ -35181,8 +35181,8 @@ stages:
       nfiles: 487
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: f0ccac657bec42ddfdebd132b49028b7
-      size: 133569
+      md5: e7f39fb31c618573e34e67f92c4f52f4
+      size: 163438
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -35261,8 +35261,8 @@ stages:
       size: 4593
     - path: src/sfzmaps/find/pages.py
       hash: md5
-      md5: 318236b0407e3c1cbb0498e56b9f6ef4
-      size: 5913
+      md5: acca1e38f60c8c82fde210be4e11a115
+      size: 5926
     - path: src/sfzmaps/find/placeblocks.py
       hash: md5
       md5: 78d5a2a81481ea773c789de7cd76029e
@@ -35285,12 +35285,12 @@ stages:
       size: 3495
     - path: src/sfzmaps/frame/__init__.py
       hash: md5
-      md5: 14286687a0a60bdb0e03a4f1c6c11807
-      size: 1371
+      md5: b24767a697c4cd789f9fc281e315bedf
+      size: 1281
     - path: src/sfzmaps/frame/data.py
       hash: md5
-      md5: 252d30e7f289b5d1a2e44a296a36a3e7
-      size: 5107
+      md5: c81d412ba5ad751aeb2c5345f01d76c1
+      size: 5767
     - path: src/sfzmaps/inputs.py
       hash: md5
       md5: 218d49c7f1fd0d64ba1f0d5603bfe90b
@@ -35382,13 +35382,13 @@ stages:
     outs:
     - path: data/find/runs/all-pieces/sheets/1964
       hash: md5
-      md5: 03e76e3199eae0f6e45dff87ad0baf9e.dir
-      size: 181113464
+      md5: 6b24aa88762e3e0b176a2d445b350e47.dir
+      size: 182116449
       nfiles: 26
     - path: data/streets/1964
       hash: md5
-      md5: f5e0c7d1d97d6f050e410618d415663d.dir
-      size: 57167577
+      md5: 5d28887f265cc7bc6edc6e29ec7dfe94.dir
+      size: 57167769
       nfiles: 26
   publish-1964:
     cmd: uv run --frozen sfzmaps stage publish-1964
@@ -35646,8 +35646,8 @@ stages:
       size: 4956939
     - path: data/frame/1968
       hash: md5
-      md5: 5a06ba7eb46268e1423de24510f14a43.dir
-      size: 54250204
+      md5: c9f84a956f4a7eb5db44f1d7838bd20e.dir
+      size: 56010829
       nfiles: 88
     - path: data/work/1968
       hash: md5
@@ -35656,8 +35656,8 @@ stages:
       nfiles: 615
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: f0ccac657bec42ddfdebd132b49028b7
-      size: 133569
+      md5: e7f39fb31c618573e34e67f92c4f52f4
+      size: 163438
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -35736,8 +35736,8 @@ stages:
       size: 4593
     - path: src/sfzmaps/find/pages.py
       hash: md5
-      md5: 318236b0407e3c1cbb0498e56b9f6ef4
-      size: 5913
+      md5: acca1e38f60c8c82fde210be4e11a115
+      size: 5926
     - path: src/sfzmaps/find/placeblocks.py
       hash: md5
       md5: 78d5a2a81481ea773c789de7cd76029e
@@ -35760,12 +35760,12 @@ stages:
       size: 3495
     - path: src/sfzmaps/frame/__init__.py
       hash: md5
-      md5: 14286687a0a60bdb0e03a4f1c6c11807
-      size: 1371
+      md5: b24767a697c4cd789f9fc281e315bedf
+      size: 1281
     - path: src/sfzmaps/frame/data.py
       hash: md5
-      md5: 252d30e7f289b5d1a2e44a296a36a3e7
-      size: 5107
+      md5: c81d412ba5ad751aeb2c5345f01d76c1
+      size: 5767
     - path: src/sfzmaps/inputs.py
       hash: md5
       md5: 218d49c7f1fd0d64ba1f0d5603bfe90b
@@ -35857,13 +35857,13 @@ stages:
     outs:
     - path: data/find/runs/all-pieces/sheets/1968
       hash: md5
-      md5: df826cc9884db3c5caeab65ea55f0fde.dir
-      size: 190735639
+      md5: 1f651a995577f9103757e04457a535a8.dir
+      size: 191330405
       nfiles: 26
     - path: data/streets/1968
       hash: md5
-      md5: 85902e65837a132c61f97c3e3f83a57a.dir
-      size: 57226569
+      md5: 0d5ca86147641310412f3786c87459b9.dir
+      size: 57226897
       nfiles: 26
   streets-1972:
     cmd: uv run --frozen sfzmaps stage streets-1972
@@ -35874,8 +35874,8 @@ stages:
       size: 4956939
     - path: data/frame/1972
       hash: md5
-      md5: 9803b762d71b08106b9cdae092224d62.dir
-      size: 81171405
+      md5: 02138e8eeb30037509e0481a7f46ba91.dir
+      size: 83062960
       nfiles: 124
     - path: data/work/1972
       hash: md5
@@ -35884,8 +35884,8 @@ stages:
       nfiles: 884
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: f0ccac657bec42ddfdebd132b49028b7
-      size: 133569
+      md5: e7f39fb31c618573e34e67f92c4f52f4
+      size: 163438
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -35964,8 +35964,8 @@ stages:
       size: 4593
     - path: src/sfzmaps/find/pages.py
       hash: md5
-      md5: 318236b0407e3c1cbb0498e56b9f6ef4
-      size: 5913
+      md5: acca1e38f60c8c82fde210be4e11a115
+      size: 5926
     - path: src/sfzmaps/find/placeblocks.py
       hash: md5
       md5: 78d5a2a81481ea773c789de7cd76029e
@@ -35988,12 +35988,12 @@ stages:
       size: 3495
     - path: src/sfzmaps/frame/__init__.py
       hash: md5
-      md5: 14286687a0a60bdb0e03a4f1c6c11807
-      size: 1371
+      md5: b24767a697c4cd789f9fc281e315bedf
+      size: 1281
     - path: src/sfzmaps/frame/data.py
       hash: md5
-      md5: 252d30e7f289b5d1a2e44a296a36a3e7
-      size: 5107
+      md5: c81d412ba5ad751aeb2c5345f01d76c1
+      size: 5767
     - path: src/sfzmaps/inputs.py
       hash: md5
       md5: 218d49c7f1fd0d64ba1f0d5603bfe90b
@@ -36085,13 +36085,13 @@ stages:
     outs:
     - path: data/find/runs/all-pieces/sheets/1972
       hash: md5
-      md5: db27f1d1d8f5a34dc528481dbb614760.dir
-      size: 186088390
+      md5: 9dcbe3aa65ed33b418b4f50cb22195d0.dir
+      size: 187196762
       nfiles: 26
     - path: data/streets/1972
       hash: md5
-      md5: e25e289b64ae71bf9f57db797f8b47e8.dir
-      size: 57194574
+      md5: 7edc57d2835c326293b33ea8ac3c977d.dir
+      size: 57194590
       nfiles: 26
   streets-1975:
     cmd: uv run --frozen sfzmaps stage streets-1975
@@ -36102,9 +36102,9 @@ stages:
       size: 4956939
     - path: data/frame/1975
       hash: md5
-      md5: 45ab29e45f02da63265226ec56af9bca.dir
-      size: 79492505
-      nfiles: 124
+      md5: 7a0a13234cae2e37fa0f407b9ddcb4ff.dir
+      size: 79617355
+      nfiles: 120
     - path: data/work/1975
       hash: md5
       md5: 4e8ab37af617644b3785903b9db989e3.dir
@@ -36116,8 +36116,8 @@ stages:
       size: 137
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: f0ccac657bec42ddfdebd132b49028b7
-      size: 133569
+      md5: e7f39fb31c618573e34e67f92c4f52f4
+      size: 163438
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -36196,8 +36196,8 @@ stages:
       size: 4593
     - path: src/sfzmaps/find/pages.py
       hash: md5
-      md5: 318236b0407e3c1cbb0498e56b9f6ef4
-      size: 5913
+      md5: acca1e38f60c8c82fde210be4e11a115
+      size: 5926
     - path: src/sfzmaps/find/placeblocks.py
       hash: md5
       md5: 78d5a2a81481ea773c789de7cd76029e
@@ -36220,12 +36220,12 @@ stages:
       size: 3495
     - path: src/sfzmaps/frame/__init__.py
       hash: md5
-      md5: 14286687a0a60bdb0e03a4f1c6c11807
-      size: 1371
+      md5: b24767a697c4cd789f9fc281e315bedf
+      size: 1281
     - path: src/sfzmaps/frame/data.py
       hash: md5
-      md5: 252d30e7f289b5d1a2e44a296a36a3e7
-      size: 5107
+      md5: c81d412ba5ad751aeb2c5345f01d76c1
+      size: 5767
     - path: src/sfzmaps/inputs.py
       hash: md5
       md5: 218d49c7f1fd0d64ba1f0d5603bfe90b
@@ -36317,13 +36317,13 @@ stages:
     outs:
     - path: data/find/runs/all-pieces/sheets/1975
       hash: md5
-      md5: cb093bfff56ed4c07be948fdd51f75d1.dir
-      size: 184110602
+      md5: a8b2f8d1f1fa9ad6e620cb53130dfd6c.dir
+      size: 184844209
       nfiles: 26
     - path: data/streets/1975
       hash: md5
-      md5: 062777df521efdf079c91e4e7a269ff5.dir
-      size: 57049882
+      md5: 9f4caf8c5163f7a1d882aa47f5c652a6.dir
+      size: 57050170
       nfiles: 26
   streets-1980:
     cmd: uv run --frozen sfzmaps stage streets-1980
@@ -36334,9 +36334,9 @@ stages:
       size: 4956939
     - path: data/frame/1980
       hash: md5
-      md5: 469e259da2b903b6f82e3faca2fc65e3.dir
-      size: 68935474
-      nfiles: 132
+      md5: 272bf986e23d7efcf03c0db03feacc5f.dir
+      size: 66123465
+      nfiles: 124
     - path: data/work/1980
       hash: md5
       md5: d0a475a08b0419bdab0b2b9ef49e0421.dir
@@ -36344,12 +36344,12 @@ stages:
       nfiles: 951
     - path: inputs/1980/duplicate_scans.csv
       hash: md5
-      md5: 62558ab328d14b2ba4c71af1245f7199
-      size: 278
+      md5: 3603589eaeaf0ba48bfc72b1cb6fb84e
+      size: 312
     - path: inputs/page_kinds.csv
       hash: md5
-      md5: f0ccac657bec42ddfdebd132b49028b7
-      size: 133569
+      md5: e7f39fb31c618573e34e67f92c4f52f4
+      size: 163438
     - path: pyproject.toml
       hash: md5
       md5: 253ba255ea764f315d3511ed20159c0d
@@ -36428,8 +36428,8 @@ stages:
       size: 4593
     - path: src/sfzmaps/find/pages.py
       hash: md5
-      md5: 318236b0407e3c1cbb0498e56b9f6ef4
-      size: 5913
+      md5: acca1e38f60c8c82fde210be4e11a115
+      size: 5926
     - path: src/sfzmaps/find/placeblocks.py
       hash: md5
       md5: 78d5a2a81481ea773c789de7cd76029e
@@ -36452,12 +36452,12 @@ stages:
       size: 3495
     - path: src/sfzmaps/frame/__init__.py
       hash: md5
-      md5: 14286687a0a60bdb0e03a4f1c6c11807
-      size: 1371
+      md5: b24767a697c4cd789f9fc281e315bedf
+      size: 1281
     - path: src/sfzmaps/frame/data.py
       hash: md5
-      md5: 252d30e7f289b5d1a2e44a296a36a3e7
-      size: 5107
+      md5: c81d412ba5ad751aeb2c5345f01d76c1
+      size: 5767
     - path: src/sfzmaps/inputs.py
       hash: md5
       md5: 218d49c7f1fd0d64ba1f0d5603bfe90b
@@ -36549,13 +36549,13 @@ stages:
     outs:
     - path: data/find/runs/all-pieces/sheets/1980
       hash: md5
-      md5: 95c427ef7768c6f6069d7628614375f7.dir
-      size: 152376471
+      md5: 148c8ff545d4c025e8a635b2376336f4.dir
+      size: 153820994
       nfiles: 26
     - path: data/streets/1980
       hash: md5
-      md5: 011d56851072151a025a33a78f52a115.dir
-      size: 38441197
+      md5: c5d20d5c2bca3ecf60d178229b9e4d7b.dir
+      size: 38441356
       nfiles: 26
   publish-1968:
     cmd: uv run --frozen sfzmaps stage publish-1968
