@@ -38,14 +38,19 @@ def map_types(series: str, inputs: Path | None = None) -> dict[str, str]:
     """{sheet: map_type} of the series' `map` pages in inputs/page_kinds.csv (of `inputs`, by default
     config.INPUTS_DIR), the one reading of what a map page shows (the placement's sheets and the tile layer both use
     it).  ValueError, naming the series and the pages, when a `map` page's `map_type` is blank or not one of
-    MAP_TYPES."""
+    MAP_TYPES, or a page of another kind has one."""
     with open((config.INPUTS_DIR if inputs is None else inputs) / "page_kinds.csv", newline="") as f:
-        found = {r["sheet"]: (r.get("map_type") or "").strip() for r in csv.DictReader(f)
-                 if r["series"] == series and r["kind"] == "map"}
+        rows = [(r["sheet"], r["kind"], (r.get("map_type") or "").strip()) for r in csv.DictReader(f)
+                if r["series"] == series]
+    found = {s: t for s, k, t in rows if k == "map"}
     unknown = sorted(s for s, t in found.items() if t not in MAP_TYPES)
     if unknown:
         raise ValueError(f"{series}: map page(s) {', '.join(unknown)} have a blank or unknown `map_type` in "
                          f"inputs/page_kinds.csv (one of {', '.join(MAP_TYPES)})")
+    typed = sorted(s for s, k, t in rows if k != "map" and t)
+    if typed:
+        raise ValueError(f"{series}: page(s) {', '.join(typed)} are not `map` pages but have a `map_type` in "
+                         "inputs/page_kinds.csv")
     return found
 
 

@@ -241,3 +241,10 @@ def test_a_map_page_with_a_blank_or_unknown_type_is_refused_by_series_and_page(t
     with pytest.raises(ValueError) as e:
         pages.map_types("S")
     assert "S" in str(e.value) and "p9" in str(e.value)
+
+
+def test_a_page_that_is_not_a_map_but_has_a_map_type_is_refused_by_series_and_page(tmp_path, monkeypatch):
+    _kinds(tmp_path, monkeypatch, [("p1", "map", "zoning"), ("p0", "text", "zoning")])
+    with pytest.raises(ValueError) as e:
+        pages.map_types("S")
+    assert "S" in str(e.value) and "p0" in str(e.value)
