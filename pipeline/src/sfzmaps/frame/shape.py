@@ -1,9 +1,11 @@
-"""The frame cut of a one-map page, from the network's output alone.
+"""The frame cut of a one-map page, from the network's output and learned ink chances.
 
-1. the rectangle with the most log odds of "inside the frame" (`sumrect.fit`) as the frame (`frame_of`): a side whose
-   line lies outside the page at the page edge's middle is the page edge and cuts nothing; a rectangle with no side on
-   the page is the page itself (tilt 0: nothing on the page says how it turns);
-2. each corner square, rounded or a legend box, whichever keeps the most log odds (`corners.decide`);
+1. the rectangle holding the most evidence of "inside the frame" (`sumrect.fit`: network log odds coarse-to-fine, then
+   calibrated frame log odds on page px) as the frame (`frame_of`): a side whose line lies outside the page at
+   the page edge's middle is the page edge and cuts nothing; a rectangle with no side on the page is the page itself
+   (tilt 0: nothing on the page says how it turns);
+2. each corner square, rounded or a legend box, whichever keeps the most of the same field (`corners.decide`, corner
+   boxes bounded by `corners.CornerBounds` from the training labels);
 3. removed blocks inside the cut on the learned chances (`blocks`), cost D = ink x (p0 - p1 - p2), D > 0 cheaper kept;
 4. kept: the largest 8-connected piece, removed blocks its only holes.
 Typed numbers: `Params.lam_block`, the block bounds. Several maps: `decide.decide` per pixel.
@@ -69,7 +71,8 @@ def _one_region(K: np.ndarray, removed: np.ndarray) -> np.ndarray:
 
 
 def decide(p_net: np.ndarray, p_learned: np.ndarray, lum: np.ndarray, fit: Fit | None, params: Params,
-           bounds: blk.BlockBounds, maps: int = 1) -> tuple[pixel.Decision, Cut | None]:
+           bounds: blk.BlockBounds, maps: int = 1,
+           corner_bounds: corners.CornerBounds | None = None) -> tuple[pixel.Decision, Cut | None]:
     """(Decision, Cut) of a page of luminance `lum` in [0, 1] (see the module).
 
     `p_net` (3, h, w): the network's calibrated chances (map, outside, removed block), for the per-pixel cut of a page
@@ -86,7 +89,7 @@ def decide(p_net: np.ndarray, p_learned: np.ndarray, lum: np.ndarray, fit: Fit |
         cs = {c: corners.Corner(c, "square") for c in CORNERS}
     else:
         frame = frame_of(fit.rect)
-        cs = corners.decide(fit, frame) if any(frame.framed(s) for s in SIDES) else \
+        cs = corners.decide(fit, frame, bounds=corner_bounds) if any(frame.framed(s) for s in SIDES) else \
             {c: corners.Corner(c, "square") for c in CORNERS}
         for c, ch in cs.items():
             if ch.kind == "rounded":
