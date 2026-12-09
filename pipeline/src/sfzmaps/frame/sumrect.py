@@ -1,17 +1,23 @@
-"""The frame rectangle from the network's output alone: the rectangle holding the most log odds of "inside the frame".
+"""The frame rectangle from the network's output: the rectangle holding the most evidence of "inside the frame".
 
-Per cell, L = log P(inside) - log P(outside): inside = class 0 (map) + class 2 (removed block), outside = class 1, P the
-mean over heads of softmax(logits / T) as `run.chances` combines them, kept in logs (`log_odds`; nothing clipped).
-L at a cell is L of the logits bilinearly sampled at its centre, as `layout.page_logits` upsamples them, times the
-cell's share of its area on the page (`on_page`): off the page says nothing either way, so a side past the page's edge
-adds nothing at any tilt and only printed evidence turns the rectangle. It maximises the sum over its cells:
+Coarse-to-fine search runs on the network's log odds alone: per cell, L = log P(inside) - log P(outside), inside =
+class 0 (map) + class 2 (removed block), outside = class 1, P the mean over heads of softmax(logits / T) as
+`run.chances` combines them, kept in logs (`log_odds`; nothing clipped). L at a cell is L of the logits bilinearly
+sampled at its centre, as `layout.page_logits` upsamples them, times the cell's share of its area on the page
+(`on_page`): off the page says nothing either way, so a side past the page's edge adds nothing at any tilt and only
+printed evidence turns the rectangle. It maximises the sum over its cells:
 
 1. coarse: cells of the network's own patch (w / cols by h / rows px) on a lattice turned phi degrees about the page
    centre (`geometry.Canvas`), every tilt k d0 in (-45, 45], d0 = atan(min cell / half the page's long side) (the
    tilt that moves a side's far end one cell); per tilt the exact maximum-sum sub-rectangle (`max_sum_rect`);
 2. fine: per level the cells and the tilt step halve, the tilts best - dk, best, best + dk each start from the
    level before's rectangle and climb (`ascend`: each side's exact 1-D best, the others held, until none moves);
-   while cells are over 1 px; then the sides alone on page px at the best tilt.
+   while cells are over 1 px;
+3. page px: the sides alone on page px at the best tilt (`ascend`). When the scan's luminance `lum` and the model's
+   learned `chances` are given, this step and the corners (`corners.decide`) use `frame_log_odds`: bilinearly upsampled
+   patch probability p1 = P(outside) blended with its calibrated ink outside chance `chances.frame_ink` according to
+   each pixel's ink share (`c = ink * c_ink(p1) + (1 - ink) * p1`, `L = log((1 - c) / c)`), so printed frame bars sit
+   outside the cut while blank paper and rounded corners keep the network's own probability log odds.
 At one tilt, ties go to the smaller rectangle, so a side the scan cuts off runs past the page's edge and stops at its
 first cell wholly off the page (`shape.frame_of` then takes it as the page edge); across tilts a tie keeps the tilt
 found first (the coarse sweep's lowest, a fine level's current). A best sum <= 0 is no rectangle: an empty one scores 0.
@@ -24,11 +30,13 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
 import shapely
 import torch
 from torch.nn import functional as F
 
+from sfzmaps.frame import layout, learned
 from sfzmaps.frame.geometry import SIDES
 
 CHUNK = 1 << 20  # computational (memory only): lattice cells sampled at a time, and max-sum rows' working block
@@ -148,6 +156,57 @@ def log_odds(zs: Sequence[np.ndarray], temperature: float, lat: Lattice) -> np.n
     return out
 
 
+def frame_log_odds(zs: Sequence[np.ndarray], temperature: float, lum: np.ndarray, chances: learned.Chances,
+                   lat: Lattice) -> np.ndarray:
+    """(nj, ni) float64 per cell on `lat`: calibrated inside-vs-outside log odds combining bilinearly-upsampled patch
+    probability p1 = P(outside) with the scan's luminance `lum` through the learned `frame_ink` curve
+    (`c = ink * c_ink(p1) + (1 - ink) * p1`, `L = log((1 - c) / c)`), times each cell's share on the page
+    (`on_page`)."""
+    h, w = lat.shape
+    p1_patch = layout.combine(zs, temperature)[1]
+    rows, cols = p1_patch.shape
+    t = math.radians(lat.phi)
+    c, s = math.cos(t), math.sin(t)
+    pw, ph = w / cols, h / rows
+    # Affine from patch pixel centres ((pc + 0.5)*pw, (pr + 0.5)*ph) to lattice cell centres (i, j)
+    ox, oy = 0.5 * pw - w / 2.0, 0.5 * ph - h / 2.0
+    M_p = np.array([
+        [c * pw / lat.su, s * ph / lat.su, (c * ox + s * oy + w / 2.0) / lat.su - lat.i0 - 0.5],
+        [-s * pw / lat.sv, c * ph / lat.sv, (-s * ox + c * oy + h / 2.0) / lat.sv - lat.j0 - 0.5],
+    ], dtype=np.float64)
+    p1 = cv2.warpAffine(np.ascontiguousarray(p1_patch, np.float32), M_p, (lat.ni, lat.nj),
+                        flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    # Affine from page pixel centres (x + 0.5, y + 0.5) to lattice cell centres (i, j)
+    lx, ly = 0.5 - w / 2.0, 0.5 - h / 2.0
+    M_l = np.array([
+        [c / lat.su, s / lat.su, (c * lx + s * ly + w / 2.0) / lat.su - lat.i0 - 0.5],
+        [-s / lat.sv, c / lat.sv, (-s * lx + c * ly + h / 2.0) / lat.sv - lat.j0 - 0.5],
+    ], dtype=np.float64)
+    lum_w = cv2.warpAffine(np.ascontiguousarray(lum, np.float32), M_l, (lat.ni, lat.nj),
+                           flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    u = lat.u_edge(np.arange(lat.ni) + 0.5)
+    out = np.zeros((lat.nj, lat.ni), np.float64)
+    step = max(1, CHUNK // max(lat.ni, 1))
+    for a in range(0, lat.nj, step):
+        b = min(lat.nj, a + step)
+        v = lat.v_edge(np.arange(a, b) + 0.5)
+        U, V = np.meshgrid(u, v)
+        x, y = w / 2 + c * U - s * V, h / 2 + s * U + c * V
+        share = on_page(lat, x, y)
+        on = share > 0
+        if not on.any():
+            continue
+        p1_b = np.clip(p1[a:b][on].astype(np.float64), learned.EPS, 1.0 - learned.EPS)
+        ink_b = np.clip(1.0 - lum_w[a:b][on].astype(np.float64), 0.0, 1.0)
+        c_ink = learned.outside_chance(p1_b, chances.frame_ink)
+        c_mix = np.clip(ink_b * c_ink + (1.0 - ink_b) * p1_b, learned.EPS, 1.0 - learned.EPS)
+        val = np.log((1.0 - c_mix) / c_mix)
+        block = np.zeros(U.shape, np.float64)
+        block[on] = val * share[on]
+        out[a:b] = block
+    return out
+
+
 def max_sum_rect(L: np.ndarray) -> tuple[float, int, int, int, int]:
     """(sum, r0, r1, c0, c1), inclusive, of the maximum-sum sub-rectangle of `L`, exact: every top row against every
     bottom row, the best column interval by prefix sums; then `trim` (ties to the smaller)."""
@@ -234,10 +293,16 @@ class Fit:
     patch: tuple[float, float]
 
 
-def fit(zs: Sequence[np.ndarray], temperature: float, shape: tuple[int, int]) -> Fit | None:
+def fit(zs: Sequence[np.ndarray], temperature: float, shape: tuple[int, int],
+        lum: np.ndarray | None = None, chances: learned.Chances | None = None) -> Fit | None:
     """The page's rectangle (module docstring) from each head's patch logits `zs` at `temperature` on a page of
-    `shape` (h, w); None when no rectangle has a positive sum."""
+    `shape` (h, w); None when no rectangle has a positive sum. When both `lum` and `chances` are given, the final
+    page-px lattice uses `frame_log_odds` so frame-border ink is cut while blank map paper stays kept."""
+    if (lum is None) != (chances is None):
+        raise ValueError("pass both lum and chances, or neither")
     h, w = int(shape[0]), int(shape[1])
+    if lum is not None and np.shape(lum) != (h, w):
+        raise ValueError(f"lum shape {np.shape(lum)} does not match page shape {(h, w)}")
     rows, cols = np.shape(zs[0])[1:]
     su, sv = w / cols, h / rows
     half_long = max(h, w) / 2.0
@@ -269,6 +334,6 @@ def fit(zs: Sequence[np.ndarray], temperature: float, shape: tuple[int, int]) ->
         rect = tried[1]
         level += 1
     lat = Lattice.of(rect.phi, 1.0, 1.0, (h, w))
-    L = log_odds(zs, temperature, lat)
+    L = log_odds(zs, temperature, lat) if lum is None else frame_log_odds(zs, temperature, lum, chances, lat)
     sc, *idx = ascend(L, *lat.cells(rect))
     return Fit(lat.rect(*idx), sc, lat, L, tuple(idx), (sv, su)) if sc > 0 else None

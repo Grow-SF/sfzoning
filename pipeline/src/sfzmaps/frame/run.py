@@ -4,8 +4,9 @@
 fold `layout.HEAD_SEEDS` heads trained on the other folds give the held-out dev logits; final heads on every training
 sheet; then the temperature (`calibrate`) and the learned chances (`learned.fit`), on the dev logits; `model/model.json`
 last. Test sheets (`data.TEST_LABELS`) fit nothing (`data.check_split`).
-Each page on its own (`shape.decide`): the rectangle and its corners from the network's logits alone (`sumrect.fit`,
-`corners`), the removed blocks on the learned chances (`learned.apply`).
+Each page on its own (`shape.decide`): the rectangle from the network's logits, refined on page px with the learned
+frame-ink curve (`sumrect.fit`), and its corners on the same field (`corners`, boxes bounded by the training labels),
+the removed blocks on the learned chances (`learned.apply`).
 Page work runs on `PROCESSES` spawned workers, one maths thread each.
 Outputs under `out` (default `data/frame`): `PAGE_FILES` per page in `<series>/<sheet>/` (`write_outputs`; scored sheets
 under `DEV_DIR` or `TEST_DIR`, with `SCORES_FILE` and `FITS_FILE`), the model in `MODEL_DIR`, `PAGES_FILE`.
@@ -30,7 +31,7 @@ import torch
 from PIL import Image
 
 from sfzmaps.frame import blocks as blk
-from sfzmaps.frame import calibrate, data, decide, layout, learned, scores, shape, sumrect
+from sfzmaps.frame import calibrate, corners, data, decide, layout, learned, scores, shape, sumrect
 from sfzmaps.frame.data import OUT, SheetId
 from sfzmaps.frame.geometry import CORNERS, SIDES
 from sfzmaps.solver import threads
@@ -258,8 +259,8 @@ def sample_patch_logits(zs: Sequence[np.ndarray], cls: np.ndarray, lum: np.ndarr
 
 @dataclasses.dataclass(frozen=True, eq=False)
 class PageJob:
-    """One page's work: scan, each head's patch logits `zs`, temperature, maps, block bounds, learned chances, and
-    `labels` (the label folder, for scoring)."""
+    """One page's work: scan, each head's patch logits `zs`, temperature, maps, block bounds, learned chances, corner
+    bounds, and `labels` (the label folder, for scoring)."""
 
     sid: SheetId
     page: Path
@@ -268,6 +269,7 @@ class PageJob:
     maps: int
     bounds: blk.BlockBounds
     chances: learned.Chances
+    corner_bounds: corners.CornerBounds = corners.CornerBounds()
     labels: Path | None = None
 
 
@@ -309,8 +311,8 @@ def _decide(job: PageJob, params: shape.Params, out: Path) -> tuple:
     """`shape.decide` of the job's page on its rectangle (`sumrect.fit`), outputs written under `out`: (lum, Decision,
     Cut or None)."""
     lum, p_net, p_learned = _load(job)
-    fit = None if job.maps > 1 else sumrect.fit(job.zs, job.temperature, lum.shape)
-    dec, cut = shape.decide(p_net, p_learned, lum, fit, params, job.bounds, job.maps)
+    fit = None if job.maps > 1 else sumrect.fit(job.zs, job.temperature, lum.shape, lum=lum, chances=job.chances)
+    dec, cut = shape.decide(p_net, p_learned, lum, fit, params, job.bounds, job.maps, corner_bounds=job.corner_bounds)
     del fit, p_net
     write_outputs(out, job.sid, p_learned, dec, job.maps, page=job.page, cut=cut)
     return lum, dec, cut
@@ -383,11 +385,19 @@ class RowsJob:
 
 
 def chance_rows(job: RowsJob) -> dict:
-    """`learned.ink_rows` of a training sheet's dev chances and label (a worker)."""
+    """`learned.ink_rows` and `learned.frame_ink_rows` of a training sheet's dev chances and label (a worker)."""
+    import cv2
+
     lum = data.load_luminance(job.page)
+    cls = _cls(job.sid, lum.shape, job.labels)
     p = chances(job.zs, lum.shape, job.temperature)
-    return {"series": job.sid[0], "sheet": job.sid[1],
-            "ink": learned.ink_rows(p, lum, _cls(job.sid, lum.shape, job.labels))}
+    ink_r = learned.ink_rows(p, lum, cls)
+    del p
+    p1_patch = layout.combine(list(job.zs), job.temperature)[1]
+    p1 = cv2.resize(np.ascontiguousarray(p1_patch, np.float32), (lum.shape[1], lum.shape[0]),
+                    interpolation=cv2.INTER_LINEAR)
+    f_ink = learned.frame_ink_rows(p1, lum, cls)
+    return {"series": job.sid[0], "sheet": job.sid[1], "ink": ink_r, "frame_ink": f_ink}
 
 
 def fit_chances(train: Sequence[SheetId], dev: dict, temperature: float) -> dict:
@@ -398,10 +408,17 @@ def fit_chances(train: Sequence[SheetId], dev: dict, temperature: float) -> dict
                     temperature=float(temperature), labels=data.LABELS) for sid in train]
     rows = pool_map(chance_rows, jobs, label="chances sheet")
     ink = np.sum([r["ink"] for r in rows], axis=0)
-    got = learned.fit(ink)
+    f_ink = np.sum([r["frame_ink"] for r in rows], axis=0)
+    got = learned.fit(ink, f_ink)
+
+    def _even(c: tuple[float, float]) -> float:
+        return float("nan") if c[1] == 0 else float(learned._sigmoid(-c[0] / c[1]))
+
     i0, i1 = got.ink
-    log.info("learned chances from %d sheets in %.0f s: ink sigmoid(%.3f + %.3f logit(reading)), even odds at a "
-             "reading of %.3f", len(rows), time.perf_counter() - t0, i0, i1, 1.0 / (1.0 + np.exp(i0 / i1)))
+    fi0, fi1 = got.frame_ink
+    log.info("learned chances from %d sheets in %.0f s: ink (even %.3f, %.3f + %.3f logit), "
+             "frame_ink (even %.3f, %.3f + %.3f logit)",
+             len(rows), time.perf_counter() - t0, _even(got.ink), i0, i1, _even(got.frame_ink), fi0, fi1)
     return {**got.to_json(), "fitted_on": {"sheets": len(rows), "ink": float(ink[:, 0].sum())}}
 
 
@@ -432,9 +449,10 @@ def fit(device: str, out: Path = OUT,
     if _heads_stale(out) is None:
         meta = json.loads((d / "model.json").read_text())
         if _chances_stale(out, meta) is not None:
-            log.info("the heads, dev logits and temperature (%.3f) are current: fitting the learned chances only",
-                     meta["temperature"])
+            log.info("the heads, dev logits and temperature (%.3f) are current: fitting the learned chances and corner "
+                     "bounds only", meta["temperature"])
             meta["chances"] = fit_chances(train, load_dev_logits(out), float(meta["temperature"]))
+            meta["corner_bounds"] = dataclasses.asdict(corners.corner_bounds(train, root=data.LABELS))
             meta["level"] = decide.cut_level()
             meta["params"] = dataclasses.asdict(PARAMS)
             _write_json(d / "model.json", meta)
@@ -486,8 +504,10 @@ def fit(device: str, out: Path = OUT,
     meta = {"head_seeds": seeds, "head_seconds": seconds, "components": layout.COMPONENTS,
             "temperature": temperature, "temperature_interval": [t_lo, t_hi], "reliability": reliability,
             "chances": fitted, "folds": [[list(s) for s in f] for f in folds],
-            "bounds": dataclasses.asdict(blk.block_bounds(train, root=data.LABELS)), "reducer": reducer,
-            "sheets": [list(s) for s in train], "params": dataclasses.asdict(PARAMS), "level": decide.cut_level()}
+            "bounds": dataclasses.asdict(blk.block_bounds(train, root=data.LABELS)),
+            "corner_bounds": dataclasses.asdict(corners.corner_bounds(train, root=data.LABELS)),
+            "reducer": reducer, "sheets": [list(s) for s in train], "params": dataclasses.asdict(PARAMS),
+            "level": decide.cut_level()}
     _write_json(d / "model.json", meta)
     return json.loads((d / "model.json").read_text())
 
@@ -502,11 +522,11 @@ def model_stale(out: Path = OUT) -> str | None:
 
 
 def _chances_stale(out: Path, meta: dict) -> str | None:
-    """Why `meta`'s learned chances are stale (absent, or not exactly `learned.Chances`' fields), or None."""
+    """Why `meta`'s learned chances or corner bounds are stale (absent or mismatched fields), or None."""
     want = set(learned.Chances((0.0, 0.0)).to_json()) | {"fitted_on"}
-    if set(meta.get("chances") or ()) != want:
-        return (f"{out / MODEL_DIR / 'model.json'} has no current learned chances: they are fitted on its dev "
-                "logits, its heads kept")
+    if set(meta.get("chances") or ()) != want or set(meta.get("corner_bounds") or ()) != {"min_short_frac", "max_aspect"}:
+        return (f"{out / MODEL_DIR / 'model.json'} has no current learned chances or corner bounds: they are fitted on "
+                "its dev logits and labels, its heads kept")
     return None
 
 
@@ -583,6 +603,13 @@ def _bounds(meta_bounds: dict) -> blk.BlockBounds:
     return blk.BlockBounds(tuple(meta_bounds["rect_max"]), tuple(meta_bounds["ellipse_max"]))
 
 
+def _corner_bounds(meta_corner_bounds: dict | None) -> corners.CornerBounds:
+    if not meta_corner_bounds:
+        return corners.CornerBounds()
+    ma = meta_corner_bounds["max_aspect"]
+    return corners.CornerBounds(float(meta_corner_bounds["min_short_frac"]), None if ma is None else float(ma))
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # The dev and test scores
 # ---------------------------------------------------------------------------------------------------------------
@@ -635,11 +662,13 @@ def _score_set(name: str, jobs: list[PageJob], where: Path, meta: dict) -> dict:
 def _final_jobs(sids: Sequence[SheetId], heads: list, meta: dict, out: Path, counts: dict,
                 labels: Path | None = None) -> dict[SheetId, PageJob]:
     """{sid: `PageJob`} on the final heads' patch logits and the model's temperature, bounds and learned chances."""
-    bounds, fitted = _bounds(meta["bounds"]), learned.Chances.from_json(meta["chances"])
+    bounds = _bounds(meta["bounds"])
+    cbounds = _corner_bounds(meta.get("corner_bounds"))
+    fitted = learned.Chances.from_json(meta["chances"])
     return {sid: PageJob(sid=sid, page=data.page_path(*sid, work=data.WORK),
                          zs=tuple(layout.head_logits(h, load_features(out, sid)) for h in heads),
                          temperature=float(meta["temperature"]), maps=counts[sid], bounds=bounds, chances=fitted,
-                         labels=labels) for sid in sids}
+                         corner_bounds=cbounds, labels=labels) for sid in sids}
 
 
 
@@ -656,10 +685,12 @@ def score_dev(out: Path = OUT) -> dict:
     jobs = []
     for fold in meta["folds"]:
         held = [tuple(s) for s in fold]
-        bounds = blk.block_bounds([s for s in train if s not in set(held)], root=data.LABELS)
+        rest = [s for s in train if s not in set(held)]
+        bounds = blk.block_bounds(rest, root=data.LABELS)
+        cbounds = corners.corner_bounds(rest, root=data.LABELS)
         jobs += [PageJob(sid=sid, page=data.page_path(*sid, work=data.WORK), zs=tuple(logits[sid]),
                          temperature=float(meta["temperature"]), maps=counts[sid], bounds=bounds, chances=fitted,
-                         labels=data.LABELS) for sid in held]
+                         corner_bounds=cbounds, labels=data.LABELS) for sid in held]
     return _score_set("dev", sorted(jobs, key=lambda j: j.sid), out / DEV_DIR, meta)
 
 

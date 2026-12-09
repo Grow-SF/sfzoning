@@ -59,3 +59,59 @@ def test_the_searches_are_the_brute_force_best(seed):
     rounds = min((q[rho < r].sum(), r) for r in range(1, 9))
     assert corners.best_box(q) == (boxes[0], boxes[2], boxes[3])
     assert corners.best_round(q) == rounds
+
+
+def test_corner_bounds_reject_thin_edge_jogs_and_tiny_nibbles_but_keep_legend_boxes():
+    bounds = corners.CornerBounds(min_short_frac=0.2, max_aspect=1.8)
+    one_side = Frame(0.0, {"top": 1.0, "bottom": 0.0, "left": 0.0, "right": 0.0})
+    # A thin wide jog along the top edge (8 x 80 on a 120 x 100 frame, depth 0.08 < 0.2) is rejected by min_short_frac
+    thin_jog = _page(lambda a, b: (a < 8) & (b < 80))
+    assert corners.decide(_fit(thin_jog, patch=5.0), one_side)[("top", "left")].kind == "box"
+    assert corners.decide(_fit(thin_jog, patch=5.0), one_side, bounds=bounds)[("top", "left")].kind == "square"
+    # A wide strip only negative far from the corner (22 x 80, aspect 3.6 > 1.8) is rejected by max_aspect
+    a = np.arange(H)[:, None] + 0.5
+    b = np.arange(W)[None, :] + 0.5
+    wide_jog = np.where((a < 22) & (b >= 40) & (b < 80), -2.0, 1.0)
+    assert corners.decide(_fit(wide_jog, patch=5.0), one_side)[("top", "left")].kind == "box"
+    assert corners.decide(_fit(wide_jog, patch=5.0), one_side, bounds=bounds)[("top", "left")].kind == "square"
+    # A tiny 1-patch 10 x 10 corner nibble (short_frac 0.10 < 0.2) is rejected by min_short_frac
+    nibble = _page(lambda a, b: (a < 10) & (b < 10))
+    assert corners.decide(_fit(nibble, patch=10.0), FRAMED)[("top", "left")].kind == "box"
+    assert corners.decide(_fit(nibble, patch=10.0), FRAMED, bounds=bounds)[("top", "left")].kind == "square"
+    # A real corner legend box (30 x 35, short_frac=0.30, aspect=1.17) is cut accurately
+    legend = _page(lambda a, b: (a < 30) & (b < 35))
+    got = corners.decide(_fit(legend, patch=5.0), FRAMED, bounds=bounds)[("top", "left")]
+    assert got.kind == "box" and got.size == (30.0, 35.0)
+
+
+def test_corner_bounds_measured_from_labelled_polygons(tmp_path):
+    import json
+    from shapely import affinity
+    from shapely.geometry import Polygon
+    from sfzmaps.frame import blocks
+
+    labels = tmp_path / "labels"
+    kinds = tmp_path / "page_kinds.csv"
+    sids = [("s", "plain"), ("s", "fillet"), ("s", "mid_notch"), ("s", "box")]
+    kinds.write_text("series,sheet,kind,maps\n" + "\n".join(f"{s},{h},map,1" for s, h in sids) + "\n")
+
+    # Plain rectangle, rounded-corner polygon, elongated mid-side notch (must be ignored!), and tilted corner box
+    plain = Polygon([(0, 0), (1200, 0), (1200, 1000), (0, 1000)])
+    arc = [(100 - 100 * np.cos(t), 100 - 100 * np.sin(t)) for t in np.linspace(0, np.pi / 2, 16)]
+    fillet = Polygon(arc + [(1200, 0), (1200, 1000), (0, 1000)])
+    # Mid-side notch along right edge (x=1050..1200, y=250..750; aspect 3.33, short_frac 0.15) — NOT at a corner
+    mid_notch = Polygon([(0, 0), (1200, 0), (1200, 250), (1050, 250), (1050, 750), (1200, 750), (1200, 1000), (0, 1000)])
+    with_box = Polygon([(0, 0), (1200, 0), (1200, 700), (840, 700), (840, 1000), (0, 1000)])
+    with_box = affinity.rotate(with_box, 0.8, origin="centroid")
+
+    for sid, poly in zip(sids, [plain, fillet, mid_notch, with_box]):
+        p = labels / sid[0] / f"{sid[1]}.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"polygons": [[list(pt) for pt in poly.exterior.coords]]}))
+
+    got = corners.corner_bounds(sids, root=labels, page_kinds=kinds)
+    assert abs(got.min_short_frac - (0.30 / blocks.WIDEN)) < 0.01
+    assert got.max_aspect is not None and abs(got.max_aspect - (1.20 * blocks.WIDEN)) < 0.05
+    # Plain, fillet, and mid-side notch alone produce unconstrained defaults (no corner boxes)
+    empty = corners.corner_bounds(sids[:3], root=labels, page_kinds=kinds)
+    assert empty == corners.CornerBounds(0.0, None)
