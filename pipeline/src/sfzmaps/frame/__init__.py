@@ -2,10 +2,12 @@
 
 `layout`: a frozen DINOv2 backbone with small heads gives three chances per px: map, outside the frame (rules, corner
 boxes) and removed block (legends, title blocks, compass roses, "SECTION N" badges inside the frame).
-`shape`: the frame cut from the network's output alone: the rectangle holding the most log odds of "inside the
-frame" (`sumrect`), each corner square, rounded or a box, whichever keeps the most (`corners`); removed blocks inside
-it (`blocks`) on the learned chances (`learned`). `decide`: the per-pixel cut, for pages of several maps. `run`: model fit, dev and
-test scores, every page; `scores`, `calibrate`, `look`: scoring and pictures.
+`shape`: the frame cut from the network's output: the rectangle holding the most log odds of "inside the frame"
+(`sumrect`), refined on page px with the learned frame-ink curve (`learned`) so frame-border ink sits outside while
+blank map paper stays kept, each corner square, rounded or a legend box on the same field (`corners`, boxes bounded by
+the training labels); removed blocks inside it (`blocks`) on the learned chances. `decide`: the per-pixel cut, for
+pages of several maps. `run`: model fit, dev and test scores, every page; `scores`, `calibrate`, `look`: scoring and
+pictures.
 Design: docs/superpowers/specs/2026-12-03-frame-year-level-design.md (its 2026-12-07 note).
 
 Everywhere in this package:
