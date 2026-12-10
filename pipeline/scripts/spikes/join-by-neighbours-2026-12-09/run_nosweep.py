@@ -1,31 +1,33 @@
-"""Join a year's scanned zoning-map sheets to each other from the print alone (spike, 2026-12-09; the approach the
-owner accepted on 1960).
+"""Join a year's scanned zoning-map sheets to each other from the print alone (spike, 2026-12-09).
 
 uv run --project pipeline python pipeline/scripts/spikes/join-by-neighbours-2026-12-09/run_nosweep.py run series=<S>
 
 The evidence is each sheet's extracted street graph (data/streets/<S>/<sheet>.npz: centre lines and crossings); the
 street picture of steps 1-2 is the centre lines drawn at the sheet's median crossing width_px (`run_year.graph_of`),
-reduced to the working grid as each cell's street share (`join.block_mean`), a carrier for the Fourier steps only.
-Each sheet's rotation and size are solved once, after step 1's measurement, by one least squares over the measured pairs
-(`solve_turns`; a pair whose highest point lies on the size range's border is left out); steps 2-3 only move sheets
-(`join.pair_at`, `join.solve_shift`); the final crossing fit (`s2_year.solve_held`) also corrects each sheet's rotation
-and size, held firmly to the solved values by the spread the Fourier measurements show.  The scans are read for the
-mosaic picture only.
+reduced to each sheet's working grid (`run_year.working_scales`, scaled by north-up page height so mixed-DPI scans
+such as 1921 sheet 12 share one working scale).  Steps 1-3 only solve rotations and translations at unit working scale;
+Step 4 (`s2_year.solve_held`) jointly refines each sheet's shift, rotation, and scale from matched street crossings.
+The scans are read for the mosaic picture only.
 
-1. Each neighbour pair (inputs/sheet_neighbours.csv) of the series' zoning sheets, every sheet north up by its way
-   up: the rotation and size from one Fourier comparison of the two sheets' street pictures, each faded from its own
-   joining side (`join.sheet_turn`); the match map (phase correlation x street-ink agreement) at every shift; its top
-   and runner-up (`join.pair`).
-2. Per group of sheets the pairs connect: each pair's q = 1 - runner-up/top, one weighted least-squares solve, pairs
-   that contradict the rest discounted by a two-part mixture, each pair's final match read from its own map where the
-   solve puts it (`mixture.choose`).
-3. Every sheet's shift and a small correction to its rotation and size solved jointly from every seam's matched street
-   crossings (mutual nearest within R, half the seam's shortest street repeat; `s2_year.match_crossings` /
-   `solve_held`), each crossing weighted by 1 / sigma_c^2 (sigma_c^2 = the matched crossings' mean squared distance
-   apart / 2 at the placement the round starts from), each sheet's rotation held to its solved value by s_rot and its
-   log size by s_size (the RMS of the measured-minus-solved pairs that entered `solve_turns`; a zero RMS takes the
-   Fourier grid step, fingerprint.D_THETA / D_RHO); ROUNDS rounds, POOL processes at once.
-4. Pictures (`run_year.run_pictures`).
+1. Rotation (`join.sheet_turn`, `solve_turns`): per neighbour pair, one log-polar FFT magnitude comparison of the two
+   sheets' street pictures faded from each joining side (`FADE = 0.5`), evaluated at unit working scale (`r = 1.0`)
+   inside `|turn| <= TURN_MAX_DEG` (60 deg, excluding +-90 deg grid-symmetry aliases while keeping diagonal sections).
+   Each group's sheet rotations are solved in two phases: Gaussian + uniform(120 deg) mixture EM on the top peaks,
+   then vectorized 1-D log-lift consensus across the already-computed correlation curves (`C[0]`), local-peak re-read,
+   and a second EM solve; `s_rot` is the settled EM spread (floored at `D_THETA / 2`).
+2. Match map (`join.pair_at`, `evidence=auto` by default): automatically selects `lines` (2-D overlapping street
+   interiors: phase correlation x street-ink agreement x `depth_weight`) vs. `frontier` (1-D abutting outer street
+   frontiers from `join.frontier_pics`, matched by one normalized FFT cross-correlation) by comparing median top-peak
+   overlapping street agreement against median frontier correlation.  Match maps are kept in memory for Step 3.
+3. Placing (`mixture.choose`): per group of sheets, initial pair priors from peak strength `q_e = T_e / (T_e + med(T))`,
+   Phase 1 Gaussian + uniform(`A_w`) mixture EM on top peaks, 2-D smoothed excess-score consensus for any sheet
+   touching a Phase 1 outlier, and Phase 2 alternating 2-D match-map re-read and weighted least squares.
+4. Crossing fit (`s2_year.match_crossings`, `s2_year.solve_held`): ROUNDS rounds of mutual-nearest crossing matching
+   within R (half the seam's shortest street repeat) and iterative mixture-weighted least squares (per-crossing
+   Gaussian vs uniform-on-disc(`pi R_e^2`) responsibility, zero hand-picked cutoff), excluding Step 3 outliers from
+   round 0 and holding rotation by `s_rot` and log scale by `s_size` measured from round-0 crossing scale residuals
+   (floored at `fingerprint.D_RHO`).
+5. Pictures (`run_year.run_pictures`).
 A sheet with no neighbour in the table, or whose every pair failed, is not joined (printed, and written in
 sheets-<S>.csv); a pair whose match map has no positive spot is not used (printed, and written in pairs-<S>.csv).
 Writes data/place/join-trial/<S>/final/: mosaic-<S>.jpg, seams-<S>.jpg, pairs-<S>.csv, mixture-<S>.csv,
@@ -55,7 +57,7 @@ from sfzmaps.place import fingerprint  # noqa: E402
 
 POOL = 3                     # engineering (memory): worker processes at once (each holds one pair of full sheets,
                              # about 1-2 GB at its peak)
-ROUNDS = 1                   # engineering: crossing match-and-solve rounds after the coarse join
+ROUNDS = 3                   # engineering: crossing match-and-solve rounds after the coarse join
 MIN_MATCHES = 3              # the solve's need per pair, as the tile step had it (`len(pa) >= 3`): fewer matched
                              # crossings and the pair contributes nothing
 
@@ -96,9 +98,14 @@ def loop_sum(cyc, turn):
 
 def solve_turns(g, meas, lab):
     """Step 1's solve for one group g of sheets (`nat` order): each sheet's rotation th from the measured pairs
-    meas {(a, b): (th, height)} (B on A, radians) by a Gaussian + uniform(2 * TURN_MAX_DEG) mixture EM over
-    th_b - th_a = th_ab, g's first sheet fixed at 0; working size is 1.0 for every sheet (sheets share one working
-    scale via `run_year.working_scales`).  Returns ({sheet: (1.0, th)}, s_rot_rad, {pair: weight}, notes)."""
+    meas {(a, b): (th, height[, row])} (B on A, radians; optional 1-D correlation curve `row = C[0]` over [0, 180)
+    at step D_THETA).  Runs in two phases (the 1-D analogue of Step 3):
+      1. Gaussian + uniform(2 * TURN_MAX_DEG) mixture EM on each pair's top spectral peak.
+      2. When curves `row` are supplied, vectorized coordinate ascent on the sum of per-edge log-lift curves
+         max(0, log(row / mean_positive(row))) over the already-computed FFT angle grid resolves ambiguous multi-peak
+         pairs (e.g. diagonal sheets or diagonal street grids), followed by local-peak re-read and a second EM solve.
+    Working size is 1.0 for every sheet (sheets share one working scale via `run_year.working_scales`).
+    Returns ({sheet: (1.0, th)}, s_rot_rad, {pair: weight}, notes)."""
     root = g[0]
     out = {s: (1.0, 0.0) for s in g}
     free = [s for s in g if s != root]
@@ -110,28 +117,102 @@ def solve_turns(g, meas, lab):
     A = np.zeros((len(keys), len(free)))
     bt = np.zeros(len(keys))
     hv = np.zeros(len(keys))
+    has_rows = all(len(meas[e]) >= 3 and meas[e][2] is not None for e in keys)
     for i, (a, b) in enumerate(keys):
         if b != root:
             A[i, col[b]] = 1.0
         if a != root:
             A[i, col[a]] = -1.0
-        bt[i], hv[i] = meas[(a, b)]
+        bt[i], hv[i] = meas[(a, b)][:2]
+    dth = fingerprint.D_THETA
     span_rad = math.radians(2.0 * join.TURN_MAX_DEG)
-    floor2 = math.radians(fingerprint.D_THETA / 2.0) ** 2
-    w = np.clip(hv, 1e-3, 1.0)
-    sig2 = floor2
-    for _ in range(mixture.MAX_ROUNDS):
-        sw = np.sqrt(np.maximum(w, 1e-12))
-        xt = np.linalg.lstsq(A * sw[:, None], bt * sw, rcond=None)[0]
-        res = A @ xt - bt
-        sig2 = max(float((w * res ** 2).sum() / max(w.sum(), 1e-12)), floor2)
-        log_in = -0.5 * res ** 2 / sig2 - 0.5 * math.log(2.0 * math.pi * sig2)
-        log_out = -math.log(span_rad)
-        w_new = expit(log_in - log_out)
-        if float(np.max(np.abs(w_new - w))) < mixture.W_TOL:
+    floor2 = math.radians(dth / 2.0) ** 2
+
+    def _run_em(bt_v, w_init):
+        w = np.clip(w_init, 1e-3, 1.0)
+        sig2 = floor2
+        for _ in range(mixture.MAX_ROUNDS):
+            sw = np.sqrt(np.maximum(w, 1e-12))
+            xt = np.linalg.lstsq(A * sw[:, None], bt_v * sw, rcond=None)[0]
+            res = A @ xt - bt_v
+            sig2 = max(float((w * res ** 2).sum() / max(w.sum(), 1e-12)), floor2)
+            log_in = -0.5 * res ** 2 / sig2 - 0.5 * math.log(2.0 * math.pi * sig2)
+            log_out = -math.log(span_rad)
+            w_new = expit(log_in - log_out)
+            if float(np.max(np.abs(w_new - w))) < mixture.W_TOL:
+                w = w_new
+                break
             w = w_new
-            break
-        w = w_new
+        return xt, w, sig2
+
+    xt, w, sig2 = _run_em(bt, hv)
+
+    if has_rows:
+        rows = {e: np.asarray(meas[e][2], float) for e in keys}
+        nt = len(rows[keys[0]])
+        angs_deg = (np.arange(nt) * dth + 90.0) % 180.0 - 90.0
+        in_band = np.abs(angs_deg) <= join.TURN_MAX_DEG
+        lift, bg_map = {}, {}
+        for e, r in rows.items():
+            pos = r[in_band & (r > 0)]
+            bg = float(pos.mean()) if len(pos) else 1e-12
+            bg_map[e] = bg
+            L = np.zeros(nt, float)
+            ok = in_band & (r > bg)
+            L[ok] = np.log(r[ok] / bg)
+            lift[e] = L
+
+        # deg[s] = -degrees(th_s) (ccw); row[k] measures deg[b] - deg[a] = angs_deg[k]
+        deg = {root: 0.0}
+        for s in free:
+            deg[s] = -math.degrees(float(xt[col[s]]))
+        inc = {s: [] for s in g}
+        for a, b in keys:
+            inc[a].append((b, (a, b), -1))
+            inc[b].append((a, (a, b), +1))
+        grid_idx = np.arange(nt)
+        for _ in range(mixture.MAX_ROUNDS):
+            moved = False
+            for s in free:
+                tot = np.zeros(nt, float)
+                for nb, e, sgn in inc[s]:
+                    k_nb = int(round(deg[nb] / dth)) % nt
+                    idx = (grid_idx - k_nb) % nt if sgn == +1 else (k_nb - grid_idx) % nt
+                    tot += lift[e][idx]
+                best_deg = float(angs_deg[int(np.argmax(tot))])
+                if abs(((best_deg - deg[s] + 90.0) % 180.0) - 90.0) > dth:
+                    deg[s] = best_deg
+                    moved = True
+            if not moved:
+                break
+
+        bt2, hv2 = bt.copy(), hv.copy()
+        for i, e in enumerate(keys):
+            a, b = e
+            r = rows[e]
+            rel = ((deg[b] - deg[a] + 90.0) % 180.0) - 90.0
+            k = int(round(rel / dth)) % nt
+            if in_band[k]:
+                # Climb to the nearest local peak on the 1-D correlation curve within |ang| <= TURN_MAX_DEG
+                for _ in range(nt):
+                    kl, kr = (k - 1) % nt, (k + 1) % nt
+                    cand = [(r[k], k)]
+                    if in_band[kl]:
+                        cand.append((r[kl], kl))
+                    if in_band[kr]:
+                        cand.append((r[kr], kr))
+                    _, best_idx = max(cand)
+                    if best_idx == k:
+                        break
+                    k = best_idx
+                if r[k] > bg_map[e]:
+                    ft = k + join._parabola(r[(k - 1) % nt], r[k], r[(k + 1) % nt])
+                    d_peak = (ft * dth + 90.0) % 180.0 - 90.0
+                    bt2[i] = -math.radians(d_peak)
+                    hv2[i] = float(r[k])
+        bt, hv = bt2, hv2
+        xt, w, sig2 = _run_em(bt, hv)
+
     for s in free:
         out[s] = (1.0, float(xt[col[s]]))
     rot_w = dict(zip(keys, (float(v) for v in w)))
@@ -172,10 +253,11 @@ def join_group(series, g, P, ex, T, lab):
     hold_page = {s: (d_root / ds[s] * P["rs"][s][0], P["rs"][s][1]) for s in g}
     log, Ms, tiles_keep, sig_c = {}, [M], {}, {}
     broken, fallback = {}, None        # broken: {pair: why it gave no tiles}; fallback: why the solve could not run
+    s_size_g = P["s_size"]
     for rnd in range(ROUNDS + 1):
         tr = time.perf_counter()
         jobs = [(series, a, b, ks[a], ks[b], np.linalg.inv(M[a]) @ M[b]) for a, b in eds]
-        found, corr, why = {}, {}, {}
+        found, corr, radii, why = {}, {}, {}, {}
         for e, got, sec in ex.map(_measure_job, jobs):
             Mab = np.linalg.inv(M[e[0]]) @ M[e[1]]
             if isinstance(got, str):                             # the job failed: its message
@@ -186,11 +268,14 @@ def join_group(series, g, P, ex, T, lab):
             found[e] = (pa, pb, R, Mab)
             if R is None:
                 why[e] = "the placement leaves no overlap of the two kept frames: no crossings"
+            elif rnd == 0 and mix["w"].get(e, 1.0) < 0.5:
+                why[e] = f"downweighted in Step 3 (w={mix['w'][e]:.3f}): excluded from round 0 crossing fit"
             elif len(pa) < MIN_MATCHES:
                 why[e] = (f"{len(pa)} matched crossing(s) (crossings in the overlap: A {n_in[0]}, B {n_in[1]}; R {R} "
                           f"page px), fewer than the {MIN_MATCHES} the solve takes: contributes nothing")
             else:
                 corr[e] = (pa, pb, np.ones(len(pa)))
+                radii[e] = R
             st = s2_year.crossing_stats(pa, pb, R, Mab)
             print(f"    round {rnd} pair {lab[e[0]]}-{lab[e[1]]}: crossings in the overlap A {n_in[0]}, B {n_in[1]}; "
                   f"R {R} page px (repeats x, y {reps}); matched {st['n']}, distance apart median "
@@ -208,12 +293,27 @@ def join_group(series, g, P, ex, T, lab):
             sig_c[rnd] = math.sqrt(s2_year.crossing_sigma2(corr, M))
             print(f"  round {rnd}: sigma_c {sig_c[rnd]:.2f} page px (per coordinate, over "
                   f"{sum(len(v[0]) for v in corr.values())} matched crossings of {len(corr)} seams)", flush=True)
+            if rnd == 0:
+                # Measure scale spread from per-seam crossing fits relative to the working-scale hold (handles paper
+                # stretch and any residual DPI rounding like 1921 sheet 12 without a hand-picked constant)
+                dls = []
+                for e, (pa, pb, w_e) in corr.items():
+                    sm = s2_year.edge_sim(pa, pb, w_e)
+                    r_meas = math.hypot(sm[0, 0], sm[1, 0])
+                    r_hold = hold_page[e[1]][0] / hold_page[e[0]][0]
+                    if r_meas > 0 and r_hold > 0:
+                        dls.append(abs(math.log(r_meas / r_hold)))
+                if dls:
+                    s_size_g = max(1.4826 * float(np.median(dls)), fingerprint.D_RHO)
+                    print(f"  round 0: measured crossing scale spread s_size {100 * s_size_g:.3f} % (from {len(dls)} seams)",
+                          flush=True)
         if rnd == ROUNDS:
             break
         fallback = solvable(g, corr, lab)
         if fallback is None:
             try:
-                Mn = s2_year.solve_held(g, corr, g[0], M, hold_page, P["s_rot"], P["s_size"], sig_c[rnd] ** 2)
+                Mn = s2_year.solve_held(g, corr, g[0], M, hold_page, P["s_rot"], s_size_g, sig_c[rnd] ** 2,
+                                        radii=radii)
             except Exception as err:   # noqa: BLE001  the year keeps the mixture step's placement
                 fallback = f"{type(err).__name__}: {err}"
         if fallback is not None:
@@ -235,7 +335,8 @@ def join_group(series, g, P, ex, T, lab):
     fine_cl = [s2_year.closures_from(esim, [c], pts_of)[0] if has_all(c) else float("nan") for c in cyc]
     return {"sheets": g, "edges": ge, "M": M, "Ms": Ms, "log": log, "fine_closures": fine_cl,
             "coarse_closures": (before, after), "cycles": cyc, "clog": clog, "esim": esim, "tiles": tiles_keep,
-            "mixture": mix, "no_tiles": broken, "fine_solve_skipped": fallback, "sigma_c": sig_c}
+            "mixture": mix, "no_tiles": broken, "fine_solve_skipped": fallback, "sigma_c": sig_c,
+            "s_size": s_size_g}
 
 
 def run(series, out, evidence="auto"):
@@ -282,7 +383,9 @@ def run(series, out, evidence="auto"):
         rs, rot_w = {}, {}
         s_rots = []
         for g in run_year.groups(joined, edges):
-            got, sr_g, rw_g, notes = solve_turns(g, {e: (meas[e][0], meas[e][2]["height"]) for e in meas if e[0] in g}, lab)
+            got, sr_g, rw_g, notes = solve_turns(
+                g, {e: (meas[e][0], meas[e][2]["height"], meas[e][2].get("curve")) for e in meas if e[0] in g}, lab,
+            )
             rs.update(got)
             rot_w.update(rw_g)
             s_rots.append(sr_g)
@@ -291,10 +394,10 @@ def run(series, out, evidence="auto"):
         print("each sheet's rotation (deg ccw) and working size, solved by mixture EM: "
               + ", ".join(f"{lab[s]} {-math.degrees(rs[s][1]):+.3f} {rs[s][0]:.4f}" for s in joined), flush=True)
         s_rot = float(np.median(s_rots)) if s_rots else math.radians(fingerprint.D_THETA)
-        s_size = fingerprint.D_RHO * 2.0
+        s_size = fingerprint.D_RHO
         floors = []
-        print(f"hold on rotation s_rot {math.degrees(s_rot):.4f} deg (mixture EM), on size s_size {100 * s_size:.4f} %",
-              flush=True)
+        print(f"hold on rotation s_rot {math.degrees(s_rot):.4f} deg (mixture EM); size hold measured per group from "
+              f"round-0 crossings (floor {100 * s_size:.3f} %)", flush=True)
         T["rotations and sizes"] = time.perf_counter() - t0
         # step 2: each pair's match map at the solved sheets' relative rotation and unit working scale
         t0 = time.perf_counter()
@@ -483,11 +586,14 @@ def report(out, P, S):
                 continue
             sx, _, _, t = s2_year.decompose(S["M"][s])
             x, y = S["M"][s][:2, 2]
-            ft, fr = -math.degrees(rs[s][1]), rs[s][0]
+            g_obj = S["groups"][gi[s] - 1]
+            d_root = P["ds"][g_obj["sheets"][0]]
+            ft, fr = -math.degrees(rs[s][1]), (d_root / P["ds"][s]) * rs[s][0]
             ct, cr = t - ft, 100 * math.log(sx / fr)
+            s_sz_g = g_obj.get("s_size", P["s_size"])
             wr.writerow([lab[s], s, gi[s], "joined", S["way_up_quarters"][s], f"{t:+.4f}", f"{sx:.5f}", f"{x:.1f}",
                          f"{y:.1f}", f"{ft:+.4f}", f"{fr:.5f}", f"{ct:+.4f}", f"{cr:+.4f}",
-                         f"{math.degrees(P['s_rot']):.4f}", f"{100 * P['s_size']:.4f}"])
+                         f"{math.degrees(P['s_rot']):.4f}", f"{100 * s_sz_g:.4f}"])
             print(f"  {lab[s]:>4} (group {gi[s]}): {t:+7.3f} {sx:.4f}  ({x:8.1f}, {y:8.1f})  Fourier {ft:+7.3f} "
                   f"{fr:.4f}  correction {ct:+.3f} deg, {cr:+.3f} %")
 

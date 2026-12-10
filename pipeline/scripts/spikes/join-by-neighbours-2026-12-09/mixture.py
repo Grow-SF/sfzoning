@@ -1,5 +1,5 @@
 """The mixture solve (spike, 2026-12-09): every pair hands over its 2-D match map (from Step 2, kept in memory);
-weighted least squares places the sheets of one group in two clean phases:
+weighted least squares places the sheets of one group in three steps:
 
 Phase 1 (outlier rejection on the maps' top peaks):
   1. Initial prior per pair from top peak strength: q_e = T_e / (T_e + median(T)) (scale-invariant, in (0, 1); never
@@ -10,20 +10,25 @@ Phase 1 (outlier rejection on the maps' top peaks):
      (e.g. an empty corner seam like 1980 8-9) drop to w ~ 0 before any re-reading occurs, so they cannot pull
      neighbours off their true peaks.
 
+2-D map consensus (`_consensus_2d`):
+  4. For any non-root sheet touching a Phase 1 outlier (w < 0.5), sum the smoothed excess match score
+     max(score - mean_s, 0) of its incident maps whose other endpoint is anchored (smoothed by max(sigma_w, peak_r)
+     so sharp 1-px peaks within a few px of paper stretch overlap) and move the sheet to the joint maximum.  Rescues
+     degree-2 sheets with periodic or tied peaks (e.g. 1960 sheet 4, 1929 sheet 9) without letting a weak empty seam
+     (1980 8-9) outvote a strong real seam (9-10).
+
 Phase 2 (alternating 2-D match-map re-read & global solve):
-  4. Starting from the Phase 1 placement (with re-read spread initialised to the settled spread, floored at the
-     median of initial residuals so 1-block-shifted periodic peaks stay in reach), each pair re-reads its shift from
-     its 2-D match map under N(shift; implied, sigma2_read I).
-  5. A pair's mixture weight in Phase 2 multiplies its Gaussian residual likelihood by the match map's local lift
-     S_cur / mean(S) over the allowed half-plane (so an empty/outlier seam snapping onto a below-average noise speck
-     near the implied shift stays at w ~ 0, while a genuine 1-block-shifted grid peak with S_cur >> mean(S) gets
-     w ~ 1).  Repeats until weights and shifts settle.
+  5. Starting from that placement, each pair re-reads its shift from its 2-D match map under N(shift; implied,
+     sigma2_read I), accepting an off-top re-read only when sc_n >= 0.5 * top_score and sc_n > mean_s.
+  6. Mixture weights update using the re-read peak's strength prior and residual, and WLS re-solves until weights and
+     shifts settle.
 """
 from __future__ import annotations
 
 import math
 import time
 
+import cv2
 import numpy as np
 from scipy.special import expit
 
@@ -81,9 +86,101 @@ def _reread_from_map(res, implied_c, sigma2_w):
     return sim, centre, float(score[i, j])
 
 
-def solve(Y, P):
-    """Two-phase mixture solve (Phase 1 on top peaks, Phase 2 alternating 2-D map re-read + WLS).
-    Returns (world, w, r_page (page px vectors), sigma2_page, rounds, cur_sim, cur_sc, q0, log)."""
+def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
+    """2-D map consensus: for any non-root sheet touching a Phase 1 outlier (w < 0.5), sum the excess match score
+    max(score - mean_s, 0) (smoothed by `blur_sigma`, the coarse spatial uncertainty floored at one street width so
+    sharp 1-px phase-correlation peaks within a few px of paper stretch still overlap) of its incident edges whose
+    other endpoint is anchored, warped into world working-px coordinates of t_s, and move t_s to the joint maximum.
+    Using excess score preserves physical signal strength across edges (so a weak empty-ocean seam like 1980 8-9
+    cannot outvote a strong seam like 9-10) while letting agreeing seams rescue degree-2 sheets with periodic/tied
+    peaks (e.g. 1960 sheet 4, 1929 sheet 9)."""
+    root = sheets[0]
+    inc = {s: [] for s in sheets}
+    for k in keys:
+        if "map" not in res[k]:
+            continue
+        inc[k[0]].append((k[1], k))
+        inc[k[1]].append((k[0], k))
+    conflicted = [s for s in sheets if s != root and any(w[k] < 0.5 for _, k in inc[s])]
+    if not conflicted:
+        return world, []
+    # Anchored = root or has at least one inlier edge; place unanchored sheets first so they don't pollute neighbours
+    anchored = {root} | {s for s in sheets if any(w[k] >= 0.5 for _, k in inc[s])}
+    conflicted.sort(key=lambda s: (s in anchored, max((w[k] for _, k in inc[s]), default=0.0)))
+
+    lift = {}
+    for _, k in [item for s in conflicted for item in inc[s]]:
+        if k in lift:
+            continue
+        mp = res[k]["map"]
+        sc = mp["score"]
+        pos = mp["hp"] & (sc > mean_s[k])
+        L = np.zeros(sc.shape, np.float32)
+        L[pos] = (sc[pos] - mean_s[k]).astype(np.float32)
+        if blur_sigma > 0.0:
+            L = cv2.GaussianBlur(L, (0, 0), blur_sigma, borderType=cv2.BORDER_CONSTANT)
+        lift[k] = L
+
+    world = dict(world)
+    moved_sheets = []
+    for _ in range(3):
+        any_moved = False
+        for s in conflicted:
+            terms = []
+            for nb, k in inc[s]:
+                if nb not in anchored:
+                    continue
+                mp = res[k]["map"]
+                a, b = k
+                ra, tha = rs[a]
+                A = ra * join.rot(tha)
+                d0 = mp["o"] - mp["off"]
+                t_nb = np.asarray(world[nb][2], float)
+                if s == b:
+                    M_lin = A
+                    M_t = t_nb + A @ d0
+                else:
+                    M_lin = -A
+                    M_t = t_nb - A @ d0
+                terms.append((lift[k], M_lin, M_t))
+            if not terms:
+                continue
+            pts = []
+            for L, M_lin, M_t in terms:
+                H, W = L.shape
+                corners = np.array([[0, 0], [W - 1, 0], [0, H - 1], [W - 1, H - 1]], float)
+                pts.append(corners @ M_lin.T + M_t)
+            all_p = np.vstack(pts)
+            x0, y0 = np.floor(all_p.min(0)).astype(int)
+            x1, y1 = np.ceil(all_p.max(0)).astype(int) + 1
+            W_box, H_box = int(x1 - x0), int(y1 - y0)
+            if W_box <= 0 or H_box <= 0 or W_box * H_box > 16_000_000:
+                continue
+            acc = np.zeros((H_box, W_box), np.float32)
+            orig = np.array([x0, y0], float)
+            for L, M_lin, M_t in terms:
+                M_box = np.hstack([M_lin, (M_t - orig)[:, None]]).astype(np.float64)
+                acc += cv2.warpAffine(L, M_box, (W_box, H_box), flags=cv2.INTER_LINEAR, borderValue=0.0)
+            if float(acc.max()) <= 0.0:
+                continue
+            iy, ix = np.unravel_index(int(np.argmax(acc)), acc.shape)
+            t_new = np.array([x0 + ix, y0 + iy], float)
+            dist = float(np.hypot(*(t_new - np.asarray(world[s][2], float))))
+            if dist > 1.0 or s not in anchored:
+                world[s] = (world[s][0], world[s][1], t_new)
+                anchored.add(s)
+                if s not in moved_sheets:
+                    moved_sheets.append(s)
+                any_moved = True
+        if not any_moved:
+            break
+    return world, moved_sheets
+
+
+def solve(Y, P, peak_r=3):
+    """Two-phase mixture solve (Phase 1 on top peaks, 2-D map consensus for conflicted sheets, Phase 2 alternating
+    2-D map re-read + WLS).  Returns (world, w, r_page (page px vectors), sigma2_page, rounds, cur_sim, cur_sc, q0,
+    log)."""
     d, sheets = P["d"], P["sheets"]
     edges = Y.edges()
     keys = [(e["a"], e["b"]) for e in edges]
@@ -131,6 +228,12 @@ def solve(Y, P):
         w = dict(zip(keys, (float(x) for x in new)))
         if change < W_TOL:
             break
+
+    # --- 2-D excess-score map consensus for sheets touching any Phase 1 outlier ---
+    blur_sigma = max(math.sqrt(sigma2_w), float(peak_r))
+    world, moved = _consensus_2d(sheets, keys, world, w, res, mean_s, P["rs"], blur_sigma)
+    if moved:
+        log.append(f"    2-D map consensus repositioned: {', '.join(moved)}")
 
     # --- Phase 2: re-read from 2-D match maps around the Phase 1 frame & settle ---
     cur_sim = dict(top_sim)
@@ -185,7 +288,7 @@ def choose(Y, P, ex, peak_r):
     t0 = time.perf_counter()
     d = P["d"]
     res = P["results"]
-    world, w, r_page, sigma2, rounds, cur_sim, cur_sc, q0, log = solve(Y, P)
+    world, w, r_page, sigma2, rounds, cur_sim, cur_sc, q0, log = solve(Y, P, peak_r=peak_r)
     t1 = time.perf_counter()
 
     final, info = {}, {}

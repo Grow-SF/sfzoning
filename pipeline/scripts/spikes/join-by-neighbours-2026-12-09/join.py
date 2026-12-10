@@ -6,19 +6,22 @@ R(th) = [[cos, -sin], [sin, cos]] in image coordinates (a positive th turns B cl
 Sides are each sheet's own: side_a is where B lies as A's row of the neighbour table says, side_b where A lies as B's
 row says (on the early atlases a diagonal section has, e.g., 9 on 8's east side while 8 is on 9's north side).
 
-The rotation between the two sheets and their size ratio, measured once, never searched (`sheet_turn`, the owner's
+The rotation between the two sheets, measured once at unit working scale, never searched (`sheet_turn`, the owner's
 form): each WHOLE sheet's street picture, its mean inside the kept frame removed, is weighted so that it is full at its
 own joining side and fades away from it: w(t) = (1 + cos(pi t / FADE)) / 2 for t <= FADE, 0 beyond, t = the distance
 from the kept frame's joining side as a share of the kept frame's depth across that side (measured square to the
 frame's own sides, which may sit tilted on the page by the frame cut's angle).  A Hann window along the joining side,
 none across it (the weight is the fade there).  Both Fourier magnitudes on (log frequency, angle)
-(`fingerprint.log_polar`, Reddy & Chatterji 1996): one 2-D correlation of the two (`fingerprint.surface`) and its
-HIGHEST point give the rotation and the size together; one parabola through the three values round it on each axis.
-The match map at that rotation and size, every shift at once (`surface_at`): the phase correlation of the two street
-pictures (`phase_surface`) times the share of the overlap's street ink that lies on the other sheet's street ink
-(`agreement`); shifts with no kept overlap (or no street variance in it, `overlap`) are unplaceable; A's side rule:
-B's kept centre must lie beyond A's kept centre on side_a (`half_plane`).  The pair hands over its top and its
-runner-up (the next separate local maximum, `peaks`).
+(`fingerprint.log_polar`, Reddy & Chatterji 1996): one correlation of the two at equal log frequencies (`r = 1.0`,
+never fitting a free scale across disjoint neighbourhoods) gives the 1-D angle correlation curve `C[0]` and its
+highest point inside `|deg| <= TURN_MAX_DEG` (parabola refined).
+The match map at the solved rotation and unit working scale, every shift at once (`surface_for`):
+- `lines` (`surface_at`, overlapping sheets): phase correlation (`phase_surface`) x street-ink agreement (`agreement`)
+  x `depth_weight` (`clip(1 - t, 0, 1)` along the joining side's normal, no along-side breadth penalty);
+- `frontier` (`frontier_surface`, abutting sheets): one normalized FFT cross-correlation of each sheet's outer street
+  frontier (`frontier_pics`) on its joining side; no phase whitening, no empty-frame denominator dilution.
+Both enforce A's side rule (`half_plane`: B's kept centre must lie beyond A's kept centre on side_a).  The pair hands
+over its top and runner-up peaks (`peaks`) and (with `keep_map=True`) the float32 match map for Step 3.
 """
 from __future__ import annotations
 

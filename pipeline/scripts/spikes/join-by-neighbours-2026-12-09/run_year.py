@@ -190,10 +190,13 @@ def _pair_job(args):
 
 
 def _turn_job(args):
-    """Step 1 for one pair: B's measured rotation th and size r on A (`join.sheet_turn`), its info less C."""
+    """Step 1 for one pair: B's measured rotation th and size r on A (`join.sheet_turn`), keeping the 1-D angle
+    correlation curve (`curve = C[0]`) and dropping the full 2-D surface C."""
     a, b, side_a, side_b, pa, ma, pha, pb, mb, phb = args
     th, r, info = join.sheet_turn(pa, ma, pha, pb, mb, phb, side_a, side_b)
-    info.pop("C", None)
+    C = info.pop("C", None)
+    if C is not None:
+        info["curve"] = np.asarray(C[0], dtype=np.float32)
     return a, b, th, r, info
 
 

@@ -17,6 +17,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image
+from scipy.special import expit
 
 sys.path.insert(0, str(Path(__file__).parent))
 import join  # noqa: E402
@@ -287,50 +288,90 @@ def crossing_sigma2(corr, M):
     return float(np.concatenate(d2).mean() / 2.0)
 
 
-def solve_held(sheets, corr, root, M, hold, s_rot, s_size, sigma2_c):
+def solve_held(sheets, corr, root, M, hold, s_rot, s_size, sigma2_c, radii=None):
     """Each sheet's shift T and a small correction (dth, ds) to its rotation and log size, every sheet at once (root
-    kept as M has it), by one least squares linearised about M (3x3 similarities, page px -> root's page px):
+    kept as M has it), by iterative mixture-weighted least squares linearised about M (3x3 similarities, page px ->
+    root's page px):
     data, every matched crossing (pa on a, pb on b): L_a pa + T_a = L_b pb + T_b, L = r e^ds R(th + dth)
-      ~ q + ds q + dth J q + T (q = r R(th) p, J q = (-q_y, q_x)), weight 1 / sigma2_c per coordinate;
+      ~ q + ds q + dth J q + T (q = r R(th) p, J q = (-q_y, q_x)), weight w_i / sigma2_c per coordinate, where w_i is
+      the two-part Gaussian-inlier vs uniform-on-disc(pi R_e^2) mixture responsibility (zero hand-picked robust
+      cutoff; falls back to uniform weights when `radii` is None);
     hold, per sheet: (th + dth - th_F) / s_rot = 0 and (log r + ds - log r_F) / s_size = 0, hold {sheet: (r_F, th_F)}
-    the Fourier-solved values.  Returns {sheet: 3x3} with the exact similarity at the solved values."""
+    the Step 1 solved values.  Returns {sheet: 3x3} with the exact similarity at the solved values."""
     free = [s for s in sheets if s != root]
     col = {s: 4 * i for i, s in enumerate(free)}            # dth, ds, tx, ty
-    cur = {s: join.matrix_sim(M[s])[:2] for s in sheets}     # (r, th)
-    rows, rhs = [], []
-    wc = 1.0 / math.sqrt(sigma2_c)
-    for (a, b), (pa, pb, _) in corr.items():
-        qa = pa @ M[a][:2, :2].T
-        qb = pb @ M[b][:2, :2].T
-        for c in (0, 1):
-            n = len(pa)
-            A = np.zeros((n, 4 * len(free)))
-            const = qa[:, c] - qb[:, c]
-            for s, q, sign in ((a, qa, 1.0), (b, qb, -1.0)):
-                if s == root:
-                    const = const + sign * M[root][c, 2]
-                    continue
-                Jq = -q[:, 1] if c == 0 else q[:, 0]
-                A[:, col[s]] += sign * Jq
-                A[:, col[s] + 1] += sign * q[:, c]
-                A[:, col[s] + 2 + c] += sign
-            rows.append(A * wc)
-            rhs.append(-const * wc)
-    for s in free:
-        rF, thF = hold[s]
-        r0, th0 = cur[s]
-        A = np.zeros((2, 4 * len(free)))
-        A[0, col[s]] = 1.0 / s_rot
-        A[1, col[s] + 1] = 1.0 / s_size
-        rows.append(A)
-        rhs.append(np.array([(thF - th0) / s_rot, (math.log(rF) - math.log(r0)) / s_size]))
-    x = np.linalg.lstsq(np.vstack(rows), np.concatenate(rhs), rcond=None)[0]
-    out = {s: M[s].copy() for s in sheets}
-    for s in free:
-        dth, ds, tx, ty = x[col[s]:col[s] + 4]
-        r0, th0 = cur[s]
-        out[s] = join.sim_matrix((r0 * math.exp(ds), th0 + dth, np.array([tx, ty])))
-    return out
+    M_cur = {s: M[s].copy() for s in sheets}
+    # Scale of each seam's acceptance disc in root page px^2 (R_e is in A's page px)
+    disc_area = {}
+    if radii:
+        for e in corr:
+            ra = math.hypot(M_cur[e[0]][0, 0], M_cur[e[0]][1, 0])
+            disc_area[e] = max(math.pi * (radii[e] * ra) ** 2, 1.0)
+    w_cr = {e: np.ones(len(v[0]), float) for e, v in corr.items()}
+    sig2 = max(float(sigma2_c), 1.0)
+    n_inner = 5 if radii else 1
+
+    for it in range(n_inner):
+        if radii and it > 0:
+            all_d2, all_w = [], []
+            edge_d2 = {}
+            for e, (pa, pb, _) in corr.items():
+                a, b = e
+                u = (pa @ M_cur[a][:2, :2].T + M_cur[a][:2, 2]) - (pb @ M_cur[b][:2, :2].T + M_cur[b][:2, 2])
+                d2 = (u * u).sum(1)
+                edge_d2[e] = d2
+                all_d2.append(d2)
+                all_w.append(w_cr[e])
+            w_cat = np.concatenate(all_w)
+            d2_cat = np.concatenate(all_d2)
+            if it == 1:
+                # Robust Rayleigh scale from the unweighted iter-0 residuals (for 2-D Gaussian, median(d^2) = 2 ln(2) sigma^2)
+                # and neutral 0.5 inlier prior so initial w=1 does not lock pi_in at 0.999
+                sig2 = max(float(np.median(d2_cat)) / (2.0 * math.log(2.0)), 1.0)
+                pi_in = 0.5
+            else:
+                sig2 = max(float((w_cat * d2_cat).sum() / max(2.0 * w_cat.sum(), 1e-12)), 1.0)
+                pi_in = float(np.clip(w_cat.mean(), 1e-3, 1.0 - 1e-3))
+            logit_pi = math.log(pi_in / (1.0 - pi_in))
+            for e, d2 in edge_d2.items():
+                log_lr = logit_pi + math.log(disc_area[e]) - d2 / (2.0 * sig2) - math.log(2.0 * math.pi * sig2)
+                w_cr[e] = expit(log_lr)
+
+        cur = {s: join.matrix_sim(M_cur[s])[:2] for s in sheets}     # (r, th)
+        rows, rhs = [], []
+        for e, (pa, pb, _) in corr.items():
+            a, b = e
+            wc = np.sqrt(np.maximum(w_cr[e], 1e-12) / sig2)
+            qa = pa @ M_cur[a][:2, :2].T
+            qb = pb @ M_cur[b][:2, :2].T
+            for c in (0, 1):
+                n = len(pa)
+                A = np.zeros((n, 4 * len(free)))
+                const = qa[:, c] - qb[:, c]
+                for s, q, sign in ((a, qa, 1.0), (b, qb, -1.0)):
+                    if s == root:
+                        const = const + sign * M_cur[root][c, 2]
+                        continue
+                    Jq = -q[:, 1] if c == 0 else q[:, 0]
+                    A[:, col[s]] += sign * Jq
+                    A[:, col[s] + 1] += sign * q[:, c]
+                    A[:, col[s] + 2 + c] += sign
+                rows.append(A * wc[:, None])
+                rhs.append(-const * wc)
+        for s in free:
+            rF, thF = hold[s]
+            r0, th0 = cur[s]
+            A = np.zeros((2, 4 * len(free)))
+            A[0, col[s]] = 1.0 / s_rot
+            A[1, col[s] + 1] = 1.0 / s_size
+            rows.append(A)
+            rhs.append(np.array([(thF - th0) / s_rot, (math.log(rF) - math.log(r0)) / s_size]))
+        x = np.linalg.lstsq(np.vstack(rows), np.concatenate(rhs), rcond=None)[0]
+        for s in free:
+            dth, ds, tx, ty = x[col[s]:col[s] + 4]
+            r0, th0 = cur[s]
+            M_cur[s] = join.sim_matrix((r0 * math.exp(ds), th0 + dth, np.array([tx, ty])))
+    return M_cur
 
 
 def corr_of(tiles, Mab):
