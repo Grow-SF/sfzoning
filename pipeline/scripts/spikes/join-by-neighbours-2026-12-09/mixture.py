@@ -2,26 +2,27 @@
 weighted least squares places the sheets of one group in three steps:
 
 Phase 1 (outlier rejection on the maps' top peaks):
-  1. Initial prior per pair from top peak strength: q_e = T_e / (T_e + median(T)) (scale-invariant, in (0, 1); never
-     penalises sharp periodic grid seams that have a strong 1-block neighbour peak).
+  1. Initial prior per pair from top peak strength `q_e = T_e / (T_e + median(T))` (scale-invariant, in (0, 1)),
+     weighted in Phase 1 by top-peak distinctness `max((T_e - R_e) / T_e, 1e-3)` with Rayleigh-median initial spread
+     so ambiguous tied periodic repeats cannot outvote unambiguous seams before Phase 2 re-reads.
   2. Weighted least squares on the pairs' top placements (`join.solve_shift`, group's first sheet fixed), pair weight
-     w (initially w = q).
-  3. Two-part mixture weight w = q N(r; 0, sigma2 I) / (q N + (1 - q) / A), iterated until weights settle.  Outliers
-     (e.g. an empty corner seam like 1980 8-9) drop to w ~ 0 before any re-reading occurs, so they cannot pull
-     neighbours off their true peaks.
+     w (initially w = q_p1).
+  3. Two-part mixture weight w = q_p1 N(r; 0, sigma2 I) / (q_p1 N + (1 - q_p1) / A), iterated until weights settle.
+     Outliers (e.g. an empty corner seam like 1980 8-9, or a +1-block periodic alias) drop to w ~ 0 before any
+     re-reading occurs, so they cannot pull neighbours off their true peaks.
 
 2-D map consensus (`_consensus_2d`):
-  4. For any non-root sheet touching a Phase 1 outlier (w < 0.5), sum the smoothed excess match score
-     max(score - mean_s, 0) of its incident maps whose other endpoint is anchored (smoothed by max(sigma_w, peak_r)
-     so sharp 1-px peaks within a few px of paper stretch overlap) and move the sheet to the joint maximum.  Rescues
-     degree-2 sheets with periodic or tied peaks (e.g. 1960 sheet 4, 1929 sheet 9) without letting a weak empty seam
-     (1980 8-9) outvote a strong real seam (9-10).
+  4. For any non-root sheet touching a Phase 1 outlier (w < 0.5), sum the dilated excess match score
+     max(score - mean_s, 0) of its incident maps whose other endpoint is anchored (using width-invariant elliptical
+     max-dilation with radius max(sigma_w, peak_r) and an anchored strong-support guard) and move the sheet to the
+     joint maximum.  Rescues degree-2 sheets with periodic or tied peaks (e.g. 1960 sheet 4, 1929 sheet 9) without
+     letting a weak empty seam (1980 8-9) outvote a strong real seam (9-10).
 
 Phase 2 (alternating 2-D match-map re-read & global solve):
   5. Starting from that placement, each pair re-reads its shift from its 2-D match map under N(shift; implied,
      sigma2_read I), accepting an off-top re-read only when sc_n >= 0.5 * top_score and sc_n > mean_s.
-  6. Mixture weights update using the re-read peak's strength prior and residual, and WLS re-solves until weights and
-     shifts settle.
+  6. Mixture weights update using the full peak-strength prior `sc / (sc + med_t)` (never penalising sharp periodic
+     street grids once re-read) and residual, and WLS re-solves until weights and shifts settle.
 """
 from __future__ import annotations
 
@@ -107,9 +108,12 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
     conflicted = [s for s in sheets if s != root and any(w[k] < 0.5 for _, k in inc[s])]
     if not conflicted:
         return world, []
-    # Anchored = root or has at least one Phase-1 inlier edge; place unanchored sheets first
-    anchored = {root} | {s for s in sheets if inlier_n[s] >= 1}
-    conflicted.sort(key=lambda s: (inlier_n[s], max((w[k] for _, k in inc[s]), default=0.0)))
+    # Anchored = root, unconflicted sheet with an inlier, or conflicted sheet whose majority (>= 2) of edges are
+    # Phase-1 inliers; a 1-inlier / 1-outlier degree-2 corner sheet stays unanchored so its stronger real seam can
+    # rescue it from a weak empty seam.
+    anchored = {root} | {s for s in sheets if inlier_n[s] > 0 and s not in conflicted}
+    anchored |= {s for s in conflicted if inlier_n[s] >= 2 and inlier_n[s] >= len(inc[s]) - inlier_n[s]}
+    conflicted.sort(key=lambda s: (s in anchored, inlier_n[s], max((w[k] for _, k in inc[s]), default=0.0)))
 
     rad = max(int(math.ceil(blur_sigma)), 1)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rad + 1, 2 * rad + 1))
@@ -131,7 +135,7 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
 
     world = dict(world)
     moved_sheets = []
-    for _ in range(3):
+    for _ in range(min(max(len(conflicted) + 2, 3), MAX_ROUNDS)):
         any_moved = False
         for s in conflicted:
             terms = []
@@ -217,8 +221,17 @@ def solve(Y, P, peak_r=3):
             mean_s[k] = 1e-12
 
     # --- Phase 1: settle outlier weights on top peaks before re-reading ---
-    w = {k: q0[k] for k in keys}
-    qv0 = np.array([q0[k] for k in keys])
+    # Weight Phase 1 by top-peak distinctness (T - R) / T so unambiguous seams anchor the initial frame and tied
+    # periodic aliases cannot outvote them before Phase 2 re-reads from the full 2-D maps.
+    q_p1 = {}
+    for k in keys:
+        pks = res[k]["peaks"]
+        T = pks[0]["score"]
+        R = pks[1]["score"] if len(pks) > 1 else 0.0
+        distinct = min(max((T - R) / T, 1e-3), 1.0) if T > 0 else 1e-3
+        q_p1[k] = float(np.clip(q0[k] * distinct, Q_EPS, 1.0 - Q_EPS))
+    w = dict(q_p1)
+    qv0 = np.array([q_p1[k] for k in keys])
     log_Av = np.log([A_w[k] for k in keys])
     log = []
     sigma2_w = SIGMA2_FLOOR
@@ -231,7 +244,10 @@ def solve(Y, P, peak_r=3):
         implied_c = {k: join.apply_sim(join.relative(world, *k), res[k]["cb"][None])[0] for k in keys}
         r2_w = np.array([float(np.sum((top_c[k] - implied_c[k]) ** 2)) for k in keys])
         wv = np.array([w[k] for k in keys])
-        sigma2_w = max(float((wv * r2_w).sum() / max(2.0 * wv.sum(), 1e-12)), SIGMA2_FLOOR)
+        if rnd == 1 and len(keys) > len(sheets) - 1:
+            sigma2_w = max(float(np.median(r2_w)) / (2.0 * math.log(2.0)), SIGMA2_FLOOR)
+        else:
+            sigma2_w = max(float((wv * r2_w).sum() / max(2.0 * wv.sum(), 1e-12)), SIGMA2_FLOOR)
         log_qn = np.log(qv0) - r2_w / (2.0 * sigma2_w) - math.log(2.0 * math.pi * sigma2_w)
         log_u = np.log1p(-qv0) - log_Av
         new = expit(log_qn - log_u)
@@ -273,7 +289,10 @@ def solve(Y, P, peak_r=3):
         # E-step first (evaluate weights at current sigma2_w so a distant fallback peak never poisons sigma2_w)
         r2_w = np.array([float(np.sum((cur_c[k] - implied_c[k]) ** 2)) for k in keys])
         wv = np.array([w[k] for k in keys])
-        qv = np.array([float(np.clip(cur_sc[k] / (cur_sc[k] + med_t), Q_EPS, 1.0 - Q_EPS)) for k in keys])
+        qv = np.array([
+            float(np.clip(cur_sc[k] / (cur_sc[k] + med_t) if (cur_sc[k] + med_t) > 0 else 0.5, Q_EPS, 1.0 - Q_EPS))
+            for k in keys
+        ])
         log_qn = np.log(qv) - r2_w / (2.0 * sigma2_w) - math.log(2.0 * math.pi * sigma2_w)
         log_u = np.log1p(-qv) - log_Av
         new = expit(log_qn - log_u)

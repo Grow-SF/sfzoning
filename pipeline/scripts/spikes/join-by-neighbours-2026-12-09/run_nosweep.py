@@ -12,16 +12,20 @@ The scans are read for the mosaic picture only.
 1. Rotation (`join.sheet_turn`, `solve_turns`): per neighbour pair, one log-polar FFT magnitude comparison of the two
    sheets' street pictures faded from each joining side (`FADE = 0.5`), evaluated at unit working scale (`r = 1.0`)
    inside `|turn| <= TURN_MAX_DEG` (60 deg, excluding +-90 deg grid-symmetry aliases while keeping diagonal sections).
-   Each group's sheet rotations are solved in two phases: Gaussian + uniform(120 deg) mixture EM on the top peaks,
-   then vectorized 1-D log-lift consensus across the already-computed correlation curves (`C[0]`), local-peak re-read,
-   and a second EM solve; `s_rot` is the settled EM spread (floored at `D_THETA / 2`).
+   Each group's sheet rotations are solved in two phases: heteroscedastic curvature-weighted Gaussian + uniform(120 deg)
+   mixture EM on the top peaks (weighting each pair by its +-2 deg peak curvature so broad curvy-hill spectra cannot
+   outvote sharp grid seams), then anchored-neighbour 1-D log-lift consensus across the correlation curves (`C[0]`),
+   local-peak re-read, and a second curvature-weighted EM solve; `s_rot` is the settled EM spread (floored at
+   `D_THETA / 2`).
 2. Match map (`join.pair_at`, `evidence=auto` by default): automatically selects `lines` (2-D overlapping street
-   interiors: phase correlation x street-ink agreement x `depth_weight`) vs. `frontier` (1-D abutting outer street
-   frontiers from `join.frontier_pics`, matched by one normalized FFT cross-correlation) by comparing median top-peak
-   overlapping street agreement against median frontier correlation.  Match maps are kept in memory for Step 3.
-3. Placing (`mixture.choose`): per group of sheets, initial pair priors from peak strength `q_e = T_e / (T_e + med(T))`,
-   Phase 1 Gaussian + uniform(`A_w`) mixture EM on top peaks, 2-D smoothed excess-score consensus for any sheet
-   touching a Phase 1 outlier, and Phase 2 alternating 2-D match-map re-read and weighted least squares.
+   interiors: phase correlation x street-ink agreement x `depth_weight`) vs. `frontier` (two-channel abutting outer
+   street frontier `F` + zero-mean inward-arriving perpendicular-street density `T` from `join.frontier_pics`, matched
+   by unit-norm FFT cross-correlation) by comparing median top-peak overlapping street agreement against median frontier
+   street-ink correlation.  Match maps are kept in memory for Step 3.
+3. Placing (`mixture.choose`): per group of sheets, Phase 1 distinctness-weighted Gaussian + uniform(`A_w`) mixture EM
+   on top peaks (with Rayleigh-median initial spread so tied periodic aliases drop out before re-reading), 2-D dilated
+   excess-score consensus for any sheet touching a Phase 1 outlier, and Phase 2 alternating 2-D match-map re-read and
+   weighted least squares with full peak-strength priors `sc / (sc + med(T))`.
 4. Crossing fit (`s2_year.match_crossings`, `s2_year.solve_held`): ROUNDS rounds of mutual-nearest crossing matching
    within R (half the seam's shortest street repeat) and iterative mixture-weighted least squares (per-crossing
    Gaussian vs uniform-on-disc(`pi R_e^2`) responsibility, zero hand-picked cutoff), excluding Step 3 outliers from
@@ -117,7 +121,7 @@ def solve_turns(g, meas, lab):
     A = np.zeros((len(keys), len(free)))
     bt = np.zeros(len(keys))
     hv = np.zeros(len(keys))
-    has_rows = all(len(meas[e]) >= 3 and meas[e][2] is not None for e in keys)
+    has_rows = all(len(meas[e]) >= 3 and meas[e][2] is not None and len(meas[e][2]) > 0 for e in keys)
     for i, (a, b) in enumerate(keys):
         if b != root:
             A[i, col[b]] = 1.0
@@ -127,19 +131,37 @@ def solve_turns(g, meas, lab):
     dth = fingerprint.D_THETA
     span_rad = math.radians(2.0 * join.TURN_MAX_DEG)
     floor2 = math.radians(dth / 2.0) ** 2
+    rows = {e: np.asarray(meas[e][2], float) for e in keys} if has_rows else {}
+    nt = len(rows[keys[0]]) if has_rows else 0
+    curv_step = max(int(round(2.0 / dth)), 1)   # +-2 deg span for peak curvature (Fisher precision) on C[0]
 
-    def _run_em(bt_v, w_init):
+    def _prec(bt_v):
+        if not has_rows:
+            return np.ones(len(keys), float)
+        curv = np.zeros(len(keys), float)
+        for i, e in enumerate(keys):
+            r = rows[e]
+            k = int(round((-math.degrees(float(bt_v[i]))) / dth)) % nt
+            c0 = float(r[k])
+            cm = float(r[(k - curv_step) % nt])
+            cp = float(r[(k + curv_step) % nt])
+            curv[i] = max((2.0 * c0 - cm - cp) / ((curv_step * dth) ** 2), 1e-6)
+        med_c = float(np.median(curv))
+        return curv / med_c if med_c > 0 else np.ones(len(keys), float)
+
+    def _run_em(bt_v, w_init, prec):
         w = np.clip(w_init, 1e-3, 1.0)
         sig2 = floor2
         for it in range(mixture.MAX_ROUNDS):
-            sw = np.sqrt(np.maximum(w, 1e-12))
+            sw = np.sqrt(np.maximum(w * prec, 1e-12))
             xt = np.linalg.lstsq(A * sw[:, None], bt_v * sw, rcond=None)[0]
             res = A @ xt - bt_v
             if it == 0 and len(keys) > len(free):
-                sig2 = max((1.4826 * float(np.median(np.abs(res)))) ** 2, floor2)
+                sig2 = max((1.4826 * float(np.median(np.sqrt(prec) * np.abs(res)))) ** 2, floor2)
             else:
-                sig2 = max(float((w * res ** 2).sum() / max(w.sum(), 1e-12)), floor2)
-            log_in = -0.5 * res ** 2 / sig2 - 0.5 * math.log(2.0 * math.pi * sig2)
+                sig2 = max(float((w * prec * res ** 2).sum() / max(w.sum(), 1e-12)), floor2)
+            var_e = np.clip(sig2 / prec, floor2, span_rad ** 2 / 12.0)
+            log_in = -0.5 * res ** 2 / var_e - 0.5 * np.log(2.0 * np.pi * var_e)
             log_out = -math.log(span_rad)
             w_new = expit(log_in - log_out)
             if float(np.max(np.abs(w_new - w))) < mixture.W_TOL:
@@ -148,11 +170,9 @@ def solve_turns(g, meas, lab):
             w = w_new
         return xt, w, sig2
 
-    xt, w, sig2 = _run_em(bt, hv)
+    xt, w, sig2 = _run_em(bt, hv, _prec(bt))
 
     if has_rows:
-        rows = {e: np.asarray(meas[e][2], float) for e in keys}
-        nt = len(rows[keys[0]])
         angs_deg = (np.arange(nt) * dth + 90.0) % 180.0 - 90.0
         in_band = np.abs(angs_deg) <= join.TURN_MAX_DEG
         lift, bg_map = {}, {}
@@ -166,28 +186,51 @@ def solve_turns(g, meas, lab):
             lift[e] = L
 
         # deg[s] = -degrees(th_s) (ccw); row[k] measures deg[b] - deg[a] = angs_deg[k]
+        # Only reposition sheets touching a Phase-1 rotation outlier (w < 0.5), least-anchored first, summing
+        # log-lift over anchored neighbours (the 1-D analogue of `mixture._consensus_2d`), so unanchored garbage
+        # sheets (e.g. 1929 sheets 8 & 9) cannot pull an already-anchored hub (sheet 7) off its true basin.
+        # Anchor on the best-supported sheet (preferring `root` on ties) so even an all-outlier `g[0]` corner sheet
+        # can be pulled into alignment by a consistent core and re-zeroed afterward.
         deg = {root: 0.0}
         for s in free:
             deg[s] = -math.degrees(float(xt[col[s]]))
         inc = {s: [] for s in g}
-        for a, b in keys:
-            inc[a].append((b, (a, b), -1))
-            inc[b].append((a, (a, b), +1))
+        for i, (a, b) in enumerate(keys):
+            inc[a].append((b, (a, b), -1, float(w[i])))
+            inc[b].append((a, (a, b), +1, float(w[i])))
+        inlier_n = {s: sum(1 for _, _, _, wi in inc[s] if wi >= 0.5) for s in g}
+        anchor = max(g, key=lambda s: (inlier_n[s], s == root))
+        conflicted = [s for s in g if s != anchor and any(wi < 0.5 for _, _, _, wi in inc[s])]
+        # A sheet whose majority of edges are outliers (or with 0 inliers) is unanchored until resolved
+        anchored = {anchor} | {s for s in g if inlier_n[s] > 0 and s not in conflicted}
+        anchored |= {s for s in conflicted if inlier_n[s] >= 2 and inlier_n[s] >= len(inc[s]) - inlier_n[s]}
+        conflicted.sort(key=lambda s: (s in anchored, inlier_n[s]))
         grid_idx = np.arange(nt)
-        for _ in range(mixture.MAX_ROUNDS):
-            moved = False
-            for s in free:
-                tot = np.zeros(nt, float)
-                for nb, e, sgn in inc[s]:
-                    k_nb = int(round(deg[nb] / dth)) % nt
-                    idx = (grid_idx - k_nb) % nt if sgn == +1 else (k_nb - grid_idx) % nt
-                    tot += lift[e][idx]
-                best_deg = float(angs_deg[int(np.argmax(tot))])
-                if abs(((best_deg - deg[s] + 90.0) % 180.0) - 90.0) > dth:
-                    deg[s] = best_deg
-                    moved = True
-            if not moved:
-                break
+        if conflicted:
+            for _ in range(mixture.MAX_ROUNDS):
+                moved = False
+                for s in conflicted:
+                    tot = np.zeros(nt, float)
+                    n_used = 0
+                    for nb, e, sgn, _ in inc[s]:
+                        if nb not in anchored:
+                            continue
+                        k_nb = int(round(deg[nb] / dth)) % nt
+                        idx = (grid_idx - k_nb) % nt if sgn == +1 else (k_nb - grid_idx) % nt
+                        tot += lift[e][idx]
+                        n_used += 1
+                    if n_used == 0 or float(tot.max()) <= 0.0:
+                        continue
+                    best_deg = float(angs_deg[int(np.argmax(tot))])
+                    if abs(((best_deg - deg[s] + 90.0) % 180.0) - 90.0) > dth or s not in anchored:
+                        deg[s] = best_deg
+                        anchored.add(s)
+                        moved = True
+                if not moved:
+                    break
+            if root != anchor:
+                d0 = deg[root]
+                deg = {s: ((v - d0 + 90.0) % 180.0) - 90.0 for s, v in deg.items()}
 
         bt2, hv2 = bt.copy(), hv.copy()
         for i, e in enumerate(keys):
@@ -200,12 +243,10 @@ def solve_turns(g, meas, lab):
                 # Climb to the nearest local peak on the 1-D correlation curve within |ang| <= TURN_MAX_DEG
                 for _ in range(nt):
                     kl, kr = (k - 1) % nt, (k + 1) % nt
-                    cand = [(r[k], k)]
-                    if in_band[kl]:
-                        cand.append((r[kl], kl))
-                    if in_band[kr]:
-                        cand.append((r[kr], kr))
-                    _, best_idx = max(cand)
+                    best_val, best_idx = r[k], k
+                    for idx in (kl, kr):
+                        if in_band[idx] and r[idx] > best_val:
+                            best_val, best_idx = r[idx], idx
                     if best_idx == k:
                         break
                     k = best_idx
@@ -215,7 +256,7 @@ def solve_turns(g, meas, lab):
                     bt2[i] = -math.radians(d_peak)
                     hv2[i] = float(r[k])
         bt, hv = bt2, hv2
-        xt, w, sig2 = _run_em(bt, hv)
+        xt, w, sig2 = _run_em(bt, hv, _prec(bt))
 
     for s in free:
         out[s] = (1.0, float(xt[col[s]]))

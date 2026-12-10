@@ -592,3 +592,285 @@ def test_reread_from_map_min_score_skips_shoulder_pixels():
     sim, centre, sc = mixture._reread_from_map(res, np.array([0.0, 0.0]), sigma2_w=9.0, min_score=0.5)
     assert sc >= 0.5
     assert abs(centre[0] - 4.0) < 0.6 and abs(centre[1] - 0.0) < 0.6
+
+
+def test_solve_turns_curvature_weights_down_flat_tabletop():
+    """Curvature-weighted heteroscedastic EM in `solve_turns` gives low precision to a broad flat-tabletop spectrum
+    (1980 6-12 analogue) so it cannot pull a sheet off the rotation pinned by sharp grid seams."""
+    g = ["5", "6", "12", "13"]
+    lab = {s: s for s in g}
+    # True turns (ccw): 5=0, 6=-0.4, 13=-2.8, 12=-3.0 -> 5-6=-0.4, 5-13=-2.8, 12-13=+0.2, true 6-12=-2.6
+    # 6-12 has a broad flat tabletop peaking at -4.2 deg (1.6 deg off) while 5-6, 5-13, 12-13 have sharp peaks
+    c_56 = _curve_with_peaks([(-0.4, 0.70)], width_deg=1.2)
+    c_513 = _curve_with_peaks([(-2.8, 0.85)], width_deg=1.0)
+    c_1213 = _curve_with_peaks([(0.2, 0.65)], width_deg=1.3)
+    c_612 = _curve_with_peaks([(-4.2, 0.58)], bg=0.25, width_deg=12.0)
+    meas = {
+        ("5", "6"): (-math.radians(-0.4), 0.70, c_56),
+        ("5", "13"): (-math.radians(-2.8), 0.85, c_513),
+        ("12", "13"): (-math.radians(0.2), 0.65, c_1213),
+        ("6", "12"): (-math.radians(-4.2), 0.58, c_612),
+    }
+    out, _, _, _ = run_nosweep.solve_turns(g, meas, lab)
+    deg12 = -math.degrees(out["12"][1])
+    assert abs(deg12 - (-3.0)) < 0.3, f"flat tabletop pulled sheet 12 too far: {deg12:+.2f} deg (true -3.0)"
+
+
+def test_frontier_2ch_breaks_straight_seam_translation_plateau():
+    """2-channel frontier `(F, T)` breaks the flat along-seam plateau of a straight abutting boundary street
+    (1980 5-13 Ulloa St analogue) by aligning zero-mean arriving perpendicular streets and a unique double-width
+    boulevard."""
+    # World canvas 220 x 360: uniform 24-px avenues PLUS a double-width boulevard at x=174..186
+    xs = [30, 54, 78, 102, 126, 150, 174, 184, 210, 234, 258, 282, 306, 330]
+    ys = [20, 60, 110, 160, 200]
+    world = _grid_image(220, 360, xs=xs, ys=ys, width=3)
+    # Abutting split along horizontal boundary street y = 110; give B a wider horizontal street span than A
+    # (mimicking 1980 Sheet 13 extending slightly further along Ulloa St than Sheet 5's straight segment)
+    a = np.zeros((150, 360), np.float32)
+    a[:112, 40:320] = world[:112, 40:320]
+    b = np.zeros((150, 360), np.float32)
+    b[28:140, 20:340] = world[108:220, 20:340]
+    # True shift of B on A: B row 28 -> A row 108 => dy = +80, dx = 0
+    ma, mb = np.ones_like(a), np.ones_like(b)
+    fa = join.frontier_pics(a, ma, 3)["S"]
+    fb = join.frontier_pics(b, mb, 3)["N"]
+    res = join.pair_at(fa, ma, fb, mb, "S", 3, 0.0, 1.0, 0.0, ev="frontier", keep_map=True)
+    assert res["peaks"]
+    dx, dy = res["peaks"][0]["sim"][2]
+    assert abs(dx - 0.0) <= 2.0 and abs(dy - 80.0) <= 2.0, f"slipped along straight seam: ({dx:.1f}, {dy:.1f})"
+
+
+def test_mixture_phase1_distinctness_resists_tied_periodic_aliases():
+    """Phase 1 distinctness prior + Rayleigh median initial scale prevents high-score tied periodic aliases
+    (1980 5-13 / 3-6 analogue) from outvoting lower-score unambiguous seams before Phase 2 re-reads."""
+    sheets = ["1", "2", "3", "4", "5", "6"]
+    true_t = {
+        "1": np.array([0.0, 0.0]),
+        "2": np.array([100.0, 0.0]),
+        "3": np.array([200.0, 0.0]),
+        "4": np.array([0.0, 100.0]),
+        "5": np.array([100.0, 100.0]),
+        "6": np.array([200.0, 100.0]),
+    }
+    rs = {s: (1.0, 0.0) for s in sheets}
+    cb = np.array([25.0, 25.0])
+    off = np.array([150.0, 150.0])
+    o = np.zeros(2)
+
+    def make_res(peaks):
+        mp = _make_score_map(300, 300, off, o, peaks, bg=0.01, sigma=1.2)
+        pks = [{"sim": (1.0, 0.0, t.copy()), "score": sc, "centre": t + cb} for t, sc in peaks]
+        return {"ratio": 1.0, "turn": 0.0, "cb": cb, "allowed_n": 300 * 300, "peaks": pks, "map": mp}
+
+    res = {
+        # Unambiguous moderate-score seams (ratio > 2.0) at exact true shifts
+        ("1", "2"): make_res([(true_t["2"] - true_t["1"], 0.30), (np.array([40.0, 0.0]), 0.12)]),
+        ("2", "3"): make_res([(true_t["3"] - true_t["2"], 0.28), (np.array([40.0, 0.0]), 0.11)]),
+        ("1", "4"): make_res([(true_t["4"] - true_t["1"], 0.26), (np.array([0.0, 40.0]), 0.10)]),
+        ("4", "5"): make_res([(true_t["5"] - true_t["4"], 0.25), (np.array([40.0, 0.0]), 0.11)]),
+        ("5", "6"): make_res([(true_t["6"] - true_t["5"], 0.25), (np.array([40.0, 0.0]), 0.10)]),
+        # High-score tied periodic seams whose top peak is 1-block (+45 px) off and runner-up is the true shift
+        ("2", "5"): make_res([(true_t["5"] - true_t["2"] + np.array([45.0, 0.0]), 0.72),
+                              (true_t["5"] - true_t["2"], 0.71)]),
+        ("3", "6"): make_res([(true_t["6"] - true_t["3"] + np.array([45.0, 0.0]), 0.70),
+                              (true_t["6"] - true_t["3"], 0.69)]),
+    }
+    edges = [{"a": a, "b": b, "sim": res[(a, b)]["peaks"][0]["sim"], "pts": np.zeros((1, 2))} for a, b in res]
+    P = {"d": 10, "sheets": sheets, "rs": rs, "results": res}
+    world, w, _, _, _, _, _, _, _ = mixture.solve(_DummyYear(edges), P, peak_r=3)
+
+    for s in sheets:
+        assert np.hypot(*(world[s][2] - true_t[s])) < 2.0, f"sheet {s} slipped: {world[s][2]} vs {true_t[s]}"
+    for e in res:
+        assert w[e] > 0.95, f"edge {e} failed to recover in Phase 2: w={w[e]}"
+
+
+def test_solve_turns_anchored_consensus_ignores_unanchored_outliers():
+    """1-D consensus in `solve_turns` resolves unanchored outlier sheets against anchored neighbours first,
+    preventing unanchored garbage sheets (1929 sheets 8 & 9 analogue) from pulling an anchored hub (sheet 7)
+    into a shifted alias basin."""
+    g = ["1", "2", "6", "7", "8", "9", "12"]
+    lab = {s: s for s in g}
+    # True turns (ccw): 1=0, 2=+0.3, 6=-6.0, 7=-4.9, 12=-7.5, 8=-54.5 (tilted), 9=-4.8
+    # Phase-1 top peaks: 1-8 has bogus 0 deg top peak, 7-8 has bogus +40.6 deg (90-deg alias of -49.6 deg),
+    # 8-9 has true +49.7 deg, 7-9 has true +0.1 deg. 2-7 and 6-7 also carry a secondary +5 deg alias.
+    meas = {
+        ("1", "2"): (-math.radians(0.3), 0.70, _curve_with_peaks([(0.3, 0.70)])),
+        ("2", "6"): (-math.radians(-6.3), 0.55, _curve_with_peaks([(-6.3, 0.55)])),
+        ("2", "7"): (-math.radians(-5.2), 0.45, _curve_with_peaks([(-5.2, 0.45), (-0.2, 0.40)])),
+        ("6", "7"): (-math.radians(1.1), 0.45, _curve_with_peaks([(1.1, 0.45), (6.1, 0.40)])),
+        ("6", "12"): (-math.radians(-1.5), 0.50, _curve_with_peaks([(-1.5, 0.50), (3.5, 0.35)])),
+        ("7", "12"): (-math.radians(-2.6), 0.60, _curve_with_peaks([(-2.6, 0.60)])),
+        ("1", "8"): (-math.radians(0.0), 0.38, _curve_with_peaks([(0.0, 0.38), (-54.5, 0.32)])),
+        ("7", "8"): (-math.radians(40.6), 0.42, _curve_with_peaks([(40.6, 0.42), (-49.6, 0.34)])),
+        ("7", "9"): (-math.radians(0.1), 0.48, _curve_with_peaks([(0.1, 0.48)])),
+        ("8", "9"): (-math.radians(49.7), 0.46, _curve_with_peaks([(49.7, 0.46)])),
+    }
+    out, _, rot_w, _ = run_nosweep.solve_turns(g, meas, lab)
+    expected = {"1": 0.0, "2": 0.3, "6": -6.0, "7": -4.9, "8": -54.5, "9": -4.8, "12": -7.5}
+    for s, want in expected.items():
+        got = -math.degrees(out[s][1])
+        assert abs(got - want) < 0.8, f"sheet {s} rotated to {got:+.2f} deg (expected {want:+.2f} deg)"
+    assert rot_w[("7", "8")] > 0.9
+    assert rot_w[("8", "9")] > 0.9
+    assert rot_w[("1", "8")] > 0.9
+
+
+def test_solve_turns_variance_clamp_root_outlier_and_zero_lift():
+    """`solve_turns` clamps per-edge variance `var_e` to `[floor2, span^2/12]` (so sharp edges on a majority-broad
+    graph and flat-top curves at zero residual stay inliers), resolves an all-outlier `g[0]` root via a consistent
+    core, and never snaps flat zero-lift curves to 0 deg."""
+    # (a) Majority-broad graph (3 broad curves + 2 sharp curves with 0.18 deg sub-bin jitter): sharp edges stay inliers
+    g1 = ["1", "2", "3", "4"]
+    lab1 = {s: s for s in g1}
+    meas1 = {
+        ("1", "2"): (-math.radians(0.0), 0.70, _curve_with_peaks([(0.0, 0.70)], width_deg=0.7)),
+        ("2", "3"): (-math.radians(0.18), 0.70, _curve_with_peaks([(0.18, 0.70)], width_deg=0.7)),
+        ("1", "3"): (-math.radians(0.0), 0.45, _curve_with_peaks([(0.0, 0.45)], bg=0.2, width_deg=18.0)),
+        ("3", "4"): (-math.radians(0.0), 0.45, _curve_with_peaks([(0.0, 0.45)], bg=0.2, width_deg=18.0)),
+        ("2", "4"): (-math.radians(0.0), 0.45, _curve_with_peaks([(0.0, 0.45)], bg=0.2, width_deg=18.0)),
+    }
+    _, _, w1, _ = run_nosweep.solve_turns(g1, meas1, lab1)
+    assert w1[("1", "2")] > 0.9 and w1[("2", "3")] > 0.9
+
+    # (b) Flat-top curve (curv == 0 -> clamped 1e-6) at zero residual on a 2-edge tree stays an inlier (w > 0.5)
+    g2 = ["1", "2", "3"]
+    lab2 = {s: s for s in g2}
+    nt = int(round(180.0 / fingerprint.D_THETA))
+    flat = np.full(nt, 0.40, float)
+    meas2 = {
+        ("1", "2"): (-math.radians(0.0), 0.70, _curve_with_peaks([(0.0, 0.70)], width_deg=1.0)),
+        ("2", "3"): (-math.radians(5.0), 0.40, flat),
+    }
+    out2, _, w2, _ = run_nosweep.solve_turns(g2, meas2, lab2)
+    assert w2[("2", "3")] > 0.5
+    # Flat zero-lift curve must not snap sheet 3 to 0 deg
+    assert abs(-math.degrees(out2["3"][1]) - 5.0) < 0.5
+
+    # (c) Corner root `g[0]` whose two Phase-1 top peaks are both bogus gets pulled onto its true secondary peaks
+    # by the consistent core {2, 3, 4}
+    g3 = ["1", "2", "3", "4"]
+    lab3 = {s: s for s in g3}
+    # True turns: 1=0, 2=+10, 3=+10, 4=+10; 1-2 and 1-4 have bogus top peaks (-30, +25) and true secondary +10
+    meas3 = {
+        ("2", "3"): (-math.radians(0.0), 0.80, _curve_with_peaks([(0.0, 0.80)])),
+        ("3", "4"): (-math.radians(0.0), 0.80, _curve_with_peaks([(0.0, 0.80)])),
+        ("2", "4"): (-math.radians(0.0), 0.80, _curve_with_peaks([(0.0, 0.80)])),
+        ("1", "2"): (-math.radians(-30.0), 0.45, _curve_with_peaks([(-30.0, 0.45), (10.0, 0.40)])),
+        ("1", "4"): (-math.radians(25.0), 0.45, _curve_with_peaks([(25.0, 0.45), (10.0, 0.40)])),
+    }
+    out3, _, w3, _ = run_nosweep.solve_turns(g3, meas3, lab3)
+    for s in ("2", "3", "4"):
+        assert abs(-math.degrees(out3[s][1]) - 10.0) < 0.8
+    assert w3[("1", "2")] > 0.9 and w3[("1", "4")] > 0.9
+
+
+def test_mixture_periodic_strong_seam_beats_weak_empty_seam():
+    """A corner sheet touching a strong periodic grid seam (`T=0.50, R=0.49`) and a weak empty seam (`T=0.20, R=0`)
+    is not hijacked by the weak seam in Phase 1 / `_consensus_2d`."""
+    sheets = ["1", "2", "3", "4", "5"]
+    true_t = {
+        "1": np.array([0.0, 0.0]),
+        "2": np.array([100.0, 0.0]),
+        "3": np.array([100.0, 100.0]),
+        "4": np.array([0.0, 100.0]),
+        "5": np.array([200.0, 100.0]),
+    }
+    rs = {s: (1.0, 0.0) for s in sheets}
+    cb = np.array([25.0, 25.0])
+    off = np.array([150.0, 150.0])
+    o = np.zeros(2)
+
+    def make_res(peaks):
+        mp = _make_score_map(300, 300, off, o, peaks, bg=1e-4, sigma=1.2)
+        pks = [{"sim": (1.0, 0.0, t.copy()), "score": sc, "centre": t + cb} for t, sc in peaks]
+        return {"ratio": 1.0, "turn": 0.0, "cb": cb, "allowed_n": 300 * 300, "peaks": pks, "map": mp}
+
+    res = {
+        ("1", "2"): make_res([(true_t["2"] - true_t["1"], 0.60)]),
+        ("2", "3"): make_res([(true_t["3"] - true_t["2"], 0.60)]),
+        ("3", "4"): make_res([(true_t["4"] - true_t["3"], 0.60)]),
+        ("1", "4"): make_res([(true_t["4"] - true_t["1"], 0.60)]),
+        # Strong real periodic grid seam (3-5) with runner-up almost tied (0.49 vs 0.50)
+        ("3", "5"): make_res([(true_t["5"] - true_t["3"], 0.50),
+                              (true_t["5"] - true_t["3"] + np.array([40.0, 0.0]), 0.49)]),
+        # Weak empty corner seam (2-5) with no close runner-up
+        ("2", "5"): make_res([(np.array([15.0, 45.0]), 0.20)]),
+    }
+    edges = [{"a": a, "b": b, "sim": res[(a, b)]["peaks"][0]["sim"], "pts": np.zeros((1, 2))} for a, b in res]
+    P = {"d": 10, "sheets": sheets, "rs": rs, "results": res}
+    world, w, _, _, _, _, _, _, _ = mixture.solve(_DummyYear(edges), P, peak_r=3)
+
+    assert np.hypot(*(world["5"][2] - true_t["5"])) < 2.0
+    assert w[("3", "5")] > 0.99
+    assert w[("2", "5")] < 0.05
+
+
+def test_mixture_consensus_propagates_long_unanchored_chain():
+    """`_consensus_2d` propagates across an unanchored chain of >= 4 hops regardless of iteration order."""
+    # Reverse-ordered chain 1 - 6 - 5 - 4 - 3 - 2 (root="1", 5 hops to "2") where `conflicted` iterates far-to-near
+    sheets = ["1", "2", "3", "4", "5", "6"]
+    chain = ["1", "6", "5", "4", "3", "2"]
+    true_t = {s: np.array([i * 80.0, 0.0]) for i, s in enumerate(chain)}
+    rs = {s: (1.0, 0.0) for s in sheets}
+    cb = np.array([25.0, 25.0])
+    off = np.array([150.0, 150.0])
+    o = np.zeros(2)
+    res, keys, mean_s = {}, [], {}
+    for a, b in zip(chain[:-1], chain[1:]):
+        dt = true_t[b] - true_t[a]
+        mp = _make_score_map(300, 300, off, o, [(dt, 0.50)], bg=1e-4, sigma=1.0)
+        res[(a, b)] = {
+            "ratio": 1.0, "turn": 0.0, "cb": cb, "allowed_n": 300 * 300,
+            "peaks": [{"sim": (1.0, 0.0, dt), "score": 0.50, "centre": dt + cb}],
+            "map": mp,
+        }
+        keys.append((a, b))
+        mean_s[(a, b)] = 1e-3
+    # Start all non-root sheets unanchored (all edges w=0) at corrupted positions
+    world0 = {s: (1.0, 0.0, np.array([0.0, 0.0]) if s == "1" else np.array([-40.0, 40.0])) for s in sheets}
+    w0 = {k: 0.0 for k in keys}
+    world_out, moved = mixture._consensus_2d(sheets, keys, world0, w0, res, mean_s, rs, blur_sigma=3.0)
+    assert set(moved) == {"2", "3", "4", "5", "6"}
+    for s in sheets:
+        assert np.hypot(*(world_out[s][2] - true_t[s])) < 2.0, f"sheet {s} unplaced: {world_out[s][2]}"
+
+
+def test_frontier_edge_cases_zero_ink_tiny_mixed_and_sparse_t_gate():
+    """`frontier_pics` / `frontier_surface` handle zero-ink, tiny (< margin) sheets, constant-stub `T == 0` fallback,
+    mixed 1-ch / 2-ch inputs, and gate out shifts with negligible frontier overlap `cc_f` even when `cc_t ~ 1`."""
+    # (a) Zero-ink and tiny (< margin) sheets do not crash and return empty peaks
+    z = np.zeros((2, 2), np.float32)
+    mz = np.ones((2, 2), np.float32)
+    fp_tiny = join.frontier_pics(z, mz, margin=3)
+    res_tiny = join.pair_at(fp_tiny["E"], mz, fp_tiny["W"], mz, "E", 3, 0.0, 1.0, 0.0, ev="frontier")
+    assert res_tiny["peaks"] == []
+
+    # (b) Mixed 1-ch / 2-ch inputs (tuple vs ndarray in either order) fall back cleanly to 1-ch without crashing
+    a = np.zeros((80, 80), np.float32)
+    b = np.zeros((80, 80), np.float32)
+    a[20:60, 74:77] = 1.0
+    b[20:60, 3:6] = 1.0
+    ma, mb = np.ones_like(a), np.ones_like(b)
+    fa_2ch = join.frontier_pics(a, ma, 3)["E"]
+    fb_2ch = join.frontier_pics(b, mb, 3)["W"]
+    r_m1 = join.pair_at(fa_2ch, ma, fb_2ch[0], mb, "E", 3, 0.0, 1.0, 0.0, ev="frontier")
+    r_m2 = join.pair_at(fa_2ch[0], ma, fb_2ch, mb, "E", 3, 0.0, 1.0, 0.0, ev="frontier")
+    assert r_m1["peaks"] and r_m2["peaks"]
+
+    # (c) Sparse T-spike with negligible frontier overlap `cc_f` is gated out by `cc_f > AGREE_FLOOR`
+    fa_f = np.zeros((80, 80), np.float32)
+    fb_f = np.zeros((80, 80), np.float32)
+    # Put 50 frontier pixels on row 10 in A, and 50 on row 70 in B; put a lone matching T-spike at row 40
+    fa_f[10, 20:70] = 1.0
+    fb_f[70, 20:70] = 1.0
+    fa_t = np.zeros((80, 80), np.float32)
+    fb_t = np.zeros((80, 80), np.float32)
+    fa_t[40, 75] = 1.0
+    fb_t[40, 5] = 1.0
+    surf, _, hp = join.frontier_surface((fa_f, fa_t), ma, (fb_f, fb_t), mb, "E", 0.0, 1.0, 0.0)
+    # At shift (dx=+70, dy=0), T spikes coincide (cc_t=1.0) while F has zero overlap (cc_f=0.0): must be -inf
+    iy, ix = int(round(surf.index_of(np.array([70.0, 0.0]))[0])), int(round(surf.index_of(np.array([70.0, 0.0]))[1]))
+    assert not np.isfinite(surf.score[iy, ix])
+
+

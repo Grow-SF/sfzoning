@@ -18,8 +18,9 @@ highest point inside `|deg| <= TURN_MAX_DEG` (parabola refined).
 The match map at the solved rotation and unit working scale, every shift at once (`surface_for`):
 - `lines` (`surface_at`, overlapping sheets): phase correlation (`phase_surface`) x street-ink agreement (`agreement`)
   x `depth_weight` (`clip(1 - t, 0, 1)` along the joining side's normal, no along-side breadth penalty);
-- `frontier` (`frontier_surface`, abutting sheets): one normalized FFT cross-correlation of each sheet's outer street
-  frontier (`frontier_pics`) on its joining side; no phase whitening, no empty-frame denominator dilution.
+- `frontier` (`frontier_surface`, abutting sheets): two-channel unit-norm FFT cross-correlation of each sheet's outer
+  street frontier `F` and zero-mean inward-arriving perpendicular-street density `T` (`frontier_pics`) on its joining
+  side; no phase whitening, no empty-frame denominator dilution.
 Both enforce A's side rule (`half_plane`: B's kept centre must lie beyond A's kept centre on side_a).  The pair hands
 over its top and runner-up peaks (`peaks`) and (with `keep_map=True`) the float32 match map for Step 3.
 """
@@ -365,11 +366,19 @@ def depth_weight(s, ma, mw, phi_a, side_a):
     return np.clip(1.0 - t, 0.0, 1.0), par
 
 
-def frontier_pics(pic, mask, margin):
-    """Per side {N, S, E, W}: the outer street-skeleton frontier of the working street picture — every street px
-    (pic > 0 inside mask > 0.5) that has no street px strictly more than `margin` working px further toward that
-    side (one cumulative sum per side)."""
+def frontier_pics(pic, mask, margin, stub_len=None):
+    """Per side {N, S, E, W}: a 2-channel outer street-frontier feature `(F, T)` for abutting sheets:
+    - `F`: the outer street frontier — every street px (`pic > 0` inside `mask > 0.5`) with no street px strictly more
+      than `margin` working px further toward that side (one cumulative sum per side);
+    - `T`: the zero-mean inward-arriving perpendicular-street density over `[margin + 1 .. margin + stub_len]` working
+      px behind the frontier (default `stub_len = 4 * margin`, four street widths inward), projected onto the frontier
+      pixels (`inward - mean(inward[front])`).  Positive at arriving perpendicular street T-junctions and double-width
+      boulevards, negative across mid-block gaps; removes the flat along-seam translation plateau of straight boundary
+      streets without biasing the across-seam shift."""
+    if stub_len is None:
+        stub_len = 4 * margin
     st = (pic > 0) & (mask > 0.5)
+    p0 = np.where(mask > 0.5, pic, 0.0).astype(np.float32)
     out = {}
     for side in ("E", "W", "S", "N"):
         ax = 1 if side in "EW" else 0
@@ -391,7 +400,26 @@ def frontier_pics(pic, mask, margin):
                     further[:n - k, :] = cs[k:, :]
                 else:
                     further[k:, :] = cs[:n - k, :]
-        out[side] = np.where(st & (further == 0), pic, 0.0).astype(np.float32)
+        front = st & (further == 0)
+        F = np.where(front, pic, 0.0).astype(np.float32)
+        if stub_len > 0 and front.any():
+            cs_p = np.cumsum(p0, axis=ax, dtype=np.float64)
+            pad_shape = list(p0.shape)
+            pad_shape[ax] = 1
+            cs_p = np.concatenate([np.zeros(pad_shape, np.float64), cs_p], axis=ax)
+            idx = np.arange(n)
+            if far:
+                hi = np.clip(idx - k + 1, 0, n)
+                lo = np.clip(idx - k - stub_len + 1, 0, n)
+            else:
+                lo = np.clip(idx + k, 0, n)
+                hi = np.clip(idx + k + stub_len, 0, n)
+            inward = ((cs_p[:, hi] - cs_p[:, lo]) if ax == 1 else (cs_p[hi, :] - cs_p[lo, :])) / stub_len
+            mu = float(inward[front].mean())
+            T = np.where(front, inward - mu, 0.0).astype(np.float32)
+        else:
+            T = np.zeros_like(F)
+        out[side] = (F, T)
     return out
 
 
@@ -430,21 +458,38 @@ class _FrontierSurface:
 
 def frontier_surface(fa, ma, fb, mb, side_a, th, r, phi_a):
     """The abutting-boundary match map of A's outer street frontier on side_a against B's outer street frontier on
-    side_b (turned by th and sized by r), at every shift in one normalised FFT cross-correlation.  No phase whitening,
-    no empty-frame denominator dilution, no breadth penalty: only the side rule's half-plane."""
-    fb_w, mw, o = warp(fb, mb, r, th)
-    fa64 = np.asarray(fa, np.float64)
+    side_b (turned by th and sized by r), at every shift via normalised FFT cross-correlation.  Accepts either a
+    2-channel `(F, T)` tuple from `frontier_pics` (outer street curve `F` + zero-mean inward-arriving perpendicular
+    street density `T` projected onto `F`, combined as the unit-norm cosine similarity `0.5 * (cc_F + cc_T)`) or a
+    single-channel `F` array.  `agree` stores the pure street-ink frontier overlap `cc_F` (directly comparable to
+    `lines` street-ink agreement for `evidence=auto`)."""
+    fa_f, fa_t = fa if isinstance(fa, tuple) else (fa, None)
+    fb_f, fb_t = fb if isinstance(fb, tuple) else (fb, None)
+    fb_w, mw, o = warp(fb_f, mb, r, th)
+    fa64 = np.asarray(fa_f, np.float64)
     fb64 = np.asarray(fb_w, np.float64)
     ha, wa = fa64.shape
     hb, wb = fb64.shape
     off = np.array([wb - 1, hb - 1], float)
     sz = (sfft.next_fast_len(ha + hb - 1, real=True), sfft.next_fast_len(wa + wb - 1, real=True))
-    norm = math.sqrt(float((fa64 * fa64).sum()) * float((fb64 * fb64).sum()))
-    if norm > 0.0:
-        cc = sfft.irfft2(sfft.rfft2(fa64, sz, workers=WORKERS) * sfft.rfft2(fb64[::-1, ::-1], sz, workers=WORKERS),
-                         sz, workers=WORKERS)[:ha + hb - 1, :wa + wb - 1] / norm
+
+    def _ncc(x, y):
+        nm = math.sqrt(float((x * x).sum()) * float((y * y).sum()))
+        if nm <= 0.0:
+            return np.zeros((ha + hb - 1, wa + wb - 1), np.float64), False
+        cc_xy = sfft.irfft2(
+            sfft.rfft2(x, sz, workers=WORKERS) * sfft.rfft2(y[::-1, ::-1], sz, workers=WORKERS),
+            sz, workers=WORKERS,
+        )[:ha + hb - 1, :wa + wb - 1] / nm
+        return cc_xy, True
+
+    cc_f, _ = _ncc(fa64, fb64)
+    if fa_t is not None and fb_t is not None:
+        tb_w, _, _ = warp(fb_t, mb, r, th)
+        cc_t, has_t = _ncc(np.asarray(fa_t, np.float64), np.asarray(tb_w, np.float64))
+        cc = 0.5 * (cc_f + cc_t) if has_t else cc_f
     else:
-        cc = np.zeros((ha + hb - 1, wa + wb - 1), np.float64)
+        cc = cc_f
     ma64 = np.asarray(ma, np.float64)
     mw64 = np.asarray(mw, np.float64)
     ov = sfft.irfft2(sfft.rfft2(ma64, sz, workers=WORKERS) * sfft.rfft2(mw64[::-1, ::-1], sz, workers=WORKERS),
@@ -453,8 +498,11 @@ def frontier_surface(fa, ma, fb, mb, side_a, th, r, phi_a):
     dummy = type("_S", (), {"N": ov, "off": off})()
     hp = half_plane(dummy, r * (rot(th) @ centroid(mb)) + o, centroid(ma), side_a)
     _, dpar = depth_weight(dummy, ma, mw, phi_a, side_a)
-    score = np.where((ov > 0.0) & (cc > AGREE_FLOOR), cc, -np.inf)
-    return _FrontierSurface(score, ov, off, dpar), o, hp
+    valid = (ov > 0.0) & (cc_f > AGREE_FLOOR) & (cc > AGREE_FLOOR)
+    score = np.where(valid, cc, -np.inf)
+    surf = _FrontierSurface(score, ov, off, dpar)
+    surf.agree = np.where(valid, cc_f, 0.0)
+    return surf, o, hp
 
 
 def surface_for(ev, a, ma, b, mb, side_a, th, r, phi_a):
