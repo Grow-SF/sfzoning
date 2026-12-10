@@ -42,6 +42,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
+from scipy.special import expit
 
 sys.path.insert(0, str(Path(__file__).parent))
 import join  # noqa: E402
@@ -94,44 +95,52 @@ def loop_sum(cyc, turn):
 
 
 def solve_turns(g, meas, lab):
-    """Step 1's solve for one group g of sheets (the table's pairs connect them; `nat` order): each sheet's rotation th
-    and size r from the measured pairs meas {(a, b): (th, r)} (B on A) by one plain least squares, every pair weighted
-    alike: th_b - th_a = th_ab, log r_b - log r_a = log r_ab; g's first sheet at rotation 0 and size 1.  A sheet with no
-    measured pair takes the first sheet's rotation and size (said in the returned notes).  Returns ({sheet: (r, th)},
-    notes); stops when measured pairs leave a sheet that has some untied to the first sheet."""
-    import networkx as nx
+    """Step 1's solve for one group g of sheets (`nat` order): each sheet's rotation th from the measured pairs
+    meas {(a, b): (th, height)} (B on A, radians) by a Gaussian + uniform(2 * TURN_MAX_DEG) mixture EM over
+    th_b - th_a = th_ab, g's first sheet fixed at 0; working size is 1.0 for every sheet (sheets share one working
+    scale via `run_year.working_scales`).  Returns ({sheet: (1.0, th)}, s_rot_rad, {pair: weight}, notes)."""
     root = g[0]
-    H = nx.Graph()
-    H.add_nodes_from(g)
-    H.add_edges_from(meas)
-    alone = [s for s in g if H.degree(s) == 0]
-    notes = [f"sheet {lab[s]}: no measured pair: given the rotation and size of the group's first sheet {lab[root]} "
-             "(rotation 0, size 1)" for s in alone if s != root]
-    tied = nx.node_connected_component(H, root)
-    loose = [s for s in g if s not in tied and s not in alone]
-    if loose:
-        raise run_year.Stop("the measured pairs do not tie sheet(s) " + ", ".join(lab[s] for s in loose)
-                            + f" to sheet {lab[root]}: their rotation and size cannot be solved")
     out = {s: (1.0, 0.0) for s in g}
-    free = [s for s in g if s != root and s not in alone]
-    if free:
-        col = {s: i for i, s in enumerate(free)}
-        A, bt, br = [], [], []
-        for (a, b), (th, r) in meas.items():
-            row = np.zeros(len(free))
-            if b != root:
-                row[col[b]] += 1.0
-            if a != root:
-                row[col[a]] -= 1.0
-            A.append(row)
-            bt.append(th)
-            br.append(math.log(r))
-        A = np.array(A)
-        xt = np.linalg.lstsq(A, np.array(bt), rcond=None)[0]
-        xr = np.linalg.lstsq(A, np.array(br), rcond=None)[0]
-        for s in free:
-            out[s] = (math.exp(xr[col[s]]), float(xt[col[s]]))
-    return out, notes
+    free = [s for s in g if s != root]
+    keys = [e for e in meas if e[0] in g and e[1] in g]
+    notes = []
+    if not free or not keys:
+        return out, math.radians(fingerprint.D_THETA), {}, notes
+    col = {s: i for i, s in enumerate(free)}
+    A = np.zeros((len(keys), len(free)))
+    bt = np.zeros(len(keys))
+    hv = np.zeros(len(keys))
+    for i, (a, b) in enumerate(keys):
+        if b != root:
+            A[i, col[b]] = 1.0
+        if a != root:
+            A[i, col[a]] = -1.0
+        bt[i], hv[i] = meas[(a, b)]
+    span_rad = math.radians(2.0 * join.TURN_MAX_DEG)
+    floor2 = math.radians(fingerprint.D_THETA / 2.0) ** 2
+    w = np.clip(hv, 1e-3, 1.0)
+    sig2 = floor2
+    for _ in range(mixture.MAX_ROUNDS):
+        sw = np.sqrt(np.maximum(w, 1e-12))
+        xt = np.linalg.lstsq(A * sw[:, None], bt * sw, rcond=None)[0]
+        res = A @ xt - bt
+        sig2 = max(float((w * res ** 2).sum() / max(w.sum(), 1e-12)), floor2)
+        log_in = -0.5 * res ** 2 / sig2 - 0.5 * math.log(2.0 * math.pi * sig2)
+        log_out = -math.log(span_rad)
+        w_new = expit(log_in - log_out)
+        if float(np.max(np.abs(w_new - w))) < mixture.W_TOL:
+            w = w_new
+            break
+        w = w_new
+    for s in free:
+        out[s] = (1.0, float(xt[col[s]]))
+    rot_w = dict(zip(keys, (float(v) for v in w)))
+    for i, e in enumerate(keys):
+        if w[i] < 0.5:
+            notes.append(f"pair {lab[e[0]]}-{lab[e[1]]}: rotation outlier downweighted (measured "
+                         f"{-math.degrees(bt[i]):+.2f} deg, solved {-math.degrees(float((A @ xt)[i])):+.2f} deg, "
+                         f"w={w[i]:.3f})")
+    return out, math.sqrt(sig2), rot_w, notes
 
 
 def join_group(series, g, P, ex, T, lab):
@@ -157,7 +166,10 @@ def join_group(series, g, P, ex, T, lab):
     # one similarity per sheet from full-detail tiles
     t0 = time.perf_counter()
     world = Y.solve()[0]
-    M = {s: run_year.page_matrix(world[s], d) for s in g}
+    ds = P["ds"]
+    d_root = ds[g[0]]
+    M = {s: run_year.page_matrix(world[s], d_root, ds[s]) for s in g}
+    hold_page = {s: (d_root / ds[s] * P["rs"][s][0], P["rs"][s][1]) for s in g}
     log, Ms, tiles_keep, sig_c = {}, [M], {}, {}
     broken, fallback = {}, None        # broken: {pair: why it gave no tiles}; fallback: why the solve could not run
     for rnd in range(ROUNDS + 1):
@@ -201,7 +213,7 @@ def join_group(series, g, P, ex, T, lab):
         fallback = solvable(g, corr, lab)
         if fallback is None:
             try:
-                Mn = s2_year.solve_held(g, corr, g[0], M, P["rs"], P["s_rot"], P["s_size"], sig_c[rnd] ** 2)
+                Mn = s2_year.solve_held(g, corr, g[0], M, hold_page, P["s_rot"], P["s_size"], sig_c[rnd] ** 2)
             except Exception as err:   # noqa: BLE001  the year keeps the mixture step's placement
                 fallback = f"{type(err).__name__}: {err}"
         if fallback is not None:
@@ -238,66 +250,56 @@ def run(series, out, evidence="lines"):
         print(f"sheet {lab[s]} ({s}) has no neighbour in the table: not joined", flush=True)
     joined = [s for s in sheets if s in in_table]
     joined.sort(key=run_year.nat)
-    w = run_year.widths(series, joined)
-    med = float(np.median(np.concatenate([w[s] for s in joined])))
-    d = int(round(med / run_year.STREET_PX))
+    d, ds, med = run_year.working_scales(series, joined)
     phi = {s: run_year.frame_angle(series, s) for s in joined}
+    diff_ds = {lab[s]: ds[s] for s in joined if ds[s] != d}
     print(f"{series}: {len(sheets)} sheets, {len(edges)} pairs; {POOL} processes; working px {d} page px (median "
-          f"street width {med:.1f} page px / STREET_PX {run_year.STREET_PX})", flush=True)
+          f"street width {med:.1f} page px / STREET_PX {run_year.STREET_PX})"
+          + (f"; scaled sheets: {diff_ds}" if diff_ds else ""), flush=True)
     with ProcessPoolExecutor(POOL) as ex:
         t0 = time.perf_counter()
-        pics = {s: (p, m, k) for s, p, m, k in ex.map(run_year.sheet_working, [(series, s, d) for s in joined])}
+        pics = {s: (p, m, k) for s, p, m, k in ex.map(run_year.sheet_working, [(series, s, ds[s]) for s in joined])}
         T["street pictures"] = time.perf_counter() - t0
         print("way up (quarter turns to north up):", {lab[s]: pics[s][2] for s in joined}, flush=True)
         edge_pics, edge_counts, edge_xy = {}, {}, {}
         if evidence == "edge":
             t0 = time.perf_counter()
-            for s, ep, cnt, bxy in ex.map(run_year.edge_working, [(series, s, d, phi[s]) for s in joined]):
+            for s, ep, cnt, bxy in ex.map(run_year.edge_working, [(series, s, ds[s], phi[s]) for s in joined]):
                 edge_pics[s], edge_counts[s], edge_xy[s] = ep, cnt, bxy
             T["crossing pictures"] = time.perf_counter() - t0
             print("evidence edge: boundary crossings per side / crossings inside the kept frame:", flush=True)
             for s in joined:
                 c = edge_counts[s]
                 print(f"  {lab[s]:>3} ({s}): N {c['N']}, S {c['S']}, E {c['E']}, W {c['W']} of {c['all']}", flush=True)
-        # step 1: each pair's rotation and size measured; then every sheet's rotation and size solved together
+        # step 1: each pair's rotation measured at unit working scale; then solved by mixture EM
         t0 = time.perf_counter()
         jobs = [(a, b, sa, sb, pics[a][0], pics[a][1], phi[a], pics[b][0], pics[b][1], phi[b])
                 for a, b, sa, sb in edges]
         meas = {}
         side = {(a, b): (sa, sb) for a, b, sa, sb in edges}
-        print("step 1, each pair's measured rotation and size:")
+        print("step 1, each pair's measured rotation (unit working scale, |turn| <= 60 deg):")
         for a, b, th, r, info in ex.map(run_year._turn_job, jobs):
             meas[(a, b)] = (th, r, info)
             sa, sb = side[(a, b)]
             print(f"  {lab[a]:>3}-{lab[b]:<3} {b} {sa} of {a}, {a} {sb} of {b}: rotation {-math.degrees(th):+.2f} deg "
-                  f"ccw, size {r:.4f} (spectra correlation {info['height']:.2f})"
-                  + ("; highest point ON THE BORDER of the size range: no measurement, left out of the rotation/"
-                     "size solve" if info["border"] else ""), flush=True)
-        border = [e for e in meas if meas[e][2]["border"]]
-        rs = {}
+                  f"ccw (spectra correlation {info['height']:.2f})", flush=True)
+        border = []
+        rs, rot_w = {}, {}
+        s_rots = []
         for g in run_year.groups(joined, edges):
-            got, notes = solve_turns(g, {e: meas[e][:2] for e in meas if e[0] in g and e not in border}, lab)
+            got, sr_g, rw_g, notes = solve_turns(g, {e: (meas[e][0], meas[e][2]["height"]) for e in meas if e[0] in g}, lab)
             rs.update(got)
+            rot_w.update(rw_g)
+            s_rots.append(sr_g)
             for n in notes:
                 print("  " + n, flush=True)
-        print("each sheet's rotation (deg ccw) and size, solved from the measured pairs (steps 2-3 at these; the final "
-              "crossing fit holds them firmly): "
+        print("each sheet's rotation (deg ccw) and working size, solved by mixture EM: "
               + ", ".join(f"{lab[s]} {-math.degrees(rs[s][1]):+.3f} {rs[s][0]:.4f}" for s in joined), flush=True)
-        # the hold's spreads: RMS of measured minus solved over the pairs that entered solve_turns
-        used = [e for e in meas if e not in border and e[0] in rs and e[1] in rs]
-        d_th = np.array([meas[e][0] - (rs[e[1]][1] - rs[e[0]][1]) for e in used])
-        d_ls = np.array([math.log(meas[e][1]) - math.log(rs[e[1]][0] / rs[e[0]][0]) for e in used])
-        s_rot = float(np.sqrt(np.mean(d_th ** 2))) if len(used) else 0.0
-        s_size = float(np.sqrt(np.mean(d_ls ** 2))) if len(used) else 0.0
+        s_rot = float(np.median(s_rots)) if s_rots else math.radians(fingerprint.D_THETA)
+        s_size = fingerprint.D_RHO * 2.0
         floors = []
-        if s_rot == 0.0:
-            s_rot = math.radians(fingerprint.D_THETA)
-            floors.append(f"s_rot is 0: the Fourier angle step {fingerprint.D_THETA} deg taken")
-        if s_size == 0.0:
-            s_size = fingerprint.D_RHO
-            floors.append(f"s_size is 0: the Fourier log-size step {fingerprint.D_RHO} taken")
-        print(f"hold on rotation s_rot {math.degrees(s_rot):.4f} deg, on size s_size {100 * s_size:.4f} % (log), from "
-              f"{len(used)} pairs" + ("; " + "; ".join(floors) if floors else ""), flush=True)
+        print(f"hold on rotation s_rot {math.degrees(s_rot):.4f} deg (mixture EM), on size s_size {100 * s_size:.4f} %",
+              flush=True)
         T["rotations and sizes"] = time.perf_counter() - t0
         # step 2: each pair's match map at the solved sheets' relative rotation and size
         t0 = time.perf_counter()
@@ -336,9 +338,9 @@ def run(series, out, evidence="lines"):
     if len(gs) > 1:
         print(f"the pairs split the year into {len(gs)} separate groups, each joined on its own: "
               + "; ".join(", ".join(lab[s] for s in g) for g in gs), flush=True)
-    P = {"edges": edges, "sheets": joined, "d": d, "median_width": med, "pics": pics, "results": results,
-         "phi": phi, "rs": rs, "border": border, "meas": meas, "s_rot": s_rot, "s_size": s_size, "floors": floors,
-         "evidence": evidence, "edge_pics": edge_pics}
+    P = {"edges": edges, "sheets": joined, "d": d, "ds": ds, "median_width": med, "pics": pics, "results": results,
+         "phi": phi, "rs": rs, "border": border, "meas": meas, "rot_w": rot_w, "s_rot": s_rot, "s_size": s_size,
+         "floors": floors, "evidence": evidence, "edge_pics": edge_pics}
     G = []
     with ProcessPoolExecutor(POOL) as ex:
         for i, g in enumerate(gs):

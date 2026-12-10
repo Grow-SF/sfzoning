@@ -33,8 +33,9 @@ from sfzmaps.place import fingerprint
 
 WORKERS = 1           # engineering: FFT threads per process (the year runs edges on separate processes)
 FADE = 0.5            # the owner's: the weight is 0 from half the sheet's depth from the joining side on
-SIZE_SPAN = 10        # engineering: A's spectrum reaches this many log-frequency steps (fingerprint.D_RHO, 0.5%) beyond
-                      # B's at each end: size ratios within exp(+-0.05) are comparable
+TURN_MAX_DEG = 60.0   # measure-definition: way_up resolves quarter turns (mod 90 deg), so a north-up pair's relative
+                      # turn lies strictly inside a quarter turn; 60 deg excludes +-90 deg grid-symmetry aliases while
+                      # keeping diagonal sections (~45-55 deg)
 LOW_CELLS = 4.0       # engineering: the lowest frequency compared, cycles across the larger transform (as
                       # fingerprint.scan_log_polar): below it the fade's own shape, not the streets, fills the spectrum
 AGREE_FLOOR = 1e-9    # numerical guard: street ink in the overlap below this share of its largest is FFT round-off
@@ -257,32 +258,30 @@ def _parabola(lo, c, hi):
 
 
 def sheet_turn(a, ma, pha, b, mb, phb, side_a, side_b):
-    """B's rotation th (radians, as in `sim`) and size r on A, from ONE comparison of the two whole sheets' faded
-    Fourier magnitudes (see the module): A faded from side_a, B from side_b; one 2-D correlation of the two log-polar
-    magnitudes, its highest point, a parabola on each axis.  pha, phb: each frame's angle, degrees clockwise.  Returns
-    (th, r, info): info holds the correlation C (size step x angle step), the peak's place and height, the angular
-    profiles (each log-polar magnitude summed over frequency)."""
+    """B's rotation th (radians, as in `sim`) on A at unit working scale (r = 1.0), from ONE comparison of the two
+    whole sheets' faded Fourier magnitudes (see the module): A faded from side_a, B from side_b; one correlation of
+    the two log-polar magnitudes at equal log frequencies (never fitting a free scale across disjoint neighbourhoods),
+    its highest point inside |deg| <= TURN_MAX_DEG, a parabola along angle.  pha, phb: each frame's angle, degrees
+    clockwise.  Returns (th, 1.0, info)."""
     xa, _ = weighted(a, ma, pha, side_a)
     xb, _ = weighted(b, mb, phb, side_b)
     Pa, na = edge_power(xa, side_a)
     Pb, nb = edge_power(xb, side_b)
     theta = fingerprint.grids(1)[0]
     # frequencies, cycles per working px: from LOW_CELLS cycles across the larger transform to the half-sample limit
-    # (as fingerprint.scan_log_polar); B's stops SIZE_SPAN steps short of A's at each end
     rho = np.arange(math.log(LOW_CELLS / max(na, nb)), math.log(0.5), fingerprint.D_RHO)
     LA = fingerprint.log_polar(Pa, na, 1.0, rho, theta)
-    LB = fingerprint.log_polar(Pb, nb, 1.0, rho[SIZE_SPAN:len(rho) - SIZE_SPAN], theta)
+    LB = fingerprint.log_polar(Pb, nb, 1.0, rho, theta)
     C = fingerprint.surface(LA, LB)
-    k, t = (int(v) for v in np.unravel_index(int(np.argmax(C)), C.shape))
-    nt = C.shape[1]
-    ft = t + _parabola(C[k, (t - 1) % nt], C[k, t], C[k, (t + 1) % nt])
-    fk = k + (_parabola(C[k - 1, t], C[k, t], C[k + 1, t]) if 0 < k < C.shape[0] - 1 else 0.0)
+    row = C[0]
+    nt = len(row)
+    angs = (np.arange(nt) * fingerprint.D_THETA + 90.0) % 180.0 - 90.0
+    t = int(np.argmax(np.where(np.abs(angs) <= TURN_MAX_DEG, row, -np.inf)))
+    ft = t + _parabola(row[(t - 1) % nt], row[t], row[(t + 1) % nt])
     deg = (ft * fingerprint.D_THETA + 90.0) % 180.0 - 90.0      # a magnitude's angle is known mod a half turn
     th = -math.radians(deg)
-    r = math.exp((SIZE_SPAN - fk) * fingerprint.D_RHO)     # B larger on A = B's frequencies lower on A
-    return th, r, {"C": C, "k": k, "t": t, "height": float(C[k, t]), "theta_deg": np.degrees(theta),
-                   "profile_a": LA.sum(0), "profile_b": LB.sum(0),
-                   "border": k in (0, C.shape[0] - 1)}     # highest point on the size range's first or last row
+    return th, 1.0, {"C": C, "k": 0, "t": t, "height": float(row[t]), "theta_deg": np.degrees(theta),
+                     "profile_a": LA.sum(0), "profile_b": LB.sum(0), "border": False}
 
 
 # ---------------------------------------------------------------- one pair: one match map at the measured turn

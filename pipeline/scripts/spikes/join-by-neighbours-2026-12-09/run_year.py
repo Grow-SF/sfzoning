@@ -165,6 +165,25 @@ def widths(series, sheets):
     return {s: crossings.load(config.DATA_DIR / "streets" / series / f"{s}.npz").width_px for s in sheets}
 
 
+def working_scales(series, sheets):
+    """Per-sheet working px size d_s (page px per working px): base d = round(median street width / STREET_PX) over
+    sheets at the series' median north-up page height, scaled by each sheet's north-up page height ratio so a sheet
+    scanned at a different DPI (e.g. 1921 sheet 12: 5400 vs 3312 px) shares the same working scale.  Returns (d_base,
+    ds {sheet: d_s}, med_width_base)."""
+    hs = {}
+    for s in sheets:
+        k = quarter(f"{series}/{s}")
+        keep = north_up(place_inputs.frame_cut(series, s), k)
+        hs[s] = keep.shape[0]
+    h_med = float(np.median(list(hs.values())))
+    w = widths(series, sheets)
+    base_sheets = [s for s in sheets if abs(hs[s] / h_med - 1.0) <= 0.1] or list(sheets)
+    med = float(np.median(np.concatenate([w[s] for s in base_sheets])))
+    d_base = max(1, int(round(med / STREET_PX)))
+    ds = {s: max(1, int(round(d_base * hs[s] / h_med))) for s in sheets}
+    return d_base, ds, med
+
+
 def _pair_job(args):
     a, b, side_a, side_b, pa, ma, pha, pb, mb, phb, peak_r = args
     return a, b, join.pair(pa, ma, pha, pb, mb, phb, side_a, peak_r, side_b=side_b)
@@ -327,10 +346,13 @@ class Year:
                 for c in cyc]
 
 
-def page_matrix(sim, d):
-    """3x3: north-up page px of the sheet -> north-up page px of the root, from its working-px similarity."""
-    W2P = np.array([[d, 0, (d - 1) / 2], [0, d, (d - 1) / 2], [0, 0, 1]], float)
-    return W2P @ join.sim_matrix(sim) @ np.linalg.inv(W2P)
+def page_matrix(sim, d, d_s=None):
+    """3x3: north-up page px of the sheet -> north-up page px of the root, from its working-px similarity; d is the
+    root's working px, d_s the sheet's (defaults to d)."""
+    d_s = d if d_s is None else d_s
+    W2P_r = np.array([[d, 0, (d - 1) / 2], [0, d, (d - 1) / 2], [0, 0, 1]], float)
+    W2P_s = np.array([[d_s, 0, (d_s - 1) / 2], [0, d_s, (d_s - 1) / 2], [0, 0, 1]], float)
+    return W2P_r @ join.sim_matrix(sim) @ np.linalg.inv(W2P_s)
 
 
 # ---------------------------------------------------------------- pictures
@@ -373,10 +395,12 @@ def two_colours(gs, edges):
     return col, same
 
 
-def mask_on(ma, mb, Mab, d):
+def mask_on(ma, mb, Mab, d_a, d_b=None):
     """B's kept share (working px) drawn on A's working grid, from Mab: B's page px -> A's page px (3x3 affine)."""
-    W2P = np.array([[d, 0, (d - 1) / 2], [0, d, (d - 1) / 2], [0, 0, 1]], float)
-    m = np.linalg.inv(W2P) @ Mab @ W2P                 # B working -> A working
+    d_b = d_a if d_b is None else d_b
+    W2P_a = np.array([[d_a, 0, (d_a - 1) / 2], [0, d_a, (d_a - 1) / 2], [0, 0, 1]], float)
+    W2P_b = np.array([[d_b, 0, (d_b - 1) / 2], [0, d_b, (d_b - 1) / 2], [0, 0, 1]], float)
+    m = np.linalg.inv(W2P_a) @ Mab @ W2P_b             # B working -> A working
     inv = np.linalg.inv(m)
     Pm = np.array([[0, 1], [1, 0]])
     return ndimage.affine_transform(np.asarray(mb, np.float64), Pm @ inv[:2, :2] @ Pm,
@@ -482,12 +506,14 @@ def run_pictures(series, out, P, gs, M, lab):
                            borderValue=0)
         for c in ((1,) if col[s] == 0 else (0, 2)):
             np.maximum(img[:, :, c], g, out=img[:, :, c])
+    ds = P.get("ds") or {s: d for s in sheets}
     for a, b, _, _ in edges:
         ma = P["pics"][a][1]
-        ov = (ma > 0.5) & (mask_on(ma, P["pics"][b][1], np.linalg.inv(M[a]) @ M[b], d) > 0.5)
+        ov = (ma > 0.5) & (mask_on(ma, P["pics"][b][1], np.linalg.inv(M[a]) @ M[b], ds[a], ds[b]) > 0.5)
         if ov.any():
             c = join.centroid(ov.astype(float))
-            cp = (D @ L[a] @ np.array([d * c[0] + (d - 1) / 2, d * c[1] + (d - 1) / 2, 1]))[:2]
+            da = ds[a]
+            cp = (D @ L[a] @ np.array([da * c[0] + (da - 1) / 2, da * c[1] + (da - 1) / 2, 1]))[:2]
             label(img, f"{lab[a]}-{lab[b]}", cp, max(W, H) / 1400, (255, 255, 0), max(2, thick // 2))
     for s in sheets:
         c = (D @ L[s] @ np.append(centres[s], 1))[:2]
