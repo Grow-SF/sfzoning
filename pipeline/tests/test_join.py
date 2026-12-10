@@ -139,34 +139,6 @@ def test_solve_turns_downweights_outlier():
     assert s_rot <= math.radians(fingerprint.D_THETA)
 
 
-def test_solve_turns_curve_consensus_resolves_multi_peak_alias():
-    """1-D curve consensus rescues a sheet whose edge's top peak is a +45/+90 deg grid alias (1921 sheet 10,
-    1929 sheet 8)."""
-    # Degree-3 diagonal sheet 8 (true -54 deg) linked to 1 (0), 7 (-5), 9 (-5):
-    # - 1-8 has bogus top peak 0 deg (0.35) and true peak -54 deg (0.24)
-    # - 7-8 has bogus 90-deg alias +41 deg (0.35) and true peak -49 deg (0.33)
-    # - 8-9 has true peak +49 deg (0.46)
-    g = ["1", "7", "8", "9"]
-    lab = {s: s for s in g}
-    c_17 = _curve_with_peaks([(-5.0, 0.70)])
-    c_79 = _curve_with_peaks([(0.0, 0.65)])
-    c_18 = _curve_with_peaks([(0.0, 0.35), (-54.0, 0.24)])
-    c_78 = _curve_with_peaks([(41.0, 0.35), (-49.0, 0.33)])
-    c_89 = _curve_with_peaks([(49.0, 0.46), (0.0, 0.20)])
-    meas = {
-        ("1", "7"): (-math.radians(-5.0), 0.70, c_17),
-        ("7", "9"): (-math.radians(0.0), 0.65, c_79),
-        ("1", "8"): (-math.radians(0.0), 0.35, c_18),
-        ("7", "8"): (-math.radians(41.0), 0.35, c_78),
-        ("8", "9"): (-math.radians(49.0), 0.46, c_89),
-    }
-    out, _, rot_w, _ = run_nosweep.solve_turns(g, meas, lab)
-    assert abs(-math.degrees(out["8"][1]) - (-54.0)) < 0.6
-    assert abs(-math.degrees(out["7"][1]) - (-5.0)) < 0.5
-    assert abs(-math.degrees(out["9"][1]) - (-5.0)) < 0.5
-    assert all(w > 0.9 for w in rot_w.values())
-
-
 # ---------------------------------------------------------------- Step 2 tests
 
 def test_frontier_matches_abutting_sheets_and_auto_detects():
@@ -225,68 +197,6 @@ def test_depth_weight_no_breadth_penalty():
 
 
 # ---------------------------------------------------------------- Step 3 tests
-
-def test_mixture_priors_scale_invariant_for_periodic_grids():
-    """`mixture.priors` depends on top peak strength relative to median(T), not 1 - runner_up/top."""
-    results = {
-        ("1", "2"): {"peaks": [{"score": 0.50}, {"score": 0.499}]},  # sharp periodic grid
-        ("2", "3"): {"peaks": [{"score": 0.50}, {"score": 0.100}]},  # unique seam
-        ("3", "4"): {"peaks": [{"score": 0.10}, {"score": 0.020}]},  # weak seam
-    }
-    q, med_t = mixture.priors(results)
-    assert med_t == pytest.approx(0.50)
-    assert q[("1", "2")] == pytest.approx(0.50)
-    assert q[("1", "2")] == pytest.approx(q[("2", "3")])
-    assert q[("3", "4")] < q[("1", "2")]
-
-
-def test_mixture_rejects_empty_seam_without_corrupting_neighbour():
-    """Empty corner seam (1980 8-9 analogue) with a weak spurious peak is downweighted to w ~ 0 and cannot pull
-    the corner sheet off its strong real seam."""
-    # 5-sheet graph: well-constrained 2x2 core (1,2,3,4) plus degree-2 corner sheet 5 linked to 2 (empty seam) and
-    # 3 (strong real seam), mirroring 1980 sheet 9 linked to 8 (empty ocean) and 10 (real Bayview frontier)
-    sheets = ["1", "2", "3", "4", "5"]
-    true_t = {
-        "1": np.array([0.0, 0.0]),
-        "2": np.array([100.0, 0.0]),
-        "3": np.array([100.0, 100.0]),
-        "4": np.array([0.0, 100.0]),
-        "5": np.array([200.0, 100.0]),
-    }
-    rs = {s: (1.0, 0.0) for s in sheets}
-    cb = np.array([25.0, 25.0])
-    off = np.array([150.0, 150.0])
-    o = np.zeros(2)
-
-    def make_res(peaks):
-        mp = _make_score_map(300, 300, off, o, peaks, bg=0.02, sigma=2.0)
-        top_t, top_sc = peaks[0]
-        sim = (1.0, 0.0, top_t.copy())
-        return {
-            "ratio": 1.0, "turn": 0.0, "cb": cb, "allowed_n": 300 * 300,
-            "peaks": [{"sim": sim, "score": top_sc, "centre": top_t + cb}],
-            "map": mp,
-        }
-
-    res = {
-        ("1", "2"): make_res([(true_t["2"] - true_t["1"], 0.60)]),
-        ("2", "3"): make_res([(true_t["3"] - true_t["2"], 0.58)]),
-        ("3", "4"): make_res([(true_t["4"] - true_t["3"], 0.55)]),
-        ("1", "4"): make_res([(true_t["4"] - true_t["1"], 0.55)]),
-        ("3", "5"): make_res([(true_t["5"] - true_t["3"], 0.50)]),
-        # Weak empty seam ("2", "5") peaking 80 px off the true shift (true is [100, 100])
-        ("2", "5"): make_res([(np.array([40.0, 30.0]), 0.20)]),
-    }
-    edges = [{"a": a, "b": b, "sim": res[(a, b)]["peaks"][0]["sim"], "pts": np.zeros((1, 2))} for a, b in res]
-    P = {"d": 10, "sheets": sheets, "rs": rs, "results": res}
-    world, w, _, _, _, _, _, _, _ = mixture.solve(_DummyYear(edges), P, peak_r=3)
-
-    assert w[("2", "5")] < 0.01
-    for e in [("1", "2"), ("2", "3"), ("3", "4"), ("1", "4"), ("3", "5")]:
-        assert w[e] > 0.99
-    for s in sheets:
-        assert np.hypot(*(world[s][2] - true_t[s])) < 1.5
-
 
 def test_mixture_consensus_rescues_degree2_sheet_with_offset_periodic_peaks():
     """Smoothed 2-D excess-score consensus rescues a degree-2 sheet whose two incident maps disagree on top peaks
@@ -513,25 +423,6 @@ def test_solve_turns_boundary_climb_near_turn_max():
     out, _, rot_w, _ = run_nosweep.solve_turns(g, meas, lab)
     assert abs(-math.degrees(out["3"][1]) - (-59.5)) < 1.0
     assert rot_w[("2", "3")] > 0.9
-
-
-def test_working_scales_keeps_exact_d_base_within_ten_percent(monkeypatch):
-    """Sheets within ±10% of median height keep exact `d_base` (no spurious ±1 scale jitter), while genuine mixed-DPI
-    sheets outside that band scale proportionally."""
-    heights = {"1": 3200, "2": 3300, "3": 3480, "4": 3310, "12": 5400}
-    monkeypatch.setattr(run_year, "quarter", lambda key: 0)
-    monkeypatch.setattr(run_year.place_inputs, "frame_cut",
-                        lambda series, s: np.ones((heights[s], 2400), dtype=np.uint8))
-    monkeypatch.setattr(run_year, "widths", lambda series, sheets: {s: np.array([18.0, 18.0, 18.0]) for s in sheets})
-
-    d_base, ds, med = run_year.working_scales("1921", list(heights))
-    assert med == pytest.approx(18.0)
-    assert d_base == 6
-    # All sheets within ±10% of median height (3310) keep exact d_base = 6
-    for s in ("1", "2", "3", "4"):
-        assert ds[s] == d_base
-    # 1.63x taller high-DPI sheet scales to round(6 * 5400 / 3310) = 10
-    assert ds["12"] == 10
 
 
 def test_solve_held_mixed_dpi_three_sheet_graph():

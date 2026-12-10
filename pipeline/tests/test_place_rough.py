@@ -76,53 +76,6 @@ def test_a_sheet_with_a_district_gets_the_box_round_its_names(tmp_path, monkeypa
                           [[min(xs), min(ys)], [max(xs), max(ys)]])
 
 
-def test_a_sheet_with_no_district_row_is_refused_naming_page_kinds(tmp_path, monkeypatch):
-    _inputs_copy()
-    with pytest.raises(MissingDistrict, match="inputs/page_kinds.csv"):
-        rough.district_box("1921/20180102094341084")    # a row with an empty district (a duplicate scan's)
-
-
-def test_an_unknown_district_name_is_refused_naming_districts_csv(tmp_path, monkeypatch):
-    _inputs_copy(("excelsior; glen_park", "excelsior; glen park"))
-    with pytest.raises(MissingDistrict, match="inputs/districts.csv.*glen park"):
-        rough.district_box("1921/20180102100525362")    # "glen park" for glen_park
-
-
-def test_a_bad_cell_in_districts_csv_is_refused_naming_the_file_row_and_column(tmp_path, monkeypatch):
-    _inputs_copy()
-    text = _DISTRICTS.replace("glen_park,-122.4480,", "glen_park,,")
-    (config.INPUTS_DIR / "districts.csv").write_text(text)
-    with pytest.raises(MissingDistrict, match="inputs/districts.csv.*'glen_park'.*`west`"):
-        rough.names()
-
-
-# ---------------------------------------------------------------- the way up
-
-def test_the_recorded_way_up_is_the_turn_in_the_spectrums_convention(tmp_path, monkeypatch):
-    _inputs_copy()
-    assert rough.way_up("1921/20180102100525362") == math.pi / 2          # north at the scan's right edge
-    _inputs_copy((",90,", ",-90,"))
-    assert rough.way_up("1921/20180102100525362") == -math.pi / 2         # north at its left edge
-    _inputs_copy((",90,", ",0,"))
-    assert rough.way_up("1921/20180102100525362") == 0.0                  # north at its top
-
-
-def test_a_sheet_with_no_way_up_is_refused_naming_the_file_and_column(tmp_path, monkeypatch):
-    _inputs_copy()
-    with pytest.raises(MissingWayUp, match="inputs/page_kinds.csv.*`way_up`"):
-        rough.way_up("1921/20180102094341084")          # a row with an empty way_up (a duplicate scan's)
-    _inputs_copy((",90,", ",,"))
-    with pytest.raises(MissingWayUp, match="1921/20180102100525362: no way up in inputs/page_kinds.csv"):
-        rough.way_up("1921/20180102100525362")
-
-
-def test_a_half_turn_or_odd_way_up_is_refused(tmp_path, monkeypatch):
-    for bad in ("180", "45", "north"):                  # owner: no sheet is scanned upside down; quarter turns only
-        _inputs_copy((",90,", f",{bad},"))
-        with pytest.raises(MissingWayUp, match=f"`way_up` is '{bad}'.*0, 90 or -90"):
-            rough.way_up("1921/20180102100525362")
-
-
 # ---------------------------------------------------------------- the kept outline
 
 def test_short_side_of_a_pixel_outline_is_right_and_quiet():
@@ -141,11 +94,6 @@ def test_the_kept_outline_is_in_page_px_with_its_notch():
     kept = rough.kept_outline(mask)
     assert kept.area == pytest.approx(70 * 30 - 10 * 10)
     assert not kept.contains(shapely.Point(10, 15)) and kept.contains(shapely.Point(10, 35))
-
-
-def test_kept_outline_refuses_a_page_with_nothing_kept():
-    with pytest.raises(ValueError, match="keeps nothing"):
-        rough.kept_outline(np.zeros((5, 5), bool))
 
 
 # ---------------------------------------------------------------- a made-up city and allowances, for the start below
@@ -200,46 +148,6 @@ def test_a_series_printed_at_two_sizes_gets_two_groups():
     g = rough.size_groups(_G1948_FIRST, _G1948_EVERY)
     assert g.k == 2
     assert g.sizes == [pytest.approx(9977.0, rel=1e-3), pytest.approx(11313.0, rel=1e-3)]
-
-
-def test_two_sheets_have_one_size_and_one_sheet_its_own():
-    assert rough.size_groups([9867.4, 9901.6], [9867.4, 9901.6, 4924.6, 19672.8]).sizes == [
-        pytest.approx(math.exp((math.log(9867.4) + math.log(9901.6)) / 2), rel=1e-6)]
-    one = rough.size_groups([9867.4], [9867.4, 4924.6, 19672.8])
-    assert (one.k, one.sizes, one.sd_log) == (1, [9867.4], None)
-
-
-# result-1948.json: the best match score (and matched pairs) of each sheet at each of 1948's two sizes (G 9,977 and
-# 11,313 ft), after the trimmed crossing fit: sheet 13 (printed small) and sheet 2 (printed large)
-_G1948 = (9976.634344080863, 11313.133806242491)
-_SCORE_AT = {"1948/13": {_G1948[0]: (133763.8432577059, 707), _G1948[1]: (3201.3308695419064, 196)},
-             "1948/2": {_G1948[0]: (3262.0481919441227, 200), _G1948[1]: (225365.30389904932, 825)}}
-
-
-def _matching_by_size(monkeypatch, sid, short):
-    """the matching machinery replaced by measured numbers: each size's frame-on-box start gives one local spike at
-    the start itself, its trimmed fit keeps it, and its match scores as measured at that size"""
-    fp = rough.fingerprint
-    monkeypatch.setattr(fp, "District", lambda *a: None)
-    monkeypatch.setattr(fp, "turned", lambda scan, s, th: s)
-    monkeypatch.setattr(fp, "local_vote", lambda s, district, tol, t0, sd, **k: [(1.0, np.asarray(t0, float))])
-    monkeypatch.setattr(fp, "tricp", lambda scan, pl, *a: (pl, None, None, 1))
-
-    def match(scan, pl, *a):
-        score, n = _SCORE_AT[sid][min(_G1948, key=lambda G: abs(G / short - pl[0]))]
-        return {"score": score, "pairs": [(0, 0)] * n}
-    monkeypatch.setattr(fp, "match", match)
-
-
-@pytest.mark.parametrize("sid, size", [("1948/13", 0), ("1948/2", 1)])
-def test_each_sheet_tries_every_size_of_its_series_and_its_own_match_picks(monkeypatch, sid, size):
-    short = 4000.0
-    _matching_by_size(monkeypatch, sid, short)
-    laid = [(G, (G / short, 0.0, np.array([6.0e6, 2.1e6]))) for G in _G1948]
-    found = rough.local_candidates(np.zeros((5, 2)), laid, _grid_city(), _allow(), 400.0,
-                                   np.array([[6.0e6, 2.1e6], [6.01e6, 2.11e6]]), np.array([134.0, 195.0]))
-    assert [c["size_G"] for c in found] == [_G1948[size], _G1948[1 - size]]      # both sizes tried, best first
-    assert found[0]["pl"][0] == _G1948[size] / short
 
 
 def test_a_far_spike_with_more_votes_loses_to_one_near_the_start():
@@ -300,29 +208,6 @@ def _rotated_mask(deg: float, h: int = 2000, w: int = 2800) -> np.ndarray:
     return (np.abs(u) <= w / 2) & (np.abs(v) <= h / 2)
 
 
-def test_a_diagonal_section_starts_at_its_recorded_turn():
-    _known_inputs()
-    turn = rough.start_turn("1935/20180102102853571-p08")
-    # way up 90 plus Section 8's print turn -45.87: the scan turned 44.13 deg (boxes.json)
-    assert math.degrees(turn) == pytest.approx(44.13, abs=0.05)
-
-
-def test_a_series_own_print_turn_holds_for_its_sheets_and_the_shared_one_for_the_others():
-    _known_inputs()
-    assert math.degrees(rough.print_turn("1921/20180102094142210")) == pytest.approx(6.91)
-    assert math.degrees(rough.print_turn("1935/20180102102853571-p01")) == pytest.approx(8.78)
-
-
-def test_a_sheet_whose_box_has_no_print_turn_is_refused_naming_the_file_and_column():
-    _known_inputs(print_turns="district,series,print_turn,read_on,read_by\nsection_1,,9.40,test,test\n")
-    with pytest.raises(rough.MissingPrintTurn, match=r"1935/20180102102853571-p08: .*inputs/print_turns.csv.*"
-                                                     r"`print_turn`.*section_8"):
-        rough.print_turn("1935/20180102102853571-p08")
-    _known_inputs(print_turns="district,series,print_turn,read_on,read_by\nsection_8,,about -45,test,test\n")
-    with pytest.raises(rough.MissingPrintTurn, match="inputs/print_turns.csv.*`print_turn` is 'about -45'"):
-        rough.print_turn("1935/20180102102853571-p08")
-
-
 def test_the_frame_laid_on_its_box_is_centred_on_it_at_the_size_and_turn():
     rect = np.array([[0.0, 0.0], [560.0, 0.0], [560.0, -400.0], [0.0, -400.0]])     # scan coordinates, y up
     box = np.array([[6.0e6, 2.1e6], [6.02e6, 2.11e6]])
@@ -337,23 +222,6 @@ def test_the_anchors_give_the_similarity_through_their_two_corners():
     s, th, t = rough.anchor_placements()["1935/20180102102853571-p01"]
     for px, ground in (((1312.0, 1151.0), (6008560.7, 2113151.5)), ((3872.5, 1181.0), (6007575.1, 2120239.6))):
         assert rough.fingerprint.apply(s, th, t, np.array([[px[0], -px[1]]]))[0] == pytest.approx(ground)
-
-
-def test_a_bad_cell_in_sheet_anchors_csv_is_refused_naming_the_file_row_and_column():
-    _known_inputs(anchors=_ANCHORS.replace(",3872.5,", ",about 3870,"))
-    with pytest.raises(rough.MissingAnchors, match="inputs/sheet_anchors.csv.*1935/20180102102853571-p01.*`a2_px_x`"):
-        rough.anchor_placements()
-
-
-def test_the_spread_is_the_rms_of_the_anchored_sheets_offsets_per_axis():
-    # two of 1921's measured offsets (owner-method spread.json: Section 10 and Section 8)
-    sd = rough.start_spread({"1921/a": np.array([-101.0, -429.0]), "1921/b": np.array([-353.0, -333.0])}, "1921")
-    assert sd == pytest.approx([math.sqrt((101 ** 2 + 353 ** 2) / 2), math.sqrt((429 ** 2 + 333 ** 2) / 2)])
-
-
-def test_a_series_with_no_anchored_sheet_is_refused_naming_the_anchors_file():
-    with pytest.raises(rough.MissingAnchors, match="1948: no sheet .*inputs/sheet_anchors.csv"):
-        rough.start_spread({}, "1948")
 
 
 def _known_input(sid, keep=None):

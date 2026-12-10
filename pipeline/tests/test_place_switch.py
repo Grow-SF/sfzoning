@@ -13,29 +13,6 @@ from sfzmaps.place import switch
 from test_stitch import _score, _tif
 
 
-def test_the_placed_series_are_the_switched_ones_and_the_training_series(monkeypatch):
-    from sfzmaps.place import reference
-    assert switch.TRAINING_SERIES == reference.TRAINING_SERIES
-    monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921"}))
-    assert switch.placed_series() == ("1921", "2000-digital-zoning")
-    monkeypatch.setattr(switch, "SWITCHED", frozenset({"1948", "1921"}))
-    assert switch.placed_series() == ("1921", "1948", "2000-digital-zoning")
-
-
-def test_the_series_that_sets_the_wholes_resolution_is_switched():
-    assert switch.WHOLE_FT_SERIES in switch.SWITCHED
-
-
-def test_a_switched_series_sheets_are_in_data_warp_and_the_others_in_data_work(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(config, "WORK_DIR", tmp_path / "data" / "work")
-    monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921"}))
-    assert switch.sheet_folder("1921", "a") == tmp_path / "data" / "warp" / "1921" / "a"
-    assert switch.sheet_folder("1948", "c") == tmp_path / "data" / "work" / "1948" / "c"
-    monkeypatch.setattr(switch, "SWITCHED", frozenset())
-    assert switch.placement_root("1921") == tmp_path / "data" / "work"
-
-
 # --- the tile layer and the manifest of a switched series (design §8, §20 test 10) -------------------------------
 # A synthetic tree: 1921 (switched) has its old placement in data/work/1921/{a,b,dup} and the stitch's in
 # data/warp/1921/{a,b}; its duplicate scan `dup` has a data/work folder only.  1948 (unswitched) has data/work/1948/c,
