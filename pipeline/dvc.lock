@@ -32099,8 +32099,8 @@ stages:
     outs:
     - path: data/frame/model
       hash: md5
-      md5: 4d4d7b40da409b229b340c619c9b4eba.dir
-      size: 16310886
+      md5: 17007a6a72e0cc53abbd7b5a72ceac0f.dir
+      size: 16949106
       nfiles: 5
     - path: data/frame/reducer.npz
       hash: md5
@@ -32111,8 +32111,8 @@ stages:
     deps:
     - path: data/frame/model
       hash: md5
-      md5: 4d4d7b40da409b229b340c619c9b4eba.dir
-      size: 16310886
+      md5: 17007a6a72e0cc53abbd7b5a72ceac0f.dir
+      size: 16949106
       nfiles: 5
     - path: data/frame/reducer.npz
       hash: md5
@@ -32230,9 +32230,9 @@ stages:
       nfiles: 381
     - path: inputs/frame-labels
       hash: md5
-      md5: e3f292ca15736cba10f5d51ec7cdb6e5.dir
-      size: 283314
-      nfiles: 55
+      md5: 61058bbd0fd5d6913d05cbbe44ac5efd.dir
+      size: 288940
+      nfiles: 57
     - path: inputs/frame-labels-test
       hash: md5
       md5: 3c98b45e09437b99b43faf31c1ebb333.dir
@@ -32256,8 +32256,8 @@ stages:
       size: 8041
     - path: src/sfzmaps/frame/__init__.py
       hash: md5
-      md5: b24767a697c4cd789f9fc281e315bedf
-      size: 1281
+      md5: 7808a93f3cd4ff7ea207f7beacc1e0e1
+      size: 1431
     - path: src/sfzmaps/frame/blocks.py
       hash: md5
       md5: 40d62a885d05cc9aec4fb2187fbb4443
@@ -32268,8 +32268,8 @@ stages:
       size: 5530
     - path: src/sfzmaps/frame/corners.py
       hash: md5
-      md5: 6b323d35997c1d20af6a9e9fb7c69c4f
-      size: 5064
+      md5: aa41ca1a888b646f02b4a2306c8f4cd7
+      size: 8955
     - path: src/sfzmaps/frame/data.py
       hash: md5
       md5: c81d412ba5ad751aeb2c5345f01d76c1
@@ -32288,24 +32288,24 @@ stages:
       size: 13871
     - path: src/sfzmaps/frame/learned.py
       hash: md5
-      md5: fdf81f469dfefd7f177be35e2bb1a5c1
-      size: 4112
+      md5: ef7f69d71a21677cca06e6a69880055c
+      size: 5661
     - path: src/sfzmaps/frame/run.py
       hash: md5
-      md5: 74f2274feca6501a11a5f13358ed7976
-      size: 37582
+      md5: 0ab3b1d4b3f893f19073643ded1f2078
+      size: 39282
     - path: src/sfzmaps/frame/scores.py
       hash: md5
       md5: 7ba179e613fda90037ef435301ca2c9b
       size: 3530
     - path: src/sfzmaps/frame/shape.py
       hash: md5
-      md5: b6696268883edbb51a92efc2c0fab487
-      size: 4839
+      md5: e175a3e1fbd9f41c938b23c17fcc7ba0
+      size: 5108
     - path: src/sfzmaps/frame/sumrect.py
       hash: md5
-      md5: 8b6a920624daf66cdac6dd65b5068c58
-      size: 13471
+      md5: 46c3e7f46b3e41e7d0b134859a802790
+      size: 17387
     - path: src/sfzmaps/solver/__init__.py
       hash: md5
       md5: 56d5987d876e17a20920364df6a6d402
@@ -32321,58 +32321,58 @@ stages:
     outs:
     - path: data/frame/1921
       hash: md5
-      md5: f6e605a3688cf00bd9c9595e1da96b07.dir
-      size: 23099192
+      md5: 5ee45e26bc23b9f30f7035fc73f8d1a5.dir
+      size: 23060846
       nfiles: 56
     - path: data/frame/1929
       hash: md5
-      md5: 171c12bfaa31cc48a5fd7a24bebbeafd.dir
-      size: 34534971
+      md5: 7fc4b9fcc7a95d8543d40a616d507032.dir
+      size: 34592429
       nfiles: 44
     - path: data/frame/1935
       hash: md5
-      md5: ae4ea7a1cb5654b40e6163c54046251d.dir
-      size: 44589801
+      md5: a102602c7fc6efd4deb6283c15821972.dir
+      size: 44758657
       nfiles: 56
     - path: data/frame/1948
       hash: md5
-      md5: d17a9e5a74240760fd315d344264e7dc.dir
-      size: 579059079
+      md5: 0c66befbd82e16062a3132170be66ad8.dir
+      size: 568817455
       nfiles: 56
     - path: data/frame/1960
       hash: md5
-      md5: 0e82e341bad60dfdfde52bebaafbba65.dir
-      size: 33622664
+      md5: 59740293a3c1eda1a22e9e3f28f8b9ef.dir
+      size: 33822343
       nfiles: 52
     - path: data/frame/1964
       hash: md5
-      md5: b8567d2b3033452e4e49e55b17bc338f.dir
-      size: 43524757
+      md5: c140e678fcb5e318d8604030bd20ae96.dir
+      size: 43363089
       nfiles: 68
     - path: data/frame/1968
       hash: md5
-      md5: c9f84a956f4a7eb5db44f1d7838bd20e.dir
-      size: 56010829
+      md5: 5c616e8b6e779066b486a047515c7c43.dir
+      size: 56050551
       nfiles: 88
     - path: data/frame/1972
       hash: md5
-      md5: 02138e8eeb30037509e0481a7f46ba91.dir
-      size: 83062960
+      md5: 5ba30f68553bf23047e4dce8a1fd0c3f.dir
+      size: 82324511
       nfiles: 124
     - path: data/frame/1975
       hash: md5
-      md5: 7a0a13234cae2e37fa0f407b9ddcb4ff.dir
-      size: 79617355
+      md5: 0d6a95537f8f007135a9cedb6b9b032b.dir
+      size: 79078904
       nfiles: 120
     - path: data/frame/1980
       hash: md5
-      md5: 272bf986e23d7efcf03c0db03feacc5f.dir
-      size: 66123465
+      md5: c4d5b1ff4e4803d46fe4afe1a1fe82e8.dir
+      size: 66605308
       nfiles: 124
     - path: data/frame/2000-digital-zoning
       hash: md5
-      md5: f4772f492c564c047f44b809bd8f6d70.dir
-      size: 9367335
+      md5: d6e0b211bbd91abf9628e56d93a94412.dir
+      size: 9259048
       nfiles: 52
     - path: data/frame/features/1921
       hash: md5
