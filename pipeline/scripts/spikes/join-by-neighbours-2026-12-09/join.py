@@ -414,10 +414,10 @@ def surface_at(a, ma, b, mb, side_a, th, r, phi_a):
 class _FrontierSurface:
     """Minimal shift-indexed map matching `Overlap`'s interface for `frontier_surface`."""
 
-    def __init__(self, score, off, depth_par):
+    def __init__(self, score, N, off, depth_par):
         self.score = score
         self.agree = score
-        self.N = np.where(np.isfinite(score) & (score > 0), 1.0, 0.0)
+        self.N = N
         self.off = off
         self.depth_par = depth_par
 
@@ -445,11 +445,16 @@ def frontier_surface(fa, ma, fb, mb, side_a, th, r, phi_a):
                          sz, workers=WORKERS)[:ha + hb - 1, :wa + wb - 1] / norm
     else:
         cc = np.zeros((ha + hb - 1, wa + wb - 1), np.float64)
-    dummy = type("_S", (), {"N": cc, "off": off})()
+    ma64 = np.asarray(ma, np.float64)
+    mw64 = np.asarray(mw, np.float64)
+    ov = sfft.irfft2(sfft.rfft2(ma64, sz, workers=WORKERS) * sfft.rfft2(mw64[::-1, ::-1], sz, workers=WORKERS),
+                     sz, workers=WORKERS)[:ha + hb - 1, :wa + wb - 1]
+    ov = np.where(ov > AGREE_FLOOR * max(float(ov.max()), 1e-12), ov, 0.0)
+    dummy = type("_S", (), {"N": ov, "off": off})()
     hp = half_plane(dummy, r * (rot(th) @ centroid(mb)) + o, centroid(ma), side_a)
     _, dpar = depth_weight(dummy, ma, mw, phi_a, side_a)
-    score = np.where(cc > AGREE_FLOOR, cc, -np.inf)
-    return _FrontierSurface(score, off, dpar), o, hp
+    score = np.where((ov > 0.0) & (cc > AGREE_FLOOR), cc, -np.inf)
+    return _FrontierSurface(score, ov, off, dpar), o, hp
 
 
 def surface_for(ev, a, ma, b, mb, side_a, th, r, phi_a):
@@ -498,7 +503,7 @@ def pair_at(a, ma, b, mb, side, peak_r, th, r, phi_a, ev="lines", keep_map=False
                       "centre": apply_sim(sim, cb[None])[0]})
     t1 = time.perf_counter()
     out = {"sim": plist[0]["sim"] if plist else None, "peaks": plist, "turn": th, "ratio": r, "cb": cb,
-           "ca": centroid(ma), "allowed_n": int(np.count_nonzero(hp & np.isfinite(s.score) & (s.score > 0))),
+           "ca": centroid(ma), "allowed_n": int(np.count_nonzero(hp & (s.N > 0))),
            "seconds_surface": t1 - t0, "seconds": t1 - t0}
     if keep_map:
         out["map"] = {

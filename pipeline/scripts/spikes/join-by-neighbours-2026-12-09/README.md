@@ -57,10 +57,11 @@ map consensus), `run_year.py` (loading, per-sheet working scales, street picture
    for Step 3.
 3. **Placing.** Per connected group (`mixture.choose`): initial pair priors from scale-invariant peak strength
    `q_e = T_e / (T_e + median(T))` (never penalising sharp periodic street grids); Phase 1 Gaussian + uniform(`A_w`)
-   mixture EM on top peaks so empty/outlier seams drop to `w ~ 0`; 2-D smoothed excess-score map consensus
-   (`_consensus_2d`) for any sheet touching a Phase 1 outlier (rescuing degree-2 sheets with periodic/tied peaks while
-   preserving physical score magnitude so weak empty seams cannot outvote strong real seams); Phase 2 alternating 2-D
-   match-map re-read and weighted least squares until settled.
+   mixture EM on top peaks so empty/outlier seams drop to `w ~ 0`; 2-D dilated excess-score map consensus
+   (`_consensus_2d`, using width-invariant elliptical max-dilation with an anchored strong-support guard so broad
+   outlier bumps cannot displace sharp real peaks) for any sheet touching a Phase 1 outlier; Phase 2 alternating
+   strong-peak-gated 2-D match-map re-read (`min_score = max(0.5 * top, mean_s)` inside `_reread_from_map`,
+   E-step before M-step, spread floored at `peak_r^2`) and weighted least squares until settled.
 4. **Crossing fit.** Three rounds (`ROUNDS = 3`) of mutual-nearest street-crossing matching within `R` (half the
    seam's shortest street repeat, `s2_year.match_crossings`) and iterative mixture-weighted least squares
    (`s2_year.solve_held`), where each crossing's weight is its Gaussian-inlier vs uniform-on-disc(`pi R_e^2`)
@@ -72,13 +73,13 @@ map consensus), `run_year.py` (loading, per-sheet working scales, street picture
 Judged by eye on the `seams-<S>.jpg` (and `mosaic-1980.jpg`) pictures generated from the same command (`evidence=auto`).
 
 - **1960, 1964, 1968, 1972, 1975** (overlapping sheets, auto `lines`): all 13 sheets cleanly aligned across all 19/19
-  seams in every year (`sigma_c = 4.84–5.46` page px; all previously loose seams on 1968 and 1972 are tight).
-- **1980** (abutting sheets, auto `frontier`): all 13 sheets cleanly aligned (`sigma_c = 9.92` page px; 18/18 land
+  seams in every year (`sigma_c = 4.86–5.93` page px; all previously loose seams on 1968 and 1972 are tight).
+- **1980** (abutting sheets, auto `frontier`): all 13 sheets cleanly aligned (`sigma_c = 9.91` page px; 18/18 land
   seams matched, water-only `8-9` cleanly ignored). All three earlier faults (sheet 12, `4-5`/`5-6` slip, `9-10`) are
   resolved.
 - **1921, 1929, 1935** (early overlapping atlases with diagonal section 8, auto `lines`): all joined sheets cleanly
-  aligned — 1921 all 14 sheets (including 1.7x-DPI sheet 12 and diagonal sheet 8, `sigma_c = 8.93` px), 1929 all 10
-  joined sheets (15/15 seams, `sigma_c = 7.72` px), 1935 all 14 sheets (22/22 seams, `sigma_c = 7.55` px).
+  aligned — 1921 all 14 sheets (including 1.7x-DPI sheet 12 and diagonal sheet 8, `sigma_c = 9.79` px), 1929 all 10
+  joined sheets (15/15 seams, `sigma_c = 11.62` px), 1935 all 14 sheets (22/22 seams, `sigma_c = 11.22` px).
 - **1948**: only 3 sheets (8, 9, 11; 2 pairs) are in `sheet_neighbours.csv` so far (`9-11` matches 204 crossings at
   3.6 px; `8-9` has no loop yet to disambiguate its diagonal corner overlap until the rest of 1948 is tabled).
 
@@ -88,7 +89,8 @@ Judged by eye on the `seams-<S>.jpg` (and `mosaic-1980.jpg`) pictures generated 
   all-at-once forms: one FFT over every shift, running sums, vectorized array consensus, linear/EM solves.
 - No hand-picked numbers. Remaining structural/numerical definitions: `STREET_PX = 3`, `TURN_MAX_DEG = 60` (strictly
   inside a 90 deg quarter turn while keeping diagonal sections), `D_THETA`, `D_RHO`, `LOW_CELLS = 4`,
-  `MIN_MATCHES = 3`, `ROUNDS = 3`, and float64 round-off floors (`1e-9`). `FADE = 0.5` is the owner's.
+  `MIN_MATCHES = 3`, `ROUNDS = 3`, `±10%` same-DPI page-height band in `working_scales`, the `0.5 * top_score`
+  off-top re-read gate in `mixture.solve`, and float64 round-off floors (`1e-9`). `FADE = 0.5` is the owner's.
 - One change at a time, run on real years, the whole-map picture shown each time. A result he called good is not a
   reference to measure later runs against.
 - Tried and dropped, with the reason: frame tilt as the rotation (drawings sit turned 2 to 6 degrees inside their

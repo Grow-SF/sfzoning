@@ -61,8 +61,10 @@ def _subpixel(z, i, j):
     return fi, fj
 
 
-def _reread_from_map(res, implied_c, sigma2_w):
-    """Re-read the best shift from res['map'] under N(shift; implied, sigma2_w I).  Returns (sim, centre, score)."""
+def _reread_from_map(res, implied_c, sigma2_w, min_score=0.0):
+    """Re-read the best shift from res['map'] under N(shift; implied, sigma2_w I) restricted to pixels at or above
+    `min_score` (so a weak peak shoulder near `implied_c` cannot beat an adjacent valid peak summit or trigger an
+    oscillating fallback to `top_sim`).  Returns (sim, centre, score)."""
     mp = res["map"]
     score = mp["score"]
     hp = mp["hp"]
@@ -74,10 +76,10 @@ def _reread_from_map(res, implied_c, sigma2_w):
     ic = np.array([t_prime[1], t_prime[0]], float) + off[::-1]
     H, W = score.shape
     lg = -(((np.arange(H) - ic[0])[:, None]) ** 2 + ((np.arange(W) - ic[1])[None, :]) ** 2) / (2.0 * sigma2_w)
-    pos = hp & (score > 0)
+    pos = hp & (score > 0) & (score >= min_score)
     if not pos.any():
         pk0 = res["peaks"][0]
-        return pk0["sim"], pk0["centre"], 0.0
+        return pk0["sim"], pk0["centre"], float(pk0["score"])
     lp = np.where(pos, np.log(np.where(pos, score, 1.0)) + lg, -np.inf)
     i, j = (int(v) for v in np.unravel_index(int(np.argmax(lp)), lp.shape))
     fi, fj = _subpixel(score, i, j)
@@ -87,13 +89,13 @@ def _reread_from_map(res, implied_c, sigma2_w):
 
 
 def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
-    """2-D map consensus: for any non-root sheet touching a Phase 1 outlier (w < 0.5), sum the excess match score
-    max(score - mean_s, 0) (smoothed by `blur_sigma`, the coarse spatial uncertainty floored at one street width so
-    sharp 1-px phase-correlation peaks within a few px of paper stretch still overlap) of its incident edges whose
-    other endpoint is anchored, warped into world working-px coordinates of t_s, and move t_s to the joint maximum.
-    Using excess score preserves physical signal strength across edges (so a weak empty-ocean seam like 1980 8-9
-    cannot outvote a strong seam like 9-10) while letting agreeing seams rescue degree-2 sheets with periodic/tied
-    peaks (e.g. 1960 sheet 4, 1929 sheet 9)."""
+    """2-D map consensus: for any non-root sheet touching a Phase 1 outlier (w < 0.5), sum the width-invariant
+    dilated excess match score max(score - mean_s, 0) of its incident edges whose other endpoint is anchored, warped
+    into world working-px coordinates of t_s, and move t_s to the joint maximum.  Morphological max-dilation over a
+    disc of radius ceil(blur_sigma) (Phase 1's spatial uncertainty floored at one street width, with a 5% Gaussian
+    tie-breaker to centre the peak) lets sharp 1-px peaks within Phase 1's loop-distortion spread overlap at full
+    unattenuated height without favouring broad outlier bumps.  An already-anchored sheet only moves if the consensus
+    peak achieves strictly more strongly agreeing incident edges (>= 0.5 * top) than already supported it in Phase 1."""
     root = sheets[0]
     inc = {s: [] for s in sheets}
     for k in keys:
@@ -101,14 +103,17 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
             continue
         inc[k[0]].append((k[1], k))
         inc[k[1]].append((k[0], k))
+    inlier_n = {s: sum(1 for _, k in inc[s] if w[k] >= 0.5) for s in sheets}
     conflicted = [s for s in sheets if s != root and any(w[k] < 0.5 for _, k in inc[s])]
     if not conflicted:
         return world, []
-    # Anchored = root or has at least one inlier edge; place unanchored sheets first so they don't pollute neighbours
-    anchored = {root} | {s for s in sheets if any(w[k] >= 0.5 for _, k in inc[s])}
-    conflicted.sort(key=lambda s: (s in anchored, max((w[k] for _, k in inc[s]), default=0.0)))
+    # Anchored = root or has at least one Phase-1 inlier edge; place unanchored sheets first
+    anchored = {root} | {s for s in sheets if inlier_n[s] >= 1}
+    conflicted.sort(key=lambda s: (inlier_n[s], max((w[k] for _, k in inc[s]), default=0.0)))
 
-    lift = {}
+    rad = max(int(math.ceil(blur_sigma)), 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rad + 1, 2 * rad + 1))
+    lift, strong = {}, {}
     for _, k in [item for s in conflicted for item in inc[s]]:
         if k in lift:
             continue
@@ -117,9 +122,12 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
         pos = mp["hp"] & (sc > mean_s[k])
         L = np.zeros(sc.shape, np.float32)
         L[pos] = (sc[pos] - mean_s[k]).astype(np.float32)
-        if blur_sigma > 0.0:
-            L = cv2.GaussianBlur(L, (0, 0), blur_sigma, borderType=cv2.BORDER_CONSTANT)
-        lift[k] = L
+        dil = cv2.dilate(L, kernel)
+        blur = cv2.GaussianBlur(L, (0, 0), max(float(blur_sigma), 1.0), borderType=cv2.BORDER_CONSTANT)
+        lift[k] = (0.95 * dil + 0.05 * blur).astype(np.float32)
+        # Local maximum of raw score within rad px (for counting strong-peak support >= 0.5 * top)
+        sc_pos = np.where(mp["hp"], sc, 0.0).astype(np.float32)
+        strong[k] = (cv2.dilate(sc_pos, kernel) >= 0.5 * res[k]["peaks"][0]["score"]).astype(np.float32)
 
     world = dict(world)
     moved_sheets = []
@@ -142,11 +150,11 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
                 else:
                     M_lin = -A
                     M_t = t_nb - A @ d0
-                terms.append((lift[k], M_lin, M_t))
+                terms.append((lift[k], strong[k], M_lin, M_t))
             if not terms:
                 continue
             pts = []
-            for L, M_lin, M_t in terms:
+            for L, _, M_lin, M_t in terms:
                 H, W = L.shape
                 corners = np.array([[0, 0], [W - 1, 0], [0, H - 1], [W - 1, H - 1]], float)
                 pts.append(corners @ M_lin.T + M_t)
@@ -157,15 +165,24 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
             if W_box <= 0 or H_box <= 0 or W_box * H_box > 16_000_000:
                 continue
             acc = np.zeros((H_box, W_box), np.float32)
+            sup = np.zeros((H_box, W_box), np.float32)
             orig = np.array([x0, y0], float)
-            for L, M_lin, M_t in terms:
+            for L, S_k, M_lin, M_t in terms:
                 M_box = np.hstack([M_lin, (M_t - orig)[:, None]]).astype(np.float64)
                 acc += cv2.warpAffine(L, M_box, (W_box, H_box), flags=cv2.INTER_LINEAR, borderValue=0.0)
+                sup += cv2.warpAffine(S_k, M_box, (W_box, H_box), flags=cv2.INTER_NEAREST, borderValue=0.0)
             if float(acc.max()) <= 0.0:
                 continue
             iy, ix = np.unravel_index(int(np.argmax(acc)), acc.shape)
             t_new = np.array([x0 + ix, y0 + iy], float)
-            dist = float(np.hypot(*(t_new - np.asarray(world[s][2], float))))
+            t_old = np.asarray(world[s][2], float)
+            dist = float(np.hypot(*(t_new - t_old)))
+            if s in anchored:
+                ox, oy = int(round(t_old[0] - x0)), int(round(t_old[1] - y0))
+                sup_old = int(round(float(sup[oy, ox]))) if (0 <= ox < W_box and 0 <= oy < H_box) else 0
+                sup_new = int(round(float(sup[iy, ix])))
+                if sup_new <= max(sup_old, inlier_n[s]):
+                    continue
             if dist > 1.0 or s not in anchored:
                 world[s] = (world[s][0], world[s][1], t_new)
                 anchored.add(s)
@@ -205,7 +222,6 @@ def solve(Y, P, peak_r=3):
     log_Av = np.log([A_w[k] for k in keys])
     log = []
     sigma2_w = SIGMA2_FLOOR
-    sigma2_p1_init = SIGMA2_FLOOR
     world = None
     p1_rounds = 0
     for rnd in range(1, MAX_ROUNDS + 1):
@@ -216,8 +232,6 @@ def solve(Y, P, peak_r=3):
         r2_w = np.array([float(np.sum((top_c[k] - implied_c[k]) ** 2)) for k in keys])
         wv = np.array([w[k] for k in keys])
         sigma2_w = max(float((wv * r2_w).sum() / max(2.0 * wv.sum(), 1e-12)), SIGMA2_FLOOR)
-        if rnd == 1:
-            sigma2_p1_init = sigma2_w
         log_qn = np.log(qv0) - r2_w / (2.0 * sigma2_w) - math.log(2.0 * math.pi * sigma2_w)
         log_u = np.log1p(-qv0) - log_Av
         new = expit(log_qn - log_u)
@@ -235,12 +249,14 @@ def solve(Y, P, peak_r=3):
     if moved:
         log.append(f"    2-D map consensus repositioned: {', '.join(moved)}")
 
-    # --- Phase 2: re-read from 2-D match maps around the Phase 1 frame & settle ---
+    # --- Phase 2: re-read from 2-D match maps around the Phase 1/consensus frame & settle ---
     cur_sim = dict(top_sim)
     cur_c = dict(top_c)
     cur_sc = {k: float(res[k]["peaks"][0]["score"]) for k in keys}
-    # Start re-reading at a spread wide enough to reach 1-block periodic neighbours (Phase 1 round-1 spread)
-    sig2_read = max(sigma2_w, sigma2_p1_init / 4.0)
+    # Floor re-read spread at one street width squared so sharp 1-px peaks offset by a few px of paper stretch stay
+    # reachable on large graphs without oscillating back to distant bogus top peaks
+    read_floor = max(float(peak_r) ** 2, SIGMA2_FLOOR)
+    sig2_read = max(sigma2_w, read_floor)
     p2_rounds = 0
     for rnd in range(1, MAX_ROUNDS + 1):
         p2_rounds = rnd
@@ -249,19 +265,14 @@ def solve(Y, P, peak_r=3):
         for k in keys:
             if "map" not in res[k]:
                 continue
-            sim_n, c_n, sc_n = _reread_from_map(res[k], implied_c[k], sig2_read)
-            # Only snap off the top peak if the re-read spot sits above the map's chance background AND is at least
-            # half of the pair's own top peak (otherwise keep the top peak so true outliers stay flagged as outliers)
-            if sc_n >= 0.5 * res[k]["peaks"][0]["score"] and sc_n > mean_s[k]:
-                max_shift = max(max_shift, float(np.hypot(*(c_n - cur_c[k]))))
-                cur_sim[k], cur_c[k], cur_sc[k] = sim_n, c_n, sc_n
-            else:
-                max_shift = max(max_shift, float(np.hypot(*(top_c[k] - cur_c[k]))))
-                cur_sim[k], cur_c[k], cur_sc[k] = top_sim[k], top_c[k], float(res[k]["peaks"][0]["score"])
+            min_sc = max(0.5 * res[k]["peaks"][0]["score"], mean_s[k])
+            sim_n, c_n, sc_n = _reread_from_map(res[k], implied_c[k], sig2_read, min_score=min_sc)
+            max_shift = max(max_shift, float(np.hypot(*(c_n - cur_c[k]))))
+            cur_sim[k], cur_c[k], cur_sc[k] = sim_n, c_n, sc_n
 
+        # E-step first (evaluate weights at current sigma2_w so a distant fallback peak never poisons sigma2_w)
         r2_w = np.array([float(np.sum((cur_c[k] - implied_c[k]) ** 2)) for k in keys])
         wv = np.array([w[k] for k in keys])
-        sigma2_w = max(float((wv * r2_w).sum() / max(2.0 * wv.sum(), 1e-12)), SIGMA2_FLOOR)
         qv = np.array([float(np.clip(cur_sc[k] / (cur_sc[k] + med_t), Q_EPS, 1.0 - Q_EPS)) for k in keys])
         log_qn = np.log(qv) - r2_w / (2.0 * sigma2_w) - math.log(2.0 * math.pi * sigma2_w)
         log_u = np.log1p(-qv) - log_Av
@@ -269,9 +280,13 @@ def solve(Y, P, peak_r=3):
         change = float(np.max(np.abs(new - wv)))
         w = dict(zip(keys, (float(x) for x in new)))
 
+        # M-step: solve world with updated weights, then update sigma2_w from the updated inlier residuals
         step_edges = [dict(e, sim=cur_sim[k], w=w[k]) for e, k in zip(edges, keys)]
         world, _ = join.solve_shift(sheets, step_edges, sheets[0], P["rs"])
-        sig2_read = max(sigma2_w, SIGMA2_FLOOR)
+        implied_new = {k: join.apply_sim(join.relative(world, *k), res[k]["cb"][None])[0] for k in keys}
+        r2_new = np.array([float(np.sum((cur_c[k] - implied_new[k]) ** 2)) for k in keys])
+        sigma2_w = max(float((new * r2_new).sum() / max(2.0 * new.sum(), 1e-12)), SIGMA2_FLOOR)
+        sig2_read = max(sigma2_w, read_floor)
         if rnd <= 3 or (change < W_TOL and max_shift < SHIFT_TOL):
             log.append(f"    phase 2 round {rnd}: sigma {math.sqrt(sigma2_w) * d:.1f} page px, max weight change "
                        f"{change:.2e}, max shift change {max_shift * d:.1f} page px")

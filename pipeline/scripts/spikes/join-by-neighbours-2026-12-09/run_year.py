@@ -178,9 +178,10 @@ def working_scales(series, sheets):
     h_med = float(np.median(list(hs.values())))
     w = widths(series, sheets)
     base_sheets = [s for s in sheets if abs(hs[s] / h_med - 1.0) <= 0.1] or list(sheets)
+    base_set = set(base_sheets)
     med = float(np.median(np.concatenate([w[s] for s in base_sheets])))
     d_base = max(1, int(round(med / STREET_PX)))
-    ds = {s: max(1, int(round(d_base * hs[s] / h_med))) for s in sheets}
+    ds = {s: d_base if s in base_set else max(1, int(round(d_base * hs[s] / h_med))) for s in sheets}
     return d_base, ds, med
 
 

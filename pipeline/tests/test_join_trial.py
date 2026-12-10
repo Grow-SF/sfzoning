@@ -382,3 +382,213 @@ def test_page_matrix_mixed_dpi_scale():
     # Working pixel (0, 0) center of sheet s is at page px (4.5, 4.5); maps to working (10, 20) of root = (62.5, 122.5)
     p = M @ np.array([4.5, 4.5, 1.0])
     assert p[:2] == pytest.approx([62.5, 122.5])
+
+
+# ---------------------------------------------------------------- Regression tests (PR #85 review fixes)
+
+def test_frontier_sparse_allowed_n_rotated_and_end_to_end_mixture():
+    """`frontier_surface` computes `allowed_n` from kept-frame overlap (not sparse non-zero frontier support), works on
+    N/S sides and tilted sheets, and plugs cleanly into `mixture.solve` without collapsing outlier area `A_w`."""
+    # Sparse 140x140 sheets with mismatched tiny patches of ink (simulating an open-water corner like 1980 8-9)
+    a_sparse = np.zeros((140, 140), np.float32)
+    b_sparse = np.zeros((140, 140), np.float32)
+    a_sparse[110:130, 118:121] = 1.0
+    b_sparse[12:15, 10:35] = 1.0
+    ma = np.ones((140, 140), np.float32)
+    mb = np.ones((140, 140), np.float32)
+    fa = join.frontier_pics(a_sparse, ma, 3)["E"]
+    fb = join.frontier_pics(b_sparse, mb, 3)["W"]
+    res_sparse = join.pair_at(fa, ma, fb, mb, "E", 3, 0.0, 1.0, 0.0, ev="frontier", keep_map=True)
+    # Full half-plane overlap area of two 140x140 sheets is ~38k px^2; sparse cc > 0 alone would be < 2k px^2
+    assert res_sparse["allowed_n"] > 15_000
+
+    # End-to-end: plug real `pair_at(..., ev="frontier", keep_map=True)` results into `mixture.solve`
+    # 3-sheet triangle where 1-2 and 2-3 are strong real abutting seams and 1-3 is the weak sparse corner pair
+    world_h = _grid_image(140, 260, xs=[20, 46, 78, 110, 130, 154, 188, 224], ys=[20, 52, 86, 118], width=3)
+    s1 = np.zeros((140, 140), np.float32)
+    s1[:, :132] = world_h[:, :132]
+    s2 = np.zeros((140, 140), np.float32)
+    s2[:, 8:140] = world_h[:, 128:260]
+    res_12 = join.pair_at(join.frontier_pics(s1, ma, 3)["E"], ma, join.frontier_pics(s2, mb, 3)["W"], mb,
+                          "E", 3, 0.0, 1.0, 0.0, ev="frontier", keep_map=True)
+    # N/S abutting sheets with a 5 deg tilt on B
+    world_v = _grid_image(260, 180, xs=[20, 48, 86, 122, 156], ys=[20, 55, 92, 130, 168, 205, 240], width=3)
+    a_s = np.zeros((160, 180), np.float32)
+    a_s[:132, :] = world_v[:132, :]
+    b_n = np.zeros((160, 180), np.float32)
+    b_n[28:158, :] = world_v[128:258, :]
+    # Rotate B by +5 deg ccw (`join.warp` by -5 deg), so `th = +5 deg` warps B back onto A
+    b_rot, mb_rot = _rotate_image(b_n, 5.0)
+    fa_s = join.frontier_pics(a_s, np.ones_like(a_s), 3)["S"]
+    fb_n = join.frontier_pics(b_rot, mb_rot, 3)["N"]
+    res_ns = join.pair_at(fa_s, np.ones_like(a_s), fb_n, mb_rot, "S", 3, math.radians(5.0), 1.0, 0.0,
+                          ev="frontier", keep_map=True)
+    assert res_ns["peaks"], "frontier should recover tilted N/S abutting seam"
+    cx, cy = res_ns["peaks"][0]["centre"]
+    assert abs(cx - 90.0) <= 3.0 and abs(cy - 180.0) <= 3.0
+
+    # Feed real pair_at outputs directly into mixture.solve (verifying map dict shape/keys and outlier rejection)
+    res_23 = join.pair_at(join.frontier_pics(s1, ma, 3)["E"], ma, join.frontier_pics(s2, mb, 3)["W"], mb,
+                          "E", 3, 0.0, 1.0, 0.0, ev="frontier", keep_map=True)
+    res_all = {("1", "2"): res_12, ("2", "3"): res_23, ("1", "3"): res_sparse}
+    edges = [{"a": a, "b": b, "sim": res_all[(a, b)]["peaks"][0]["sim"], "pts": np.zeros((1, 2))} for a, b in res_all]
+    P = {"d": 10, "sheets": ["1", "2", "3"], "rs": {"1": (1.0, 0.0), "2": (1.0, 0.0), "3": (1.0, 0.0)},
+         "results": res_all}
+    world_sol, w_sol, _, _, _, _, _, _, _ = mixture.solve(_DummyYear(edges), P, peak_r=3)
+    assert w_sol[("1", "2")] > 0.95 and w_sol[("2", "3")] > 0.95
+    assert w_sol[("1", "3")] < 0.05
+    # Sheet 3 sits ~240 px east of sheet 1 (two 120-px shifts)
+    assert abs(world_sol["3"][2][0] - 240.0) <= 4.0
+
+
+def test_mixture_13_sheet_stretched_grid_converges_and_guards_anchored_sheets():
+    """13-sheet grid with 3.5-px paper stretch and periodic aliases converges cleanly (no Phase 2 oscillation), and an
+    already-anchored sheet touching a wide outlier bump is not pulled off its sharp 1-px real peak."""
+    # 3x4 grid (sheets 1..12) plus a degree-2 corner sheet 13 attached to 12 (strong sharp peak) and 8 (broad outlier)
+    sheets = [str(i) for i in range(1, 14)]
+    true_t = {}
+    for idx in range(12):
+        r, c = divmod(idx, 4)
+        true_t[str(idx + 1)] = np.array([c * 100.0, r * 100.0])
+    true_t["13"] = np.array([400.0, 200.0])
+    rs = {s: (1.0, 0.0) for s in sheets}
+    cb = np.array([25.0, 25.0])
+    off = np.array([150.0, 150.0])
+    o = np.zeros(2)
+
+    def make_res(peaks, sigma=0.9):
+        mp = _make_score_map(300, 300, off, o, peaks, bg=1e-4, sigma=sigma)
+        top_t, top_sc = peaks[0]
+        sim = (1.0, 0.0, top_t.copy())
+        return {
+            "ratio": 1.0, "turn": 0.0, "cb": cb, "allowed_n": 300 * 300,
+            "peaks": [{"sim": sim, "score": top_sc, "centre": top_t + cb}],
+            "map": mp,
+        }
+
+    res = {}
+    # Build all horizontal & vertical edges of the 3x4 grid
+    for r in range(3):
+        for c in range(4):
+            a = str(r * 4 + c + 1)
+            if c + 1 < 4:
+                b = str(r * 4 + c + 2)
+                dt = true_t[b] - true_t[a]
+                if (a, b) == ("6", "7"):
+                    # Periodic bogus top peak + true sharp peak shifted 3.5 px by paper stretch
+                    res[(a, b)] = make_res([(dt + np.array([45.0, 0.0]), 0.022), (dt + np.array([3.5, 0.0]), 0.019)])
+                else:
+                    res[(a, b)] = make_res([(dt, 0.025)])
+            if r + 1 < 3:
+                b = str((r + 1) * 4 + c + 1)
+                res[(a, b)] = make_res([(true_t[b] - true_t[a], 0.025)])
+
+    # Sheet 13: sharp 1-px real peak on 12-13, plus a wide sigma=8 outlier bump on 8-13 that would beat a 1-px peak
+    # under Gaussian-blur attenuation (56x penalty) but loses under max-dilation + strong-support guard
+    res[("12", "13")] = make_res([(true_t["13"] - true_t["12"], 0.020)], sigma=0.7)
+    res[("8", "13")] = make_res([(np.array([30.0, 20.0]), 0.008)], sigma=8.0)
+
+    edges = [{"a": a, "b": b, "sim": res[(a, b)]["peaks"][0]["sim"], "pts": np.zeros((1, 2))} for a, b in res]
+    P = {"d": 10, "sheets": sheets, "rs": rs, "results": res}
+    world, w, _, _, rounds, _, _, _, _ = mixture.solve(_DummyYear(edges), P, peak_r=3)
+
+    assert rounds < 25, f"Phase 2 should converge rapidly without oscillating (got {rounds} rounds)"
+    assert w[("8", "13")] < 0.01
+    assert w[("6", "7")] > 0.99
+    assert w[("12", "13")] > 0.99
+    for s in sheets:
+        assert np.hypot(*(world[s][2] - true_t[s])) < 4.0, f"sheet {s} drifted: {world[s][2]} vs {true_t[s]}"
+
+
+def test_solve_turns_boundary_climb_near_turn_max():
+    """`solve_turns` climbs back to a true peak right inside `TURN_MAX_DEG` even when the initial consensus estimate
+    overshoots `TURN_MAX_DEG` by a fraction of a degree."""
+    g = ["1", "2", "3"]
+    lab = {s: s for s in g}
+    # True turns: 1=0, 2=+0.4, 3=-59.5 -> rel(2, 3) = -59.9 deg (right inside TURN_MAX_DEG=60)
+    # Initial top peaks: 1-2 has +0.8 (slight noise), 1-3 has -59.5, 2-3 has bogus 0 deg top peak and true -59.9 peak
+    # Initial implied rel(2, 3) = -59.5 - 0.8 = -60.3 deg (just outside 60 deg by 0.3 deg)
+    c_12 = _curve_with_peaks([(0.8, 0.70)])
+    c_13 = _curve_with_peaks([(-59.5, 0.75)])
+    c_23 = _curve_with_peaks([(0.0, 0.35), (-59.9, 0.30)])
+    meas = {
+        ("1", "2"): (-math.radians(0.8), 0.70, c_12),
+        ("1", "3"): (-math.radians(-59.5), 0.75, c_13),
+        ("2", "3"): (-math.radians(0.0), 0.35, c_23),
+    }
+    out, _, rot_w, _ = run_nosweep.solve_turns(g, meas, lab)
+    assert abs(-math.degrees(out["3"][1]) - (-59.5)) < 1.0
+    assert rot_w[("2", "3")] > 0.9
+
+
+def test_working_scales_keeps_exact_d_base_within_ten_percent(monkeypatch):
+    """Sheets within ±10% of median height keep exact `d_base` (no spurious ±1 scale jitter), while genuine mixed-DPI
+    sheets outside that band scale proportionally."""
+    heights = {"1": 3200, "2": 3300, "3": 3480, "4": 3310, "12": 5400}
+    monkeypatch.setattr(run_year, "quarter", lambda key: 0)
+    monkeypatch.setattr(run_year.place_inputs, "frame_cut",
+                        lambda series, s: np.ones((heights[s], 2400), dtype=np.uint8))
+    monkeypatch.setattr(run_year, "widths", lambda series, sheets: {s: np.array([18.0, 18.0, 18.0]) for s in sheets})
+
+    d_base, ds, med = run_year.working_scales("1921", list(heights))
+    assert med == pytest.approx(18.0)
+    assert d_base == 6
+    # All sheets within ±10% of median height (3310) keep exact d_base = 6
+    for s in ("1", "2", "3", "4"):
+        assert ds[s] == d_base
+    # 1.63x taller high-DPI sheet scales to round(6 * 5400 / 3310) = 10
+    assert ds["12"] == 10
+
+
+def test_solve_held_mixed_dpi_three_sheet_graph():
+    """`s2_year.solve_held` accurately solves a 3-sheet graph where sheet 3 is scanned at a different DPI (r=0.6)."""
+    rng = np.random.default_rng(7)
+    sheets = ["1", "2", "3"]
+    M_true = {
+        "1": np.eye(3),
+        "2": join.sim_matrix((1.005, 0.004, np.array([1200.0, 20.0]))),
+        "3": join.sim_matrix((0.602, -0.008, np.array([600.0, 1100.0]))),
+    }
+
+    def make_corr(a, b, n=18):
+        # Points in b mapped to root, then inverse-mapped into a
+        pb = rng.uniform(200.0, 2000.0, size=(n, 2))
+        M_ba = np.linalg.inv(M_true[a]) @ M_true[b]
+        pa = pb @ M_ba[:2, :2].T + M_ba[:2, 2] + rng.normal(0.0, 1.2, size=(n, 2))
+        return pa, pb, np.ones(n)
+
+    corr = {("1", "2"): make_corr("1", "2"), ("1", "3"): make_corr("1", "3"), ("2", "3"): make_corr("2", "3")}
+    M_init = {
+        "1": np.eye(3),
+        "2": join.sim_matrix((1.0, 0.0, np.array([1190.0, 28.0]))),
+        "3": join.sim_matrix((0.6, 0.0, np.array([612.0, 1088.0]))),
+    }
+    hold = {"1": (1.0, 0.0), "2": (1.0, 0.0), "3": (0.6, 0.0)}
+    sig2 = s2_year.crossing_sigma2(corr, M_init)
+    M_sol = s2_year.solve_held(sheets, corr, "1", M_init, hold, s_rot=0.02, s_size=0.02, sigma2_c=sig2,
+                               radii={k: 60 for k in corr})
+    r3, th3, t3 = join.matrix_sim(M_sol["3"])
+    assert abs(r3 - 0.602) < 0.005
+    assert abs(th3 - (-0.008)) < 0.005
+    assert np.hypot(*(t3 - np.array([600.0, 1100.0]))) < 5.0
+
+
+def test_reread_from_map_min_score_skips_shoulder_pixels():
+    """`_reread_from_map` restricted by `min_score` lands on a valid nearby peak summit instead of picking a weak
+    shoulder pixel closer to `implied_c` (which previously tripped the post-hoc gate and caused 2-cycle oscillation)."""
+    off = np.array([50.0, 50.0])
+    o = np.zeros(2)
+    # Top peak far away at (40, 0) with score 1.0; true nearby peak at (4, 0) with score 0.65 and a shoulder at (2, 0)
+    # with score 0.45 (below 0.5 * top = 0.50)
+    mp = _make_score_map(100, 120, off, o, [(np.array([40.0, 0.0]), 1.0), (np.array([4.0, 0.0]), 0.65)],
+                         bg=1e-4, sigma=0.7)
+    # Explicitly place a shoulder pixel at (2, 0) -> col 52, row 50
+    mp["score"][50, 52] = 0.45
+    res = {
+        "ratio": 1.0, "turn": 0.0, "cb": np.zeros(2),
+        "peaks": [{"sim": (1.0, 0.0, np.array([40.0, 0.0])), "score": 1.0, "centre": np.array([40.0, 0.0])}],
+        "map": mp,
+    }
+    sim, centre, sc = mixture._reread_from_map(res, np.array([0.0, 0.0]), sigma2_w=9.0, min_score=0.5)
+    assert sc >= 0.5
+    assert abs(centre[0] - 4.0) < 0.6 and abs(centre[1] - 0.0) < 0.6

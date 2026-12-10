@@ -131,11 +131,14 @@ def solve_turns(g, meas, lab):
     def _run_em(bt_v, w_init):
         w = np.clip(w_init, 1e-3, 1.0)
         sig2 = floor2
-        for _ in range(mixture.MAX_ROUNDS):
+        for it in range(mixture.MAX_ROUNDS):
             sw = np.sqrt(np.maximum(w, 1e-12))
             xt = np.linalg.lstsq(A * sw[:, None], bt_v * sw, rcond=None)[0]
             res = A @ xt - bt_v
-            sig2 = max(float((w * res ** 2).sum() / max(w.sum(), 1e-12)), floor2)
+            if it == 0 and len(keys) > len(free):
+                sig2 = max((1.4826 * float(np.median(np.abs(res)))) ** 2, floor2)
+            else:
+                sig2 = max(float((w * res ** 2).sum() / max(w.sum(), 1e-12)), floor2)
             log_in = -0.5 * res ** 2 / sig2 - 0.5 * math.log(2.0 * math.pi * sig2)
             log_out = -math.log(span_rad)
             w_new = expit(log_in - log_out)
@@ -191,8 +194,9 @@ def solve_turns(g, meas, lab):
             a, b = e
             r = rows[e]
             rel = ((deg[b] - deg[a] + 90.0) % 180.0) - 90.0
-            k = int(round(rel / dth)) % nt
-            if in_band[k]:
+            if abs(rel) <= join.TURN_MAX_DEG + 2.0 * dth:
+                rel_c = float(np.clip(rel, -join.TURN_MAX_DEG, join.TURN_MAX_DEG))
+                k = int(round(rel_c / dth)) % nt
                 # Climb to the nearest local peak on the 1-D correlation curve within |ang| <= TURN_MAX_DEG
                 for _ in range(nt):
                     kl, kr = (k - 1) % nt, (k + 1) % nt
@@ -227,8 +231,9 @@ def solve_turns(g, meas, lab):
 def join_group(series, g, P, ex, T, lab):
     """Steps 2-3 for one group g of sheets (`nat` order, the first fixed).  Returns the group's record."""
     d, results = P["d"], P["results"]
+    d_root = P["ds"][g[0]]
     ge = [e for e in P["edges"] if e[0] in g and (e[0], e[1]) in results]
-    Pg = {"edges": ge, "sheets": g, "d": d, "ds": P["ds"], "pics": P["pics"], "rs": P["rs"], "phi": P["phi"],
+    Pg = {"edges": ge, "sheets": g, "d": d_root, "ds": P["ds"], "pics": P["pics"], "rs": P["rs"], "phi": P["phi"],
           "results": {(e[0], e[1]): results[(e[0], e[1])] for e in ge},
           "evidence": P["evidence"], "frontier_pics": P["frontier_pics"]}
     eds = [(e[0], e[1]) for e in ge]
@@ -570,7 +575,9 @@ def report(out, P, S):
     print("\nfinal crossing fit: sigma_c per round (page px, per coordinate): "
           + "; ".join(f"group {i + 1}: " + ", ".join(f"round {k} {v:.2f}" for k, v in G["sigma_c"].items())
                       for i, G in enumerate(S["groups"])))
-    print(f"hold: s_rot {math.degrees(P['s_rot']):.4f} deg, s_size {100 * P['s_size']:.4f} % (log)"
+    sz_str = "; ".join(f"group {i + 1} {100 * G.get('s_size', P['s_size']):.4f} %"
+                       for i, G in enumerate(S["groups"]))
+    print(f"hold: s_rot {math.degrees(P['s_rot']):.4f} deg, s_size {sz_str} (log)"
           + ("; " + "; ".join(P["floors"]) if P["floors"] else ""))
     print("\nsheets (relative to each group's first sheet): rotation deg ccw, size, position page px; Fourier-solved "
           "rotation and size; the final fit's correction (rotation deg, size %)")
