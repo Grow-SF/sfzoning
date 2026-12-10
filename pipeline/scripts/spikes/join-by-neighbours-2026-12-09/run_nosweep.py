@@ -147,9 +147,9 @@ def join_group(series, g, P, ex, T, lab):
     """Steps 2-3 for one group g of sheets (`nat` order, the first fixed).  Returns the group's record."""
     d, results = P["d"], P["results"]
     ge = [e for e in P["edges"] if e[0] in g and (e[0], e[1]) in results]
-    Pg = {"edges": ge, "sheets": g, "d": d, "pics": P["pics"], "rs": P["rs"], "phi": P["phi"],
+    Pg = {"edges": ge, "sheets": g, "d": d, "ds": P["ds"], "pics": P["pics"], "rs": P["rs"], "phi": P["phi"],
           "results": {(e[0], e[1]): results[(e[0], e[1])] for e in ge},
-          "evidence": P["evidence"], "edge_pics": P["edge_pics"]}
+          "evidence": P["evidence"], "frontier_pics": P["frontier_pics"]}
     eds = [(e[0], e[1]) for e in ge]
     ks = {s: P["pics"][s][2] for s in g}
     Y = run_year.Year(Pg)
@@ -238,7 +238,7 @@ def join_group(series, g, P, ex, T, lab):
             "mixture": mix, "no_tiles": broken, "fine_solve_skipped": fallback, "sigma_c": sig_c}
 
 
-def run(series, out, evidence="lines"):
+def run(series, out, evidence="auto"):
     T = {}
     t_all = time.perf_counter()
     sheets = series_sheets(series)
@@ -261,16 +261,11 @@ def run(series, out, evidence="lines"):
         pics = {s: (p, m, k) for s, p, m, k in ex.map(run_year.sheet_working, [(series, s, ds[s]) for s in joined])}
         T["street pictures"] = time.perf_counter() - t0
         print("way up (quarter turns to north up):", {lab[s]: pics[s][2] for s in joined}, flush=True)
-        edge_pics, edge_counts, edge_xy = {}, {}, {}
-        if evidence == "edge":
+        frontier_pics = {}
+        if evidence in ("auto", "frontier"):
             t0 = time.perf_counter()
-            for s, ep, cnt, bxy in ex.map(run_year.edge_working, [(series, s, ds[s], phi[s]) for s in joined]):
-                edge_pics[s], edge_counts[s], edge_xy[s] = ep, cnt, bxy
-            T["crossing pictures"] = time.perf_counter() - t0
-            print("evidence edge: boundary crossings per side / crossings inside the kept frame:", flush=True)
-            for s in joined:
-                c = edge_counts[s]
-                print(f"  {lab[s]:>3} ({s}): N {c['N']}, S {c['S']}, E {c['E']}, W {c['W']} of {c['all']}", flush=True)
+            frontier_pics = {s: join.frontier_pics(pics[s][0], pics[s][1], run_year.STREET_PX) for s in joined}
+            T["frontier pictures"] = time.perf_counter() - t0
         # step 1: each pair's rotation measured at unit working scale; then solved by mixture EM
         t0 = time.perf_counter()
         jobs = [(a, b, sa, sb, pics[a][0], pics[a][1], phi[a], pics[b][0], pics[b][1], phi[b])
@@ -301,29 +296,47 @@ def run(series, out, evidence="lines"):
         print(f"hold on rotation s_rot {math.degrees(s_rot):.4f} deg (mixture EM), on size s_size {100 * s_size:.4f} %",
               flush=True)
         T["rotations and sizes"] = time.perf_counter() - t0
-        # step 2: each pair's match map at the solved sheets' relative rotation and size
+        # step 2: each pair's match map at the solved sheets' relative rotation and unit working scale
         t0 = time.perf_counter()
-        def ev_pics(a, b, sa, sb):
-            if evidence == "edge":
-                return (edge_pics[a][sa], edge_pics[a]["all"]), (edge_pics[b]["all"], edge_pics[b][sb])
-            return pics[a][0], pics[b][0]
 
-        jobs = [(a, b, sa, ev_pics(a, b, sa, sb)[0], pics[a][1], ev_pics(a, b, sa, sb)[1], pics[b][1],
-                 rs[b][1] - rs[a][1], rs[b][0] / rs[a][0], run_year.STREET_PX, phi[a], evidence)
-                for a, b, sa, sb in edges]
+        def run_maps(ev):
+            def ev_pics(a, b, sa, sb):
+                if ev == "frontier":
+                    return frontier_pics[a][sa], frontier_pics[b][sb]
+                return pics[a][0], pics[b][0]
+            jobs = [(a, b, sa, ev_pics(a, b, sa, sb)[0], pics[a][1], ev_pics(a, b, sa, sb)[1], pics[b][1],
+                     rs[b][1] - rs[a][1], rs[b][0] / rs[a][0], run_year.STREET_PX, phi[a], ev)
+                    for a, b, sa, sb in edges]
+            res_ev, fail_ev = {}, {}
+            for a, b, res in ex.map(run_year._map_job, jobs):
+                th_m, r_m, info = meas[(a, b)]
+                res.update(meas_turn=th_m, meas_ratio=r_m, turn_info=info, border=info["border"])
+                if not res["peaks"]:
+                    fail_ev[(a, b)] = "the match map has no positive spot on A's side: pair not used"
+                else:
+                    res_ev[(a, b)] = res
+            return res_ev, fail_ev
+
+        if evidence == "auto":
+            res_l, fail_l = run_maps("lines")
+            res_f, fail_f = run_maps("frontier")
+            ag_l = float(np.median([r["peaks"][0]["agree"] for r in res_l.values()])) if res_l else 0.0
+            ag_f = float(np.median([r["peaks"][0]["agree"] for r in res_f.values()])) if res_f else 0.0
+            evidence = "lines" if ag_l >= ag_f else "frontier"
+            results, failed = (res_l, fail_l) if evidence == "lines" else (res_f, fail_f)
+            print(f"auto evidence: median overlapping street agreement {ag_l:.3f} vs frontier correlation {ag_f:.3f} "
+                  f"-> {evidence}", flush=True)
+        else:
+            results, failed = run_maps(evidence)
         print(f"step 2, each pair's match map (evidence {evidence}):", flush=True)
-        results, failed = {}, {}
-        for a, b, res in ex.map(run_year._map_job, jobs):
-            th_m, r_m, info = meas[(a, b)]
-            res.update(meas_turn=th_m, meas_ratio=r_m, turn_info=info, border=info["border"])
-            if not res["peaks"]:
-                failed[(a, b)] = "the match map has no positive spot on A's side: pair not used"
-                print(f"  pair {lab[a]}-{lab[b]} ({a}-{b}): the match map has no positive spot: pair not used",
-                      flush=True)
+        for a, b, sa, sb in edges:
+            if (a, b) in failed:
+                print(f"  pair {lab[a]}-{lab[b]} ({a}-{b}): {failed[(a, b)]}", flush=True)
                 continue
-            results[(a, b)] = res
+            res = results[(a, b)]
             print(f"  {lab[a]:>3}-{lab[b]:<3} match map at the solved rotation {-math.degrees(res['turn']):+.2f} "
-                  f"deg ccw, size {res['ratio']:.4f}: top {res['peaks'][0]['score']:.4f}, runner-up "
+                  f"deg ccw, size {res['ratio']:.4f}: top {res['peaks'][0]['score']:.4f} "
+                  f"(agree {res['peaks'][0]['agree']:.3f}), runner-up "
                   f"{res['peaks'][1]['score'] if len(res['peaks']) > 1 else 0.0:.4f}; {res['seconds']:.2f} s",
                   flush=True)
         T["pairs"] = time.perf_counter() - t0
@@ -340,7 +353,7 @@ def run(series, out, evidence="lines"):
               + "; ".join(", ".join(lab[s] for s in g) for g in gs), flush=True)
     P = {"edges": edges, "sheets": joined, "d": d, "ds": ds, "median_width": med, "pics": pics, "results": results,
          "phi": phi, "rs": rs, "border": border, "meas": meas, "rot_w": rot_w, "s_rot": s_rot, "s_size": s_size,
-         "floors": floors, "evidence": evidence, "edge_pics": edge_pics}
+         "floors": floors, "evidence": evidence, "frontier_pics": frontier_pics}
     G = []
     with ProcessPoolExecutor(POOL) as ex:
         for i, g in enumerate(gs):
@@ -349,10 +362,12 @@ def run(series, out, evidence="lines"):
             G.append(join_group(series, g, P, ex, T, lab))
     M = {s: m for r in G for s, m in r["M"].items()}
     T["total before pictures"] = time.perf_counter() - t_all
+    # strip large 2-D match maps before pickling solve.pkl
+    slim_results = {e: {k: v for k, v in r.items() if k != "map"} for e, r in results.items()}
     S = {"series": series, "M": M, "groups": G, "not_joined": not_joined, "failed_pairs": failed, "labels": lab,
-         "edges": edges, "d": d, "median_width": med, "phi": phi, "way_up_quarters": {s: pics[s][2] for s in joined},
-         "pair_results": results, "T": T, "evidence": evidence, "boundary_counts": edge_counts,
-         "boundary_xy": edge_xy}
+         "edges": edges, "d": d, "ds": ds, "median_width": med, "phi": phi,
+         "way_up_quarters": {s: pics[s][2] for s in joined}, "pair_results": slim_results, "T": T,
+         "evidence": evidence}
     with open(out / "solve.pkl", "wb") as f:
         pickle.dump(S, f)
     report(out, P, S)
@@ -481,10 +496,10 @@ if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else ""
     args = dict(a.split("=", 1) for a in sys.argv[2:])
     if (what != "run" or "series" not in args or not set(args) <= {"series", "evidence"}
-            or args.get("evidence", "lines") not in ("lines", "edge")):
-        raise SystemExit("usage: run_nosweep.py run series=<S> [evidence=lines|edge]")
+            or args.get("evidence", "auto") not in ("auto", "lines", "frontier")):
+        raise SystemExit("usage: run_nosweep.py run series=<S> [evidence=auto|lines|frontier]")
     series = args["series"]
     out = run_year.out_dir(series) / "final"
     print("writing", out, flush=True)
     out.mkdir(parents=True, exist_ok=True)
-    run(series, out, args.get("evidence", "lines"))
+    run(series, out, args.get("evidence", "auto"))

@@ -200,7 +200,7 @@ def _turn_job(args):
 def _map_job(args):
     """Step 2 for one pair: its match map at the solved sheets' relative rotation th and size r (`join.pair_at`)."""
     a, b, side_a, pa, ma, pb, mb, th, r, peak_r, phi_a, ev = args
-    return a, b, join.pair_at(pa, ma, pb, mb, side_a, peak_r, th, r, phi_a, ev=ev)
+    return a, b, join.pair_at(pa, ma, pb, mb, side_a, peak_r, th, r, phi_a, ev=ev, keep_map=True)
 
 
 def boundary_flags(skel, keep, xy, width, phi_cw):

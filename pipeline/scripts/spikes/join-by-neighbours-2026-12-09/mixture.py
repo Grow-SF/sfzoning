@@ -117,9 +117,8 @@ def choose(Y, P, ex, peak_r):
     for (a, b) in w:
         implied = join.apply_sim(join.relative(world, a, b), res[(a, b)]["cb"][None])[0]
         sa, sb = side[(a, b)]
-        if ev == "edge":
-            ea, eb = P["edge_pics"][a], P["edge_pics"][b]
-            pa_, pb_ = (ea[sa], ea["all"]), (eb["all"], eb[sb])
+        if ev == "frontier":
+            pa_, pb_ = P["frontier_pics"][a][sa], P["frontier_pics"][b][sb]
         else:
             pa_, pb_ = pics[a][0], pics[b][0]
         jobs.append((a, b, sa, pa_, pics[a][1], pb_, pics[b][1],

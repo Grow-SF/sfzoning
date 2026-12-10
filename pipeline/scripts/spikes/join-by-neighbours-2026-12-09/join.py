@@ -340,11 +340,11 @@ def depth_at(par, t):
     return (par["smax_a"] - (par["smin_b"] + t[..., 0] * par["n"][0] + t[..., 1] * par["n"][1])) / par["Dmin"]
 
 
-def breadth_depth(s, ma, mw, phi_a, side_a):
-    """The breadth/depth factor over every shift (indexed as `Overlap`): b(d) = the overlap's length along A's joining
-    side / the shorter of the two kept frames' extents along it; t(d) = how far B reaches into A across that side /
-    the smaller of the two kept frames' depths across it (projections of the kept px, kept share over half, on A's
-    frame-turned side directions); factor = clip(b (1 - t), 0, 1).  Returns (factor, par)."""
+def depth_weight(s, ma, mw, phi_a, side_a):
+    """Shallow-overlap depth preference over every shift (indexed as `Overlap`): t(d) = how far B reaches into A
+    across A's joining side / the smaller of the two kept frames' depths across it; factor = clip(1 - t, 0, 1).
+    Does NOT penalise narrow along-side overlap (staggered neighbours like 8-9 or diagonal sections).  Returns
+    (factor, par)."""
     n, e = side_dirs(phi_a, side_a)
     ya, xa = np.nonzero(ma > 0.5)
     yb, xb = np.nonzero(mw > 0.5)
@@ -358,40 +358,103 @@ def breadth_depth(s, ma, mw, phi_a, side_a):
     H, W = s.N.shape
     ty = (np.arange(H) - s.off[1])[:, None]
     tx = (np.arange(W) - s.off[0])[None, :]
-    se = tx * e[0] + ty * e[1]
-    b = np.clip(np.minimum(par["amax_e"], par["bmax_e"] + se) - np.maximum(par["amin_e"], par["bmin_e"] + se),
-                0.0, None) / par["Lmin"]
     t = (par["smax_a"] - (par["smin_b"] + tx * n[0] + ty * n[1])) / par["Dmin"]
-    return np.clip(b * (1.0 - t), 0.0, 1.0), par
+    return np.clip(1.0 - t, 0.0, 1.0), par
+
+
+def frontier_pics(pic, mask, margin):
+    """Per side {N, S, E, W}: the outer street-skeleton frontier of the working street picture — every street px
+    (pic > 0 inside mask > 0.5) that has no street px strictly more than `margin` working px further toward that
+    side (one cumulative sum per side)."""
+    st = (pic > 0) & (mask > 0.5)
+    out = {}
+    for side in ("E", "W", "S", "N"):
+        ax = 1 if side in "EW" else 0
+        far = side in "ES"
+        cs = np.cumsum(np.flip(st, ax) if far else st, axis=ax, dtype=np.int32)
+        if far:
+            cs = np.flip(cs, ax)
+        n = st.shape[ax]
+        k = margin + 1
+        further = np.zeros_like(cs)
+        if k < n:
+            if ax == 1:
+                if far:
+                    further[:, :n - k] = cs[:, k:]
+                else:
+                    further[:, k:] = cs[:, :n - k]
+            else:
+                if far:
+                    further[:n - k, :] = cs[k:, :]
+                else:
+                    further[k:, :] = cs[:n - k, :]
+        out[side] = np.where(st & (further == 0), pic, 0.0).astype(np.float32)
+    return out
 
 
 def surface_at(a, ma, b, mb, side_a, th, r, phi_a):
-    """The match map of A and B turned by th and sized by r, at every shift: (Overlap with .score and .depth_par, B's
-    offset o in the turned picture, A's side rule's half-plane).  score = phase correlation x agreement x the
-    breadth/depth factor (`breadth_depth`) where the overlap is placeable, -inf elsewhere."""
+    """The overlapping-streets match map of A and B turned by th and sized by r, at every shift: (Overlap with
+    .score, .agree and .depth_par, B's offset o in the turned picture, A's side rule's half-plane).
+    score = phase correlation x street-ink agreement x shallow-depth weight (`depth_weight`) where placeable,
+    -inf elsewhere."""
     bw, mw, o = warp(b, mb, r, th)
     s = Overlap(a, ma, bw, mw)
     hp = half_plane(s, r * (rot(th) @ centroid(mb)) + o, centroid(ma), side_a)
-    score = np.where(s.N > 0, phase_surface(a, ma, bw, mw, float((mb * b).sum() / mb.sum())), -np.inf)
-    f, s.depth_par = breadth_depth(s, ma, mw, phi_a, side_a)
-    s.score = np.where(np.isfinite(score), score * agreement(a, ma, bw, mw) * f, score)
+    ph = phase_surface(a, ma, bw, mw, float((mb * b).sum() / mb.sum()))
+    ag = agreement(a, ma, bw, mw)
+    f, s.depth_par = depth_weight(s, ma, mw, phi_a, side_a)
+    s.agree = ag
+    s.score = np.where(s.N > 0, ph * ag * f, -np.inf)
     return s, o, hp
 
 
+class _FrontierSurface:
+    """Minimal shift-indexed map matching `Overlap`'s interface for `frontier_surface`."""
+
+    def __init__(self, score, off, depth_par):
+        self.score = score
+        self.agree = score
+        self.N = np.where(np.isfinite(score) & (score > 0), 1.0, 0.0)
+        self.off = off
+        self.depth_par = depth_par
+
+    def shift_of(self, ij):
+        return np.array([ij[1], ij[0]], float) - self.off
+
+    def index_of(self, t):
+        return np.array([t[1], t[0]], float) + self.off[::-1]
+
+
+def frontier_surface(fa, ma, fb, mb, side_a, th, r, phi_a):
+    """The abutting-boundary match map of A's outer street frontier on side_a against B's outer street frontier on
+    side_b (turned by th and sized by r), at every shift in one normalised FFT cross-correlation.  No phase whitening,
+    no empty-frame denominator dilution, no breadth penalty: only the side rule's half-plane."""
+    fb_w, mw, o = warp(fb, mb, r, th)
+    fa64 = np.asarray(fa, np.float64)
+    fb64 = np.asarray(fb_w, np.float64)
+    ha, wa = fa64.shape
+    hb, wb = fb64.shape
+    off = np.array([wb - 1, hb - 1], float)
+    sz = (sfft.next_fast_len(ha + hb - 1, real=True), sfft.next_fast_len(wa + wb - 1, real=True))
+    norm = math.sqrt(float((fa64 * fa64).sum()) * float((fb64 * fb64).sum()))
+    if norm > 0.0:
+        cc = sfft.irfft2(sfft.rfft2(fa64, sz, workers=WORKERS) * sfft.rfft2(fb64[::-1, ::-1], sz, workers=WORKERS),
+                         sz, workers=WORKERS)[:ha + hb - 1, :wa + wb - 1] / norm
+    else:
+        cc = np.zeros((ha + hb - 1, wa + wb - 1), np.float64)
+    dummy = type("_S", (), {"N": cc, "off": off})()
+    hp = half_plane(dummy, r * (rot(th) @ centroid(mb)) + o, centroid(ma), side_a)
+    _, dpar = depth_weight(dummy, ma, mw, phi_a, side_a)
+    score = np.where(cc > AGREE_FLOOR, cc, -np.inf)
+    return _FrontierSurface(score, off, dpar), o, hp
+
+
 def surface_for(ev, a, ma, b, mb, side_a, th, r, phi_a):
-    """The pair's match map by evidence ev.  "lines": `surface_at` on the street-line pictures a, b.  "edge": a = (A's
-    boundary-crossing picture for side_a, A's crossing picture), b = (B's crossing picture, B's boundary-crossing
-    picture for side_b): `surface_at`(A boundary, B all) + `surface_at`(A all, B boundary), added shift for shift (one
-    warp of B's mask, so the same shift coordinates); a shift unplaceable (-inf) in one map counts 0 there, in both
-    -inf.  Returns (Overlap with .score, .N = the larger N of the two, .depth_par; o; half-plane)."""
-    if ev == "lines":
-        return surface_at(a, ma, b, mb, side_a, th, r, phi_a)
-    s1, o, hp = surface_at(a[0], ma, b[0], mb, side_a, th, r, phi_a)
-    s2, _, _ = surface_at(a[1], ma, b[1], mb, side_a, th, r, phi_a)
-    f1, f2 = np.isfinite(s1.score), np.isfinite(s2.score)
-    s1.score = np.where(f1 | f2, np.where(f1, s1.score, 0.0) + np.where(f2, s2.score, 0.0), -np.inf)
-    s1.N = np.maximum(s1.N, s2.N)
-    return s1, o, hp
+    """The pair's match map by evidence ev: 'lines' (2-D overlapping street interiors) or 'frontier' (1-D abutting
+    outer street frontiers)."""
+    if ev == "frontier":
+        return frontier_surface(a, ma, b, mb, side_a, th, r, phi_a)
+    return surface_at(a, ma, b, mb, side_a, th, r, phi_a)
 
 
 def pair(a, ma, pha, b, mb, phb, side, peak_r, side_b=None):
@@ -417,22 +480,32 @@ def pair(a, ma, pha, b, mb, phb, side, peak_r, side_b=None):
             "seconds_surface": t2 - t1, "seconds": t2 - t0}
 
 
-def pair_at(a, ma, b, mb, side, peak_r, th, r, phi_a, ev="lines"):
+def pair_at(a, ma, b, mb, side, peak_r, th, r, phi_a, ev="lines", keep_map=False):
     """The match map of B on A at a GIVEN rotation th and size r (the solved sheets'; nothing measured here), its top
-    and runner-up: `pair` without `sheet_turn`; ev: the evidence (`surface_for`).  Returns the same dict less the
-    rotation measurement."""
+    and runner-up: `pair` without `sheet_turn`; ev: the evidence (`surface_for`).  When `keep_map` is True, also
+    returns the float32 match surface and shift metadata so Step 3 can re-read directly without recomputing FFTs."""
     t0 = time.perf_counter()
     s, o, hp = surface_for(ev, a, ma, b, mb, side, th, r, phi_a)
     cb = centroid(mb)
     plist = []
     for fi, fj, _, i, j in peaks(s.score, hp, peak_r, k=2):
         sim = (r, th, o + s.shift_of((fi, fj)))
-        plist.append({"sim": sim, "turn": th, "ratio": r, "score": float(s.score[i, j]), "N": float(s.N[i, j]),
+        plist.append({"sim": sim, "turn": th, "ratio": r, "score": float(s.score[i, j]),
+                      "agree": float(s.agree[i, j]), "N": float(s.N[i, j]),
                       "centre": apply_sim(sim, cb[None])[0]})
     t1 = time.perf_counter()
-    return {"sim": plist[0]["sim"] if plist else None, "peaks": plist, "turn": th, "ratio": r, "cb": cb,
-            "ca": centroid(ma), "allowed_n": int(np.count_nonzero(hp & np.isfinite(s.score))),
-            "seconds_surface": t1 - t0, "seconds": t1 - t0}
+    out = {"sim": plist[0]["sim"] if plist else None, "peaks": plist, "turn": th, "ratio": r, "cb": cb,
+           "ca": centroid(ma), "allowed_n": int(np.count_nonzero(hp & np.isfinite(s.score) & (s.score > 0))),
+           "seconds_surface": t1 - t0, "seconds": t1 - t0}
+    if keep_map:
+        out["map"] = {
+            "score": np.where(np.isfinite(s.score) & (s.score > 0), s.score, 0.0).astype(np.float32),
+            "hp": np.array(hp, dtype=bool),
+            "off": s.off.copy(),
+            "o": o.copy(),
+            "depth_par": s.depth_par,
+        }
+    return out
 
 
 # ---------------------------------------------------------------- the year: least squares and loops
