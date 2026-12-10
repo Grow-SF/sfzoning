@@ -36334,8 +36334,8 @@ stages:
       size: 4956939
     - path: data/frame/1980
       hash: md5
-      md5: 272bf986e23d7efcf03c0db03feacc5f.dir
-      size: 66123465
+      md5: c4d5b1ff4e4803d46fe4afe1a1fe82e8.dir
+      size: 66605308
       nfiles: 124
     - path: data/work/1980
       hash: md5
@@ -36452,8 +36452,8 @@ stages:
       size: 3495
     - path: src/sfzmaps/frame/__init__.py
       hash: md5
-      md5: b24767a697c4cd789f9fc281e315bedf
-      size: 1281
+      md5: 7808a93f3cd4ff7ea207f7beacc1e0e1
+      size: 1431
     - path: src/sfzmaps/frame/data.py
       hash: md5
       md5: c81d412ba5ad751aeb2c5345f01d76c1
@@ -36549,13 +36549,13 @@ stages:
     outs:
     - path: data/find/runs/all-pieces/sheets/1980
       hash: md5
-      md5: 148c8ff545d4c025e8a635b2376336f4.dir
-      size: 153820994
+      md5: a3a1f99d936da44e39e8948308aebe46.dir
+      size: 152698785
       nfiles: 26
     - path: data/streets/1980
       hash: md5
-      md5: c5d20d5c2bca3ecf60d178229b9e4d7b.dir
-      size: 38441356
+      md5: 8ad91289ddc3f8c1071b210644332e1f.dir
+      size: 38441100
       nfiles: 26
   publish-1968:
     cmd: uv run --frozen sfzmaps stage publish-1968
