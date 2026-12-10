@@ -163,9 +163,9 @@ def join_group(series, g, P, ex, T, lab):
     after = Y.closures(cyc)
     print(f"mixture step ({ts:.1f} s solve, {tf:.1f} s final matches):")
     print("\n".join(clog))
-    # one similarity per sheet from full-detail tiles
+    # one similarity per sheet from matched crossings, starting from the weighted mixture placement
     t0 = time.perf_counter()
-    world = Y.solve()[0]
+    world = mix["world"]
     ds = P["ds"]
     d_root = ds[g[0]]
     M = {s: run_year.page_matrix(world[s], d_root, ds[s]) for s in g}
