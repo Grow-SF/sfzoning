@@ -802,4 +802,337 @@ def test_solve_shift_and_stdlib_graph_helpers():
     assert msg is not None and "3" in msg
 
 
+def test_sheet_neighbours_csv_integrity(monkeypatch):
+    """Every series in `inputs/sheet_neighbours.csv` references valid non-duplicate map sheets, has valid/consistent
+    cardinal sides with no self-loops, forms a single connected component, and covers all pre- and post-1980 series."""
+    import csv
+    from pathlib import Path
+    from sfzmaps import config
+    from sfzmaps.place import streets as place_streets
+
+    monkeypatch.setattr(config, "INPUTS_DIR", Path(__file__).resolve().parents[1] / "inputs")
+    valid_sides = set(join.OPP)
+    by_series: dict[str, list[dict[str, str]]] = {}
+    with open(config.INPUTS_DIR / "sheet_neighbours.csv", newline="") as f:
+        for row in csv.DictReader(f):
+            assert row["side"] in valid_sides, f"invalid side in {row}"
+            assert row["sheet"] != row["neighbour"], f"self-loop in {row}"
+            by_series.setdefault(row["series"], []).append(row)
+
+    expected_series = {
+        "1921", "1929", "1935", "1948", "1960", "1964", "1968", "1972", "1975", "1980",
+        "1980-1990-zoning", "1980-1990-height", "1980-1990-su",
+        "1990-1996-zoning", "1990-1996-height", "1990-1996-su",
+        "1996-2000-zoning", "1996-2000-height", "1996-2000-su",
+        "2000-digital-zoning", "2000-digital-height", "2000-digital-su",
+    }
+    assert expected_series.issubset(by_series), f"missing series: {expected_series - set(by_series)}"
+
+    for series, rows in sorted(by_series.items()):
+        valid_sheets = place_streets.series_sheets(series)
+        edges = run_year.neighbour_edges(series, valid_sheets)
+        assert edges, f"{series}: empty edges"
+        # Enforce zero duplicate (sheet, neighbour) rows and exact reciprocal rows across every series;
+        # orthogonal grid series (1960+) also always have opposite cardinal sides on reciprocal rows, while
+        # pre-1960 maps include diagonal sections (e.g. Section 8 at ~45 deg) that meet non-opposite sides.
+        seen: dict[tuple[str, str], str] = {}
+        for r in rows:
+            pair = (r["sheet"], r["neighbour"])
+            assert pair not in seen, f"{series}: duplicate neighbour row {pair}"
+            seen[pair] = r["side"]
+        for (a, b), side in seen.items():
+            assert (b, a) in seen, f"{series}: missing reciprocal row for {a}->{b}"
+            if series not in {"1921", "1929", "1935", "1948"}:
+                assert seen[(b, a)] == join.OPP[side], (
+                    f"{series}: inconsistent sides ({a}->{b}={side}, {b}->{a}={seen[(b, a)]})"
+                )
+        used = sorted({x for a, b, _, _ in edges for x in (a, b)}, key=run_year.nat)
+        comps = run_year.groups(used, edges)
+        assert len(comps) == 1, f"{series}: expected 1 connected component, got {len(comps)}: {comps}"
+
+
+def test_mixture_consensus_rescues_conflicted_corner_root():
+    """When `sheets[0]` (the gauge-fixing root, e.g. degree-2 corner Sheet 1 on 1990-1996-zoning) is pulled onto a
+    bogus peak in Phase 1 while the remaining sheets form a consistent inlier core, `_consensus_2d` repositions the
+    root onto the core and re-zeros the gauge at `sheets[0]`."""
+    sheets = ["1", "2", "3", "4", "5", "6"]
+    true_t = {
+        "1": np.array([0.0, 0.0]),
+        "2": np.array([-100.0, 0.0]),
+        "3": np.array([-200.0, 0.0]),
+        "4": np.array([-200.0, 100.0]),
+        "5": np.array([-100.0, 100.0]),
+        "6": np.array([0.0, 100.0]),
+    }
+    rs = {s: (1.0, 0.0) for s in sheets}
+    cb = np.array([25.0, 25.0])
+    off = np.array([250.0, 250.0])
+    o = np.zeros(2)
+
+    def make_res(peaks):
+        mp = _make_score_map(500, 500, off, o, peaks, bg=1e-4, sigma=1.0)
+        pks = [{"sim": (1.0, 0.0, t.copy()), "score": sc, "centre": t + cb} for t, sc in peaks]
+        return {"ratio": 1.0, "turn": 0.0, "cb": cb, "allowed_n": 500 * 500, "peaks": pks, "map": mp}
+
+    res = {
+        # Consistent 5-sheet core {2, 3, 4, 5, 6}
+        ("2", "3"): make_res([(true_t["3"] - true_t["2"], 0.50)]),
+        ("3", "4"): make_res([(true_t["4"] - true_t["3"], 0.50)]),
+        ("4", "5"): make_res([(true_t["5"] - true_t["4"], 0.50)]),
+        ("5", "6"): make_res([(true_t["6"] - true_t["5"], 0.50)]),
+        ("2", "5"): make_res([(true_t["5"] - true_t["2"], 0.50)]),
+        # Corner root "1": strong periodic seam 1-2 (tight runner-up -> low Phase 1 distinctness) vs weak bogus 1-6
+        ("1", "2"): make_res([(true_t["2"] - true_t["1"], 0.45),
+                              (true_t["2"] - true_t["1"] + np.array([30.0, 0.0]), 0.44)]),
+        ("1", "6"): make_res([(true_t["6"] - true_t["1"] + np.array([-80.0, 0.0]), 0.14),
+                              (true_t["6"] - true_t["1"], 0.11)]),
+    }
+    edges = [{"a": a, "b": b, "sim": res[(a, b)]["peaks"][0]["sim"], "pts": np.zeros((1, 2))} for a, b in res]
+    P = {"d": 10, "sheets": sheets, "rs": rs, "results": res}
+    world, w, _, _, _, _, _, _, _ = mixture.solve(_DummyYear(edges), P, peak_r=3)
+
+    assert np.allclose(world["1"][2], [0.0, 0.0], atol=1e-6)
+    for s in sheets:
+        assert np.hypot(*(world[s][2] - true_t[s])) < 2.0, f"sheet {s} displaced: {world[s][2]} vs {true_t[s]}"
+    assert w[("1", "2")] > 0.99 and w[("1", "6")] > 0.99
+
+
+def test_sheet_turn_scale_profile_and_resolve_sheet_scales():
+    """`sheet_turn` records a 1-D `scale_profile` peaking at the true photocopy/scan zoom factor while keeping `C[0]`
+    on the full unit-scale band, and greedy `resolve_sheet_scales` recovers a zoomed sheet without double-counting."""
+    # Build a synthetic overlapping street grid and zoom sheet B by 1.10x (so B-to-A scale = 1/1.10 = 0.909)
+    world = _grid_image(260, 360, xs=[20, 48, 82, 114, 148, 178, 212, 246, 280, 318],
+                        ys=[20, 52, 88, 126, 162, 198, 234], width=3)
+    a = world[:, :220].copy()
+    b_raw = world[:, 120:340].copy()
+    b_zoom, mb_zoom, _ = join.warp(b_raw, np.ones_like(b_raw), 1.10, 0.0)
+    b_zoom = (b_zoom > 0.3).astype(np.float32)
+    mb_zoom = (mb_zoom > 0.5).astype(np.float32)
+    ma = np.ones_like(a)
+
+    th, r, info = join.sheet_turn(a, ma, 0.0, b_zoom, mb_zoom, 0.0, "E", "W")
+    assert r == 1.0
+    assert info["pad_k"] > 0 and len(info["scale_profile"]) == 2 * info["pad_k"] + 1
+    pk = info["pad_k"]
+    # For B zoomed by 1.10x, scale_B_to_A = 1/1.10 => profile[::-1] peaks at r_B = 1/1.10 (delta ~ -log(1.10)/D_RHO)
+    sp_b = info["scale_profile"][::-1]
+    bi = int(np.argmax(sp_b))
+    r_est = math.exp((bi - pk) * fingerprint.D_RHO)
+    assert abs(r_est - 1.0 / 1.10) < 0.03, f"expected ~0.909, got {r_est:.4f}"
+    assert sp_b[bi] > sp_b[pk]
+
+    # Build a 4-sheet chain A-B-C-D where B is zoomed by 1.10x and A, C, D are at 1.0x (so normal sheet C has
+    # degree 2 and exercises `shifted_profile` preventing double-counting), plus a tiny-image guard check.
+    tiny = np.zeros((8, 8), np.float32)
+    th_tiny, r_tiny, info_tiny = join.sheet_turn(tiny, np.ones_like(tiny), 0.0, tiny, np.ones_like(tiny), 0.0, "E", "W")
+    assert th_tiny == 0.0 and r_tiny == 1.0 and info_tiny["pad_k"] == 0
+
+    c = world[:, 140:360].copy()
+    d_img = world[:, 140:360].copy()
+    mc, md = np.ones_like(c), np.ones_like(d_img)
+    th_bc, _, info_bc = join.sheet_turn(b_zoom, mb_zoom, 0.0, c, mc, 0.0, "E", "W")
+    th_cd, _, info_cd = join.sheet_turn(c, mc, 0.0, d_img, md, 0.0, "E", "W")
+    edges = [("A", "B", "E", "W"), ("B", "C", "E", "W"), ("C", "D", "E", "W")]
+    pics = {"A": (a, ma, 0), "B": (b_zoom, mb_zoom, 0), "C": (c, mc, 0), "D": (d_img, md, 0)}
+    phi = {s: 0.0 for s in ("A", "B", "C", "D")}
+    rs = {s: (1.0, 0.0) for s in ("A", "B", "C", "D")}
+    meas = {("A", "B"): (th, 1.0, info), ("B", "C"): (th_bc, 1.0, info_bc), ("C", "D"): (th_cd, 1.0, info_cd)}
+    results = {
+        ("A", "B"): dict(join.pair_at(a, ma, b_zoom, mb_zoom, "E", 3, 0.0, 1.0, 0.0, ev="lines", keep_map=True), ev="lines", score_scale=1.0),
+        ("B", "C"): dict(join.pair_at(b_zoom, mb_zoom, c, mc, "E", 3, 0.0, 1.0, 0.0, ev="lines", keep_map=True), ev="lines", score_scale=1.0),
+        ("C", "D"): dict(join.pair_at(c, mc, d_img, md, "E", 3, 0.0, 1.0, 0.0, ev="lines", keep_map=True), ev="lines", score_scale=1.0),
+    }
+    failed = {}
+
+    class _SyncEx:
+        def map(self, fn, iterable):
+            return [fn(x) for x in iterable]
+
+    updated = run_nosweep.resolve_sheet_scales(
+        edges, ["A", "B", "C", "D"], rs, meas, "lines", pics, {}, phi, results, failed, _SyncEx(),
+        {s: s for s in ("A", "B", "C", "D")},
+    )
+    assert updated == ["B"]
+    assert abs(rs["B"][0] - 1.0 / 1.10) < 0.03
+    assert rs["A"][0] == pytest.approx(1.0) and rs["C"][0] == pytest.approx(1.0) and rs["D"][0] == pytest.approx(1.0)
+
+    # When the first sheet in `nat` order (`"1"`) is the zoomed sheet, gauge renormalization keeps `rs[g[0]][0] == 1.0`
+    edges_g0 = [("1", "2", "E", "W"), ("1", "3", "E", "W"), ("3", "4", "E", "W")]
+    pics_g0 = {"1": (b_zoom, mb_zoom, 0), "2": (a, ma, 0), "3": (c, mc, 0), "4": (d_img, md, 0)}
+    phi_g0 = {s: 0.0 for s in ("1", "2", "3", "4")}
+    rs_g0 = {s: (1.0, 0.0) for s in ("1", "2", "3", "4")}
+    th_12, _, info_12 = join.sheet_turn(b_zoom, mb_zoom, 0.0, a, ma, 0.0, "E", "W")
+    meas_g0 = {("1", "2"): (th_12, 1.0, info_12), ("1", "3"): (th_bc, 1.0, info_bc), ("3", "4"): (th_cd, 1.0, info_cd)}
+    results_g0 = {
+        ("1", "2"): dict(join.pair_at(b_zoom, mb_zoom, a, ma, "E", 3, 0.0, 1.0, 0.0, ev="lines", keep_map=True), ev="lines", score_scale=1.0),
+        ("1", "3"): dict(join.pair_at(b_zoom, mb_zoom, c, mc, "E", 3, 0.0, 1.0, 0.0, ev="lines", keep_map=True), ev="lines", score_scale=1.0),
+        ("3", "4"): dict(join.pair_at(c, mc, d_img, md, "E", 3, 0.0, 1.0, 0.0, ev="lines", keep_map=True), ev="lines", score_scale=1.0),
+    }
+    updated_g0 = run_nosweep.resolve_sheet_scales(
+        edges_g0, ["1", "2", "3", "4"], rs_g0, meas_g0, "lines", pics_g0, {}, phi_g0, results_g0, {}, _SyncEx(),
+        {s: s for s in ("1", "2", "3", "4")},
+    )
+    assert updated_g0 == ["1"]
+    assert rs_g0["1"][0] == pytest.approx(1.0)
+    assert abs(rs_g0["2"][0] - 1.10) < 0.04 and abs(rs_g0["3"][0] - 1.10) < 0.04
+
+
+def test_auto_evidence_sbr_and_mixed_pair_fallback():
+    """`_select_auto_evidence` picks `lines` vs `frontier` by median SBR, rescues both weak and `fail_l` abutting
+    pairs using `frontier` scaled by the series median `lines` mean (not the broken pair's noisy mean), and tags
+    per-edge `ev` / `score_scale`."""
+    off = np.array([100.0, 100.0])
+    o = np.zeros(2)
+
+    def _pair_res(peak_sc, bg, agree, ev_name):
+        mp = _make_score_map(200, 200, off, o, [(np.array([10.0, 0.0]), peak_sc)], bg=bg, sigma=1.0)
+        return {
+            "peaks": [{"sim": (1.0, 0.0, np.array([10.0, 0.0])), "score": peak_sc, "agree": agree, "centre": np.zeros(2)}],
+            "map": mp, "ev": ev_name, "score_scale": 1.0,
+        }
+
+    # 2 overlapping pairs ("0","1"), ("1","2") with strong lines SBR (~99) vs weak frontier SBR (~10),
+    # 1 abutting pair ("2","3") with weak lines SBR (~10) vs strong frontier SBR (~59),
+    # 1 abutting pair ("3","4") that failed in lines (fail_l) vs strong frontier SBR (~59).
+    res_l = {
+        ("0", "1"): _pair_res(0.40, 0.004, 0.72, "lines"),
+        ("1", "2"): _pair_res(0.40, 0.004, 0.70, "lines"),
+        ("2", "3"): _pair_res(0.08, 0.008, 0.20, "lines"),
+    }
+    fail_l = {("3", "4"): "no positive spot"}
+    res_f = {
+        ("0", "1"): _pair_res(0.10, 0.010, 0.28, "frontier"),
+        ("1", "2"): _pair_res(0.10, 0.010, 0.30, "frontier"),
+        ("2", "3"): _pair_res(0.30, 0.005, 0.65, "frontier"),
+        ("3", "4"): _pair_res(0.30, 0.005, 0.65, "frontier"),
+    }
+    lab = {s: s for s in ("0", "1", "2", "3", "4")}
+    ev, results, failed = run_nosweep._select_auto_evidence(res_l, fail_l, res_f, {}, lab)
+    assert ev == "lines"
+    assert results[("0", "1")]["ev"] == "lines" and results[("1", "2")]["ev"] == "lines"
+    assert results[("2", "3")]["ev"] == "frontier" and results[("2", "3")]["score_scale"] > 0.0
+    assert ("3", "4") in results and ("3", "4") not in failed and results[("3", "4")]["ev"] == "frontier"
+    # Both rescued pairs share the same median-ml scaling factor (independent of ("2","3")'s noisy lines map)
+    assert results[("2", "3")]["score_scale"] == pytest.approx(results[("3", "4")]["score_scale"])
+
+
+def test_mixture_consensus_2d_does_not_strand_non_core_sheets():
+    """An unconflicted sheet in a secondary Phase-1 component (`1-2` strong, detached from `core={3,4,5,6}`)
+    propagates onto `core` through its boundary neighbour instead of being stranded at `[0, 0]`."""
+    sheets = ["1", "2", "3", "4", "5", "6"]
+    true_t = {
+        "1": np.array([0.0, 0.0]),
+        "2": np.array([100.0, 0.0]),
+        "3": np.array([200.0, 0.0]),
+        "4": np.array([300.0, 0.0]),
+        "5": np.array([300.0, 100.0]),
+        "6": np.array([200.0, 100.0]),
+    }
+    rs = {s: (1.0, 0.0) for s in sheets}
+    cb = np.array([25.0, 25.0])
+    off = np.array([250.0, 250.0])
+    o = np.zeros(2)
+
+    def make_res(peaks):
+        mp = _make_score_map(500, 500, off, o, peaks, bg=1e-4, sigma=1.0)
+        pks = [{"sim": (1.0, 0.0, t.copy()), "score": sc, "centre": t + cb} for t, sc in peaks]
+        return {"ratio": 1.0, "turn": 0.0, "cb": cb, "allowed_n": 500 * 500, "peaks": pks, "map": mp}
+
+    res = {
+        ("1", "2"): make_res([(true_t["2"] - true_t["1"], 0.60)]),
+        ("3", "4"): make_res([(true_t["4"] - true_t["3"], 0.60)]),
+        ("4", "5"): make_res([(true_t["5"] - true_t["4"], 0.60)]),
+        ("5", "6"): make_res([(true_t["6"] - true_t["5"], 0.60)]),
+        ("3", "6"): make_res([(true_t["6"] - true_t["3"], 0.60)]),
+        ("2", "3"): make_res([(true_t["3"] - true_t["2"], 0.50)]),
+        ("2", "6"): make_res([(true_t["6"] - true_t["2"], 0.50)]),
+    }
+    keys = list(res)
+    mean_s = {k: 1e-3 for k in keys}
+    # Simulate Phase 1 leaving {1, 2} detached by 180 px from core {3, 4, 5, 6}, with w[(1,2)]=0.99 and cut edges <0.5
+    world0 = {
+        s: (1.0, 0.0, true_t[s].copy() if s in {"1", "2"} else true_t[s] + np.array([180.0, 0.0]))
+        for s in sheets
+    }
+    w0 = {k: (0.05 if k in {("2", "3"), ("2", "6")} else 0.99) for k in keys}
+    world_out, moved = mixture._consensus_2d(sheets, keys, world0, w0, res, mean_s, rs, blur_sigma=3.0)
+    assert "1" in moved and "2" in moved
+    assert np.allclose(world_out["1"][2], [0.0, 0.0], atol=1e-6)
+    for s in sheets:
+        assert np.hypot(*(world_out[s][2] - true_t[s])) < 2.0, f"sheet {s} stranded: {world_out[s][2]} vs {true_t[s]}"
+
+
+def test_mixture_consensus_cuts_repairs_bridged_rigid_blocks():
+    """When two multi-sheet Phase-1 rigid blocks are bridged by a single bogus inlier edge while 2+ outlier cut edges
+    agree on the true rigid block shift, `_consensus_cuts` shifts the entire block cleanly (covering both `b in small`
+    and `a in small` / `root in small` with non-unit `rs`, and ignoring unrelated disconnected components)."""
+    sheets = ["1", "2", "3", "4"]
+    true_t = {
+        "1": np.array([0.0, 0.0]),
+        "2": np.array([100.0, 0.0]),
+        "3": np.array([100.0, 100.0]),
+        "4": np.array([0.0, 100.0]),
+    }
+    rs = {s: (1.0, 0.0) for s in sheets}
+    cb = np.array([25.0, 25.0])
+    off = np.array([250.0, 250.0])
+    o = np.zeros(2)
+
+    def make_res(peaks):
+        mp = _make_score_map(500, 500, off, o, peaks, bg=1e-4, sigma=1.0)
+        pks = [{"sim": (1.0, 0.0, t.copy()), "score": sc, "centre": t + cb} for t, sc in peaks]
+        return {"ratio": 1.0, "turn": 0.0, "cb": cb, "allowed_n": 500 * 500, "peaks": pks, "map": mp}
+
+    res = {
+        ("1", "2"): make_res([(true_t["2"] - true_t["1"], 0.60)]),
+        ("3", "4"): make_res([(true_t["4"] - true_t["3"], 0.60)]),
+        ("1", "4"): make_res([(true_t["4"] - true_t["1"] + np.array([0.0, -70.0]), 0.30),
+                              (true_t["4"] - true_t["1"], 0.20)]),
+        ("2", "3"): make_res([(true_t["3"] - true_t["2"], 0.45),
+                              (true_t["3"] - true_t["2"] + np.array([40.0, 0.0]), 0.44)]),
+        ("1", "3"): make_res([(true_t["3"] - true_t["1"], 0.40),
+                              (true_t["3"] - true_t["1"] + np.array([40.0, 0.0]), 0.39)]),
+    }
+    edges = [{"a": a, "b": b, "sim": res[(a, b)]["peaks"][0]["sim"], "pts": np.zeros((1, 2))} for a, b in res]
+    P = {"d": 10, "sheets": sheets, "rs": rs, "results": res}
+    world, w, _, _, _, _, _, _, _ = mixture.solve(_DummyYear(edges), P, peak_r=3)
+
+    for s in sheets:
+        assert np.hypot(*(world[s][2] - true_t[s])) < 2.0, f"sheet {s} displaced: {world[s][2]} vs {true_t[s]}"
+    assert w[("2", "3")] > 0.99 and w[("1", "3")] > 0.99 and w[("1", "4")] > 0.99
+
+    # Direct `_consensus_cuts` check with `root in small` (`a in small`), non-unit `rs`, AND a third disconnected
+    # component `{6, 7}` 5000 px away linked by an outlier edge `(1, 6)` (must not blow the warp bounding box).
+    sheets2 = ["1", "2", "3", "4", "5", "6", "7"]
+    true2 = {
+        "1": np.array([0.0, 0.0]), "2": np.array([80.0, 0.0]),
+        "3": np.array([0.0, 90.0]), "4": np.array([80.0, 90.0]), "5": np.array([160.0, 90.0]),
+        "6": np.array([5000.0, 5000.0]), "7": np.array([5080.0, 5000.0]),
+    }
+    rs2 = {s: (1.05, 0.0) if s in {"1", "2"} else (1.0, 0.0) for s in sheets2}
+    res2 = {}
+    for a, b, shift_err in [
+        ("1", "2", np.zeros(2)), ("3", "4", np.zeros(2)), ("4", "5", np.zeros(2)), ("6", "7", np.zeros(2)),
+        ("1", "3", np.array([0.0, -50.0])), ("2", "4", np.zeros(2)), ("1", "4", np.zeros(2)), ("1", "6", np.zeros(2)),
+    ]:
+        # local shift in A's coords = (t_b - t_a) / r_a
+        d_local = (true2[b] - true2[a]) / rs2[a][0]
+        pks = [(d_local + shift_err / rs2[a][0], 0.45)]
+        if np.hypot(*shift_err) > 0:
+            pks.append((d_local, 0.30))
+        res2[(a, b)] = make_res(pks)
+    # Place small={1, 2} 50 px higher (as bridged by bogus 1-3) while big={3, 4, 5} stays at true2
+    world2 = {s: (rs2[s][0], 0.0, true2[s] + (np.array([0.0, 50.0]) if s in {"1", "2"} else np.zeros(2))) for s in sheets2}
+    world2 = {s: (v[0], v[1], v[2] - world2["1"][2]) for s, v in world2.items()}
+    w2 = {k: (0.99 if k in {("1", "2"), ("3", "4"), ("4", "5"), ("6", "7"), ("1", "3")} else 0.05) for k in res2}
+    out2, moved2, rep2 = mixture._consensus_cuts(
+        sheets2, list(res2), world2, w2, res2, {k: 1e-3 for k in res2}, rs2, blur_sigma=3.0,
+    )
+    assert set(moved2) == {"1", "2"} and ("2", "4") in rep2 and ("1", "4") in rep2
+    assert np.allclose(out2["1"][2], [0.0, 0.0], atol=1e-6)
+    for s in ("1", "2", "3", "4", "5"):
+        assert np.hypot(*(out2[s][2] - true2[s])) < 2.0, f"sheet {s} displaced: {out2[s][2]} vs {true2[s]}"
+
+
+
 

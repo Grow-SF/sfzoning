@@ -276,6 +276,197 @@ def solve_turns(g, meas, lab):
     return out, math.sqrt(sig2), rot_w, notes
 
 
+def _sbr_and_mean(res):
+    """Signal-to-background ratio (`top / mean_positive`) and positive-spot mean of a pair's Step 2 match map."""
+    mp = res.get("map")
+    if mp is None or not res.get("peaks"):
+        return 0.0, 0.0
+    sc = mp["score"]
+    pos = mp["hp"] & (sc > 0)
+    mu = float(sc[pos].mean()) if pos.any() else 0.0
+    return (float(res["peaks"][0]["score"]) / mu if mu > 0 else 0.0), mu
+
+
+def _select_auto_evidence(res_l, fail_l, res_f, fail_f, lab):
+    """Choose `lines` vs `frontier` by median signal-to-background ratio, and in mixed-format `lines` series
+    (e.g. `1980-1990-su`), rescue abutting pairs whose `frontier` map clearly beats a weak or failed `lines` map."""
+    sbr_l_map = {e: _sbr_and_mean(r) for e, r in res_l.items()}
+    sbr_f_map = {e: _sbr_and_mean(r) for e, r in res_f.items()}
+    sbr_l = float(np.median([v[0] for v in sbr_l_map.values()])) if sbr_l_map else 0.0
+    sbr_f = float(np.median([v[0] for v in sbr_f_map.values()])) if sbr_f_map else 0.0
+    evidence = "lines" if sbr_l >= sbr_f else "frontier"
+    results = dict(res_l if evidence == "lines" else res_f)
+    failed = dict(fail_l if evidence == "lines" else fail_f)
+    print(f"auto evidence: median signal-to-background lines {sbr_l:.1f} vs frontier {sbr_f:.1f} -> {evidence}",
+          flush=True)
+    if evidence == "lines":
+        pos_ml = [v[1] for v in sbr_l_map.values() if v[1] > 0]
+        med_ml = float(np.median(pos_ml)) if pos_ml else 0.0
+        candidates = list(results) + [e for e in fail_l if e in res_f]
+        for e in candidates:
+            if e not in res_f:
+                continue
+            sl, _ = sbr_l_map.get(e, (0.0, 0.0))
+            sf, mf = sbr_f_map[e]
+            af = float(res_f[e]["peaks"][0]["agree"])
+            if sf > sl and af >= 0.50 and sl < 25.0 and mf > 0:
+                k_sc = (med_ml / mf) if med_ml > 0 else 1.0
+                rf = dict(res_f[e], ev="frontier", score_scale=k_sc)
+                rf["peaks"] = [dict(p, score=float(p["score"]) * k_sc) for p in rf["peaks"]]
+                if "map" in rf:
+                    rf["map"] = dict(rf["map"], score=(rf["map"]["score"] * k_sc).astype(np.float32))
+                results[e] = rf
+                failed.pop(e, None)
+                print(f"  mixed pair {lab[e[0]]}-{lab[e[1]]}: using frontier (SBR {sf:.1f} vs lines {sl:.1f}, "
+                      f"agree {af:.3f})", flush=True)
+    return evidence, results, failed
+
+
+def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, results, failed, ex, lab):
+    """Detect photocopy/scan-zoomed pages whose working scale deviates >3% from unit scale (e.g. 1980-1990-height
+    sheets printed at +-8-10% magnification on the same flatbed, or 1921 sheets 4 & 10).  Uses the 1-D log-scale
+    profiles already computed in Step 1's single 2-D FFT greedily best-first (updating each accepted sheet's scale and
+    re-centering its neighbours' profiles before checking the next sheet so a normal sheet bordered by zoomed
+    neighbours is never double-counted).  Each candidate is verified directly against its Step 2 match maps
+    (`current scale` vs `r_cand`) and accepted only when spatial street agreement improves decisively (>1.5x median
+    score across >=2 incident edges).  Updates `rs`, `results`, and `failed` in place and returns updated sheet ids."""
+    all_inc_by = {s: [] for s in joined}
+    inc_by = {s: [] for s in joined}
+    for a, b, sa, sb in edges:
+        all_inc_by[a].append((a, b, sa, sb))
+        all_inc_by[b].append((a, b, sa, sb))
+        info = meas[(a, b)][2]
+        sp = info.get("scale_profile")
+        pk = int(info.get("pad_k", 0))
+        if sp is None or pk <= 0 or len(sp) != 2 * pk + 1:
+            continue
+        inc_by[a].append((a, b, sa, sb, b, np.asarray(sp, dtype=np.float64), pk))
+        inc_by[b].append((a, b, sa, sb, a, np.asarray(sp[::-1], dtype=np.float64), pk))
+
+    def ev_pics(a, b, sa, sb, edge_ev):
+        if edge_ev == "frontier":
+            return frontier_pics[a][sa], frontier_pics[b][sb]
+        return pics[a][0], pics[b][0]
+
+    def _job_for(a, b, sa, sb, ra, rb):
+        r0 = results.get((a, b))
+        edge_ev = r0.get("ev", ev) if r0 else ev
+        sc = float(r0.get("score_scale", 1.0)) if r0 else 1.0
+        pa, pb = ev_pics(a, b, sa, sb, edge_ev)
+        job = (a, b, sa, pa, pics[a][1], pb, pics[b][1],
+               rs[b][1] - rs[a][1], rb / ra, run_year.STREET_PX, phi[a], edge_ev)
+        return job, edge_ev, sc
+
+    def _apply_scale(res, edge_ev, sc):
+        res = dict(res, ev=edge_ev, score_scale=sc)
+        if sc != 1.0:
+            res["peaks"] = [dict(p, score=float(p["score"]) * sc) for p in res["peaks"]]
+            if "map" in res:
+                res["map"] = dict(res["map"], score=(res["map"]["score"] * sc).astype(np.float32))
+        return res
+
+    def shifted_profile(sp, pk, r_nb):
+        # sp[pk + delta] is correlation at r_s / r_nb = exp(+delta * D_RHO), i.e. r_s = r_nb * exp(+delta * D_RHO).
+        # Resample onto grid idx = pk + delta_s where r_s = exp(+delta_s * D_RHO) => delta = delta_s - log(r_nb)/D_RHO.
+        shift = math.log(r_nb) / fingerprint.D_RHO
+        idx = np.arange(len(sp), dtype=np.float64) - shift
+        return np.interp(idx, np.arange(len(sp), dtype=np.float64), sp, left=0.0, right=0.0)
+
+    accepted = set()
+    rejected = set()
+    while True:
+        cands = []
+        for s in joined:
+            if s in accepted or s in rejected:
+                continue
+            inc = inc_by[s]
+            if len(inc) < 2:
+                continue
+            pk = inc[0][6]
+            if any(item[6] != pk for item in inc):
+                continue
+            arr = np.asarray([shifted_profile(item[5], pk, rs[item[4]][0]) for item in inc], dtype=np.float64)
+            mean_p = arr.mean(axis=0)
+            bi = int(np.argmax(mean_p))
+            fbi = float(bi)
+            if 0 < bi < len(mean_p) - 1:
+                fbi += join._parabola(float(mean_p[bi - 1]), float(mean_p[bi]), float(mean_p[bi + 1]))
+            r_cand = math.exp((fbi - pk) * fingerprint.D_RHO)
+            if abs(math.log(r_cand / rs[s][0])) <= 0.03:
+                continue
+            cur_i = int(np.clip(round(pk + math.log(rs[s][0]) / fingerprint.D_RHO), 0, len(mean_p) - 1))
+            gains = arr[:, bi] / np.maximum(arr[:, cur_i], 1e-9)
+            n_imp = int((gains > 1.0).sum())
+            if n_imp < max(2, len(inc) - 1) or float(np.median(gains)) <= 1.05:
+                continue
+            # Prefer unanimous sheets (all incident edges improve), then highest min gain, then highest median gain
+            cands.append(((n_imp == len(inc), float(gains.min()), float(np.median(gains))), s, r_cand, inc))
+        if not cands:
+            break
+        cands.sort(key=lambda item: item[0], reverse=True)
+        _, s, r_cand, inc = cands[0]
+        # Direct spatial verification (H0: current scale already in `results` vs H1: r_cand)
+        trial_jobs, trial_meta, base_scores = [], {}, []
+        for a, b, sa, sb, _, _, _ in inc:
+            ra = r_cand if s == a else rs[a][0]
+            rb = r_cand if s == b else rs[b][0]
+            job, edge_ev, sc = _job_for(a, b, sa, sb, ra, rb)
+            trial_jobs.append(job)
+            trial_meta[(a, b)] = (edge_ev, sc)
+            r0 = results.get((a, b))
+            base_scores.append(float(r0["peaks"][0]["score"]) if (r0 and r0["peaks"]) else 0.0)
+        trial_res = {}
+        cand_scores = []
+        for a, b, res in ex.map(run_year._map_job, trial_jobs):
+            edge_ev, sc = trial_meta[(a, b)]
+            res = _apply_scale(res, edge_ev, sc)
+            trial_res[(a, b)] = res
+            cand_scores.append(float(res["peaks"][0]["score"]) if res["peaks"] else 0.0)
+        med0 = float(np.median(base_scores))
+        med1 = float(np.median(cand_scores))
+        improved = sum(1 for sc1, sc0 in zip(cand_scores, base_scores) if sc1 > sc0)
+        if med1 > 1.5 * max(med0, 1e-12) and improved >= 2:
+            accepted.add(s)
+            rs[s] = (r_cand, rs[s][1])
+            ratio = med1 / max(med0, 1e-12)
+            print(f"  scale outlier detected: {lab[s]} working scale {r_cand:.4f} (Step 2 match score {ratio:.2f}x)",
+                  flush=True)
+            # Also refresh any incident edges excluded from `inc` (e.g. `pad_k <= 0`) so no edge keeps stale `ratio=1.0`
+            extra_jobs, extra_meta = [], {}
+            for a, b, sa, sb in all_inc_by[s]:
+                if (a, b) in trial_res:
+                    continue
+                job, edge_ev, sc = _job_for(a, b, sa, sb, rs[a][0], rs[b][0])
+                extra_jobs.append(job)
+                extra_meta[(a, b)] = (edge_ev, sc)
+            if extra_jobs:
+                for a, b, res in ex.map(run_year._map_job, extra_jobs):
+                    edge_ev, sc = extra_meta[(a, b)]
+                    trial_res[(a, b)] = _apply_scale(res, edge_ev, sc)
+            for (a, b), res in trial_res.items():
+                th_m, r_m, info = meas[(a, b)]
+                res.update(meas_turn=th_m, meas_ratio=r_m, turn_info=info, border=info["border"])
+                if not res["peaks"]:
+                    results.pop((a, b), None)
+                    failed[(a, b)] = "the match map has no positive spot on A's side: pair not used"
+                else:
+                    failed.pop((a, b), None)
+                    results[(a, b)] = res
+        else:
+            rejected.add(s)
+
+    if not accepted:
+        return []
+    # Re-normalize each surviving group's scale gauge so the group's first sheet stays at working size 1.0
+    surviving_edges = [e for e in edges if (e[0], e[1]) in results] or edges
+    for g in run_year.groups(joined, surviving_edges):
+        r0 = rs[g[0]][0]
+        if abs(r0 - 1.0) > 1e-9:
+            for u in g:
+                rs[u] = (rs[u][0] / r0, rs[u][1])
+    return sorted(accepted, key=run_year.nat)
+
+
 def join_group(series, g, P, ex, T, lab):
     """Steps 2-3 for one group g of sheets (`nat` order, the first fixed).  Returns the group's record."""
     d, results = P["d"], P["results"]
@@ -466,7 +657,8 @@ def run(series, out, evidence="auto"):
             res_ev, fail_ev = {}, {}
             for a, b, res in ex.map(run_year._map_job, jobs):
                 th_m, r_m, info = meas[(a, b)]
-                res.update(meas_turn=th_m, meas_ratio=r_m, turn_info=info, border=info["border"])
+                res.update(meas_turn=th_m, meas_ratio=r_m, turn_info=info, border=info["border"],
+                           ev=ev, score_scale=1.0)
                 if not res["peaks"]:
                     fail_ev[(a, b)] = "the match map has no positive spot on A's side: pair not used"
                 else:
@@ -476,14 +668,10 @@ def run(series, out, evidence="auto"):
         if evidence == "auto":
             res_l, fail_l = run_maps("lines")
             res_f, fail_f = run_maps("frontier")
-            ag_l = float(np.median([r["peaks"][0]["agree"] for r in res_l.values()])) if res_l else 0.0
-            ag_f = float(np.median([r["peaks"][0]["agree"] for r in res_f.values()])) if res_f else 0.0
-            evidence = "lines" if ag_l >= ag_f else "frontier"
-            results, failed = (res_l, fail_l) if evidence == "lines" else (res_f, fail_f)
-            print(f"auto evidence: median overlapping street agreement {ag_l:.3f} vs frontier correlation {ag_f:.3f} "
-                  f"-> {evidence}", flush=True)
+            evidence, results, failed = _select_auto_evidence(res_l, fail_l, res_f, fail_f, lab)
         else:
             results, failed = run_maps(evidence)
+        resolve_sheet_scales(edges, joined, rs, meas, evidence, pics, frontier_pics, phi, results, failed, ex, lab)
         print(f"step 2, each pair's match map (evidence {evidence}):", flush=True)
         for a, b, sa, sb in edges:
             if (a, b) in failed:

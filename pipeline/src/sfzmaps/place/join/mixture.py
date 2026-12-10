@@ -89,6 +89,140 @@ def _reread_from_map(res, implied_c, sigma2_w, min_score=0.0):
     return sim, centre, float(score[i, j])
 
 
+def _consensus_cuts(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
+    """Rigid-block 2-D map consensus across bridge cuts of the Phase-1 inlier graph.
+
+    When a single bogus Phase-1 edge bridges two multi-sheet rigid components (e.g. a 4-sheet quadrant vs the rest of
+    the city on 2000-digital-su) while >= 1 outlier edges cross the same cut, single-sheet `_consensus_2d` cannot move
+    either side because every endpoint is anchored inside its own component.  For each bridge edge of the Phase-1
+    inlier graph whose removal splits the component into two blocks of size >= 2, sum the dilated excess match maps of
+    ALL graph edges crossing that cut as a function of the smaller block's rigid shift `dt`, and apply `dt` iff it
+    strictly increases the count of strongly agreeing (>= 0.5 * top) cut edges."""
+    root = sheets[0]
+    in_adj = {s: [] for s in sheets}
+    in_edges = []
+    for k in keys:
+        if w[k] >= 0.5:
+            in_adj[k[0]].append((k[1], k))
+            in_adj[k[1]].append((k[0], k))
+            in_edges.append(k)
+    if not in_edges:
+        return world, [], []
+
+    def _comp_without(start, skip_k):
+        comp, stack = {start}, [start]
+        while stack:
+            u = stack.pop()
+            for nb, ek in in_adj[u]:
+                if ek == skip_k or nb in comp:
+                    continue
+                comp.add(nb)
+                stack.append(nb)
+        return comp
+
+    # Find bridge cuts separating two blocks each of size >= 2 with at least one Phase-1 outlier crossing the cut
+    cuts = []
+    seen_cuts = set()
+    for bk in in_edges:
+        ca = _comp_without(bk[0], bk)
+        if bk[1] in ca:
+            continue
+        cb = _comp_without(bk[1], bk)
+        if len(ca) < 2 or len(cb) < 2:
+            continue
+        small, big = (ca, cb) if len(ca) <= len(cb) else (cb, ca)
+        sig = frozenset(small)
+        if sig in seen_cuts:
+            continue
+        seen_cuts.add(sig)
+        cut_edges = [k for k in keys if "map" in res[k]
+                     and ((k[0] in small and k[1] in big) or (k[1] in small and k[0] in big))]
+        if len(cut_edges) >= 2 and any(w[k] < 0.5 for k in cut_edges):
+            cuts.append((small, cut_edges))
+    if not cuts:
+        return world, [], []
+
+    rad = max(int(math.ceil(blur_sigma)), 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rad + 1, 2 * rad + 1))
+    world = dict(world)
+    best = None
+    for small, cut_edges in cuts:
+        terms = []
+        for k in cut_edges:
+            mp = res[k]["map"]
+            sc = mp["score"]
+            pos = mp["hp"] & (sc > mean_s[k])
+            L = np.zeros(sc.shape, np.float32)
+            L[pos] = (sc[pos] - mean_s[k]).astype(np.float32)
+            dil = cv2.dilate(L, kernel)
+            blur = cv2.GaussianBlur(L, (0, 0), max(float(blur_sigma), 1.0), borderType=cv2.BORDER_CONSTANT)
+            lift_k = (0.95 * dil + 0.05 * blur).astype(np.float32)
+            sc_pos = np.where(mp["hp"], sc, 0.0).astype(np.float32)
+            strong_k = (cv2.dilate(sc_pos, kernel) >= 0.5 * res[k]["peaks"][0]["score"]).astype(np.float32)
+            a, b = k
+            ra, tha = rs[a]
+            A = ra * join.rot(tha)
+            d0 = mp["o"] - mp["off"]
+            cur_diff = np.asarray(world[b][2], float) - np.asarray(world[a][2], float)
+            # If b in small: new (t_b + dt) - t_a = A (d0 + xy) => dt = A xy + (A d0 - cur_diff)
+            # If a in small: new t_b - (t_a + dt) = A (d0 + xy) => dt = -A xy + (cur_diff - A d0)
+            if b in small:
+                M_lin = A
+                M_t = A @ d0 - cur_diff
+            else:
+                M_lin = -A
+                M_t = cur_diff - A @ d0
+            terms.append((lift_k, strong_k, M_lin, M_t))
+        pts = []
+        for L, _, M_lin, M_t in terms:
+            H, W = L.shape
+            corners = np.array([[0, 0], [W - 1, 0], [0, H - 1], [W - 1, H - 1]], float)
+            pts.append(corners @ M_lin.T + M_t)
+        all_p = np.vstack(pts)
+        x0, y0 = np.floor(all_p.min(0)).astype(int)
+        x1, y1 = np.ceil(all_p.max(0)).astype(int) + 1
+        W_box, H_box = int(x1 - x0), int(y1 - y0)
+        if W_box <= 0 or H_box <= 0 or W_box * H_box > 16_000_000:
+            continue
+        acc = np.zeros((H_box, W_box), np.float32)
+        sup = np.zeros((H_box, W_box), np.float32)
+        orig = np.array([x0, y0], float)
+        for L, S_k, M_lin, M_t in terms:
+            M_box = np.hstack([M_lin, (M_t - orig)[:, None]]).astype(np.float64)
+            acc += cv2.warpAffine(L, M_box, (W_box, H_box), flags=cv2.INTER_LINEAR, borderValue=0.0)
+            sup += cv2.warpAffine(S_k, M_box, (W_box, H_box), flags=cv2.INTER_NEAREST, borderValue=0.0)
+        if float(acc.max()) <= 0.0:
+            continue
+        iy, ix = np.unravel_index(int(np.argmax(acc)), acc.shape)
+        dt = np.array([x0 + ix, y0 + iy], float)
+        ox, oy = int(round(-x0)), int(round(-y0))
+        sup_old = int(round(float(sup[oy, ox]))) if (0 <= ox < W_box and 0 <= oy < H_box) else 0
+        sup_new = int(round(float(sup[iy, ix])))
+        if sup_new > max(sup_old, 1) and float(np.hypot(*dt)) > 1.0:
+            # Coarse-to-fine: break ties in support gain by larger rigid block size first
+            rank = (sup_new - sup_old, len(small), sup_new, float(acc[iy, ix]))
+            if best is None or rank > best[0]:
+                best = (rank, small, dt, cut_edges, terms, sup_old)
+    if best is None:
+        return world, [], []
+    _, small, dt, cut_edges, terms, sup_old = best
+    repaired = []
+    for k, (_, S_k, M_lin, M_t) in zip(cut_edges, terms):
+        # Evaluate S_k at dt via inverse affine map
+        p_inv = np.linalg.solve(M_lin, dt - M_t)
+        px, py = int(round(p_inv[0])), int(round(p_inv[1]))
+        if 0 <= py < S_k.shape[0] and 0 <= px < S_k.shape[1] and S_k[py, px] > 0.5:
+            repaired.append(k)
+    if len(repaired) <= max(sup_old, 1):
+        return world, [], []
+    for s in small:
+        world[s] = (world[s][0], world[s][1], np.asarray(world[s][2], float) + dt)
+    t_root = np.asarray(world[root][2], float)
+    if float(np.hypot(*t_root)) > 0.0:
+        world = {s: (world[s][0], world[s][1], np.asarray(world[s][2], float) - t_root) for s in sheets}
+    return world, sorted(small), repaired
+
+
 def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
     """2-D map consensus: for any non-root sheet touching a Phase 1 outlier (w < 0.5), sum the width-invariant
     dilated excess match score max(score - mean_s, 0) of its incident edges whose other endpoint is anchored, warped
@@ -105,14 +239,34 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
         inc[k[0]].append((k[1], k))
         inc[k[1]].append((k[0], k))
     inlier_n = {s: sum(1 for _, k in inc[s] if w[k] >= 0.5) for s in sheets}
-    conflicted = [s for s in sheets if s != root and any(w[k] < 0.5 for _, k in inc[s])]
+    # Find the largest connected component of the Phase-1 inlier graph so every anchored sheet shares one
+    # consistent coordinate frame.  `root` is only an arbitrary gauge-fixing sheet (often a degree-2 corner sheet
+    # like Sheet 1), so it is anchored only if it belongs to the strong core — not merely because it is `sheets[0]`.
+    seen_c, comps = set(), []
+    for s0 in sheets:
+        if s0 in seen_c:
+            continue
+        comp, stack = set(), [s0]
+        seen_c.add(s0)
+        while stack:
+            u = stack.pop()
+            comp.add(u)
+            for nb, k in inc[u]:
+                if w[k] >= 0.5 and nb not in seen_c:
+                    seen_c.add(nb)
+                    stack.append(nb)
+        comps.append(comp)
+    core = max(comps, key=lambda c: (len(c), root in c))
+    # Include both sheets touching Phase-1 outliers and sheets in secondary non-core Phase-1 components so
+    # an unconflicted neighbour inside a detached component propagates onto `core` instead of being stranded.
+    conflicted = [s for s in sheets if (s not in core and inc[s]) or any(w[k] < 0.5 for _, k in inc[s])]
     if not conflicted:
         return world, []
-    # Anchored = root, unconflicted sheet with an inlier, or conflicted sheet whose majority (>= 2) of edges are
-    # Phase-1 inliers; a 1-inlier / 1-outlier degree-2 corner sheet stays unanchored so its stronger real seam can
-    # rescue it from a weak empty seam.
-    anchored = {root} | {s for s in sheets if inlier_n[s] > 0 and s not in conflicted}
-    anchored |= {s for s in conflicted if inlier_n[s] >= 2 and inlier_n[s] >= len(inc[s]) - inlier_n[s]}
+    anchored = {s for s in core if inlier_n[s] > 0 and s not in conflicted}
+    anchored |= {s for s in core if inlier_n[s] >= 2 and inlier_n[s] >= len(inc[s]) - inlier_n[s]}
+    if not anchored:
+        anchored = {root}
+        conflicted = [s for s in conflicted if s != root]
     conflicted.sort(key=lambda s: (s in anchored, inlier_n[s], max((w[k] for _, k in inc[s]), default=0.0)))
 
     rad = max(int(math.ceil(blur_sigma)), 1)
@@ -133,11 +287,21 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
         sc_pos = np.where(mp["hp"], sc, 0.0).astype(np.float32)
         strong[k] = (cv2.dilate(sc_pos, kernel) >= 0.5 * res[k]["peaks"][0]["score"]).astype(np.float32)
 
+    orig_anchored = set(anchored)
     world = dict(world)
     moved_sheets = []
     for _ in range(min(max(len(conflicted) + 2, 3), MAX_ROUNDS)):
         any_moved = False
-        for s in conflicted:
+        # Place unanchored sheets with the most currently-anchored neighbours (and strongest anchored peak) first
+        order = sorted(
+            conflicted,
+            key=lambda s: (
+                s in orig_anchored,
+                -sum(1 for nb, _ in inc[s] if nb in anchored),
+                -max((res[k]["peaks"][0]["score"] for nb, k in inc[s] if nb in anchored), default=0.0),
+            ),
+        )
+        for s in order:
             terms = []
             for nb, k in inc[s]:
                 if nb not in anchored:
@@ -181,7 +345,7 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
             t_new = np.array([x0 + ix, y0 + iy], float)
             t_old = np.asarray(world[s][2], float)
             dist = float(np.hypot(*(t_new - t_old)))
-            if s in anchored:
+            if s in orig_anchored:
                 ox, oy = int(round(t_old[0] - x0)), int(round(t_old[1] - y0))
                 sup_old = int(round(float(sup[oy, ox]))) if (0 <= ox < W_box and 0 <= oy < H_box) else 0
                 sup_new = int(round(float(sup[iy, ix])))
@@ -195,6 +359,10 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
                 any_moved = True
         if not any_moved:
             break
+    # Re-zero the gauge at `root` in case `root` itself was repositioned to match the consistent core.
+    t_root = np.asarray(world[root][2], float)
+    if float(np.hypot(*t_root)) > 0.0:
+        world = {s: (world[s][0], world[s][1], np.asarray(world[s][2], float) - t_root) for s in sheets}
     return world, moved_sheets
 
 
@@ -259,8 +427,22 @@ def solve(Y, P, peak_r=3):
         if change < W_TOL:
             break
 
-    # --- 2-D excess-score map consensus for sheets touching any Phase 1 outlier ---
+    # --- 2-D excess-score map consensus: rigid-block bridge cuts (greedy best-first), then conflicted sheets ---
     blur_sigma = max(math.sqrt(sigma2_w), float(peak_r))
+    for _ in range(len(sheets)):
+        world, cut_moved, repaired = _consensus_cuts(sheets, keys, world, w, res, mean_s, P["rs"], blur_sigma)
+        if not cut_moved:
+            break
+        log.append(f"    2-D map bridge-cut consensus shifted block: {', '.join(cut_moved)}")
+        w = dict(w)
+        for k in repaired:
+            w[k] = 1.0
+        # Drop any cut edge that was NOT repaired at the new rigid shift
+        rep_set = set(repaired)
+        blk_set = set(cut_moved)
+        for k in keys:
+            if ((k[0] in blk_set) != (k[1] in blk_set)) and k not in rep_set:
+                w[k] = 0.0
     world, moved = _consensus_2d(sheets, keys, world, w, res, mean_s, P["rs"], blur_sigma)
     if moved:
         log.append(f"    2-D map consensus repositioned: {', '.join(moved)}")
