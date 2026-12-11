@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 from sfzmaps.place import fingerprint
+from sfzmaps.place.join import anchor
 from sfzmaps.place.join import crossings as s2_year
 from sfzmaps.place.join import fourier as join
 from sfzmaps.place.join import mixture
@@ -1384,6 +1385,324 @@ def test_irls_log_scales_turn_from_c2_and_all_scale_stages():
     for s in ("4", "5"):
         assert rs_c[s][0] == pytest.approx(1.15, rel=0.04)
     assert all("C2" not in info for _, _, info in meas_c.values())
+
+
+# ---------------------------------------------------------------- today.npz coarse prior (`anchor.py`) tests
+
+def _synthetic_city_crossings(rng: np.random.Generator) -> np.ndarray:
+    """Synthetic SF-extent street crossing cloud (EPSG:2227 ft, y up) with dense Downtown and irregular east-side grid."""
+    pts = []
+    # Dense Downtown cluster (northwest/northeast quadrant)
+    for x in np.cumsum([5982000.0] + list(rng.uniform(220.0, 380.0, 42))):
+        for y in np.cumsum([2105000.0] + list(rng.uniform(240.0, 420.0, 35))):
+            pts.append((x + rng.normal(0, 12), y + rng.normal(0, 12)))
+    # East-side Bayview cluster near x ~ 6021000 (tests wrap_x unwrapping past Nx // 2!)
+    xs_east = np.cumsum([6013000.0] + list(rng.uniform(280.0, 520.0, 22)))
+    ys_east = np.cumsum([2087000.0] + list(rng.uniform(260.0, 480.0, 26)))
+    for x in xs_east:
+        for y in ys_east:
+            pts.append((x + rng.normal(0, 15), y + rng.normal(0, 15)))
+    # Southwest cluster
+    xs_sw = np.cumsum([5984000.0] + list(rng.uniform(260.0, 480.0, 32)))
+    ys_sw = np.cumsum([2088000.0] + list(rng.uniform(260.0, 460.0, 26)))
+    for x in xs_sw:
+        for y in ys_sw:
+            pts.append((x + rng.normal(0, 14), y + rng.normal(0, 14)))
+    return np.asarray(pts, dtype=np.float64)
+
+
+def _cut_sheet_from_city(
+    t_xy_down: np.ndarray,
+    box_ft: tuple[float, float, float, float],
+    scale: float,
+    ang_deg: float,
+    shape: tuple[int, int],
+    rng: np.random.Generator,
+    noise_ft: float = 8.0,
+    extra_n: int = 0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Extract crossings inside `box_ft = (x0, x1, y0, y1)` (y-down ft) and invert into a north-up page."""
+    x0, x1, y0, y1 = box_ft
+    m = (t_xy_down[:, 0] >= x0) & (t_xy_down[:, 0] <= x1) & (t_xy_down[:, 1] >= y0) & (t_xy_down[:, 1] <= y1)
+    pts = t_xy_down[m] + rng.normal(0.0, noise_ft, size=(int(m.sum()), 2))
+    cen_ft = np.array([(x0 + x1) / 2.0, (y0 + y1) / 2.0], dtype=np.float64)
+    c0 = np.array([shape[1] / 2.0, shape[0] / 2.0], dtype=np.float64)
+    ang = math.radians(ang_deg)
+    R = join.rot(ang)
+    # Forward: q = s * R @ (p - c0) + cen_ft  =>  p = (1/s) * R.T @ (q - cen_ft) + c0
+    cr = ((pts - cen_ft) @ R) / scale + c0
+    if extra_n > 0:
+        extra = np.column_stack([
+            rng.uniform(200.0, shape[1] - 200.0, extra_n),
+            rng.uniform(200.0, shape[0] - 200.0, extra_n),
+        ])
+        cr = np.vstack([cr, extra])
+    M_true = np.eye(3, dtype=np.float64)
+    M_true[:2, :2] = scale * R
+    M_true[:2, 2] = cen_ft - scale * (R @ c0)
+    return cr, M_true
+
+
+def test_anchor_city_index_east_side_unwrapping_and_icp_dedupe():
+    """`CityIndex` + `search_sheet` recovers a far-east sheet (past `Nx // 2` FFT wrap, with 25% spurious crossings)
+    at the true scale/angle without a wrong-scale FFT peak blocking ICP refinement."""
+    rng = np.random.default_rng(101)
+    xy_up = _synthetic_city_crossings(rng)
+    idx = anchor.CityIndex.from_points(xy_up)
+
+    shape = (4000, 3000)
+    c0 = np.array([shape[1] / 2.0, shape[0] / 2.0], dtype=np.float64)
+    cr, M_true = _cut_sheet_from_city(
+        idx.t_xy, (6015000.0, 6022000.0, -2098000.0, -2089000.0),
+        scale=3.95, ang_deg=2.5, shape=shape, rng=rng, noise_ft=8.0, extra_n=50,
+    )
+    cs = anchor.search_sheet(
+        idx, cr, c0, s_center=3.80, ang_center_deg=0.0,
+        scale_mults=np.linspace(0.84, 1.20, 8), ang_offsets_deg=(-4.0, 0.0, 4.0),
+    )
+    assert cs, "east-side sheet should be found"
+    _, anc, _ = cs[0]
+    assert anc.hit80 >= 0.65
+    assert anc.med_ft < 25.0
+    assert abs(anc.scale - 3.95) / 3.95 < 0.015
+    assert abs(math.degrees(anc.angle_rad) - 2.5) < 0.6
+    true_cen = c0 @ M_true[:2, :2].T + M_true[:2, 2]
+    assert float(np.hypot(*(anc.centre_ft - true_cen))) < 35.0
+
+
+def test_anchor_group_diagonal_zoom_sparse_fallback_and_gauge():
+    """`_anchor_group` + `anchor_rs` propagate across orthogonal, photocopy-zoomed (1.12x), and diagonal (+48 deg)
+    sheets, leave an ultra-sparse sheet unanchored with clean `rs_rot` fallback, and normalize `rs[g[0]] == (1, 0)`."""
+    rng = np.random.default_rng(202)
+    xy_up = _synthetic_city_crossings(rng)
+    idx = anchor.CityIndex.from_points(xy_up)
+
+    shape = (3600, 3000)
+    c0 = np.array([shape[1] / 2.0, shape[0] / 2.0], dtype=np.float64)
+    specs = {
+        "1": ((5985000.0, 5994000.0, -2118000.0, -2107000.0), 3.60, -2.0),
+        "2": ((5993000.0, 6002000.0, -2118000.0, -2107000.0), 3.60 * 1.12, -1.5),  # 1.12x photocopy zoom
+        "3": ((5993000.0, 6002000.0, -2108000.0, -2097000.0), 3.60, 48.0),          # diagonal section
+    }
+    cr_by, c0_by, span_by = {}, {}, {}
+    for sh, (box, sc, ang_d) in specs.items():
+        cr, _ = _cut_sheet_from_city(idx.t_xy, box, sc, ang_d, shape, rng)
+        cr_by[sh] = cr
+        c0_by[sh] = c0
+        span_by[sh] = max(float(np.max(np.ptp(cr, axis=0))), 0.5 * max(shape))
+    # Ultra-sparse sheet "4" (< MIN_CROSSINGS): must stay unanchored and inherit scale/rot in `anchor_rs`
+    cr_by["4"] = np.zeros((5, 2), dtype=np.float64)
+    c0_by["4"] = c0
+    span_by["4"] = float(max(shape))
+
+    edges = [("1", "2", "E", "W"), ("2", "3", "S", "N"), ("1", "4", "S", "N")]
+    rs_rot = {
+        "1": (1.0, 0.0),
+        "2": (1.0, math.radians(0.5)),
+        "3": (1.0, math.radians(50.0)),
+        "4": (1.0, math.radians(1.0)),
+    }
+    ds = {s: 8 for s in ("1", "2", "3", "4")}
+    anchors = anchor._anchor_group(
+        ["1", "2", "3", "4"], edges, cr_by, c0_by, span_by,
+        d_base=8, ds=ds, med_w=22.5, rs_rot=rs_rot, index=idx,
+    )
+    assert set(anchors) == {"1", "2", "3"}
+    assert abs(anchors["2"].scale / anchors["1"].scale - 1.12) < 0.02
+    assert abs(math.degrees(anchors["3"].angle_rad) - 48.0) < 1.0
+
+    rs_out = anchor.anchor_rs(["1", "2", "3", "4"], anchors, rs_rot, d_base=8, ds=ds)
+    assert rs_out["1"] == (1.0, 0.0)
+    assert abs(rs_out["2"][0] - 1.12) < 0.02
+    assert abs(math.degrees(rs_out["3"][1]) - 50.0) < 1.0
+    # Unanchored sheet "4" inherits ~median scale and Step-1 relative rotation (+1 deg)
+    assert abs(math.degrees(rs_out["4"][1]) - 1.0) < 1.0
+
+
+def test_pair_prior_mixed_dpi_and_window_breaks_periodic_alias():
+    """`pair_prior` computes exact mixed-DPI working-px translation, and `window_pair_res` strips a stronger
+    1-block periodic alias outside the window while preserving `bg_full` and exact local `agree`."""
+    # Two anchored sheets with mixed working pixel sizes d_a=6, d_b=10
+    M_a = np.eye(3, dtype=np.float64)
+    M_a[:2, :2] = 4.0 * np.eye(2)
+    M_b = np.eye(3, dtype=np.float64)
+    # Page transform M_ba: x_a = 0.6 * x_b + (600, 120)
+    M_b[:2, :2] = 4.0 * 0.6 * np.eye(2)
+    M_b[:2, 2] = 4.0 * np.array([600.0, 120.0])
+    ancs = {
+        "a": anchor.SheetAnchor(M=M_a, scale=4.0, angle_rad=0.0, centre_ft=np.zeros(2), med_ft=25.0, hit80=0.9, n_in=400),
+        "b": anchor.SheetAnchor(M=M_b, scale=2.4, angle_rad=0.0, centre_ft=np.zeros(2), med_ft=30.0, hit80=0.9, n_in=400),
+    }
+    got = anchor.pair_prior(ancs, "a", "b", d_a=6, d_b=10)
+    assert got is not None
+    t_prior, rad_wpx = got
+    # Working pixel (0, 0) of B -> page (4.5, 4.5) -> A page (602.7, 122.7) -> A working ((602.7-2.5)/6, (122.7-2.5)/6)
+    assert t_prior == pytest.approx([600.2 / 6.0, 120.2 / 6.0], abs=1e-6)
+    assert rad_wpx >= 12.0
+
+    # Synthetic score map: bogus periodic peak at (145, 20) with score 0.80, true peak at (100, 20) with score 0.72
+    off = np.array([50.0, 50.0])
+    o = np.zeros(2)
+    mp = _make_score_map(120, 240, off, o, [(np.array([145.0, 20.0]), 0.80), (np.array([100.0, 20.0]), 0.72)],
+                         bg=0.01, sigma=1.2)
+    agree_map = np.full(mp["score"].shape, 0.10, dtype=np.float32)
+    agree_map[70, 150] = 0.62  # at t = (100, 20) -> iy=70, ix=150
+    mp["agree"] = agree_map
+    res = {
+        "ratio": 1.0, "turn": 0.0, "cb": np.array([25.0, 25.0]), "allowed_n": mp["score"].size,
+        "peaks": [{"sim": (1.0, 0.0, np.array([145.0, 20.0])), "score": 0.80, "agree": 0.15, "N": 100.0,
+                   "centre": np.array([170.0, 45.0])}],
+        "map": mp,
+    }
+    rw = anchor.window_pair_res(res, np.array([101.0, 20.0]), rad_wpx=15.0, peak_r=3)
+    assert rw["peaks"]
+    assert np.hypot(*(rw["peaks"][0]["sim"][2] - np.array([100.0, 20.0]))) < 0.6
+    assert rw["peaks"][0]["agree"] == pytest.approx(0.62, abs=1e-5)
+    assert rw["bg_full"] > 0.009
+    assert "agree" not in rw["map"]
+
+
+def test_select_anchored_evidence_gates_lines_by_agreement_and_balances_hybrid():
+    """`_select_anchored_evidence` picks `lines` for genuinely overlapping pairs (`agree >= 0.25`, `sl > sf`),
+    rejects spurious `lines` peaks on abutting/open-water seams (`agree < 0.25`), keeps unanchored edges on the
+    series majority evidence, and scales minority-evidence maps to the majority background."""
+    off = np.array([100.0, 100.0])
+    o = np.zeros(2)
+    t0 = np.array([10.0, 0.0])
+
+    def _mk(peak_sc, bg, agree_val):
+        mp = _make_score_map(200, 200, off, o, [(t0, peak_sc)], bg=bg, sigma=1.0)
+        mp["agree"] = np.full(mp["score"].shape, agree_val, dtype=np.float32)
+        return {
+            "ratio": 1.0, "turn": 0.0, "cb": np.zeros(2), "allowed_n": mp["score"].size,
+            "peaks": [{"sim": (1.0, 0.0, t0.copy()), "score": peak_sc, "agree": agree_val, "N": 50.0, "centre": t0.copy()}],
+            "map": mp,
+        }
+
+    # (0,1): truly overlapping (SBR_l=40, agree_l=0.55 vs SBR_f=12) -> lines
+    # (1,2): abutting seam where lines has bogus higher SBR (25 vs 18) but low agree_l=0.08 -> MUST pick frontier!
+    # (2,3) & (3,6): abutting / open-water seams -> frontier (giving a 3-vs-2 frontier majority)
+    # (3,4): narrow-strip overlapping seam (`1980-1990-su` p02-p03 analogue: SBR_l=40, agree_l=0.20, SBR_f=1.0 < 5) -> lines!
+    # (4,5): unanchored edge in frontier-majority series where unwindowed lines has high bogus SBR -> MUST pick frontier!
+    res_l = {
+        ("0", "1"): _mk(0.08, 0.002, 0.55),
+        ("1", "2"): _mk(0.05, 0.002, 0.08),
+        ("2", "3"): _mk(0.02, 0.002, 0.02),
+        ("3", "6"): _mk(0.02, 0.002, 0.05),
+        ("3", "4"): _mk(0.08, 0.002, 0.20),
+        ("4", "5"): _mk(0.10, 0.002, 0.45),
+    }
+    res_f = {
+        ("0", "1"): _mk(0.12, 0.010, 0.30),
+        ("1", "2"): _mk(0.18, 0.010, 0.50),
+        ("2", "3"): _mk(0.10, 0.010, 0.35),
+        ("3", "6"): _mk(0.16, 0.010, 0.48),
+        ("3", "4"): _mk(0.01, 0.010, 0.01),
+        ("4", "5"): _mk(0.15, 0.010, 0.45),
+    }
+    priors = {
+        ("0", "1"): (t0, 15.0), ("1", "2"): (t0, 15.0), ("2", "3"): (t0, 15.0),
+        ("3", "6"): (t0, 15.0), ("3", "4"): (t0, 15.0),
+    }
+    lab = {s: s for s in ("0", "1", "2", "3", "4", "5", "6")}
+    ev, picked, failed = run_nosweep._select_anchored_evidence(res_l, {}, res_f, {}, priors, lab)
+    assert ev == "hybrid" and not failed
+    assert picked[("0", "1")]["ev"] == "lines"
+    assert picked[("1", "2")]["ev"] == "frontier"
+    assert picked[("2", "3")]["ev"] == "frontier"
+    assert picked[("3", "6")]["ev"] == "frontier"
+    assert picked[("3", "4")]["ev"] == "lines"
+    assert picked[("4", "5")]["ev"] == "frontier"
+    # Minority `lines` edges should be scaled up ~5x to match `frontier`'s bg_full (~0.010 vs ~0.002)
+    assert picked[("0", "1")]["score_scale"] > 3.0
+    assert picked[("0", "1")]["bg_full"] == pytest.approx(picked[("1", "2")]["bg_full"], rel=0.15)
+
+
+def test_anchor_inlier_gate_compass_guard_and_retry_on_new_neighbour():
+    """`_anchor_group` accepts a sheet with >50% unmatched historic paper streets when inliers are tight (`inlier_med_ft
+    <= 45 ft`, `hit80 >= 0.40`), rejects wrong-side jumps via neighbour-frame compass half-planes (even after ICP), and
+    retries a previously skipped sheet once more of its neighbours anchor."""
+    rng = np.random.default_rng(303)
+    xy_up = _synthetic_city_crossings(rng)
+    idx = anchor.CityIndex.from_points(xy_up)
+
+    shape = (3600, 3000)
+    c0 = np.array([shape[1] / 2.0, shape[0] / 2.0], dtype=np.float64)
+    # Sheet "1" (dense northwest seed) and Sheet "2" (SW cluster south of "1" with ~53% unmatched paper streets so
+    # overall med_ft is ~85-100 ft while true inliers match within ~10-20 ft).
+    cr1, _ = _cut_sheet_from_city(idx.t_xy, (5985000.0, 5995000.0, -2118000.0, -2105000.0), 3.60, 0.0, shape, rng)
+    cr2_base, M2 = _cut_sheet_from_city(
+        idx.t_xy, (5985000.0, 5995000.0, -2098000.0, -2088000.0), 3.60, 1.0, shape, rng, noise_ft=8.0,
+    )
+    # Add ~1.15x paper-street crossings at exact distance [90, 102] ft from every modern crossing so hit80 ~ 0.46 and
+    # overall med_ft is ~90-100 ft (above 85 ft, below MAX_MED_FT=105) while true inliers match within ~10-20 ft.
+    cand_ft = np.column_stack([
+        rng.uniform(5985000.0, 5995000.0, 60000),
+        rng.uniform(-2098000.0, -2088000.0, 60000),
+    ])
+    d_cand, _ = idx.tree.query(cand_ft)
+    mid_ft = cand_ft[(d_cand >= 90.0) & (d_cand <= 102.0)][: int(len(cr2_base) * 1.15)]
+    assert len(mid_ft) >= int(len(cr2_base) * 1.1)
+    cen2_ft = np.array([5990000.0, -2093000.0], dtype=np.float64)
+    spurious = ((mid_ft - cen2_ft) @ join.rot(math.radians(1.0))) / 3.60 + c0
+    cr2 = np.vstack([cr2_base, spurious])
+
+    # Wrong-side test: claim "2" is NORTH of "1" (wrong compass side!) — compass mask + post-ICP check must reject it
+    cr_by = {"1": cr1, "2": cr2}
+    c0_by = {"1": c0, "2": c0}
+    span_by = {s: max(float(np.max(np.ptp(cr_by[s], axis=0))), 0.5 * max(shape)) for s in cr_by}
+    ds = {"1": 8, "2": 8}
+    bad_edges = [("1", "2", "N", "S")]
+    anc_bad = anchor._anchor_group(
+        ["1", "2"], bad_edges, cr_by, c0_by, span_by, d_base=8, ds=ds, med_w=22.5, rs_rot=None, index=idx,
+    )
+    assert "1" in anc_bad and "2" not in anc_bad, "wrong compass side must reject sheet 2"
+
+    # Right-side test: claim "2" is SOUTH of "1" — paper-street sheet passes MAX_MED_FT + MAX_INLIER_MED_FT
+    good_edges = [("1", "2", "S", "N")]
+    anc_good = anchor._anchor_group(
+        ["1", "2"], good_edges, cr_by, c0_by, span_by, d_base=8, ds=ds, med_w=22.5, rs_rot=None, index=idx,
+    )
+    assert "2" in anc_good
+    assert anc_good["2"].hit80 >= anchor.MIN_HIT80
+    assert anc_good["2"].med_ft > 80.0 and anc_good["2"].med_ft <= anchor.MAX_MED_FT
+    assert anc_good["2"].inlier_med_ft <= anchor.MAX_INLIER_MED_FT
+    true_cen2 = c0 @ M2[:2, :2].T + M2[:2, 2]
+    assert float(np.hypot(*(anc_good["2"].centre_ft - true_cen2))) < 60.0
+
+    # Retry-on-new-neighbour test: make "3" denser than "2" (so "3" is visited first when only seed "1" is anchored),
+    # fail its initial 1-neighbour attempt, and verify anchoring "2" triggers a retry of "3" with 2 neighbours.
+    cr2_sub = cr2_base[::5]
+    cr3, _ = _cut_sheet_from_city(idx.t_xy, (5993000.0, 6003000.0, -2118000.0, -2105000.0), 3.60, 0.5, shape, rng)
+    assert len(cr3) > len(cr2_sub) >= anchor.MIN_CROSSINGS
+    cr_by3 = {"1": cr1, "2": cr2_sub, "3": cr3}
+    c0_by3 = {s: c0 for s in cr_by3}
+    span_by3 = {s: max(float(np.max(np.ptp(cr_by3[s], axis=0))), 0.5 * max(shape)) for s in cr_by3}
+    ds3 = {s: 8 for s in cr_by3}
+    edges3 = [("1", "2", "S", "N"), ("1", "3", "E", "W"), ("2", "3", "E", "W")]
+    orig_search = anchor.search_sheet
+    calls_on_3 = [0]
+
+    def _flaky_first_on_3(index, cr, c0_arg, *args, **kwargs):
+        if len(cr) == len(cr3) and np.allclose(cr[:3], cr3[:3]):
+            # Only intercept propagation calls (compat_fn is not None), not seed selection
+            if kwargs.get("compat_fn") is not None:
+                calls_on_3[0] += 1
+                if calls_on_3[0] <= 2:  # fail both primary and fallback on 1st neighbour visit
+                    return []
+        return orig_search(index, cr, c0_arg, *args, **kwargs)
+
+    anchor.search_sheet = _flaky_first_on_3
+    try:
+        anc3 = anchor._anchor_group(
+            ["1", "2", "3"], edges3, cr_by3, c0_by3, span_by3, d_base=8, ds=ds3, med_w=22.5, rs_rot=None, index=idx,
+        )
+    finally:
+        anchor.search_sheet = orig_search
+    assert calls_on_3[0] >= 3, "sheet 3 should be retried after sheet 2 anchors"
+    assert set(anc3) == {"1", "2", "3"}
+
+
 
 
 

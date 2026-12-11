@@ -25,8 +25,13 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="Output folder (default: data/place/join/<series>).",
     )
+    parser.add_argument(
+        "--no-prior",
+        action="store_true",
+        help="Disable the automatic today.npz coarse global prior and run pure print-to-print.",
+    )
     args = parser.parse_args(argv)
-    join_series(args.series, out=args.out, evidence=args.evidence)
+    join_series(args.series, out=args.out, evidence=args.evidence, use_prior=not args.no_prior)
 
 
 if __name__ == "__main__":

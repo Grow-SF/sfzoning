@@ -52,6 +52,7 @@ from scipy.special import expit
 from sfzmaps.place import fingerprint
 from sfzmaps.place.streets import series_sheets
 
+from . import anchor
 from . import crossings as s2_year
 from . import fourier as join
 from . import mixture
@@ -285,6 +286,113 @@ def _sbr_and_mean(res):
     pos = mp["hp"] & (sc > 0)
     mu = float(sc[pos].mean()) if pos.any() else 0.0
     return (float(res["peaks"][0]["score"]) / mu if mu > 0 else 0.0), mu
+
+
+def _window_one(res, t_prior, rad_wpx):
+    """Window a pair's Step 2 map around `t_prior`, widening once to `2 * rad_wpx` if the tight disc has no peak."""
+    rw = anchor.window_pair_res(res, t_prior, rad_wpx, peak_r=run_year.STREET_PX)
+    if not rw["peaks"]:
+        rw = anchor.window_pair_res(res, t_prior, 2.0 * rad_wpx, peak_r=run_year.STREET_PX)
+    return rw
+
+
+def _scale_pair_res(res, k_sc):
+    """Multiply a pair's peak scores, match map, and `bg_full` by `k_sc` so mixed `lines`/`frontier` edges share one
+    numeric scale in `mixture.solve`."""
+    out = dict(res, score_scale=float(res.get("score_scale", 1.0)) * k_sc)
+    out["peaks"] = [dict(p, score=float(p["score"]) * k_sc) for p in out["peaks"]]
+    if "bg_full" in out:
+        out["bg_full"] = float(out["bg_full"]) * k_sc
+    if "map" in out:
+        out["map"] = dict(out["map"], score=(out["map"]["score"] * k_sc).astype(np.float32))
+    return out
+
+
+def _select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, lab):
+    """Per-pair `lines` vs `frontier` selection when `today.npz` coarse priors are available.
+
+    For each anchored pair (`e in priors`), windows both `lines` and `frontier` maps around `t_prior` and selects
+    `lines` iff `lines` has a strong overlapping-street peak (`SBR_lines > SBR_frontier`, `SBR_lines >= 12`, and
+    local street-ink agreement `agree >= 0.25`); abutting and open-water seams cleanly pick `frontier` instead of
+    letting bogus deep-overlap `lines` peaks hijack them.  Any unanchored edge uses the series' majority evidence
+    without unwindowed `lines` overrides.  Mixed-evidence edges are normalized onto the majority background scale."""
+    all_edges = list(dict.fromkeys([*res_l, *fail_l, *res_f, *fail_f]))
+    picked = {}
+    failed = {}
+    bgs = {"lines": [], "frontier": []}
+
+    # First pass: resolve every pair with a `today.npz` prior
+    for e in all_edges:
+        if e not in priors:
+            continue
+        t_prior, rad_wpx = priors[e]
+        rlw = _window_one(res_l[e], t_prior, rad_wpx) if e in res_l else None
+        rfw = _window_one(res_f[e], t_prior, rad_wpx) if e in res_f else None
+        sl = (float(rlw["peaks"][0]["score"]) / max(rlw["bg_full"], 1e-12)) if (rlw and rlw["peaks"] and rlw["bg_full"] > 0) else 0.0
+        sf = (float(rfw["peaks"][0]["score"]) / max(rfw["bg_full"], 1e-12)) if (rfw and rfw["peaks"] and rfw["bg_full"] > 0) else 0.0
+        al = float(rlw["peaks"][0]["agree"]) if (rlw and rlw["peaks"]) else 0.0
+        if rlw and rlw["peaks"] and sl > sf and sl >= 12.0 and (al >= 0.25 or (al >= 0.15 and sf < 5.0)):
+            chosen = dict(rlw, ev="lines", score_scale=1.0)
+        elif rfw and rfw["peaks"]:
+            chosen = dict(rfw, ev="frontier", score_scale=1.0)
+        elif rlw and rlw["peaks"]:
+            chosen = dict(rlw, ev="lines", score_scale=1.0)
+        else:
+            failed[e] = "no positive spot inside the coarse prior window: pair not used"
+            continue
+        picked[e] = chosen
+        if chosen.get("bg_full", 0.0) > 0:
+            bgs[chosen["ev"]].append(chosen["bg_full"])
+
+    n_l = sum(1 for r in picked.values() if r["ev"] == "lines")
+    n_f = sum(1 for r in picked.values() if r["ev"] == "frontier")
+    if n_l == 0 and n_f == 0:
+        return _select_auto_evidence(res_l, fail_l, res_f, fail_f, lab)
+    maj_ev = "lines" if n_l >= n_f else "frontier"
+
+    # Second pass: unanchored edges inherit the series' majority evidence (never unwindowed `lines` on a `frontier` year)
+    for e in all_edges:
+        if e in priors:
+            continue
+        src = res_l if maj_ev == "lines" else res_f
+        src_fail = fail_l if maj_ev == "lines" else fail_f
+        alt = res_f if maj_ev == "lines" else res_l
+        if e in src:
+            r = dict(src[e], ev=maj_ev, score_scale=1.0)
+            if "map" in r:
+                r["map"] = {k: v for k, v in r["map"].items() if k != "agree"}
+            _, bg = _sbr_and_mean(r)
+            r["bg_full"] = bg
+            picked[e] = r
+            if bg > 0:
+                bgs[maj_ev].append(bg)
+        elif e in alt and maj_ev == "lines":
+            # In a `lines` series, rescue an unanchored failed edge if `frontier` has strong agreement
+            r = dict(alt[e], ev="frontier", score_scale=1.0)
+            if "map" in r:
+                r["map"] = {k: v for k, v in r["map"].items() if k != "agree"}
+            _, bg = _sbr_and_mean(r)
+            r["bg_full"] = bg
+            if float(r["peaks"][0]["agree"]) >= 0.50:
+                picked[e] = r
+            else:
+                failed[e] = src_fail.get(e, "no positive spot: pair not used")
+        else:
+            failed[e] = src_fail.get(e, "no positive spot: pair not used")
+
+    # Normalize minority-evidence scores to the majority evidence's median background so `mixture.priors` is balanced
+    med_bg_maj = float(np.median(bgs[maj_ev])) if bgs[maj_ev] else 0.0
+    if med_bg_maj > 0:
+        for e, r in list(picked.items()):
+            if r["ev"] != maj_ev and r.get("bg_full", 0.0) > 0:
+                picked[e] = _scale_pair_res(r, med_bg_maj / r["bg_full"])
+
+    n_l_tot = sum(1 for r in picked.values() if r["ev"] == "lines")
+    n_f_tot = sum(1 for r in picked.values() if r["ev"] == "frontier")
+    ev_label = "hybrid" if (n_l_tot > 0 and n_f_tot > 0) else maj_ev
+    print(f"anchored auto evidence: {n_l_tot} lines, {n_f_tot} frontier ({len(priors)} windowed) -> {ev_label}",
+          flush=True)
+    return ev_label, picked, failed
 
 
 def _select_auto_evidence(res_l, fail_l, res_f, fail_f, lab):
@@ -792,7 +900,7 @@ def join_group(series, g, P, ex, T, lab):
             "s_size": s_size_g}
 
 
-def run(series, out, evidence="auto"):
+def run(series, out, evidence="auto", use_prior=True):
     T = {}
     t_all = time.perf_counter()
     sheets = series_sheets(series)
@@ -852,7 +960,27 @@ def run(series, out, evidence="auto"):
         print(f"hold on rotation s_rot {math.degrees(s_rot):.4f} deg (mixture EM); size hold measured per group from "
               f"round-0 crossings (floor {100 * s_size:.3f} %)", flush=True)
         T["rotations and sizes"] = time.perf_counter() - t0
-        # step 2: each pair's match map at the solved sheets' relative rotation and unit working scale
+        # step 1b: optional automatic coarse global prior from data/placeref/today.npz
+        anchors = {}
+        pair_priors = {}
+        if use_prior:
+            t0 = time.perf_counter()
+            city_idx = anchor.load_city_index()
+            if city_idx is not None:
+                anchors = anchor.anchor_series(series, joined, edges, d, ds, med, rs_rot=rs, index=city_idx)
+                T["today prior"] = time.perf_counter() - t0
+                if anchors:
+                    med_ft = float(np.median([a.med_ft for a in anchors.values()]))
+                    print(f"today.npz coarse prior: anchored {len(anchors)}/{len(joined)} sheets "
+                          f"(median {med_ft:.1f} ft, {T['today prior']:.1f} s)", flush=True)
+                    rs_rot = dict(rs)
+                    for g in run_year.groups(joined, edges):
+                        rs.update(anchor.anchor_rs(g, anchors, rs_rot, d, ds))
+                    for a, b, _, _ in edges:
+                        pr = anchor.pair_prior(anchors, a, b, ds[a], ds[b])
+                        if pr is not None:
+                            pair_priors[(a, b)] = pr
+        # step 2: each pair's match map at the solved sheets' relative rotation and scale
         t0 = time.perf_counter()
 
         def run_maps(ev):
@@ -877,10 +1005,31 @@ def run(series, out, evidence="auto"):
         if evidence == "auto":
             res_l, fail_l = run_maps("lines")
             res_f, fail_f = run_maps("frontier")
-            evidence, results, failed = _select_auto_evidence(res_l, fail_l, res_f, fail_f, lab)
+            if pair_priors:
+                evidence, results, failed = _select_anchored_evidence(res_l, fail_l, res_f, fail_f, pair_priors, lab)
+            else:
+                evidence, results, failed = _select_auto_evidence(res_l, fail_l, res_f, fail_f, lab)
         else:
             results, failed = run_maps(evidence)
-        resolve_sheet_scales(edges, joined, rs, meas, evidence, pics, frontier_pics, phi, results, failed, ex, lab)
+            if pair_priors:
+                for e, (t_prior, rad_wpx) in pair_priors.items():
+                    if e not in results:
+                        continue
+                    rw = _window_one(results[e], t_prior, rad_wpx)
+                    if rw["peaks"]:
+                        results[e] = rw
+                    else:
+                        results.pop(e, None)
+                        failed[e] = "no positive spot inside the coarse prior window: pair not used"
+        # Strip temporary `agree` grids from non-windowed maps to keep memory small
+        for r in results.values():
+            if "map" in r:
+                r["map"].pop("agree", None)
+        if not pair_priors:
+            resolve_sheet_scales(edges, joined, rs, meas, evidence, pics, frontier_pics, phi, results, failed, ex, lab)
+        else:
+            for _, _, info in meas.values():
+                info.pop("C2", None)
         print(f"step 2, each pair's match map (evidence {evidence}):", flush=True)
         for a, b, sa, sb in edges:
             if (a, b) in failed:
@@ -1052,7 +1201,7 @@ def report(out, P, S):
                   f"{fr:.4f}  correction {ct:+.3f} deg, {cr:+.3f} %")
 
 
-def join_series(series: str, out: Path | None = None, evidence: str = "auto"):
+def join_series(series: str, out: Path | None = None, evidence: str = "auto", use_prior: bool = True):
     """Join a year's sheets by `inputs/sheet_neighbours.csv` and write outputs under `out`
     (default `data/place/join/<series>`)."""
     if evidence not in ("auto", "lines", "frontier"):
@@ -1060,4 +1209,4 @@ def join_series(series: str, out: Path | None = None, evidence: str = "auto"):
     dest = Path(out) if out is not None else run_year.out_dir(series)
     dest.mkdir(parents=True, exist_ok=True)
     print("writing", dest, flush=True)
-    return run(series, dest, evidence)
+    return run(series, dest, evidence, use_prior=use_prior)

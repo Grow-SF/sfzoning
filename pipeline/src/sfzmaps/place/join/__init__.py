@@ -22,21 +22,28 @@ Steps:
 """
 from __future__ import annotations
 
+from .anchor import CityIndex, SheetAnchor, anchor_series, load_city_index, pair_prior, window_pair_res
 from .crossings import match_crossings, solve_held
 from .fourier import frontier_pics, frontier_surface, pair_at, sheet_turn, surface_for
 from .sheets import neighbour_edges, working_scales
 from .solve import join_series, solve_turns
 
 __all__ = [
+    "CityIndex",
+    "SheetAnchor",
+    "anchor_series",
     "frontier_pics",
     "frontier_surface",
     "join_series",
+    "load_city_index",
     "match_crossings",
     "neighbour_edges",
     "pair_at",
+    "pair_prior",
     "sheet_turn",
     "solve_held",
     "solve_turns",
     "surface_for",
+    "window_pair_res",
     "working_scales",
 ]

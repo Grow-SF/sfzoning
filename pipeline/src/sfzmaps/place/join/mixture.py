@@ -381,6 +381,9 @@ def solve(Y, P, peak_r=3):
     # Mean positive score on each map's allowed half-plane (baseline for chance matches)
     mean_s = {}
     for k in keys:
+        if res[k].get("bg_full", 0.0) > 0.0:
+            mean_s[k] = float(res[k]["bg_full"])
+            continue
         mp = res[k].get("map")
         if mp is not None:
             pos = mp["hp"] & (mp["score"] > 0)

@@ -588,6 +588,7 @@ def pair_at(a, ma, b, mb, side, peak_r, th, r, phi_a, ev="lines", keep_map=False
     if keep_map:
         out["map"] = {
             "score": np.where(np.isfinite(s.score) & (s.score > 0), s.score, 0.0).astype(np.float32),
+            "agree": np.where(np.isfinite(s.agree) & (s.agree > 0), s.agree, 0.0).astype(np.float32),
             "hp": np.array(hp, dtype=bool),
             "off": s.off.copy(),
             "o": o.copy(),
