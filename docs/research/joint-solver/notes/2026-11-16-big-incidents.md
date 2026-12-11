@@ -2,9 +2,9 @@
 
 An overnight investigation of the 44 incidents of 20+ lots in the solve `final` (5,114 of its 7,100 wrong lots).
 Investigation only: no solver code, input or stage output changed. Scripts are in `pipeline/scripts/incidents/`
-(local commits 01368b8, 59e1903, 64f737e, e144830, 2c5e55b, 48bfe4c on `solver`, not pushed). Outputs are in
-`pipeline/data/solver/experiments/incidents-*`. Where a diagnosis and its adversarial check differ, this note uses
-the check.
+(commits 01368b8, 59e1903, 64f737e, e144830, 2c5e55b, 48bfe4c, made on a branch that was not pushed). They write
+their outputs to `pipeline/data/solver/experiments/incidents-*`, which is not in git. Where a diagnosis and its
+adversarial check differ, this note uses the check.
 
 ## The answer
 
@@ -92,7 +92,7 @@ Every lot, no data errors left out (the one measure), each quarter solved on its
 
 ## The nine incidents of 100+ lots
 
-Pictures are 2x the grid (1 px = 2 ft). Paths are under `pipeline/data/solver/experiments/`.
+Pictures are 2x the grid (1 px = 2 ft), drawn by the scripts named below.
 
 | # | Lots, table → solved, Q | Place | Cause, driving term | J7 | Adversarial | Fixed by |
 |---|---|---|---|---|---|---|
@@ -106,10 +106,10 @@ Pictures are 2x the grid (1 px = 2 ft). Paths are under `pipeline/data/solver/ex
 | 8 | 123 RH-2 → P, se | Glen Park, Chenery St at San Jose Ave / I-280 | Walls, roadway misread: false San Jose Ave line p 0.80–0.96 (enclosure +4.2, context +1.9, crossing +1.1; J7 0.01–0.13); real line 0.45 (J7 0.95). No labels. | right (walls) | AGREE; fix by a crossing profile, not charge-once | starts, starts-compound |
 | 9 | 100 RH-2 → RH-1, se | Richland Ave and College Ave, off Mission St | Search B: 101 → RH-2 (+73.9), 20 → RH-3 (+1.6), 6 → NC-1 (+2.6), together −29.0. The compound move's "code no neighbour holds" rule bars it (+98.0). | right (walls) | lower answer reproduced; in compound's checked breadth | fusion, compound, compound-qpbo, starts, starts-compound, all |
 
-Pictures: `incidents-search-diagnosis/pictures/search-1-sw_answers*.png`, `search-1-sw_walls_mission-tip.png`,
-`search-7-se_answers.png`; `incidents-walls/pictures/2_lines.png`, `3_lines.png`, `3_ink.png`, `6_lines.png`,
-`8_lines.png`, `8_walls*.png`, `rc4_district_by_sud.png` (the one to check by eye: magenta read lines should run where
-the `sud` tint changes); `incidents-placement/pictures/5_placement.png`; `incidents-census/pictures/9_lines.png`. #4's
+Pictures: #1 and #7's answers and walls by `uv run python scripts/incidents/search_pictures.py ID`; #2, #3, #6, #8
+and #9's lines, ink and walls by `uv run python scripts/incidents/render_incident.py ID` (`--ink` for the ink); #5's
+placement by `scripts/incidents/placement_labels.py`. The one to check by eye was #3's district by `sud`: magenta read
+lines should run where the `sud` tint changes. #4's
 picture: `uv run python scripts/incidents/render_incident.py 4 --other incidents-search-compound`.
 
 ## What to try
@@ -179,8 +179,8 @@ picture: `uv run python scripts/incidents/render_incident.py 4 --other incidents
   #30); +58 city-wide (75 / −17, worst −6). Today hand moves only train the fit (median chance 0.40 for the hand
   answer).
 - **Code-key bug (not fixed):** `placement.leader_moves` keys each hand move by the row's old `code`, not `fix_code`;
-  18 of 101 hand moves never match. Repro: label 238 (p02 at 2254,1552; RC-2 → C-2). Failing integration test in
-  `.superpowers/sdd/2026-11-16-big-incidents/placement-report.md`.
+  18 of 101 hand moves never match. Repro: label 238 (p02 at 2254,1552; RC-2 → C-2). A failing integration test was
+  written in the investigation's placement report, which is not in the repository.
 - one_lot / nofar / far_split fix five incidents on their sets but lose city-wide (−220 / −178 / −81): 82% of street
   labels name both sides (355 of 431).
 - The code reader into the trust fit after its fix; Dawid–Skene confusions (crowd-kit, Apache-2.0). The pre-fix
@@ -214,7 +214,7 @@ score on the owner's 717 answers, runs after it and was not in when this note wa
 
 ## Sources
 
-`.superpowers/sdd/2026-11-16-big-incidents/`: `progress.md` (rulings), `task-1-report.md`, `search-report.md`,
-`search-adversarial.md`, `walls-report.md`, `walls-adversarial.md`, `placement-report.md`.
-`pipeline/data/solver/experiments/`: `incidents-census/census.md`, `incidents.json`;
-`incidents-search-summary.md`, `incidents-search-*/measures.md`; `incidents-walls/`; `incidents-placement/`.
+The investigation's reports and rulings (the census, search, walls and placement reports and their adversarial
+checks) were working files, not kept in the repository. The scripts in `pipeline/scripts/incidents/` remake the
+measurements: `census.py` the census (`incidents.json`), `search_summary.py` the search summary, `walls_compare.py`
+and `placement_labels.py` the walls and placement measures, each into `pipeline/data/solver/experiments/incidents-*/`.

@@ -61,10 +61,10 @@ Categories: **A** modelling cutoff (should become a probability), **B** final de
   - NOSUD;
   - zpushcal2 / znolabel / zpairfit4 row filters.
 
-B, C, D rows: see the audit transcript; none change the reading.
+B, C, D rows: none change the reading.
 
 ## Related measurements (2026-11-12)
-- **Gaps are not gaps** (owner, looking at pics/gaps_raw.png): they are lines drawn half to one parcel off (drafting or
+- **Gaps are not gaps** (owner, looking at a picture of the gaps): they are lines drawn half to one parcel off (drafting or
   data), lines following a street instead of a right angle, curves, reclassified parcels, condo slivers, or misreads.
 - **Ink kinds along the 632 mi of district line** (zoffsetmix.py, a mixture over distance profiles, raw page), with
   expected misses (74 mi):

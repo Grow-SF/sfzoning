@@ -134,7 +134,7 @@ The twin scan (1996-2000-zoning, same drawing) fits the same model as more sheet
   read legend rules as strokes, moving odds there by 1-3 points without crossing even odds.
   - The earlier legend check (zlegendcheck.py) counted only crossings of even odds, so it missed this.
   - LESSON: red-team how far odds move, not only threshold crossings.
-- **Stack picture (stack_city_raw_all.png):** every sheet carries a title and legend strip below its frame, lying over the
+- **Stack picture (every sheet's raw ink on the city grid):** every sheet carries a title and legend strip below its frame, lying over the
   next sheet's map. Sheets draw only inside their own frame; neighbours meet frame to frame.
 - **Fix (zsheetz.py):** evidence added over sheets, split by four zones of distance to each sheet's own edge (far outside
   where legends sit / just outside / edge / inside). The fit learns each zone's weight.

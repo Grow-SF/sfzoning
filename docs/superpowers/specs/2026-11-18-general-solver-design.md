@@ -54,7 +54,7 @@ The special-use maps are out of scope: none of their sheets were ever read.
    - Training: small patches of neighbouring lots, answered whole ("every lot in this patch is R-1-D").
    - Scoring: random lots, held out by area and never trained on.
 
-   The pages extend the existing label-check builder (branch `label-checks`) and keep its owner-requested design:
+   The pages extend the existing label-check builder (on a branch that was not pushed) and keep its owner-requested design:
    - the reading drawn on the scan beside the mark;
    - the keyboard-shortcut bar at the bottom;
    - one case at a time, answers saved as they are tapped.

@@ -84,5 +84,5 @@
 - Modify: `site/content/story.ts`, `site/README.md`, `pipeline/README.md` where categories are named
 
 - [ ] **Step 1:** Rewrite every step that names a colour or changed claim so it matches the screen. Only colours and claims change; no new advocacy. Steps known to name colours: lines 41, 59, 63, 78, 97, 120, 139, 188, 207, 286. Note in particular 1921's "pink streets" Commercial, now blue, and "violet where homes and shops mix".
-- [ ] **Step 2:** Render each story step in its views on the preview or a local server with published tiles, and look at them, including "both" over the solid-black districts of 1921 and 1948. Save a contact sheet to the scratchpad and report what was seen.
+- [ ] **Step 2:** Render each story step in its views on the preview or a local server with published tiles, and look at them, including "both" over the solid-black districts of 1921 and 1948. Save a contact sheet to a scratch folder outside the repository and report what was seen.
 - [ ] **Step 3:** Run all tests from `AGENTS.md`; commit `docs(story): describe the new colours`.

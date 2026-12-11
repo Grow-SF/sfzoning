@@ -18,12 +18,14 @@
 The reader's rebuild (a CTC recogniser, below) comes after, as its own spec revision and plan.
 
 **Sources:**
-- `.superpowers/sdd/2026-11-16-big-incidents/search-report.md` and `search-adversarial.md`;
+- the overnight investigation's search report and its adversarial check (working records, summarised in the note
+  below);
 - the morning report https://claude.ai/artifact/Xo8GukkZH1ZsnCe9847S4y and
   `docs/research/joint-solver/notes/2026-11-16-big-incidents.md`;
-- `.superpowers/sdd/2026-11-16-labels-from-the-scan/redteam.md` and `survey.md`;
-- the experiment scripts in `pipeline/scripts/incidents/search_*.py`. These are local commits, not pushed, and they use
-  PyMaxflow.
+- the red team and the library survey of 2026-11-16 (verbatim task records, removed from the tree on 2026-12-01; in
+  git history at 02f89d0 as `docs/research/joint-solver/notes/2026-11-18-text-reader-records/2026-11-16-labels-from-the-scan/redteam.md` and `survey.md`);
+- the experiment scripts in `pipeline/scripts/incidents/search_*.py`. These were not pushed when this was written, and they
+  use PyMaxflow.
 
 ## Global Constraints
 
@@ -72,7 +74,8 @@ Wrong lots and the other measures are reported, not gated. If it passes all thre
 
 Each decides part of the reader's rebuild:
 - **S0:** solve with the existing template reader's saved posteriors as the only reading. Records:
-  `scratchpad/codereader/task3/full_fix1*.records` (from the round-1 code) and the partial `full_fix2held.records`;
+  `codereader/task3/full_fix1*.records` in a scratch folder (from the round-1 code) and the partial
+  `full_fix2held.records`;
   or rescore a sample. This is the map's sensitivity to a no-LLM reader.
 - **S1:** simulate misread and miss rates on the current readings, and plot the six measures. That gives "somewhat
   worse" (owner) a unit.

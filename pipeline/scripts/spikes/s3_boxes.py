@@ -1,6 +1,7 @@
 """Spike S3: word boxes grouped from the text detector's per-px chance, measured against Terra's words.
 
-A measurement, not shipped code (brief: .superpowers/sdd/2026-11-16-search-move-and-reader-spikes/task-S3-brief.md).
+A measurement, not shipped code (brief: S3 of Task S-C in
+docs/superpowers/plans/2026-11-16-search-move-and-reader-spikes.md).
 
     uv run python scripts/spikes/s3_boxes.py predict     # the test drawings' chance (GPU turn), cached as PNGs
     uv run python scripts/spikes/s3_boxes.py measure     # every number: per_sheet.pkl (4 worker processes)

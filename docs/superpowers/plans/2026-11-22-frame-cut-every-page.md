@@ -50,10 +50,10 @@
 
 ### Task 2: Run it on the real pages and look
 
-Run where the frame data already is (features and model, 369 pages): the `hatch-cnn` worktree, `.claude/worktrees/saved-reads`. A fresh worktree would need the features extracted again.
+Run where the frame data already is (features and model, 369 pages): the checkout of branch `hatch-cnn`. A fresh worktree would need the features extracted again.
 
 - [ ] **Step 1: Merge** `frame-cut-every-page` into `hatch-cnn`.
-- [ ] **Step 2: Check nothing else is on the GPU** (`pgrep -fl 'hatchnet|sfzmaps frame'`), then run `uv run sfzmaps frame --predict-only` from `saved-reads/pipeline`. This is the frame finder's own run over its 369 pages (the last one took 2,011 s for 318 pages), not a pipeline build. Expected: no "no outputs for" lines; `data/frame/1921/` has 16 folders; every series folder has a cut for each of its map pages.
+- [ ] **Step 2: Check nothing else is on the GPU** (`pgrep -fl 'hatchnet|sfzmaps frame'`), then run `uv run sfzmaps frame --predict-only` from that checkout's `pipeline/`. This is the frame finder's own run over its 369 pages (the last one took 2,011 s for 318 pages), not a pipeline build. Expected: no "no outputs for" lines; `data/frame/1921/` has 16 folders; every series folder has a cut for each of its map pages.
 - [ ] **Step 3: Look at 1921's seven training sheets' pictures** (`data/frame/look/1921/<sheet>.png`): `094142210`, `094149543`, `094219795`, `094308402`, `094325427`, `094333266`, `094355582`. Send them to the owner: this is what the final model cuts on sheets it trained on.
 - [ ] **Step 4: Run** `uv run sfzmaps frame --test`. Expected: the 22 test sheets' table equals #73's (frame ink left in 0.10%, label-box ink left in 24.2%, map ink cut 0.14%): the test sheets' cuts don't change.
 

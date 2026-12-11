@@ -34,10 +34,9 @@ reference code paths are there). Earlier design: `docs/superpowers/specs/2026-11
 - Preparation speed-ups must give identical outputs to today's functions, except point placement through the grid,
   which must stay within 1e-3 px of exact `to_pixel` (measured on big sheets).
 - No new dependencies. No paid model calls. Never commit `pipeline/data/`. Don't run the old pipeline's stages.
-  Warps need pixi's GDAL first on PATH (`/Users/sbuss/workspace/sfzoning/.claude/worktrees/saved-reads/.pixi/envs/default/bin`).
-- Names say what things are. Reference code (throwaway, read it, don't copy it in blindly):
-  `/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/eb18d2fc-e22a-48a6-afbc-57c31cd3e134/scratchpad/spike/`
-  `fits.py`, `fast_prep.py`, `common.py`, `exp5_cpu.py`.
+  Warps need pixi's GDAL first on PATH (the checkout's `.pixi/envs/default/bin`).
+- Names say what things are. Reference code (throwaway, in a scratch folder outside the
+  repository; read it, don't copy it in blindly): the spike's `fits.py`, `fast_prep.py`, `common.py`, `exp5_cpu.py`.
 - Tests: `cd pipeline && uv run pytest -q` passes without `pipeline/data/`, on a machine without MPS (CPU path).
 
 ## Review Focus

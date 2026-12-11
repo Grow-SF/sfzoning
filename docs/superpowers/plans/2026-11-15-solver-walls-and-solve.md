@@ -23,7 +23,7 @@ its outputs are this plan's inputs.
 ## Global Constraints
 
 Everything in the first plan's Global Constraints applies here too:
-`.superpowers/sdd/2026-11-15-solver-inputs/global-constraints.md`. That covers:
+`docs/superpowers/plans/2026-11-15-solver-inputs.md`, "Global Constraints". That covers:
 - no reads outside a fresh clone;
 - no model calls;
 - no per-item stamps;
@@ -57,10 +57,9 @@ In addition:
   | wall odds held-out log-loss (nw / ne / sw / se) | .0422 / .0676 / .0313 / .0412 |
   | R&D raw page, no cleaned page ("S1") | .0484 / .0795 / .0370 / .0597 |
 - **Comparing with J7's files.**
-  - J7's arrays are in J7's lot order. Translate them with
-    `/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/eb18d2fc-e22a-48a6-afbc-57c31cd3e134/scratchpad/solver/j7_lot_of_new.npy`
+  - J7's arrays are in J7's lot order. Translate them with `solver/j7_lot_of_new.npy` in the scratch folder
     (new lot index → J7 lot index).
-  - J7's wall odds: `/Users/sbuss/workspace/sfzoning/.claude/worktrees/cache-maybe/pipeline/data/rnd/zon2000/zodds_Q1x{q}.npz['lo_ab']`,
+  - J7's wall odds: another checkout's `pipeline/data/rnd/zon2000/zodds_Q1x{q}.npz['lo_ab']`,
     on J7's pairs (`zon2000/truth_grid.npz['pairs']`).
   - Comparison scripts stay in the scratch folder.
 - **The wall gate (spec):**
@@ -142,7 +141,7 @@ In addition:
 - Create: `pipeline/src/sfzmaps/solver/wallevidence.py` (stroke evidence per border, closings, enclosure levels,
   majority-region placement, profile) and `pipeline/src/sfzmaps/solver/walls.py` (hat bases, ridge logistic per
   held-out quarter, `build_walls()`).
-- Ports from `bubble-rnd/raw-profile:pipeline/scripts/bubble-rnd/k8/`: `zstrokeev.py`, `zclose.py`, `zenclose.py`,
+- Ports from the R&D folder `k8/` (on a branch that was not pushed): `zstrokeev.py`, `zclose.py`, `zenclose.py`,
   `zplace.py`, `zprofile.py`, `zborderfit.py`, `zloop_odds.py` (the NOWALL path only).
 - Test: `pipeline/tests/test_solver_walls.py`.
 

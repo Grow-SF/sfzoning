@@ -116,7 +116,7 @@ already right (139/139 RH-1).
 
 ## Owner's area 1 (2026-11-12): Golden Gate Park / Kezar is RH-2
 - The P/RH-2 line along Fulton (blocks 1662-1687, about 10,200 ft) is on both sheets and survives the clip, but is
-  mostly gone from the cleaned merged page (k8/seam_fulton_3panel.png). The sheet edges run along it.
+  mostly gone from the cleaned merged page. The sheet edges run along it.
 - All 139 park borders there read open: ink odds about -4.8, final odds -1 to -3.
 - The cut: keeping the park P would cost 236 nats of open borders, against a cap of 50 for a label lot to give up its own
   label. So park lot 1700001 (unscored, own label P 0.98) went to the RH-2 label on 1676001D, and the P bubbles merged
@@ -127,7 +127,7 @@ already right (139/139 RH-1).
   1. A line lost in cleaning at a sheet join (input).
   2. Open borders along one missing line summed as independent votes against a label lot (correlated stacking again).
   3. Dark naming without park evidence.
-- How the Fulton line went missing (k8/zjoinzoom.py, join_fulton_zoom.png; stacks: stack_fulton_raw.png, _clean.png):
+- How the Fulton line went missing (a zoom on the join, and the sheets stacked raw and cleaned):
   - The line is on p04's raw page and survives p04's cleaning.
   - p04's drawn-area edge runs down the middle of the heavy line. p05's drawn area starts about 50-60 ft further south,
     and p05 does not print the line. The strip between them is covered by no sheet.

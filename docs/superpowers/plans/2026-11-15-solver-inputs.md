@@ -22,10 +22,8 @@ Walls, the solve and the fresh-clone check are a second plan.
 
 - **No reads outside a fresh clone.**
   - Package code and tests never read `pipeline/data/rnd`, another worktree, a scratch folder, or `/tmp`.
-  - One-off comparisons against J7's files may read
-    `/Users/sbuss/workspace/sfzoning/.claude/worktrees/cache-maybe/pipeline/data/rnd` (read-only). They live in the
-    scratch folder `/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/eb18d2fc-e22a-48a6-afbc-57c31cd3e134/scratchpad/solver/`,
-    never in git, and their results go in the task report.
+  - One-off comparisons against J7's files may read another checkout's `pipeline/data/rnd` (read-only). They live
+    in a scratch folder outside the repository (`solver/`), never in git, and their results go in the task report.
 - **No model calls, ever.** Saved answers are read from `pipeline/saved-reads/answers/*.jsonl.gz` by `cache_key`.
   Never call `llm.ask_json` or anything that can reach the API. Never print or read `pipeline/.env`.
 - **No per-item freshness stamps** (`fresh.record` / `*.inputs.json`), per issue #61. A stage recomputes its whole
@@ -36,8 +34,8 @@ Walls, the solve and the fresh-clone check are a second plan.
   - the detector's predictions are within 0.01.
   - Seed everything. Torch uses `torch.use_deterministic_algorithms(True)`.
 - **Port sources:**
-  - R&D scripts: `git show bubble-rnd/snapshot-w3:pipeline/scripts/bubble-rnd/k8/<name>.py` (`zstrokes.py` and
-    `zlotchar2.py` are on `bubble-rnd/wall-field`).
+  - R&D scripts: the R&D folder `k8/` on branches that were not pushed (`zstrokes.py` and `zlotchar2.py` on a
+    second such branch).
   - The detector: `pipeline/scripts/joint_solver/textnet/` on this branch.
   - The solver's readers of these files: `pipeline/scripts/joint_solver/{data,labels,placement}.py`.
   - Keep each method and its named constants. Drop dead branches and unused outputs.
@@ -149,7 +147,7 @@ Walls, the solve and the fresh-clone check are a second plan.
 - Create, by running the fetch: `pipeline/inputs/zoning-2000/april2000.geojson.gz` and
   `pipeline/inputs/zoning-2000/PROVENANCE.md`.
 - Create: `pipeline/inputs/zoning-2000/table-corrections.csv`, copied byte for byte from the R&D
-  `k8/judge2/final2.csv`.
+  `k8/judge2/final2.csv` (outside the repository).
 - Create: `pipeline/inputs/zoning-2000/README.md`: what each file is, and that the corrections are used only in
   scoring.
 - Modify: `pipeline/src/sfzmaps/cli.py` (`sfzmaps solver fetch-table`).
@@ -253,7 +251,7 @@ Walls, the solve and the fresh-clone check are a second plan.
 - [ ] **Step 3: Run it.**
   - Run `uv run sfzmaps solver page` and note the time.
   - Run it again: `ink.png` and `sheets.png` must be byte-identical (`cmp`).
-  - One-off comparison with R&D `k8/MALLP_c1/raw.png`:
+  - One-off comparison with R&D's merged page `k8/MALLP_c1/raw.png` (outside the repository):
     - the share of R&D ink px that are ink here, and the reverse;
     - a picture (scratch folder) of one 2000 × 2000 px window with R&D ink red, new ink blue and both black. Say
       what it shows.

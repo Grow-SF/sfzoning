@@ -14,7 +14,7 @@ which `sfzmaps find blocks` writes from the stored read (`find.areas`, then the 
 corner-grading code). New code goes only in `sfzmaps/find/` (`trial.py`, `placeblocks.py`, `look.py`) and `cli.py`.
 
 **Spec:** `docs/superpowers/specs/2026-11-24-finder-to-placement-design.md`. Read it first. Then read the code audit
-`.superpowers/sdd/2026-11-23-street-and-block-finder-first-chain/placement-audit-2026-11-24.md`, sections A, E and F.
+of 2026-11-24 (a working file outside the repository), sections A, E and F.
 
 ## Global Constraints
 

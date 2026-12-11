@@ -1,7 +1,7 @@
 # Our text pipeline, traced step by step (2026-11-17)
 
 This note traces how the solver finds and reads text on the scans, step by step, so it can be set beside published
-text detectors. It was a read-only trace of branch `solver` at `a2b1dc7`.
+text detectors. It was a read-only trace at commit `a2b1dc7` (made on a branch that was not pushed).
 
 - File:line references are under `pipeline/src/sfzmaps/solver/` unless a path says otherwise.
 - Numbers come from the outputs as built today (`pipeline/data/solver/...`) and from
