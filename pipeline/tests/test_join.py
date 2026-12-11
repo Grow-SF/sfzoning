@@ -1850,6 +1850,17 @@ def test_anchor_edge_cases_rot_preservation_rim_widening_and_mixture_integration
     assert ("9", "11") in pruned
     assert ("9", "10") not in pruned and ("10", "11") not in pruned
 
+    # Degree-1 leaf neighbours A and B must not shield a bad hub X (2 contradicted edges + 1 weak edge to C)
+    res_l_hub = {
+        ("A", "X"): _mk_ev(t_real_10, 0.20, 0.002, 0.75),
+        ("B", "X"): _mk_ev(t_real_10, 0.20, 0.002, 0.75),
+        ("X", "C"): _mk_ev(t_real_10, 0.02, 0.002, 0.20),
+    }
+    priors_hub = {("A", "X"): (t_bad_prior, 12.0), ("B", "X"): (t_bad_prior, 12.0), ("X", "C"): (t_bad_prior, 12.0)}
+    ancs_hub = {s: _mk_anc(2.15, 0.0) for s in ("A", "B", "C", "X")}
+    pruned_hub = run_nosweep._prune_contradicted_priors(res_l_hub, priors_hub, ancs_hub, {s: s for s in ancs_hub})
+    assert pruned_hub == {}, "bad hub X (not leaves A/B) must be dropped, un-windowing (X, C) too"
+
 
 
 

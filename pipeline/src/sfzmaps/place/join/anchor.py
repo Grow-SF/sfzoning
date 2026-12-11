@@ -157,12 +157,15 @@ def _sheet_fft_map(index: CityIndex, cr: np.ndarray, c0: np.ndarray, ang_rad: fl
 
 def _top_peaks_2d(arr: np.ndarray, k: int = 3, min_sep: int = 12, mask_window: np.ndarray | None = None):
     h, w = arr.shape
-    a = arr if mask_window is None else np.where(mask_window, arr, np.float32(-1.0))
-    mx = ndimage.maximum_filter(a, size=3, mode="wrap")
-    ii, jj = np.nonzero((a == mx) & (a > 0.0))
+    # Detect local maxima on the unmasked map before applying `mask_window` so cut rim shoulders cannot waste ICP slots.
+    mx = ndimage.maximum_filter(arr, size=3, mode="wrap")
+    cond = (arr == mx) & (arr > 0.0)
+    if mask_window is not None:
+        cond &= mask_window
+    ii, jj = np.nonzero(cond)
     if len(ii) == 0:
         return []
-    vals = a[ii, jj]
+    vals = arr[ii, jj]
     order = np.argsort(vals)[::-1]
     peaks = []
     sep2 = min_sep * min_sep
