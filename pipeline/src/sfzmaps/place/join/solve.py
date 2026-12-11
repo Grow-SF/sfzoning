@@ -1,126 +1,29 @@
-"""Join a year's scanned zoning-map sheets to each other from the print alone.
-
-uv run --project pipeline python -m sfzmaps.place.join <series> [--evidence auto|lines|frontier] [--no-prior]
-
-The evidence is each sheet's extracted street graph (data/streets/<S>/<sheet>.npz: centre lines and crossings); the
-street picture of steps 1-2 is the centre lines drawn at the sheet's median crossing width_px (`sheets.graph_of`),
-reduced to each sheet's working grid (`sheets.working_scales`, scaled by north-up page height so mixed-DPI scans
-such as 1921 sheet 12 share one working scale).  Steps 1-3 only solve rotations, scales, and translations;
-Step 4 (`crossings.solve_held`) jointly refines each sheet's shift, rotation, and scale from matched street crossings.
-The scans are read for the mosaic picture only.
-
-1. Rotation (`fourier.sheet_turn`, `solve_turns`): per neighbour pair, one log-polar FFT magnitude comparison of the two
-   sheets' street pictures faded from each joining side (`FADE = 0.5`), evaluated at unit working scale (`r = 1.0`)
-   inside `|turn| <= TURN_MAX_DEG` (60 deg, excluding +-90 deg grid-symmetry aliases while keeping diagonal sections).
-   Each group's sheet rotations are solved in two phases: heteroscedastic curvature-weighted Gaussian + uniform(120 deg)
-   mixture EM on the top peaks (weighting each pair by its +-2 deg peak curvature so broad curvy-hill spectra cannot
-   outvote sharp grid seams), then anchored-neighbour 1-D log-lift consensus across the correlation curves (`C[0]`),
-   local-peak re-read, and a second curvature-weighted EM solve; `s_rot` is the settled EM spread (floored at
-   `D_THETA / 2`).
-1b. Optional automatic coarse global prior (`anchor.anchor_series`, enabled unless `--no-prior` or `today.npz` is
-   absent): matches each sheet's street crossings against `data/placeref/today.npz` via a single-FFT Chamfer field,
-   neighbour-frame compass propagation, and similarity ICP (zero hand-picked control points).  Provides photocopy/camera
-   scale ratios (preserving Step 1's print-to-print rotations within +-2.5 deg) and ~1-block search windows for Step 2
-   only; Steps 3-4 remain strictly print-to-print so historic street positions are preserved faithfully.
-2. Match map (`fourier.pair_at`, `evidence=auto` by default): automatically selects `lines` (2-D overlapping street
-   interiors: phase correlation x street-ink agreement x `depth_weight`) vs. `frontier` (two-channel abutting outer
-   street frontier `F` + zero-mean inward-arriving perpendicular-street density `T` from `fourier.frontier_pics`, matched
-   by unit-norm FFT cross-correlation) by signal-to-background ratio (and per-pair hybrid selection inside each coarse
-   prior window when Step 1b is active).  Match maps are kept in memory for Step 3.
-3. Placing (`mixture.choose`): per group of sheets, Phase 1 distinctness-weighted Gaussian + uniform(`A_w`) mixture EM
-   on top peaks (with Rayleigh-median initial spread so tied periodic aliases drop out before re-reading), 2-D dilated
-   excess-score consensus for any sheet touching a Phase 1 outlier, and Phase 2 alternating 2-D match-map re-read and
-   weighted least squares with full peak-strength priors `sc / (sc + med(T))`.
-4. Crossing fit (`crossings.match_crossings`, `crossings.solve_held`): ROUNDS rounds of mutual-nearest crossing matching
-   within R (half the seam's shortest street repeat) and iterative mixture-weighted least squares (per-crossing
-   Gaussian vs uniform-on-disc(`pi R_e^2`) responsibility, zero hand-picked cutoff), excluding Step 3 outliers from
-   round 0 and holding rotation by `s_rot` and log scale by `s_size` measured from round-0 crossing scale residuals
-   (floored at `fingerprint.D_RHO`).
-5. Pictures (`sheets.run_pictures`).
-A sheet with no neighbour in the table, or whose every pair failed, is not joined (printed, and written in
-sheets-<S>.csv); a pair whose match map has no positive spot is not used (printed, and written in pairs-<S>.csv).
-Writes data/place/join/<S>/: mosaic-<S>.jpg, seams-<S>.jpg, pairs-<S>.csv, mixture-<S>.csv,
-loops-<S>.csv (every loop of three or four sheets in the table: report only), sheets-<S>.csv, solve.pkl.
-"""
+"""Global solvers for sheet joining: rotation EM, evidence selection, translation mixture, and crossing refinement."""
 from __future__ import annotations
 
-import csv
 import math
-import os
-import pickle
-import time
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
+import cv2
 import numpy as np
 from scipy.special import expit
 
 from sfzmaps.place import fingerprint
-from sfzmaps.place.streets import series_sheets
 
-from . import anchor
-from . import crossings as s2_year
-from . import fourier as join
-from . import mixture
-from . import sheets as run_year
+from . import anchor, match
 
-POOL = min(os.cpu_count() or 4, 8)  # engineering: worker threads (cv2/scipy/PIL release the GIL)
-ROUNDS = 3                   # engineering: crossing match-and-solve rounds after the coarse join
-MIN_MATCHES = 3              # geometric minimum: 2-D similarity fit needs >= 3 crossing pairs
+SIGMA2_FLOOR = 1.0  # Minimum translation variance (working px^2)
+W_TOL = 1e-6        # EM weight convergence tolerance
+SHIFT_TOL = 0.05    # Phase-2 shift convergence tolerance (working px)
+MAX_ROUNDS = 50     # Iteration cap per solver phase
+Q_EPS = 1e-12       # Clip floor for log-odds stability
 
 
-def _measure_job(args):
-    """One seam's matched street crossings (`s2_year.match_crossings`); a failure is returned as its message, never
-    raised."""
-    series, a, b, ka, kb, Mab, preloaded = args
-    t0 = time.perf_counter()
-    try:
-        got = s2_year.match_crossings(series, a, b, ka, kb, Mab, preloaded=preloaded)
-    except Exception as err:           # noqa: BLE001  one broken pair never stops the year
-        got = f"its crossing match failed: {type(err).__name__}: {err}"
-    return (a, b), got, time.perf_counter() - t0
+# ---------------------------------------------------------------- Step 1: global sheet rotations
 
-
-def solvable(g, corr, lab):
-    """None when every sheet of g is tied to g's first through matched pairs; else why the solve cannot run."""
-    adj = {s: set() for s in g}
-    for a, b in corr:
-        if a in adj and b in adj:
-            adj[a].add(b)
-            adj[b].add(a)
-    seen = {g[0]}
-    stack = [g[0]]
-    while stack:
-        u = stack.pop()
-        for v in adj[u]:
-            if v not in seen:
-                seen.add(v)
-                stack.append(v)
-    if len(seen) == len(g):
-        return None
-    left = [lab[s] for s in g if s not in seen]
-    return "no pair with crossings ties sheet(s) " + ", ".join(left) + f" to sheet {lab[g[0]]}"
-
-
-def loop_sum(cyc, turn):
-    """The sum of the pairs' measured rotations round a loop (deg ccw); turn[(a, b)]: B on A."""
-    tot = 0.0
-    for i in range(len(cyc)):
-        a, b = cyc[i], cyc[(i + 1) % len(cyc)]
-        tot += turn[(a, b)] if (a, b) in turn else -turn[(b, a)]
-    return tot
-
-
-def solve_turns(g, meas, lab):
-    """Step 1's solve for one group g of sheets (`nat` order): each sheet's rotation th from the measured pairs
-    meas {(a, b): (th, height[, row])} (B on A, radians; optional 1-D correlation curve `row = C[0]` over [0, 180)
-    at step D_THETA).  Runs in two phases (the 1-D analogue of Step 3):
-      1. Gaussian + uniform(2 * TURN_MAX_DEG) mixture EM on each pair's top spectral peak.
-      2. When curves `row` are supplied, vectorized coordinate ascent on the sum of per-edge log-lift curves
-         max(0, log(row / mean_positive(row))) over the already-computed FFT angle grid resolves ambiguous multi-peak
-         pairs (e.g. diagonal sheets or diagonal street grids), followed by local-peak re-read and a second EM solve.
-    Working size is 1.0 for every sheet (sheets share one working scale via `run_year.working_scales`).
-    Returns ({sheet: (1.0, th)}, s_rot_rad, {pair: weight}, notes)."""
+def solve_turns(g, meas: dict, lab: dict):
+    """Solve per-sheet rotations `{sheet: (1.0, th)}` for group `g` from pairwise turns `meas`.
+    Runs curvature-weighted Gaussian+uniform EM, 1-D log-lift consensus on conflicted sheets, local-peak
+    re-read, and a second EM solve. Returns `(rs, s_rot_rad, pair_weights, notes)`."""
     root = g[0]
     out = {s: (1.0, 0.0) for s in g}
     free = [s for s in g if s != root]
@@ -128,10 +31,10 @@ def solve_turns(g, meas, lab):
     notes = []
     if not free or not keys:
         return out, math.radians(fingerprint.D_THETA), {}, notes
+
     col = {s: i for i, s in enumerate(free)}
     A = np.zeros((len(keys), len(free)))
-    bt = np.zeros(len(keys))
-    hv = np.zeros(len(keys))
+    bt, hv = np.zeros(len(keys)), np.zeros(len(keys))
     has_rows = all(len(meas[e]) >= 3 and meas[e][2] is not None and len(meas[e][2]) > 0 for e in keys)
     for i, (a, b) in enumerate(keys):
         if b != root:
@@ -139,12 +42,13 @@ def solve_turns(g, meas, lab):
         if a != root:
             A[i, col[a]] = -1.0
         bt[i], hv[i] = meas[(a, b)][:2]
+
     dth = fingerprint.D_THETA
-    span_rad = math.radians(2.0 * join.TURN_MAX_DEG)
+    span_rad = math.radians(2.0 * match.TURN_MAX_DEG)
     floor2 = math.radians(dth / 2.0) ** 2
     rows = {e: np.asarray(meas[e][2], float) for e in keys} if has_rows else {}
     nt = len(rows[keys[0]]) if has_rows else 0
-    curv_step = max(int(round(2.0 / dth)), 1)   # +-2 deg span for peak curvature (Fisher precision) on C[0]
+    curv_step = max(int(round(2.0 / dth)), 1)
 
     def _prec(bt_v):
         if not has_rows:
@@ -153,17 +57,15 @@ def solve_turns(g, meas, lab):
         for i, e in enumerate(keys):
             r = rows[e]
             k = int(round((-math.degrees(float(bt_v[i]))) / dth)) % nt
-            c0 = float(r[k])
-            cm = float(r[(k - curv_step) % nt])
-            cp = float(r[(k + curv_step) % nt])
-            curv[i] = max((2.0 * c0 - cm - cp) / ((curv_step * dth) ** 2), 1e-6)
+            curv[i] = max((2.0 * float(r[k]) - float(r[(k - curv_step) % nt]) - float(r[(k + curv_step) % nt]))
+                          / ((curv_step * dth) ** 2), 1e-6)
         med_c = float(np.median(curv))
         return curv / med_c if med_c > 0 else np.ones(len(keys), float)
 
     def _run_em(bt_v, w_init, prec):
         w = np.clip(w_init, 1e-3, 1.0)
         sig2 = floor2
-        for it in range(mixture.MAX_ROUNDS):
+        for it in range(MAX_ROUNDS):
             sw = np.sqrt(np.maximum(w * prec, 1e-12))
             xt = np.linalg.lstsq(A * sw[:, None], bt_v * sw, rcond=None)[0]
             res = A @ xt - bt_v
@@ -172,10 +74,8 @@ def solve_turns(g, meas, lab):
             else:
                 sig2 = max(float((w * prec * res ** 2).sum() / max(w.sum(), 1e-12)), floor2)
             var_e = np.clip(sig2 / prec, floor2, span_rad ** 2 / 12.0)
-            log_in = -0.5 * res ** 2 / var_e - 0.5 * np.log(2.0 * np.pi * var_e)
-            log_out = -math.log(span_rad)
-            w_new = expit(log_in - log_out)
-            if float(np.max(np.abs(w_new - w))) < mixture.W_TOL:
+            w_new = expit(-0.5 * res ** 2 / var_e - 0.5 * np.log(2.0 * np.pi * var_e) + math.log(span_rad))
+            if float(np.max(np.abs(w_new - w))) < W_TOL:
                 w = w_new
                 break
             w = w_new
@@ -185,7 +85,7 @@ def solve_turns(g, meas, lab):
 
     if has_rows:
         angs_deg = (np.arange(nt) * dth + 90.0) % 180.0 - 90.0
-        in_band = np.abs(angs_deg) <= join.TURN_MAX_DEG
+        in_band = np.abs(angs_deg) <= match.TURN_MAX_DEG
         lift, bg_map = {}, {}
         for e, r in rows.items():
             pos = r[in_band & (r > 0)]
@@ -196,29 +96,20 @@ def solve_turns(g, meas, lab):
             L[ok] = np.log(r[ok] / bg)
             lift[e] = L
 
-        # deg[s] = -degrees(th_s) (ccw); row[k] measures deg[b] - deg[a] = angs_deg[k]
-        # Only reposition sheets touching a Phase-1 rotation outlier (w < 0.5), least-anchored first, summing
-        # log-lift over anchored neighbours (the 1-D analogue of `mixture._consensus_2d`), so unanchored garbage
-        # sheets (e.g. 1929 sheets 8 & 9) cannot pull an already-anchored hub (sheet 7) off its true basin.
-        # Anchor on the best-supported sheet (preferring `root` on ties) so even an all-outlier `g[0]` corner sheet
-        # can be pulled into alignment by a consistent core and re-zeroed afterward.
-        deg = {root: 0.0}
-        for s in free:
-            deg[s] = -math.degrees(float(xt[col[s]]))
+        deg = {root: 0.0, **{s: -math.degrees(float(xt[col[s]])) for s in free}}
         inc = {s: [] for s in g}
         for i, (a, b) in enumerate(keys):
             inc[a].append((b, (a, b), -1, float(w[i])))
             inc[b].append((a, (a, b), +1, float(w[i])))
         inlier_n = {s: sum(1 for _, _, _, wi in inc[s] if wi >= 0.5) for s in g}
-        anchor = max(g, key=lambda s: (inlier_n[s], s == root))
-        conflicted = [s for s in g if s != anchor and any(wi < 0.5 for _, _, _, wi in inc[s])]
-        # A sheet whose majority of edges are outliers (or with 0 inliers) is unanchored until resolved
-        anchored = {anchor} | {s for s in g if inlier_n[s] > 0 and s not in conflicted}
+        anc = max(g, key=lambda s: (inlier_n[s], s == root))
+        conflicted = [s for s in g if s != anc and any(wi < 0.5 for _, _, _, wi in inc[s])]
+        anchored = {anc} | {s for s in g if inlier_n[s] > 0 and s not in conflicted}
         anchored |= {s for s in conflicted if inlier_n[s] >= 2 and inlier_n[s] >= len(inc[s]) - inlier_n[s]}
         conflicted.sort(key=lambda s: (s in anchored, inlier_n[s]))
         grid_idx = np.arange(nt)
         if conflicted:
-            for _ in range(mixture.MAX_ROUNDS):
+            for _ in range(MAX_ROUNDS):
                 moved = False
                 for s in conflicted:
                     tot = np.zeros(nt, float)
@@ -227,8 +118,7 @@ def solve_turns(g, meas, lab):
                         if nb not in anchored:
                             continue
                         k_nb = int(round(deg[nb] / dth)) % nt
-                        idx = (grid_idx - k_nb) % nt if sgn == +1 else (k_nb - grid_idx) % nt
-                        tot += lift[e][idx]
+                        tot += lift[e][(grid_idx - k_nb) % nt if sgn == +1 else (k_nb - grid_idx) % nt]
                         n_used += 1
                     if n_used == 0 or float(tot.max()) <= 0.0:
                         continue
@@ -239,7 +129,7 @@ def solve_turns(g, meas, lab):
                         moved = True
                 if not moved:
                     break
-            if root != anchor:
+            if root != anc:
                 d0 = deg[root]
                 deg = {s: ((v - d0 + 90.0) % 180.0) - 90.0 for s, v in deg.items()}
 
@@ -248,23 +138,19 @@ def solve_turns(g, meas, lab):
             a, b = e
             r = rows[e]
             rel = ((deg[b] - deg[a] + 90.0) % 180.0) - 90.0
-            if abs(rel) <= join.TURN_MAX_DEG + 2.0 * dth:
-                rel_c = float(np.clip(rel, -join.TURN_MAX_DEG, join.TURN_MAX_DEG))
-                k = int(round(rel_c / dth)) % nt
-                # Climb to the nearest local peak on the 1-D correlation curve within |ang| <= TURN_MAX_DEG
+            if abs(rel) <= match.TURN_MAX_DEG + 2.0 * dth:
+                k = int(round(float(np.clip(rel, -match.TURN_MAX_DEG, match.TURN_MAX_DEG)) / dth)) % nt
                 for _ in range(nt):
-                    kl, kr = (k - 1) % nt, (k + 1) % nt
                     best_val, best_idx = r[k], k
-                    for idx in (kl, kr):
+                    for idx in ((k - 1) % nt, (k + 1) % nt):
                         if in_band[idx] and r[idx] > best_val:
                             best_val, best_idx = r[idx], idx
                     if best_idx == k:
                         break
                     k = best_idx
                 if r[k] > bg_map[e]:
-                    ft = k + join._parabola(r[(k - 1) % nt], r[k], r[(k + 1) % nt])
-                    d_peak = (ft * dth + 90.0) % 180.0 - 90.0
-                    bt2[i] = -math.radians(d_peak)
+                    ft = k + match.parabola(r[(k - 1) % nt], r[k], r[(k + 1) % nt])
+                    bt2[i] = -math.radians((ft * dth + 90.0) % 180.0 - 90.0)
                     hv2[i] = float(r[k])
         bt, hv = bt2, hv2
         xt, w, sig2 = _run_em(bt, hv, _prec(bt))
@@ -274,14 +160,14 @@ def solve_turns(g, meas, lab):
     rot_w = dict(zip(keys, (float(v) for v in w)))
     for i, e in enumerate(keys):
         if w[i] < 0.5:
-            notes.append(f"pair {lab[e[0]]}-{lab[e[1]]}: rotation outlier downweighted (measured "
-                         f"{-math.degrees(bt[i]):+.2f} deg, solved {-math.degrees(float((A @ xt)[i])):+.2f} deg, "
-                         f"w={w[i]:.3f})")
+            notes.append(f"pair {lab[e[0]]}-{lab[e[1]]}: rotation outlier downweighted "
+                         f"(measured {-math.degrees(bt[i]):+.2f} deg, solved {-math.degrees(float((A @ xt)[i])):+.2f} deg, w={w[i]:.3f})")
     return out, math.sqrt(sig2), rot_w, notes
 
 
-def _sbr_and_mean(res):
-    """Signal-to-background ratio (`top / mean_positive`) and positive-spot mean of a pair's Step 2 match map."""
+# ---------------------------------------------------------------- Step 3: windowing, pruning & evidence choice
+
+def _sbr_and_mean(res: dict):
     mp = res.get("map")
     if mp is None or not res.get("peaks"):
         return 0.0, 0.0
@@ -291,14 +177,11 @@ def _sbr_and_mean(res):
     return (float(res["peaks"][0]["score"]) / mu if mu > 0 else 0.0), mu
 
 
-def _window_one(res, t_prior, rad_wpx):
-    """Window a pair's Step 2 map around `t_prior`, widening once to `2 * rad_wpx` if the tight disc has no peak
-    exceeding the extreme-value Gaussian noise threshold `bg_full + sqrt(2 ln N_w) * sd_full`."""
-    rw = anchor.window_pair_res(res, t_prior, rad_wpx, peak_r=run_year.STREET_PX)
-    bg = float(rw.get("bg_full", 0.0))
-    sd = float(rw.get("sd_full", 0.0))
-    n_w = max(int(rw.get("allowed_n", 1)), 2)
-    z_ev = math.sqrt(2.0 * math.log(n_w))
+def window_one(res: dict, t_prior: np.ndarray, rad_wpx: float, peak_r: int = 3) -> dict:
+    """Window a pair's match map around `t_prior`, widening once to `2 * rad_wpx` if below extreme-value noise."""
+    rw = anchor.window_pair_res(res, t_prior, rad_wpx, peak_r=peak_r)
+    bg, sd = float(rw.get("bg_full", 0.0)), float(rw.get("sd_full", 0.0))
+    z_ev = math.sqrt(2.0 * math.log(max(int(rw.get("allowed_n", 1)), 2)))
     if not rw["peaks"]:
         weak = True
     elif sd > 0.0:
@@ -306,15 +189,13 @@ def _window_one(res, t_prior, rad_wpx):
     else:
         weak = bg > 0.0 and float(rw["peaks"][0]["score"]) < (1.0 + z_ev) * bg
     if weak:
-        rw2 = anchor.window_pair_res(res, t_prior, 2.0 * rad_wpx, peak_r=run_year.STREET_PX)
+        rw2 = anchor.window_pair_res(res, t_prior, 2.0 * rad_wpx, peak_r=peak_r)
         if rw2["peaks"] and (not rw["peaks"] or float(rw2["peaks"][0]["score"]) > float(rw["peaks"][0]["score"])):
             return rw2
     return rw
 
 
-def _scale_pair_res(res, k_sc):
-    """Multiply a pair's peak scores, match map, and `bg_full` by `k_sc` so mixed `lines`/`frontier` edges share one
-    numeric scale in `mixture.solve`."""
+def _scale_pair_res(res: dict, k_sc: float) -> dict:
     out = dict(res, score_scale=float(res.get("score_scale", 1.0)) * k_sc)
     out["peaks"] = [dict(p, score=float(p["score"]) * k_sc) for p in out["peaks"]]
     if "bg_full" in out:
@@ -324,11 +205,8 @@ def _scale_pair_res(res, k_sc):
     return out
 
 
-def _prune_contradicted_priors(res_l, priors, anchors, lab):
-    """Drop translation priors for any sheet whose `today.npz` anchor is contradicted by an unmistakable
-    print-to-print overlapping-street match (`lines`: `agree >= 0.50`, unique `sc1 >= 1.8 * sc2`, and `>= 3x`
-    stronger than anything inside the prior window).  Keeps `rs`'s solved scale/rotation intact while letting
-    all edges incident to the contradicted sheet run unwindowed print-to-print matching."""
+def prune_contradicted_priors(res_l: dict, priors: dict, anchors: dict, lab: dict, peak_r: int = 3) -> dict:
+    """Un-window any sheet whose `today.npz` prior is contradicted by an unmistakable print-to-print `lines` peak."""
     if not priors or not res_l:
         return dict(priors)
     bad_edges = []
@@ -337,15 +215,11 @@ def _prune_contradicted_priors(res_l, priors, anchors, lab):
         if not rl or not rl.get("peaks"):
             continue
         pk1 = rl["peaks"][0]
-        sc1 = float(pk1["score"])
-        ag1 = float(pk1.get("agree", 0.0))
+        sc1, ag1 = float(pk1["score"]), float(pk1.get("agree", 0.0))
         sc2 = float(rl["peaks"][1]["score"]) if len(rl["peaks"]) > 1 else 0.0
-        t1 = pk1["sim"][2]
-        if float(np.hypot(*(t1 - t_prior))) <= rad_wpx:
+        if float(np.hypot(*(pk1["sim"][2] - t_prior))) <= rad_wpx or ag1 < 0.50 or sc1 < 1.8 * max(sc2, 1e-12):
             continue
-        if ag1 < 0.50 or sc1 < 1.8 * max(sc2, 1e-12):
-            continue
-        rlw = _window_one(rl, t_prior, rad_wpx)
+        rlw = window_one(rl, t_prior, rad_wpx, peak_r=peak_r)
         sc_win = float(rlw["peaks"][0]["score"]) if rlw.get("peaks") else 0.0
         if sc1 >= 3.0 * max(sc_win, 1e-12):
             bad_edges.append(e)
@@ -354,67 +228,44 @@ def _prune_contradicted_priors(res_l, priors, anchors, lab):
 
     n_tot: dict[str, int] = {}
     for a, b in priors:
-        n_tot[a] = n_tot.get(a, 0) + 1
-        n_tot[b] = n_tot.get(b, 0) + 1
+        n_tot[a], n_tot[b] = n_tot.get(a, 0) + 1, n_tot.get(b, 0) + 1
 
-    # Greedy hitting-set attribution: pick the sheet covering the most remaining contradicted edges (breaking ties by
-    # higher contradicted-edge share, then lower `today.npz` anchor confidence) so a degree-1 neighbour cannot shield
-    # a bad hub.
-    rem = set(bad_edges)
-    dropped: set[str] = set()
+    # Greedy hitting set: drop the sheet explaining the most contradictions (tie-break by share, then lower GLRT LLR)
+    rem, dropped = set(bad_edges), set()
     while rem:
         n_rem: dict[str, int] = {}
         for a, b in rem:
-            n_rem[a] = n_rem.get(a, 0) + 1
-            n_rem[b] = n_rem.get(b, 0) + 1
+            n_rem[a], n_rem[b] = n_rem.get(a, 0) + 1, n_rem.get(b, 0) + 1
 
-        def _suspect_key(u: str) -> tuple[int, float, float, str]:
-            nr = n_rem[u]
-            frac = nr / max(n_tot.get(u, 1), 1)
+        def _key(u: str):
             anc = anchors.get(u)
-            conf = float(anc.llr) if (anc is not None and anc.llr > 0.0) else (
-                (anc.n_in / max(anc.med_ft, 1.0)) if anc is not None else 0.0
-            )
-            return (nr, frac, -conf, u)
+            conf = float(anc.llr) if (anc is not None and anc.llr > 0.0) else ((anc.n_in / max(anc.med_ft, 1.0)) if anc else 0.0)
+            return (n_rem[u], n_rem[u] / max(n_tot.get(u, 1), 1), -conf, u)
 
-        victim = max(n_rem, key=_suspect_key)
+        victim = max(n_rem, key=_key)
         dropped.add(victim)
-        rem = {e for e in rem if e[0] != victim and e[1] != victim}
-    print("  print-to-print overlap contradicted coarse prior on sheet(s): "
-          + ", ".join(lab.get(u, u) for u in sorted(dropped, key=run_year.nat))
-          + " (un-windowing their seams while keeping scale/rotation)", flush=True)
+        rem = {e for e in rem if victim not in e}
+    print("  un-windowing contradicted prior on sheet(s): " + ", ".join(lab.get(u, u) for u in sorted(dropped)), flush=True)
     return {e: pr for e, pr in priors.items() if e[0] not in dropped and e[1] not in dropped}
 
 
-def _select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, lab):
-    """Per-pair `lines` vs `frontier` selection when `today.npz` coarse priors are available.
-
-    For each anchored pair (`e in priors`), windows both `lines` and `frontier` maps around `t_prior` and selects
-    `lines` iff its scale-invariant signal-to-background ratio beats `frontier` (`sl > sf`), its peak exceeds the
-    extreme-value Gaussian noise bound `sqrt(2 ln N_w)`, and its local street-ink agreement beats both background
-    (`al > bg_al`) and the overlap floor (`>= 0.50` when `frontier` also has a significant agreeing border match,
-    `>= 0.25` when `frontier` is significant, or `> bg_al` when `frontier` is at noise level).  Any unanchored edge
-    uses the series' majority evidence, and minority-evidence maps are normalized onto the majority `bg_full`."""
+def select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, peak_r: int = 3):
+    """Pick `lines` vs `frontier` per anchored pair inside its prior window, balancing minority maps to majority bg."""
     all_edges = list(dict.fromkeys([*res_l, *fail_l, *res_f, *fail_f]))
-    picked = {}
-    failed = {}
-    bgs = {"lines": [], "frontier": []}
+    picked, failed, bgs = {}, {}, {"lines": [], "frontier": []}
 
-    # First pass: resolve every pair with a `today.npz` prior
     for e in all_edges:
         if e not in priors:
             continue
         t_prior, rad_wpx = priors[e]
-        rlw = _window_one(res_l[e], t_prior, rad_wpx) if e in res_l else None
-        rfw = _window_one(res_f[e], t_prior, rad_wpx) if e in res_f else None
+        rlw = window_one(res_l[e], t_prior, rad_wpx, peak_r=peak_r) if e in res_l else None
+        rfw = window_one(res_f[e], t_prior, rad_wpx, peak_r=peak_r) if e in res_f else None
         bg_l = float(rlw.get("bg_full", _sbr_and_mean(rlw)[1])) if rlw else 0.0
         bg_f = float(rfw.get("bg_full", _sbr_and_mean(rfw)[1])) if rfw else 0.0
-        sd_l = float(rlw.get("sd_full", 0.0)) if rlw else 0.0
-        sd_f = float(rfw.get("sd_full", 0.0)) if rfw else 0.0
+        sd_l, sd_f = (float(rlw.get("sd_full", 0.0)) if rlw else 0.0), (float(rfw.get("sd_full", 0.0)) if rfw else 0.0)
         sc_l = float(rlw["peaks"][0]["score"]) if (rlw and rlw.get("peaks")) else 0.0
         sc_f = float(rfw["peaks"][0]["score"]) if (rfw and rfw.get("peaks")) else 0.0
-        sl = (sc_l / bg_l) if bg_l > 0 else 0.0
-        sf = (sc_f / bg_f) if bg_f > 0 else 0.0
+        sl, sf = (sc_l / bg_l if bg_l > 0 else 0.0), (sc_f / bg_f if bg_f > 0 else 0.0)
         z_ev_l = math.sqrt(2.0 * math.log(max(int(rlw.get("allowed_n", 2)), 2))) if rlw else 0.0
         z_ev_f = math.sqrt(2.0 * math.log(max(int(rfw.get("allowed_n", 2)), 2))) if rfw else 0.0
         lines_sig = ((sc_l - bg_l) >= z_ev_l * sd_l) if sd_l > 0 else (sl >= 1.0 + z_ev_l)
@@ -422,12 +273,7 @@ def _select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, lab):
         al = float(rlw["peaks"][0].get("agree", 0.0)) if (rlw and rlw.get("peaks")) else 0.0
         af = float(rfw["peaks"][0].get("agree", 0.0)) if (rfw and rfw.get("peaks")) else 0.0
         bg_al = float(rlw.get("bg_agree", 0.0)) if rlw else 0.0
-        if front_sig and af >= 0.50:
-            ag_ok = al >= 0.50 and al > bg_al
-        elif front_sig:
-            ag_ok = al >= 0.25 and al > bg_al
-        else:
-            ag_ok = al > bg_al
+        ag_ok = (al >= 0.50 and al > bg_al) if (front_sig and af >= 0.50) else ((al >= 0.25 and al > bg_al) if front_sig else (al > bg_al))
         if rlw and rlw.get("peaks") and sl > sf and lines_sig and ag_ok:
             chosen = dict(rlw, ev="lines", score_scale=1.0)
         elif rfw and rfw.get("peaks"):
@@ -443,21 +289,17 @@ def _select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, lab):
 
     n_l = sum(1 for r in picked.values() if r["ev"] == "lines")
     n_f = sum(1 for r in picked.values() if r["ev"] == "frontier")
-    if n_l > 0 or n_f > 0:
+    if n_l or n_f:
         maj_ev = "lines" if n_l >= n_f else "frontier"
     else:
-        # All anchored prior windows were empty; pick majority evidence from unanchored pairs without resurrecting
-        # the failed anchored pairs as unwindowed maps.
         un_l = [_sbr_and_mean(res_l[e])[0] for e in all_edges if e not in priors and e in res_l]
         un_f = [_sbr_and_mean(res_f[e])[0] for e in all_edges if e not in priors and e in res_f]
         maj_ev = "frontier" if (un_f and (not un_l or float(np.median(un_f)) > float(np.median(un_l)))) else "lines"
 
-    # Second pass: unanchored edges inherit the series' majority evidence (never unwindowed `lines` on a `frontier` year)
     for e in all_edges:
         if e in priors:
             continue
-        src = res_l if maj_ev == "lines" else res_f
-        src_fail = fail_l if maj_ev == "lines" else fail_f
+        src, src_fail = (res_l, fail_l) if maj_ev == "lines" else (res_f, fail_f)
         alt = res_f if maj_ev == "lines" else res_l
         if e in src:
             r = dict(src[e], ev=maj_ev, score_scale=1.0)
@@ -468,22 +310,16 @@ def _select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, lab):
             picked[e] = r
             if bg > 0:
                 bgs[maj_ev].append(bg)
-        elif e in alt and maj_ev == "lines":
-            # In a `lines` series, rescue an unanchored failed edge if `frontier` has strong agreement
+        elif e in alt and maj_ev == "lines" and alt[e].get("peaks") and float(alt[e]["peaks"][0].get("agree", 0.0)) >= 0.50:
             r = dict(alt[e], ev="frontier", score_scale=1.0)
             if r.get("map") is not None:
                 r["map"] = {k: v for k, v in r["map"].items() if k != "agree"}
             _, bg = _sbr_and_mean(r)
             r["bg_full"] = bg
-            al_f = float(r["peaks"][0].get("agree", 0.0)) if r.get("peaks") else 0.0
-            if al_f >= 0.50:
-                picked[e] = r
-            else:
-                failed[e] = src_fail.get(e, "no positive spot: pair not used")
+            picked[e] = r
         else:
             failed[e] = src_fail.get(e, "no positive spot: pair not used")
 
-    # Normalize minority-evidence scores to the majority evidence's median background so `mixture.priors` is balanced
     med_bg_maj = float(np.median(bgs[maj_ev])) if bgs[maj_ev] else 0.0
     if med_bg_maj > 0:
         for e, r in list(picked.items()):
@@ -493,482 +329,428 @@ def _select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, lab):
     n_l_tot = sum(1 for r in picked.values() if r["ev"] == "lines")
     n_f_tot = sum(1 for r in picked.values() if r["ev"] == "frontier")
     ev_label = "hybrid" if (n_l_tot > 0 and n_f_tot > 0) else maj_ev
-    print(f"anchored auto evidence: {n_l_tot} lines, {n_f_tot} frontier ({len(priors)} windowed) -> {ev_label}",
-          flush=True)
+    print(f"anchored auto evidence: {n_l_tot} lines, {n_f_tot} frontier ({len(priors)} windowed) -> {ev_label}", flush=True)
     return ev_label, picked, failed
 
 
-def _select_auto_evidence(res_l, fail_l, res_f, fail_f, lab):
-    """Choose `lines` vs `frontier` by median signal-to-background ratio, and in mixed-format `lines` series
-    (e.g. `1980-1990-su`), rescue abutting pairs whose `frontier` map clearly beats a weak or failed `lines` map."""
+def select_auto_evidence(res_l, fail_l, res_f, fail_f):
+    """Fallback evidence selector when no `today.npz` prior is active (`--no-prior`)."""
     sbr_l_map = {e: _sbr_and_mean(r) for e, r in res_l.items()}
     sbr_f_map = {e: _sbr_and_mean(r) for e, r in res_f.items()}
     sbr_l = float(np.median([v[0] for v in sbr_l_map.values()])) if sbr_l_map else 0.0
     sbr_f = float(np.median([v[0] for v in sbr_f_map.values()])) if sbr_f_map else 0.0
-    evidence = "lines" if sbr_l >= sbr_f else "frontier"
-    results = dict(res_l if evidence == "lines" else res_f)
-    failed = dict(fail_l if evidence == "lines" else fail_f)
-    print(f"auto evidence: median signal-to-background lines {sbr_l:.1f} vs frontier {sbr_f:.1f} -> {evidence}",
-          flush=True)
-    if evidence == "lines":
+    ev = "lines" if sbr_l >= sbr_f else "frontier"
+    results, failed = dict(res_l if ev == "lines" else res_f), dict(fail_l if ev == "lines" else fail_f)
+    if ev == "lines":
         pos_ml = [v[1] for v in sbr_l_map.values() if v[1] > 0]
         med_ml = float(np.median(pos_ml)) if pos_ml else 0.0
-        candidates = list(results) + [e for e in fail_l if e in res_f]
-        for e in candidates:
+        for e in list(results) + [e for e in fail_l if e in res_f]:
             if e not in res_f:
                 continue
             sl, _ = sbr_l_map.get(e, (0.0, 0.0))
             sf, mf = sbr_f_map[e]
             af = float(res_f[e]["peaks"][0]["agree"])
             if sf > sl and af >= 0.50 and sl < 25.0 and mf > 0:
-                k_sc = (med_ml / mf) if med_ml > 0 else 1.0
-                rf = dict(res_f[e], ev="frontier", score_scale=k_sc)
-                rf["peaks"] = [dict(p, score=float(p["score"]) * k_sc) for p in rf["peaks"]]
-                if "map" in rf:
-                    rf["map"] = dict(rf["map"], score=(rf["map"]["score"] * k_sc).astype(np.float32))
-                results[e] = rf
+                results[e] = _scale_pair_res(dict(res_f[e], ev="frontier", score_scale=1.0), (med_ml / mf) if med_ml > 0 else 1.0)
                 failed.pop(e, None)
-                print(f"  mixed pair {lab[e[0]]}-{lab[e[1]]}: using frontier (SBR {sf:.1f} vs lines {sl:.1f}, "
-                      f"agree {af:.3f})", flush=True)
-    return evidence, results, failed
+    return ev, results, failed
 
 
-def join_group(series, g, P, ex, T, lab, sheet_data=None):
-    """Steps 2-3 for one group g of sheets (`nat` order, the first fixed).  Returns the group's record."""
-    results = P["results"]
-    d_root = P["ds"][g[0]]
-    ge = [e for e in P["edges"] if e[0] in g and (e[0], e[1]) in results]
-    Pg = {"edges": ge, "sheets": g, "d": d_root, "ds": P["ds"], "pics": P["pics"], "rs": P["rs"], "phi": P["phi"],
-          "results": {(e[0], e[1]): results[(e[0], e[1])] for e in ge},
-          "evidence": P["evidence"], "frontier_pics": P["frontier_pics"]}
-    eds = [(e[0], e[1]) for e in ge]
-    ks = {s: P["pics"][s][2] for s in g}
-    Y = run_year.Year(Pg)
-    cyc = run_year.cycles(ge)
-    before = Y.closures(cyc)
-    final, mix, clog, (ts, tf) = mixture.choose(Y, Pg, run_year.STREET_PX)
-    T["mixture solve"] = T.get("mixture solve", 0.0) + ts
-    T["final matches"] = T.get("final matches", 0.0) + tf
-    for e, pk in final.items():
-        Y.set(e[0], e[1], dict(results[e], peaks=[pk]), 0)
-    after = Y.closures(cyc)
-    print(f"mixture step ({ts:.1f} s solve, {tf:.1f} s final matches):")
-    print("\n".join(clog))
-    # one similarity per sheet from matched crossings, starting from the weighted mixture placement
-    t0 = time.perf_counter()
-    world = mix["world"]
-    ds = P["ds"]
-    d_root = ds[g[0]]
-    M = {s: run_year.page_matrix(world[s], d_root, ds[s]) for s in g}
-    hold_page = {s: (d_root / ds[s] * P["rs"][s][0], P["rs"][s][1]) for s in g}
-    log, Ms, tiles_keep, sig_c = {}, [M], {}, {}
-    broken, fallback = {}, None        # broken: {pair: why it gave no tiles}; fallback: why the solve could not run
-    s_size_g = P["s_size"]
-    for rnd in range(ROUNDS + 1):
-        tr = time.perf_counter()
-        jobs = [
-            (
-                series, a, b, ks[a], ks[b], np.linalg.inv(M[a]) @ M[b],
-                (P["pics"][a][0], ds[a], sheet_data[a][0], sheet_data[a][1], sheet_data[b][0], sheet_data[b][1])
-                if sheet_data is not None else None,
-            )
-            for a, b in eds
-        ]
-        found, corr, radii, why = {}, {}, {}, {}
-        for e, got, sec in ex.map(_measure_job, jobs):
-            Mab = np.linalg.inv(M[e[0]]) @ M[e[1]]
-            if isinstance(got, str):                             # the job failed: its message
-                why[e] = got
-                found[e] = (np.zeros((0, 2)), np.zeros((0, 2)), None, Mab)
+# ---------------------------------------------------------------- Step 4: two-phase translation mixture & consensus
+
+def _subpixel(z, i: int, j: int):
+    fi, fj = float(i), float(j)
+    if 0 < i < z.shape[0] - 1 and z[i - 1, j] > 0 and z[i + 1, j] > 0:
+        fi += match.parabola(float(z[i - 1, j]), float(z[i, j]), float(z[i + 1, j]))
+    if 0 < j < z.shape[1] - 1 and z[i, j - 1] > 0 and z[i, j + 1] > 0:
+        fj += match.parabola(float(z[i, j - 1]), float(z[i, j]), float(z[i, j + 1]))
+    return fi, fj
+
+
+def _reread_from_map(res: dict, implied_c: np.ndarray, sigma2_w: float, cand):
+    """Re-read the MAP shift from sparse candidate pixels `cand = (ii, jj, log_sc)` under `N(shift; implied, sigma2_w I)`."""
+    ii, jj, log_sc = cand
+    if not len(ii):
+        pk0 = res["peaks"][0]
+        return pk0["sim"], pk0["centre"], float(pk0["score"])
+    mp = res["map"]
+    r, th, cb = res["ratio"], res["turn"], res["cb"]
+    t_prime = implied_c - (r * (match.rot(th) @ cb) + mp["o"])
+    ic0, ic1 = float(t_prime[1] + mp["off"][1]), float(t_prime[0] + mp["off"][0])
+    best = int(np.argmax(log_sc - ((ii - ic0) ** 2 + (jj - ic1) ** 2) / (2.0 * sigma2_w)))
+    i, j = int(ii[best]), int(jj[best])
+    fi, fj = _subpixel(mp["score"], i, j)
+    sim = (r, th, mp["o"] + np.array([fj, fi], float) - mp["off"])
+    return sim, match.apply_sim(sim, cb[None])[0], float(mp["score"][i, j])
+
+
+def _dilated_lift(res_k: dict, mean_s_k: float, kernel, blur_sigma: float):
+    mp = res_k["map"]
+    sc = mp["score"]
+    pos = mp["hp"] & (sc > mean_s_k)
+    L = np.zeros(sc.shape, np.float32)
+    L[pos] = ((sc[pos] - mean_s_k) / max(float(mean_s_k), 1e-12)).astype(np.float32)
+    lift_k = (0.95 * cv2.dilate(L, kernel)
+              + 0.05 * cv2.GaussianBlur(L, (0, 0), max(float(blur_sigma), 1.0), borderType=cv2.BORDER_CONSTANT)).astype(np.float32)
+    strong_k = (cv2.dilate(np.where(mp["hp"], sc, 0.0).astype(np.float32), kernel) >= 0.5 * res_k["peaks"][0]["score"]).astype(np.float32)
+    return lift_k, strong_k
+
+
+def _accumulate_consensus(terms, box_cap: int = 16_000_000):
+    if not terms:
+        return None
+    all_p = np.vstack([
+        np.array([[0, 0], [L.shape[1] - 1, 0], [0, L.shape[0] - 1], [L.shape[1] - 1, L.shape[0] - 1]], float) @ M_lin.T + M_t
+        for L, _, M_lin, M_t in terms
+    ])
+    x0, y0 = np.floor(all_p.min(0)).astype(int)
+    x1, y1 = np.ceil(all_p.max(0)).astype(int) + 1
+    W_box, H_box = int(x1 - x0), int(y1 - y0)
+    if W_box <= 0 or H_box <= 0 or W_box * H_box > box_cap:
+        return None
+    acc, sup = np.zeros((H_box, W_box), np.float32), np.zeros((H_box, W_box), np.float32)
+    orig = np.array([x0, y0], float)
+    for L, S_k, M_lin, M_t in terms:
+        M_box = np.hstack([M_lin, (M_t - orig)[:, None]]).astype(np.float64)
+        acc += cv2.warpAffine(L, M_box, (W_box, H_box), flags=cv2.INTER_LINEAR, borderValue=0.0)
+        sup += cv2.warpAffine(S_k, M_box, (W_box, H_box), flags=cv2.INTER_NEAREST, borderValue=0.0)
+    return acc, sup, x0, y0
+
+
+def _consensus_cuts(sheets, keys, world, w, res, mean_s, rs, blur_sigma: float):
+    """Shift a rigid sub-block across any Phase-1 bridge cut if it strictly increases strong cut-edge support."""
+    root = sheets[0]
+    in_adj = {s: [] for s in sheets}
+    in_edges = [k for k in keys if w[k] >= 0.5]
+    for a, b in in_edges:
+        in_adj[a].append((b, (a, b)))
+        in_adj[b].append((a, (a, b)))
+    if not in_edges:
+        return world, [], []
+
+    def _comp(start, skip_k):
+        comp, stack = {start}, [start]
+        while stack:
+            u = stack.pop()
+            for nb, ek in in_adj[u]:
+                if ek != skip_k and nb not in comp:
+                    comp.add(nb)
+                    stack.append(nb)
+        return comp
+
+    cuts, seen = [], set()
+    for bk in in_edges:
+        ca = _comp(bk[0], bk)
+        if bk[1] in ca:
+            continue
+        cb = _comp(bk[1], bk)
+        if len(ca) < 2 or len(cb) < 2:
+            continue
+        small, big = (ca, cb) if len(ca) <= len(cb) else (cb, ca)
+        sig = frozenset(small)
+        if sig in seen:
+            continue
+        seen.add(sig)
+        cut_edges = [k for k in keys if "map" in res[k] and ((k[0] in small and k[1] in big) or (k[1] in small and k[0] in big))]
+        if len(cut_edges) >= 2 and any(w[k] < 0.5 for k in cut_edges):
+            cuts.append((small, cut_edges))
+    if not cuts:
+        return world, [], []
+
+    rad = max(int(math.ceil(blur_sigma)), 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rad + 1, 2 * rad + 1))
+    world, best = dict(world), None
+    for small, cut_edges in cuts:
+        terms = []
+        for k in cut_edges:
+            lift_k, strong_k = _dilated_lift(res[k], mean_s[k], kernel, blur_sigma)
+            mp = res[k]["map"]
+            a, b = k
+            A = rs[a][0] * match.rot(rs[a][1])
+            d0 = mp["o"] - mp["off"]
+            cur_diff = np.asarray(world[b][2], float) - np.asarray(world[a][2], float)
+            M_lin, M_t = (A, A @ d0 - cur_diff) if b in small else (-A, cur_diff - A @ d0)
+            terms.append((lift_k, strong_k, M_lin, M_t))
+        got = _accumulate_consensus(terms)
+        if got is None or float(got[0].max()) <= 0.0:
+            continue
+        acc, sup, x0, y0 = got
+        H_box, W_box = acc.shape
+        iy, ix = np.unravel_index(int(np.argmax(acc)), acc.shape)
+        dt = np.array([x0 + ix, y0 + iy], float)
+        ox, oy = int(round(-x0)), int(round(-y0))
+        sup_old = int(round(float(sup[oy, ox]))) if (0 <= ox < W_box and 0 <= oy < H_box) else 0
+        sup_new = int(round(float(sup[iy, ix])))
+        if sup_new > max(sup_old, 1) and float(np.hypot(*dt)) > 1.0:
+            rank = (sup_new - sup_old, len(small), sup_new, float(acc[iy, ix]))
+            if best is None or rank > best[0]:
+                best = (rank, small, dt, cut_edges, terms, sup_old)
+    if best is None:
+        return world, [], []
+    _, small, dt, cut_edges, terms, sup_old = best
+    repaired = []
+    for k, (_, S_k, M_lin, M_t) in zip(cut_edges, terms):
+        px, py = (int(round(v)) for v in np.linalg.solve(M_lin, dt - M_t))
+        if 0 <= py < S_k.shape[0] and 0 <= px < S_k.shape[1] and S_k[py, px] > 0.5:
+            repaired.append(k)
+    if len(repaired) <= max(sup_old, 1):
+        return world, [], []
+    for s in small:
+        world[s] = (world[s][0], world[s][1], np.asarray(world[s][2], float) + dt)
+    t_root = np.asarray(world[root][2], float)
+    if float(np.hypot(*t_root)) > 0.0:
+        world = {s: (world[s][0], world[s][1], np.asarray(world[s][2], float) - t_root) for s in sheets}
+    return world, sorted(small), repaired
+
+
+def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma: float):
+    """Reposition conflicted sheets onto the joint maximum of their anchored neighbours' dilated match maps."""
+    root = sheets[0]
+    inc = {s: [] for s in sheets}
+    for k in keys:
+        if "map" in res[k]:
+            inc[k[0]].append((k[1], k))
+            inc[k[1]].append((k[0], k))
+    inlier_n = {s: sum(1 for _, k in inc[s] if w[k] >= 0.5) for s in sheets}
+    seen_c, comps = set(), []
+    for s0 in sheets:
+        if s0 in seen_c:
+            continue
+        comp, stack = set(), [s0]
+        seen_c.add(s0)
+        while stack:
+            u = stack.pop()
+            comp.add(u)
+            for nb, k in inc[u]:
+                if w[k] >= 0.5 and nb not in seen_c:
+                    seen_c.add(nb)
+                    stack.append(nb)
+        comps.append(comp)
+    core = max(comps, key=lambda c: (len(c), root in c))
+    conflicted = [s for s in sheets if (s not in core and inc[s]) or any(w[k] < 0.5 for _, k in inc[s])]
+    if not conflicted:
+        return world, []
+    anchored = {s for s in core if inlier_n[s] > 0 and s not in conflicted}
+    anchored |= {s for s in core if inlier_n[s] >= 2 and inlier_n[s] >= len(inc[s]) - inlier_n[s]}
+    if not anchored:
+        anchored, conflicted = {root}, [s for s in conflicted if s != root]
+
+    rad = max(int(math.ceil(blur_sigma)), 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rad + 1, 2 * rad + 1))
+    lift, strong = {}, {}
+    for _, k in [item for s in conflicted for item in inc[s]]:
+        if k not in lift:
+            lift[k], strong[k] = _dilated_lift(res[k], mean_s[k], kernel, blur_sigma)
+
+    orig_anchored, world, moved_sheets = set(anchored), dict(world), []
+    for _ in range(min(max(len(conflicted) + 2, 3), MAX_ROUNDS)):
+        any_moved = False
+        order = sorted(conflicted, key=lambda s: (
+            s in orig_anchored,
+            -sum(1 for nb, _ in inc[s] if nb in anchored),
+            -max((res[k]["peaks"][0]["score"] for nb, k in inc[s] if nb in anchored), default=0.0),
+        ))
+        for s in order:
+            terms = []
+            for nb, k in inc[s]:
+                if nb not in anchored:
+                    continue
+                mp = res[k]["map"]
+                a, b = k
+                A = rs[a][0] * match.rot(rs[a][1])
+                d0 = mp["o"] - mp["off"]
+                t_nb = np.asarray(world[nb][2], float)
+                M_lin, M_t = (A, t_nb + A @ d0) if s == b else (-A, t_nb - A @ d0)
+                terms.append((lift[k], strong[k], M_lin, M_t))
+            got = _accumulate_consensus(terms)
+            if got is None or float(got[0].max()) <= 0.0:
                 continue
-            pa, pb, R, reps, n_in = got
-            found[e] = (pa, pb, R, Mab)
-            if R is None:
-                why[e] = "the placement leaves no overlap of the two kept frames: no crossings"
-            elif rnd == 0 and mix["w"].get(e, 1.0) < 0.5:
-                why[e] = f"downweighted in Step 3 (w={mix['w'][e]:.3f}): excluded from round 0 crossing fit"
-            elif len(pa) < MIN_MATCHES:
-                why[e] = (f"{len(pa)} matched crossing(s) (crossings in the overlap: A {n_in[0]}, B {n_in[1]}; R {R} "
-                          f"page px), fewer than the {MIN_MATCHES} the solve takes: contributes nothing")
-            else:
-                corr[e] = (pa, pb, np.ones(len(pa)))
-                radii[e] = R
-            st = s2_year.crossing_stats(pa, pb, R, Mab)
-            print(f"    round {rnd} pair {lab[e[0]]}-{lab[e[1]]}: crossings in the overlap A {n_in[0]}, B {n_in[1]}; "
-                  f"R {R} page px (repeats x, y {reps}); matched {st['n']}, distance apart median "
-                  f"{st.get('med', float('nan')):.1f} / 90th pct {st.get('p90', float('nan')):.1f} page px", flush=True)
-        for e, msg in why.items():
-            print(f"  round {rnd} pair {lab[e[0]]}-{lab[e[1]]}: {msg}", flush=True)
-            broken[e] = broken.get(e, "") + ("; " if e in broken else "") + f"round {rnd}: {msg}"
-        log[rnd] = {e: s2_year.crossing_stats(v[0], v[1], v[2], v[3]) for e, v in found.items()}
-        tiles_keep[rnd] = {e: v[:3] for e, v in found.items()}
-        meds = [log[rnd][e].get("med", np.nan) for e in eds]
-        print(f"  round {rnd}: crossings matched at the {'coarse join' if rnd == 0 else f'solve {rnd}'}: median over "
-              f"seams of each seam's median distance apart {np.nanmedian(meds):.2f} page px; "
-              f"measure {time.perf_counter() - tr:.1f} s", flush=True)
-        if corr:
-            sig_c[rnd] = math.sqrt(s2_year.crossing_sigma2(corr, M))
-            print(f"  round {rnd}: sigma_c {sig_c[rnd]:.2f} page px (per coordinate, over "
-                  f"{sum(len(v[0]) for v in corr.values())} matched crossings of {len(corr)} seams)", flush=True)
-            if rnd == 0:
-                # Measure scale spread from per-seam crossing fits relative to the working-scale hold (handles paper
-                # stretch and any residual DPI rounding like 1921 sheet 12 without a hand-picked constant)
-                dls = []
-                for e, (pa, pb, w_e) in corr.items():
-                    sm = s2_year.edge_sim(pa, pb, w_e)
-                    r_meas = math.hypot(sm[0, 0], sm[1, 0])
-                    r_hold = hold_page[e[1]][0] / hold_page[e[0]][0]
-                    if r_meas > 0 and r_hold > 0:
-                        dls.append(abs(math.log(r_meas / r_hold)))
-                if dls:
-                    s_size_g = max(1.4826 * float(np.median(dls)), fingerprint.D_RHO)
-                    print(f"  round 0: measured crossing scale spread s_size {100 * s_size_g:.3f} % (from {len(dls)} seams)",
-                          flush=True)
-        if rnd == ROUNDS:
+            acc, sup, x0, y0 = got
+            H_box, W_box = acc.shape
+            iy, ix = np.unravel_index(int(np.argmax(acc)), acc.shape)
+            t_new, t_old = np.array([x0 + ix, y0 + iy], float), np.asarray(world[s][2], float)
+            if s in orig_anchored:
+                ox, oy = int(round(t_old[0] - x0)), int(round(t_old[1] - y0))
+                sup_old = int(round(float(sup[oy, ox]))) if (0 <= ox < W_box and 0 <= oy < H_box) else 0
+                if int(round(float(sup[iy, ix]))) <= max(sup_old, inlier_n[s]):
+                    continue
+            if float(np.hypot(*(t_new - t_old))) > 1.0 or s not in anchored:
+                world[s] = (world[s][0], world[s][1], t_new)
+                anchored.add(s)
+                if s not in moved_sheets:
+                    moved_sheets.append(s)
+                any_moved = True
+        if not any_moved:
             break
-        fallback = solvable(g, corr, lab)
-        if fallback is None:
-            try:
-                Mn = s2_year.solve_held(g, corr, g[0], M, hold_page, P["s_rot"], s_size_g, sig_c[rnd] ** 2,
-                                        radii=radii)
-            except Exception as err:   # noqa: BLE001  the year keeps the mixture step's placement
-                fallback = f"{type(err).__name__}: {err}"
-        if fallback is not None:
-            print(f"  the full-detail solve cannot run ({fallback}): the sheets keep the mixture step's placement",
-                  flush=True)
-            break
-        M = Mn
-        Ms.append(M)
-    if sheet_data is None:
-        with s2_year._cache_lock:
-            s2_year._cache.clear()
-    T["year solve"] = T.get("year solve", 0.0) + time.perf_counter() - t0
-    esim = {e: s2_year.edge_sim(*corr[e]) for e in corr}
-
-    def pts_of(c):
-        return np.vstack([corr[(c[0], c[1])][0] if (c[0], c[1]) in corr else corr[(c[1], c[0])][1],
-                          corr[(c[0], c[-1])][0] if (c[0], c[-1]) in corr else corr[(c[-1], c[0])][1]])
-
-    def has_all(c):
-        return all((c[i], c[(i + 1) % len(c)]) in corr or (c[(i + 1) % len(c)], c[i]) in corr for i in range(len(c)))
-
-    fine_cl = [s2_year.closures_from(esim, [c], pts_of)[0] if has_all(c) else float("nan") for c in cyc]
-    return {"sheets": g, "edges": ge, "M": M, "Ms": Ms, "log": log, "fine_closures": fine_cl,
-            "coarse_closures": (before, after), "cycles": cyc, "clog": clog, "esim": esim, "tiles": tiles_keep,
-            "mixture": mix, "no_tiles": broken, "fine_solve_skipped": fallback, "sigma_c": sig_c,
-            "s_size": s_size_g}
+    t_root = np.asarray(world[root][2], float)
+    if float(np.hypot(*t_root)) > 0.0:
+        world = {s: (world[s][0], world[s][1], np.asarray(world[s][2], float) - t_root) for s in sheets}
+    return world, moved_sheets
 
 
-def run(series, out, evidence="auto", use_prior=True):
-    T = {}
-    t_all = time.perf_counter()
-    sheets = series_sheets(series)
-    edges = run_year.neighbour_edges(series, sheets)
-    lab = run_year.labels(series, sheets)
-    in_table = {x for e in edges for x in e[:2]}
-    not_joined = {s: "no neighbour in the table" for s in sheets if s not in in_table}
-    for s in not_joined:
-        print(f"sheet {lab[s]} ({s}) has no neighbour in the table: not joined", flush=True)
-    joined = [s for s in sheets if s in in_table]
-    joined.sort(key=run_year.nat)
-    with ThreadPoolExecutor(POOL) as ex:
-        t0 = time.perf_counter()
-        sheet_data = run_year.load_series_data(series, joined, ex)
-        d, ds, med = run_year.working_scales(series, joined, sheet_data=sheet_data)
-        phi = {s: run_year.frame_angle(series, s) for s in joined}
-        diff_ds = {lab[s]: ds[s] for s in joined if ds[s] != d}
-        print(f"{series}: {len(sheets)} sheets, {len(edges)} pairs; {POOL} threads; working px {d} page px (median "
-              f"street width {med:.1f} page px / STREET_PX {run_year.STREET_PX})"
-              + (f"; scaled sheets: {diff_ds}" if diff_ds else ""), flush=True)
-        pic_jobs = [(s, sheet_data[s][0], sheet_data[s][2], sheet_data[s][3], sheet_data[s][5], ds[s]) for s in joined]
-        pics = {s: (p, m, k) for s, p, m, k in ex.map(run_year.sheet_working_from_data, pic_jobs)}
-        T["street pictures"] = time.perf_counter() - t0
-        print("way up (quarter turns to north up):", {lab[s]: pics[s][2] for s in joined}, flush=True)
-        frontier_pics = {}
-        if evidence in ("auto", "frontier"):
-            t0 = time.perf_counter()
-            frontier_pics = dict(ex.map(
-                lambda s: (s, join.frontier_pics(pics[s][0], pics[s][1], run_year.STREET_PX)),
-                joined,
-            ))
-            T["frontier pictures"] = time.perf_counter() - t0
-        # step 1: each pair's rotation measured at unit working scale; then solved by mixture EM
-        t0 = time.perf_counter()
-        jobs = [(a, b, sa, sb, pics[a][0], pics[a][1], phi[a], pics[b][0], pics[b][1], phi[b])
-                for a, b, sa, sb in edges]
-        meas = {}
-        side = {(a, b): (sa, sb) for a, b, sa, sb in edges}
-        print("step 1, each pair's measured rotation (unit working scale, |turn| <= 60 deg):")
-        for a, b, th, r, info in ex.map(run_year._turn_job, jobs):
-            meas[(a, b)] = (th, r, info)
-            sa, sb = side[(a, b)]
-            print(f"  {lab[a]:>3}-{lab[b]:<3} {b} {sa} of {a}, {a} {sb} of {b}: rotation {-math.degrees(th):+.2f} deg "
-                  f"ccw (spectra correlation {info['height']:.2f})", flush=True)
-        rs, rot_w = {}, {}
-        s_rots = []
-        for g in run_year.groups(joined, edges):
-            got, sr_g, rw_g, notes = solve_turns(
-                g, {e: (meas[e][0], meas[e][2]["height"], meas[e][2].get("curve")) for e in meas if e[0] in g}, lab,
-            )
-            rs.update(got)
-            rot_w.update(rw_g)
-            s_rots.append(sr_g)
-            for n in notes:
-                print("  " + n, flush=True)
-        print("each sheet's rotation (deg ccw) and working size, solved by mixture EM: "
-              + ", ".join(f"{lab[s]} {-math.degrees(rs[s][1]):+.3f} {rs[s][0]:.4f}" for s in joined), flush=True)
-        s_rot = float(np.median(s_rots)) if s_rots else math.radians(fingerprint.D_THETA)
-        s_size = fingerprint.D_RHO
-        print(f"hold on rotation s_rot {math.degrees(s_rot):.4f} deg (mixture EM); size hold measured per group from "
-              f"round-0 crossings (floor {100 * s_size:.3f} %)", flush=True)
-        T["rotations and sizes"] = time.perf_counter() - t0
-        # step 1b: optional automatic coarse global prior from data/placeref/today.npz
-        anchors = {}
-        pair_priors = {}
-        if use_prior:
-            t0 = time.perf_counter()
-            city_idx = anchor.load_city_index()
-            if city_idx is not None:
-                pre_anc = {s: (sheet_data[s][1], sheet_data[s][0].shape) for s in joined}
-                anchors = anchor.anchor_series(
-                    series, joined, edges, d, ds, med, rs_rot=rs, index=city_idx, preloaded=pre_anc,
-                )
-                T["today prior"] = time.perf_counter() - t0
-                if anchors:
-                    med_ft = float(np.median([a.med_ft for a in anchors.values()]))
-                    print(f"today.npz coarse prior: anchored {len(anchors)}/{len(joined)} sheets "
-                          f"(median {med_ft:.1f} ft, {T['today prior']:.1f} s)", flush=True)
-                    rs_rot = dict(rs)
-                    for g in run_year.groups(joined, edges):
-                        rs.update(anchor.anchor_rs(g, anchors, rs_rot, d, ds, s_rot=s_rot, d_block=city_idx.d_block))
-                    for a, b, _, _ in edges:
-                        pr = anchor.pair_prior(
-                            anchors, a, b, ds[a], ds[b],
-                            th_ba=rs[b][1] - rs[a][1], r_ba=rs[b][0] / rs[a][0],
-                            d_block=city_idx.d_block, peak_r=run_year.STREET_PX,
-                        )
-                        if pr is not None:
-                            pair_priors[(a, b)] = pr
-        # step 2: each pair's match map at the solved sheets' relative rotation and scale
-        t0 = time.perf_counter()
-
-        def run_maps(ev):
-            def ev_pics(a, b, sa, sb):
-                if ev == "frontier":
-                    return frontier_pics[a][sa], frontier_pics[b][sb]
-                return pics[a][0], pics[b][0]
-            jobs = [(a, b, sa, ev_pics(a, b, sa, sb)[0], pics[a][1], ev_pics(a, b, sa, sb)[1], pics[b][1],
-                     rs[b][1] - rs[a][1], rs[b][0] / rs[a][0], run_year.STREET_PX, phi[a], ev)
-                    for a, b, sa, sb in edges]
-            res_ev, fail_ev = {}, {}
-            for a, b, res in ex.map(run_year._map_job, jobs):
-                th_m, r_m, info = meas[(a, b)]
-                res.update(meas_turn=th_m, meas_ratio=r_m, turn_info=info, ev=ev, score_scale=1.0)
-                if not res["peaks"]:
-                    fail_ev[(a, b)] = "the match map has no positive spot on A's side: pair not used"
-                else:
-                    res_ev[(a, b)] = res
-            return res_ev, fail_ev
-
-        if evidence == "auto":
-            res_l, fail_l = run_maps("lines")
-            res_f, fail_f = run_maps("frontier")
-            if pair_priors:
-                pair_priors = _prune_contradicted_priors(res_l, pair_priors, anchors, lab)
-            if pair_priors:
-                evidence, results, failed = _select_anchored_evidence(res_l, fail_l, res_f, fail_f, pair_priors, lab)
-            else:
-                evidence, results, failed = _select_auto_evidence(res_l, fail_l, res_f, fail_f, lab)
+def solve_mixture(sheets, keys, res: dict, rs: dict, d_root: int, peak_r: int = 3):
+    """Two-phase mixture translation solve: Phase-1 EM on top peaks, 2-D map consensus, Phase-2 MAP re-read.
+    Returns `(world, w, sigma_page, rounds, cur_sim, log)`."""
+    if not keys:
+        return {s: (rs[s][0], rs[s][1], np.zeros(2)) for s in sheets}, {}, math.sqrt(SIGMA2_FLOOR) * d_root, 0, {}, []
+    tops = [res[k]["peaks"][0]["score"] for k in keys if res[k]["peaks"]]
+    med_t = float(np.median(tops)) if tops else 1.0
+    q0 = {k: float(np.clip(res[k]["peaks"][0]["score"] / (res[k]["peaks"][0]["score"] + med_t), Q_EPS, 1.0 - Q_EPS))
+          if med_t > 0 else 0.5 for k in keys}
+    top_sim = {k: res[k]["peaks"][0]["sim"] for k in keys}
+    top_c = {k: res[k]["peaks"][0]["centre"] for k in keys}
+    log_Av = np.log([max(float(res[k]["allowed_n"]), 1.0) for k in keys])
+    mean_s = {}
+    for k in keys:
+        if res[k].get("bg_full", 0.0) > 0.0:
+            mean_s[k] = float(res[k]["bg_full"])
+        elif res[k].get("map") is not None:
+            pos = res[k]["map"]["hp"] & (res[k]["map"]["score"] > 0)
+            mean_s[k] = float(res[k]["map"]["score"][pos].mean()) if pos.any() else 1e-12
         else:
-            results, failed = run_maps(evidence)
-            if pair_priors and evidence == "lines":
-                pair_priors = _prune_contradicted_priors(results, pair_priors, anchors, lab)
-            if pair_priors:
-                for e, (t_prior, rad_wpx) in pair_priors.items():
-                    if e not in results:
-                        continue
-                    rw = _window_one(results[e], t_prior, rad_wpx)
-                    if rw["peaks"]:
-                        results[e] = rw
-                    else:
-                        results.pop(e, None)
-                        failed[e] = "no positive spot inside the coarse prior window: pair not used"
-        # Strip temporary `agree` grids from non-windowed maps to keep memory small
-        for r in results.values():
-            if r.get("map") is not None:
-                r["map"].pop("agree", None)
-        print(f"step 2, each pair's match map (evidence {evidence}):", flush=True)
-        for a, b, sa, sb in edges:
-            if (a, b) in failed:
-                print(f"  pair {lab[a]}-{lab[b]} ({a}-{b}): {failed[(a, b)]}", flush=True)
-                continue
-            res = results[(a, b)]
-            print(f"  {lab[a]:>3}-{lab[b]:<3} match map at the solved rotation {-math.degrees(res['turn']):+.2f} "
-                  f"deg ccw, size {res['ratio']:.4f}: top {res['peaks'][0]['score']:.4f} "
-                  f"(agree {res['peaks'][0]['agree']:.3f}), runner-up "
-                  f"{res['peaks'][1]['score'] if len(res['peaks']) > 1 else 0.0:.4f}; {res['seconds']:.2f} s",
-                  flush=True)
-        T["pairs"] = time.perf_counter() - t0
-        gs = run_year.groups(joined, [e for e in edges if (e[0], e[1]) in results])
-        if not gs:
-            raise run_year.Stop(f"{series}: no pair has a positive spot on its match map; nothing joined")
-        in_group = {s for g in gs for s in g}
-        for s in joined:
-            if s not in in_group:
-                not_joined[s] = "every pair of it failed"
-                print(f"sheet {lab[s]} ({s}): every pair of it failed: not joined", flush=True)
-        if len(gs) > 1:
-            print(f"the pairs split the year into {len(gs)} separate groups, each joined on its own: "
-                  + "; ".join(", ".join(lab[s] for s in g) for g in gs), flush=True)
-        P = {"edges": edges, "sheets": joined, "d": d, "ds": ds, "median_width": med, "pics": pics, "results": results,
-             "phi": phi, "rs": rs, "meas": meas, "rot_w": rot_w, "s_rot": s_rot, "s_size": s_size,
-             "evidence": evidence, "frontier_pics": frontier_pics}
-        G = []
-        for i, g in enumerate(gs):
-            if len(gs) > 1:
-                print(f"\ngroup {i + 1}: sheets " + ", ".join(lab[s] for s in g), flush=True)
-            G.append(join_group(series, g, P, ex, T, lab, sheet_data=sheet_data))
-        M = {s: m for r in G for s, m in r["M"].items()}
-        T["total before pictures"] = time.perf_counter() - t_all
-        # strip large 2-D match maps before pickling solve.pkl
-        slim_results = {e: {k: v for k, v in r.items() if k != "map"} for e, r in results.items()}
-        S = {"series": series, "M": M, "groups": G, "not_joined": not_joined, "failed_pairs": failed, "labels": lab,
-             "edges": edges, "d": d, "ds": ds, "median_width": med, "phi": phi,
-             "way_up_quarters": {s: pics[s][2] for s in joined}, "pair_results": slim_results, "T": T,
-             "evidence": evidence}
-        with open(out / "solve.pkl", "wb") as f:
-            pickle.dump(S, f)
-        report(out, P, S)
-        t0 = time.perf_counter()
-        run_year.run_pictures(series, out, P, gs, M, lab, sheet_data=sheet_data, ex=ex)
-        T["pictures"] = time.perf_counter() - t0
-    T["total"] = time.perf_counter() - t_all
-    print("\ntimes (s):", {k: round(v, 1) for k, v in T.items()})
+            mean_s[k] = 1e-12
+
+    # Phase 1: settle outlier weights on top peaks (weighted by distinctness (T - R) / T)
+    q_p1 = {}
+    for k in keys:
+        pks = res[k]["peaks"]
+        T, R = pks[0]["score"], (pks[1]["score"] if len(pks) > 1 else 0.0)
+        q_p1[k] = float(np.clip(q0[k] * (min(max((T - R) / T, 1e-3), 1.0) if T > 0 else 1e-3), Q_EPS, 1.0 - Q_EPS))
+    w, qv0 = dict(q_p1), np.array([q_p1[k] for k in keys])
+    log, sigma2_w, world, p1_rounds = [], SIGMA2_FLOOR, None, 0
+    for rnd in range(1, MAX_ROUNDS + 1):
+        p1_rounds = rnd
+        world = match.solve_shift(sheets, [{"a": k[0], "b": k[1], "sim": top_sim[k], "w": w[k]} for k in keys], sheets[0], rs)
+        implied_c = {k: match.apply_sim(match.relative(world, *k), res[k]["cb"][None])[0] for k in keys}
+        r2_w = np.array([float(np.sum((top_c[k] - implied_c[k]) ** 2)) for k in keys])
+        wv = np.array([w[k] for k in keys])
+        if rnd == 1 and len(keys) > len(sheets) - 1:
+            sigma2_w = max(float(np.median(r2_w)) / (2.0 * math.log(2.0)), SIGMA2_FLOOR)
+        else:
+            sigma2_w = max(float((wv * r2_w).sum() / max(2.0 * wv.sum(), 1e-12)), SIGMA2_FLOOR)
+        new = expit(np.log(qv0) - r2_w / (2.0 * sigma2_w) - math.log(2.0 * math.pi * sigma2_w) - (np.log1p(-qv0) - log_Av))
+        change = float(np.max(np.abs(new - wv)))
+        w = dict(zip(keys, (float(x) for x in new)))
+        if change < W_TOL:
+            break
+
+    # 2-D map consensus: rigid-block bridge cuts, then individual conflicted sheets
+    blur_sigma = max(math.sqrt(sigma2_w), float(peak_r))
+    for _ in range(len(sheets)):
+        world, cut_moved, repaired = _consensus_cuts(sheets, keys, world, w, res, mean_s, rs, blur_sigma)
+        if not cut_moved:
+            break
+        log.append(f"    bridge-cut consensus shifted: {', '.join(cut_moved)}")
+        w, rep_set, blk_set = dict(w), set(repaired), set(cut_moved)
+        for k in repaired:
+            w[k] = 1.0
+        for k in keys:
+            if ((k[0] in blk_set) != (k[1] in blk_set)) and k not in rep_set:
+                w[k] = 0.0
+    world, moved = _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma)
+    if moved:
+        log.append(f"    2-D consensus repositioned: {', '.join(moved)}")
+
+    # Phase 2: alternate sparse MAP re-reads and weighted least squares
+    cur_sim, cur_c = dict(top_sim), dict(top_c)
+    cur_sc = {k: float(res[k]["peaks"][0]["score"]) for k in keys}
+    p2_cands = {}
+    for k in keys:
+        if "map" not in res[k]:
+            continue
+        mp = res[k]["map"]
+        sc = mp["score"]
+        ii, jj = np.nonzero(mp["hp"] & (sc > 0) & (sc >= max(0.5 * res[k]["peaks"][0]["score"], mean_s[k])))
+        p2_cands[k] = (ii.astype(np.float64), jj.astype(np.float64), np.log(sc[ii, jj].astype(np.float64)))
+    read_floor = max(float(peak_r) ** 2, SIGMA2_FLOOR)
+    sig2_read, p2_rounds = max(sigma2_w, read_floor), 0
+    for rnd in range(1, MAX_ROUNDS + 1):
+        p2_rounds = rnd
+        implied_c = {k: match.apply_sim(match.relative(world, *k), res[k]["cb"][None])[0] for k in keys}
+        max_shift = 0.0
+        for k, cand in p2_cands.items():
+            sim_n, c_n, sc_n = _reread_from_map(res[k], implied_c[k], sig2_read, cand)
+            max_shift = max(max_shift, float(np.hypot(*(c_n - cur_c[k]))))
+            cur_sim[k], cur_c[k], cur_sc[k] = sim_n, c_n, sc_n
+        r2_w = np.array([float(np.sum((cur_c[k] - implied_c[k]) ** 2)) for k in keys])
+        wv = np.array([w[k] for k in keys])
+        qv = np.array([float(np.clip(cur_sc[k] / (cur_sc[k] + med_t) if (cur_sc[k] + med_t) > 0 else 0.5, Q_EPS, 1.0 - Q_EPS)) for k in keys])
+        new = expit(np.log(qv) - r2_w / (2.0 * sigma2_w) - math.log(2.0 * math.pi * sigma2_w) - (np.log1p(-qv) - log_Av))
+        change = float(np.max(np.abs(new - wv)))
+        w = dict(zip(keys, (float(x) for x in new)))
+        world = match.solve_shift(sheets, [{"a": k[0], "b": k[1], "sim": cur_sim[k], "w": w[k]} for k in keys], sheets[0], rs)
+        implied_new = {k: match.apply_sim(match.relative(world, *k), res[k]["cb"][None])[0] for k in keys}
+        r2_new = np.array([float(np.sum((cur_c[k] - implied_new[k]) ** 2)) for k in keys])
+        sigma2_w = max(float((new * r2_new).sum() / max(2.0 * new.sum(), 1e-12)), SIGMA2_FLOOR)
+        sig2_read = max(sigma2_w, read_floor)
+        if change < W_TOL and max_shift < SHIFT_TOL:
+            break
+    return world, w, math.sqrt(sigma2_w) * d_root, p1_rounds + p2_rounds, cur_sim, log
 
 
-def report(out, P, S):
-    series, lab = S["series"], S["labels"]
-    turn = {e: -math.degrees(m[0]) for e, m in P["meas"].items()}          # each pair's measured rotation
-    gi = {s: i + 1 for i, g in enumerate(S["groups"]) for s in g["sheets"]}
-    name = lambda e: f"{lab[e[0]]}-{lab[e[1]]}"   # noqa: E731
-    print("\nloops: closure page px (coarse, every pair at its top | coarse at the final matches | full detail: each "
-          "seam's own tile similarity composed round the loop); measured rotations summed round the loop")
-    with open(out / f"loops-{series}.csv", "w", newline="") as f:
-        wr = csv.writer(f)
-        wr.writerow(["group", "loop", "loop_pages", "closure_top_matches_page_px", "closure_final_matches_page_px",
-                     "closure_full_detail_page_px", "rotation_sum_deg"])
-        for i, G in enumerate(S["groups"]):
-            d_g = P["ds"][G["sheets"][0]]
-            for c, b0, b1, fc in zip(G["cycles"], G["coarse_closures"][0], G["coarse_closures"][1],
-                                     G["fine_closures"]):
-                ls = loop_sum(c, turn)
-                nm = "-".join(lab[x] for x in c)
-                wr.writerow([i + 1, nm, "-".join(c), f"{b0 * d_g:.1f}", f"{b1 * d_g:.1f}", f"{fc:.1f}", f"{ls:+.3f}"])
-                print(f"  {nm:16s} {b0 * d_g:8.1f} | {b1 * d_g:7.1f} | {fc:6.1f}    rotation sum {ls:+.3f} deg")
-    print("\nmixture: per pair q, final weight w, leftover |r| (page px), final match = map's top? (else: distance "
-          "from top page px, value as share of top)")
-    with open(out / f"mixture-{series}.csv", "w", newline="") as f:
-        wr = csv.writer(f)
-        wr.writerow(["group", "pair", "pair_pages", "q", "w_final", "leftover_r_page_px", "allowed_area_page_px2",
-                     "final_is_top", "final_from_top_page_px", "final_value_share_of_top", "final_depth_share",
-                     "sigma_end_page_px", "rounds"])
-        for i, G in enumerate(S["groups"]):
-            d_g = P["ds"][G["sheets"][0]]
-            mix = G["mixture"]
-            print(f"  group {i + 1}: {mix['rounds']} solves, sigma at the end {mix['sigma']:.1f} page px")
-            for e in mix["info"]:
+# ---------------------------------------------------------------- Step 5: full-resolution crossing refinement
+
+def solve_held(sheets, corr: dict, root: str, M: dict, hold: dict,
+               s_rot: float, s_size: float, sigma2_c: float, radii: dict | None = None) -> dict:
+    """Jointly refine every sheet's 4-DOF similarity from matched crossings with mixture outlier weighting
+    (Gaussian vs uniform-on-disc(`pi R_e^2`)) and weak rotation/scale regularization toward `hold`."""
+    free = [s for s in sheets if s != root]
+    M_cur = {s: M[s].copy() for s in sheets}
+    if not free or not any(len(v[0]) for v in corr.values()):
+        return M_cur
+    col = {s: 4 * i for i, s in enumerate(free)}
+    disc_area = {e: max(math.pi * (radii[e] * math.hypot(M_cur[e[0]][0, 0], M_cur[e[0]][1, 0])) ** 2, 1.0)
+                 for e in corr} if radii else {}
+    w_cr = {e: np.ones(len(v[0]), float) for e, v in corr.items()}
+    sig2 = max(float(sigma2_c), 1.0)
+
+    for it in range(5 if radii else 1):
+        if radii and it > 0:
+            all_d2, all_w, edge_d2 = [], [], {}
+            for e, (pa, pb, _) in corr.items():
                 a, b = e
-                inf = mix["info"][e]
-                wr.writerow([i + 1, name(e), f"{a}-{b}", f"{mix['q'][e]:.4f}", f"{mix['w'].get(e, float('nan')):.6g}",
-                             f"{mix['r'].get(e, float('nan')):.1f}", f"{mix['A'].get(e, float('nan')):.0f}",
-                             "yes" if inf["is_top"] else "no", f"{inf['from_top_w'] * d_g:.1f}", f"{inf['share']:.4f}",
-                             f"{inf['depth']:.4f}", f"{mix['sigma']:.2f}", mix["rounds"]])
-                print(f"    {name(e):>9} q {mix['q'][e]:.3f}  w {mix['w'].get(e, float('nan')):.4g}  |r| "
-                      f"{mix['r'].get(e, float('nan')):7.1f}  depth share {inf['depth']:.3f}  "
-                      + ("top" if inf["is_top"] else f"NOT top: {inf['from_top_w'] * d_g:.0f} page px from it")
-                      + f", value {inf['share']:.3f} of top")
-    rs = P["rs"]
-    print("\nper pair: sides; rotation (deg ccw) and size measured by the pair | implied by the solved sheets | "
-          "difference (rotation deg, size ratio); final match; street crossings matched after the final fit: median / "
-          "90th pct distance apart (page px), matched crossings (window R); what the seam's own crossings (as matched "
-          "for the final fit) leave over (deg)")
-    with open(out / f"pairs-{series}.csv", "w", newline="") as f:
-        wr = csv.writer(f)
-        wr.writerow(["group", "pair", "pair_pages", "b_side_of_a", "a_side_of_b", "status",
-                     "measured_rotation_deg_ccw", "measured_size", "solved_rotation_deg_ccw", "solved_size",
-                     "rotation_difference_deg", "size_difference_ratio", "spectra_peak_height", "final_match",
-                     "matched_crossings", "window_R_page_px", "median_distance_page_px", "p90_distance_page_px",
-                     "crossings_leftover_rotation_deg"])
-        for a, b, sa, sb in S["edges"]:
-            e = (a, b)
-            th_m, r_m, inf_m = P["meas"][e]
-            st = -math.degrees(rs[b][1] - rs[a][1])
-            sr = rs[b][0] / rs[a][0]
-            mt = -math.degrees(th_m)
-            cmp_cols = [f"{mt:+.3f}", f"{r_m:.4f}", f"{st:+.3f}", f"{sr:.4f}",
-                        f"{mt - st:+.3f}", f"{r_m / sr:.4f}", f"{inf_m['height']:.3f}"]
-            cmp_txt = (f"measured {mt:+6.2f} {r_m:.4f} | solved {st:+6.2f} {sr:.4f} | diff {mt - st:+5.2f} "
-                       f"{r_m / sr:.4f}")
-            if e in S["failed_pairs"]:
-                wr.writerow(["", name(e), f"{a}-{b}", sa, sb, S["failed_pairs"][e]] + cmp_cols + [""] * 6)
-                print(f"  {name(e):>9} {sa}/{sb}: {cmp_txt}; {S['failed_pairs'][e]}")
-                continue
-            i = gi[a]
-            G = S["groups"][i - 1]
-            M, log = G["M"], G["log"]
-            s1 = log[max(log)][e]
-            left = float("nan")
-            if e in G["esim"]:
-                _, _, _, left = s2_year.decompose(G["esim"][e] @ np.linalg.inv(np.linalg.inv(M[a]) @ M[b]))
-            info = G["mixture"]["info"].get(e)
-            top = "not in the solve (no overlap at its top)" if info is None else ("top" if info["is_top"] else "off-top")
-            status = "used" + (f"; crossings: {G['no_tiles'][e]}" if e in G["no_tiles"] else "")
-            if G["fine_solve_skipped"]:
-                status += f"; crossing solve not run ({G['fine_solve_skipped']}): mixture step's placement"
-            wr.writerow([i, name(e), f"{a}-{b}", sa, sb, status] + cmp_cols
-                        + [top, s1.get("n", 0), s1.get("R", ""), f"{s1.get('med', float('nan')):.1f}",
-                           f"{s1.get('p90', float('nan')):.1f}", f"{left:+.3f}"])
-            print(f"  {name(e):>9} {sa}/{sb}: {cmp_txt}  {top:7s}  distance "
-                  f"{s1.get('med', float('nan')):5.1f} / {s1.get('p90', float('nan')):5.1f}  matched "
-                  f"{s1.get('n', 0):<4} (R {s1.get('R')})  crossings leave {left:+.3f}")
-    print("\nfinal crossing fit: sigma_c per round (page px, per coordinate): "
-          + "; ".join(f"group {i + 1}: " + ", ".join(f"round {k} {v:.2f}" for k, v in G["sigma_c"].items())
-                      for i, G in enumerate(S["groups"])))
-    sz_str = "; ".join(f"group {i + 1} {100 * G.get('s_size', P['s_size']):.4f} %"
-                       for i, G in enumerate(S["groups"]))
-    print(f"hold: s_rot {math.degrees(P['s_rot']):.4f} deg, s_size {sz_str} (log)")
-    print("\nsheets (relative to each group's first sheet): rotation deg ccw, size, position page px; Fourier-solved "
-          "rotation and size; the final fit's correction (rotation deg, size %)")
-    with open(out / f"sheets-{series}.csv", "w", newline="") as f:
-        wr = csv.writer(f)
-        wr.writerow(["sheet", "page", "group", "status", "way_up_quarter_turns", "rotation_deg_ccw", "size",
-                     "x_page_px", "y_page_px", "fourier_rotation_deg_ccw", "fourier_size", "rotation_correction_deg",
-                     "size_correction_pct", "s_rot_deg", "s_size_pct"])
-        for s in sorted(lab, key=run_year.nat):
-            if s in S["not_joined"]:
-                wr.writerow([lab[s], s, "", "not joined: " + S["not_joined"][s]] + [""] * 11)
-                print(f"  {lab[s]:>4}: not joined: {S['not_joined'][s]}")
-                continue
-            sx, _, _, t = s2_year.decompose(S["M"][s])
-            x, y = S["M"][s][:2, 2]
-            g_obj = S["groups"][gi[s] - 1]
-            d_root = P["ds"][g_obj["sheets"][0]]
-            ft, fr = -math.degrees(rs[s][1]), (d_root / P["ds"][s]) * rs[s][0]
-            ct, cr = t - ft, 100 * math.log(sx / fr)
-            s_sz_g = g_obj.get("s_size", P["s_size"])
-            wr.writerow([lab[s], s, gi[s], "joined", S["way_up_quarters"][s], f"{t:+.4f}", f"{sx:.5f}", f"{x:.1f}",
-                         f"{y:.1f}", f"{ft:+.4f}", f"{fr:.5f}", f"{ct:+.4f}", f"{cr:+.4f}",
-                         f"{math.degrees(P['s_rot']):.4f}", f"{100 * s_sz_g:.4f}"])
-            print(f"  {lab[s]:>4} (group {gi[s]}): {t:+7.3f} {sx:.4f}  ({x:8.1f}, {y:8.1f})  Fourier {ft:+7.3f} "
-                  f"{fr:.4f}  correction {ct:+.3f} deg, {cr:+.3f} %")
+                u = (pa @ M_cur[a][:2, :2].T + M_cur[a][:2, 2]) - (pb @ M_cur[b][:2, :2].T + M_cur[b][:2, 2])
+                d2 = (u * u).sum(1)
+                edge_d2[e] = d2
+                all_d2.append(d2)
+                all_w.append(w_cr[e])
+            w_cat, d2_cat = np.concatenate(all_w), np.concatenate(all_d2)
+            if it == 1:
+                sig2, pi_in = max(float(np.median(d2_cat)) / (2.0 * math.log(2.0)), 1.0), 0.5
+            else:
+                sig2 = max(float((w_cat * d2_cat).sum() / max(2.0 * w_cat.sum(), 1e-12)), 1.0)
+                pi_in = float(np.clip(w_cat.mean(), 1e-3, 1.0 - 1e-3))
+            logit_pi = math.log(pi_in / (1.0 - pi_in))
+            for e, d2 in edge_d2.items():
+                w_cr[e] = expit(logit_pi + math.log(disc_area[e]) - d2 / (2.0 * sig2) - math.log(2.0 * math.pi * sig2))
 
-
-def join_series(series: str, out: Path | None = None, evidence: str = "auto", use_prior: bool = True):
-    """Join a year's sheets by `inputs/sheet_neighbours.csv` and write outputs under `out`
-    (default `data/place/join/<series>`)."""
-    if evidence not in ("auto", "lines", "frontier"):
-        raise ValueError(f"evidence must be auto, lines or frontier, got {evidence!r}")
-    dest = Path(out) if out is not None else run_year.out_dir(series)
-    dest.mkdir(parents=True, exist_ok=True)
-    print("writing", dest, flush=True)
-    return run(series, dest, evidence, use_prior=use_prior)
+        cur = {s: match.matrix_sim(M_cur[s])[:2] for s in sheets}
+        rows, rhs = [], []
+        for (a, b), (pa, pb, _) in corr.items():
+            wc = np.sqrt(np.maximum(w_cr[(a, b)], 1e-12) / sig2)
+            qa, qb = pa @ M_cur[a][:2, :2].T, pb @ M_cur[b][:2, :2].T
+            for c in (0, 1):
+                A = np.zeros((len(pa), 4 * len(free)))
+                const = qa[:, c] - qb[:, c]
+                for s, q, sign in ((a, qa, 1.0), (b, qb, -1.0)):
+                    if s == root:
+                        const = const + sign * M_cur[root][c, 2]
+                    else:
+                        A[:, col[s]] += sign * (-q[:, 1] if c == 0 else q[:, 0])
+                        A[:, col[s] + 1] += sign * q[:, c]
+                        A[:, col[s] + 2 + c] += sign
+                rows.append(A * wc[:, None])
+                rhs.append(-const * wc)
+        for s in free:
+            rF, thF = hold[s]
+            r0, th0 = cur[s]
+            A = np.zeros((2, 4 * len(free)))
+            A[0, col[s]], A[1, col[s] + 1] = 1.0 / s_rot, 1.0 / s_size
+            rows.append(A)
+            rhs.append(np.array([(thF - th0) / s_rot, (math.log(rF) - math.log(r0)) / s_size]))
+        x = np.linalg.lstsq(np.vstack(rows), np.concatenate(rhs), rcond=None)[0]
+        for s in free:
+            dth, ds, tx, ty = x[col[s]:col[s] + 4]
+            r0, th0 = cur[s]
+            M_cur[s] = match.sim_matrix((r0 * math.exp(ds), th0 + dth, np.array([tx, ty])))
+    return M_cur
