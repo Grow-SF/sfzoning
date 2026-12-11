@@ -281,7 +281,8 @@ def sheet_turn(a, ma, pha, b, mb, phb, side_a, side_b):
         z = np.zeros(len(theta), dtype=np.float32)
         return 0.0, 1.0, {"C": z[None, :], "k": 0, "t": 0, "height": 0.0,
                           "theta_deg": np.degrees(theta), "profile_a": z, "profile_b": z.copy(),
-                          "scale_profile": np.array([0.0], dtype=np.float32), "pad_k": 0, "border": False}
+                          "scale_profile": np.array([0.0], dtype=np.float32), "pad_k": 0,
+                          "dlr_2d": 0.0, "h_2d": 0.0, "C2": None, "border": False}
     LA = fingerprint.log_polar(Pa, na, 1.0, rho, theta)
     LB = fingerprint.log_polar(Pb, nb, 1.0, rho, theta)
     C = fingerprint.surface(LA, LB)
@@ -297,6 +298,7 @@ def sheet_turn(a, ma, pha, b, mb, phb, side_a, side_b):
     if len(rho) <= pad_k + 4:
         pad_k = 0
         scale_profile = np.array([float(row[t])], dtype=np.float32)
+        dlr_2d, h_2d, C2_out = 0.0, float(row[t]), None
     else:
         rho_sub = rho[:-pad_k]
         rho_pad = np.arange(rho_sub[0] - pad_k * fingerprint.D_RHO,
@@ -304,9 +306,18 @@ def sheet_turn(a, ma, pha, b, mb, phb, side_a, side_b):
         LA_pad = fingerprint.log_polar(Pa, na, 1.0, rho_pad, theta)
         C2 = fingerprint.surface(LA_pad, LB[:-pad_k])
         scale_profile = C2[:, band].max(axis=1).astype(np.float32)
+        sub2 = np.where(band[None, :], C2, -np.inf)
+        k2, t2 = np.unravel_index(int(np.argmax(sub2)), sub2.shape)
+        fk = float(k2)
+        if 0 < k2 < C2.shape[0] - 1:
+            fk += _parabola(float(C2[k2 - 1, t2]), float(C2[k2, t2]), float(C2[k2 + 1, t2]))
+        dlr_2d = -(fk - pad_k) * fingerprint.D_RHO              # log(r_b / r_a)
+        h_2d = float(C2[k2, t2])
+        C2_out = C2.astype(np.float32)
     return th, 1.0, {"C": C, "k": 0, "t": t, "height": float(row[t]),
                      "theta_deg": np.degrees(theta), "profile_a": LA.sum(0), "profile_b": LB.sum(0),
-                     "scale_profile": scale_profile, "pad_k": pad_k, "border": False}
+                     "scale_profile": scale_profile, "pad_k": pad_k,
+                     "dlr_2d": dlr_2d, "h_2d": h_2d, "C2": C2_out, "border": False}
 
 
 # ---------------------------------------------------------------- one pair: one match map at the measured turn

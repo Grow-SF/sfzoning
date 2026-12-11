@@ -322,14 +322,68 @@ def _select_auto_evidence(res_l, fail_l, res_f, fail_f, lab):
     return evidence, results, failed
 
 
+def _irls_log_scales(g, g_edges, meas):
+    """Solve `log(r_b) - log(r_a) = dlr_2d` over connected group `g` by Cauchy IRLS weighted by `h_2d**2`.
+    Returns `{sheet: r}` normalized to median 1.0, or `None` if fewer than 2 edges carry 2-D log-scale data."""
+    idx = {s: i for i, s in enumerate(g)}
+    n = len(g)
+    rows_A, rows_y, rows_w, used_edges = [], [], [], []
+    for e in g_edges:
+        a, b = e[0], e[1]
+        info = meas[(a, b)][2]
+        if int(info.get("pad_k", 0)) <= 0 or "dlr_2d" not in info:
+            continue
+        row = np.zeros(n, dtype=np.float64)
+        row[idx[b]] = 1.0
+        row[idx[a]] = -1.0
+        rows_A.append(row)
+        rows_y.append(float(info["dlr_2d"]))
+        rows_w.append(max(float(info.get("h_2d", 0.0)), 0.01) ** 2)
+        used_edges.append(e)
+    if len(rows_A) < 2 or n < 3 or len(run_year.groups(g, used_edges)) != 1:
+        return None
+    A = np.asarray(rows_A, dtype=np.float64)
+    y = np.asarray(rows_y, dtype=np.float64)
+    w0 = np.asarray(rows_w, dtype=np.float64)
+    w = w0.copy()
+    x = np.zeros(n, dtype=np.float64)
+    for _ in range(15):
+        sw = np.sqrt(w)
+        x[1:] = np.linalg.lstsq(A[:, 1:] * sw[:, None], y * sw, rcond=None)[0]
+        res = y - A @ x
+        sig = max(1.4826 * float(np.median(np.abs(res))), 0.005)
+        w = w0 / (1.0 + (res / (2.5 * sig)) ** 2)
+    r_arr = np.exp(x)
+    r_arr /= float(np.median(r_arr))
+    return {g[i]: float(r_arr[i]) for i in range(n)}
+
+
+def _turn_from_c2(info, r_ab):
+    """Read an edge's 1-D angle correlation curve and peak rotation from `info['C2']` at relative scale `r_ab = r_b/r_a`."""
+    C2 = info.get("C2")
+    pk = int(info.get("pad_k", 0))
+    if C2 is None or pk <= 0:
+        return None
+    k = int(np.clip(round(pk - math.log(max(r_ab, 1e-6)) / fingerprint.D_RHO), 0, C2.shape[0] - 1))
+    row = C2[k]
+    nt = len(row)
+    angs = (np.arange(nt) * fingerprint.D_THETA + 90.0) % 180.0 - 90.0
+    band = np.abs(angs) <= join.TURN_MAX_DEG
+    t = int(np.argmax(np.where(band, row, -np.inf)))
+    ft = t + join._parabola(float(row[(t - 1) % nt]), float(row[t]), float(row[(t + 1) % nt]))
+    deg = (ft * fingerprint.D_THETA + 90.0) % 180.0 - 90.0
+    return -math.radians(deg), float(row[t]), np.asarray(row, dtype=np.float32)
+
+
 def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, results, failed, ex, lab):
-    """Detect photocopy/scan-zoomed pages whose working scale deviates >3% from unit scale (e.g. 1980-1990-height
-    sheets printed at +-8-10% magnification on the same flatbed, or 1921 sheets 4 & 10).  Uses the 1-D log-scale
-    profiles already computed in Step 1's single 2-D FFT greedily best-first (updating each accepted sheet's scale and
-    re-centering its neighbours' profiles before checking the next sheet so a normal sheet bordered by zoomed
-    neighbours is never double-counted).  Each candidate is verified directly against its Step 2 match maps
-    (`current scale` vs `r_cand`) and accepted only when spatial street agreement improves decisively (>1.5x median
-    score across >=2 incident edges).  Updates `rs`, `results`, and `failed` in place and returns updated sheet ids."""
+    """Detect photocopy/camera-height scale variation across sheets using Step 1's 2-D log-polar FFT surfaces,
+    verified directly against Step 2 spatial match scores:
+    1. Global 2-D log-polar IRLS per group (`lines` series): resolves multi-sheet scale clusters (e.g. `1921`, `1948`,
+       `1980-1990-height`) and re-reads 1-D turn curves from `C2` at the solved scales when Step 2 spatial scores on
+       changed edges improve decisively (>1.5x median).
+    2. Greedy single-sheet + connected-cluster verification (for `frontier` photocopy zooms like `1980-1990-zoning`
+       `p01–p03` & `p11`, or any residual single-sheet outlier).
+    Updates `rs`, `meas`, `results`, and `failed` in place and returns updated sheet ids."""
     all_inc_by = {s: [] for s in joined}
     inc_by = {s: [] for s in joined}
     for a, b, sa, sb in edges:
@@ -348,13 +402,14 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
             return frontier_pics[a][sa], frontier_pics[b][sb]
         return pics[a][0], pics[b][0]
 
-    def _job_for(a, b, sa, sb, ra, rb):
+    def _job_for(a, b, sa, sb, ra, rb, dth=None):
         r0 = results.get((a, b))
         edge_ev = r0.get("ev", ev) if r0 else ev
         sc = float(r0.get("score_scale", 1.0)) if r0 else 1.0
         pa, pb = ev_pics(a, b, sa, sb, edge_ev)
+        turn = (rs[b][1] - rs[a][1]) if dth is None else dth
         job = (a, b, sa, pa, pics[a][1], pb, pics[b][1],
-               rs[b][1] - rs[a][1], rb / ra, run_year.STREET_PX, phi[a], edge_ev)
+               turn, rb / ra, run_year.STREET_PX, phi[a], edge_ev)
         return job, edge_ev, sc
 
     def _apply_scale(res, edge_ev, sc):
@@ -365,6 +420,17 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
                 res["map"] = dict(res["map"], score=(res["map"]["score"] * sc).astype(np.float32))
         return res
 
+    def _commit_trial(trial_res):
+        for (a, b), res in trial_res.items():
+            th_m, r_m, info = meas[(a, b)]
+            res.update(meas_turn=th_m, meas_ratio=r_m, turn_info=info, border=info["border"])
+            if not res["peaks"]:
+                results.pop((a, b), None)
+                failed[(a, b)] = "the match map has no positive spot on A's side: pair not used"
+            else:
+                failed.pop((a, b), None)
+                results[(a, b)] = res
+
     def shifted_profile(sp, pk, r_nb):
         # sp[pk + delta] is correlation at r_s / r_nb = exp(+delta * D_RHO), i.e. r_s = r_nb * exp(+delta * D_RHO).
         # Resample onto grid idx = pk + delta_s where r_s = exp(+delta_s * D_RHO) => delta = delta_s - log(r_nb)/D_RHO.
@@ -373,11 +439,89 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
         return np.interp(idx, np.arange(len(sp), dtype=np.float64), sp, left=0.0, right=0.0)
 
     accepted = set()
+    global_solved_groups = set()
+    irls_by_group = {}
+
+    # Stage 1: global 2-D log-polar IRLS per group
+    for gi, g in enumerate(run_year.groups(joined, edges)):
+        g_set = set(g)
+        g_edges = [e for e in edges if e[0] in g_set and e[1] in g_set]
+        r_irls = _irls_log_scales(g, g_edges, meas)
+        if r_irls is None:
+            continue
+        irls_by_group[gi] = (g, g_edges, r_irls)
+        spread = max(r_irls.values()) / max(min(r_irls.values()), 1e-9)
+        if ev != "lines" or spread <= 1.06:
+            continue
+        changed = [e for e in g_edges if abs(math.log(r_irls[e[1]] / r_irls[e[0]])) > 0.03]
+        if len(changed) < 2:
+            continue
+        # Re-slice 1-D angle curves at solved scales and re-solve group rotations
+        turn_in = {}
+        resliced = {}
+        for a, b, _, _ in g_edges:
+            got_c2 = _turn_from_c2(meas[(a, b)][2], r_irls[b] / r_irls[a])
+            if got_c2 is not None:
+                resliced[(a, b)] = got_c2
+                turn_in[(a, b)] = got_c2
+            else:
+                turn_in[(a, b)] = (meas[(a, b)][0], meas[(a, b)][2]["height"], meas[(a, b)][2].get("curve"))
+        rs_cand, _, _, _ = solve_turns(g, turn_in, lab)
+        for u in g:
+            rs_cand[u] = (r_irls[u], rs_cand[u][1])
+        # Verify on Step 2 spatial match scores over all changed edges
+        trial_jobs, trial_meta, base_scores = [], {}, []
+        for a, b, sa, sb in changed:
+            job, edge_ev, sc = _job_for(a, b, sa, sb, rs_cand[a][0], rs_cand[b][0],
+                                        dth=rs_cand[b][1] - rs_cand[a][1])
+            trial_jobs.append(job)
+            trial_meta[(a, b)] = (edge_ev, sc)
+            r0 = results.get((a, b))
+            base_scores.append(float(r0["peaks"][0]["score"]) if (r0 and r0["peaks"]) else 0.0)
+        trial_res, cand_scores = {}, []
+        for a, b, res in ex.map(run_year._map_job, trial_jobs):
+            edge_ev, sc = trial_meta[(a, b)]
+            res = _apply_scale(res, edge_ev, sc)
+            trial_res[(a, b)] = res
+            cand_scores.append(float(res["peaks"][0]["score"]) if res["peaks"] else 0.0)
+        med0 = float(np.median(base_scores))
+        med1 = float(np.median(cand_scores))
+        improved = sum(1 for sc1, sc0 in zip(cand_scores, base_scores) if sc1 > sc0)
+        if med1 > 1.5 * max(med0, 1e-12) and improved > len(changed) // 2:
+            global_solved_groups.add(gi)
+            for u in g:
+                rs[u] = rs_cand[u]
+                if abs(math.log(r_irls[u])) > 0.025:
+                    accepted.add(u)
+            for (a, b), (th_new, h_new, curve_new) in resliced.items():
+                _, r_m, info = meas[(a, b)]
+                info["height"] = h_new
+                info["curve"] = curve_new
+                meas[(a, b)] = (th_new, r_m, info)
+            # Refresh unchanged edges in group `g` too so every edge matches the updated rotations/scales
+            extra_jobs, extra_meta = [], {}
+            for a, b, sa, sb in g_edges:
+                if (a, b) in trial_res:
+                    continue
+                job, edge_ev, sc = _job_for(a, b, sa, sb, rs[a][0], rs[b][0])
+                extra_jobs.append(job)
+                extra_meta[(a, b)] = (edge_ev, sc)
+            if extra_jobs:
+                for a, b, res in ex.map(run_year._map_job, extra_jobs):
+                    edge_ev, sc = extra_meta[(a, b)]
+                    trial_res[(a, b)] = _apply_scale(res, edge_ev, sc)
+            _commit_trial(trial_res)
+            ratio = med1 / max(med0, 1e-12)
+            print(f"  global 2-D log-scale solve accepted (spread {spread:.3f}, {improved}/{len(changed)} edges "
+                  f"improved, Step 2 match score {ratio:.2f}x)", flush=True)
+
+    # Stage 2: greedy single-sheet verification on any group not already solved by Stage 1
+    solved_sheets = {u for gi in global_solved_groups for u in irls_by_group[gi][0]}
     rejected = set()
     while True:
         cands = []
         for s in joined:
-            if s in accepted or s in rejected:
+            if s in solved_sheets or s in accepted or s in rejected:
                 continue
             inc = inc_by[s]
             if len(inc) < 2:
@@ -392,20 +536,18 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
             if 0 < bi < len(mean_p) - 1:
                 fbi += join._parabola(float(mean_p[bi - 1]), float(mean_p[bi]), float(mean_p[bi + 1]))
             r_cand = math.exp((fbi - pk) * fingerprint.D_RHO)
-            if abs(math.log(r_cand / rs[s][0])) <= 0.03:
+            if abs(math.log(r_cand / rs[s][0])) <= 0.025:
                 continue
             cur_i = int(np.clip(round(pk + math.log(rs[s][0]) / fingerprint.D_RHO), 0, len(mean_p) - 1))
             gains = arr[:, bi] / np.maximum(arr[:, cur_i], 1e-9)
             n_imp = int((gains > 1.0).sum())
-            if n_imp < max(2, len(inc) - 1) or float(np.median(gains)) <= 1.05:
+            if n_imp < max(2, len(inc) - 1) or float(np.median(gains)) <= 1.01:
                 continue
-            # Prefer unanimous sheets (all incident edges improve), then highest min gain, then highest median gain
             cands.append(((n_imp == len(inc), float(gains.min()), float(np.median(gains))), s, r_cand, inc))
         if not cands:
             break
         cands.sort(key=lambda item: item[0], reverse=True)
         _, s, r_cand, inc = cands[0]
-        # Direct spatial verification (H0: current scale already in `results` vs H1: r_cand)
         trial_jobs, trial_meta, base_scores = [], {}, []
         for a, b, sa, sb, _, _, _ in inc:
             ra = r_cand if s == a else rs[a][0]
@@ -415,8 +557,7 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
             trial_meta[(a, b)] = (edge_ev, sc)
             r0 = results.get((a, b))
             base_scores.append(float(r0["peaks"][0]["score"]) if (r0 and r0["peaks"]) else 0.0)
-        trial_res = {}
-        cand_scores = []
+        trial_res, cand_scores = {}, []
         for a, b, res in ex.map(run_year._map_job, trial_jobs):
             edge_ev, sc = trial_meta[(a, b)]
             res = _apply_scale(res, edge_ev, sc)
@@ -425,13 +566,17 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
         med0 = float(np.median(base_scores))
         med1 = float(np.median(cand_scores))
         improved = sum(1 for sc1, sc0 in zip(cand_scores, base_scores) if sc1 > sc0)
-        if med1 > 1.5 * max(med0, 1e-12) and improved >= 2:
+        ok_single = (
+            (med1 > 1.25 * max(med0, 1e-12) and improved == len(inc) and len(inc) >= 2)
+            if ev == "frontier"
+            else (med1 > 2.0 * max(med0, 1e-12) and improved >= 2)
+        )
+        if ok_single:
             accepted.add(s)
             rs[s] = (r_cand, rs[s][1])
             ratio = med1 / max(med0, 1e-12)
             print(f"  scale outlier detected: {lab[s]} working scale {r_cand:.4f} (Step 2 match score {ratio:.2f}x)",
                   flush=True)
-            # Also refresh any incident edges excluded from `inc` (e.g. `pad_k <= 0`) so no edge keeps stale `ratio=1.0`
             extra_jobs, extra_meta = [], {}
             for a, b, sa, sb in all_inc_by[s]:
                 if (a, b) in trial_res:
@@ -443,17 +588,81 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
                 for a, b, res in ex.map(run_year._map_job, extra_jobs):
                     edge_ev, sc = extra_meta[(a, b)]
                     trial_res[(a, b)] = _apply_scale(res, edge_ev, sc)
-            for (a, b), res in trial_res.items():
-                th_m, r_m, info = meas[(a, b)]
-                res.update(meas_turn=th_m, meas_ratio=r_m, turn_info=info, border=info["border"])
-                if not res["peaks"]:
-                    results.pop((a, b), None)
-                    failed[(a, b)] = "the match map has no positive spot on A's side: pair not used"
-                else:
-                    failed.pop((a, b), None)
-                    results[(a, b)] = res
+            _commit_trial(trial_res)
         else:
             rejected.add(s)
+
+    # Stage 2b: connected-cluster spatial check (e.g. 1980-1990-zoning `{p01, p02, p03}` all photocopied at 0.915x)
+    for gi, (g, g_edges, r_irls) in irls_by_group.items():
+        if gi in global_solved_groups:
+            continue
+        adj = {u: [] for u in g}
+        for a, b, _, _ in g_edges:
+            adj[a].append(b)
+            adj[b].append(a)
+        seen_clusters = set()
+        for s0 in g:
+            if s0 in accepted or not any(abs(math.log(r_irls[s0] / r_irls[nb])) > 0.04 for nb in adj[s0]):
+                continue
+            # Tight connected cluster of sheets sharing the same IRLS zoom factor (within +/-4%)
+            c_set, stack = set(), [s0]
+            while stack:
+                u = stack.pop()
+                if u in c_set:
+                    continue
+                c_set.add(u)
+                for nb in adj[u]:
+                    if nb not in c_set and nb not in accepted and abs(math.log(r_irls[nb] / r_irls[s0])) <= 0.04:
+                        stack.append(nb)
+            sig = frozenset(c_set)
+            if len(c_set) < 2 or len(c_set) > len(g) // 2 or sig in seen_clusters:
+                continue
+            seen_clusters.add(sig)
+            cut = [e for e in g_edges if (e[0] in c_set) != (e[1] in c_set)]
+            if len(cut) < 3:
+                continue
+            # Derive the cluster's scale directly in `rs`'s current gauge across `cut` so balanced splits
+            # (where `median(r_irls)` sits halfway) and Stage-2-updated neighbours stay gauge-consistent.
+            r_cl = float(np.median([
+                (rs[b][0] * r_irls[a] / r_irls[b]) if a in c_set else (rs[a][0] * r_irls[b] / r_irls[a])
+                for a, b, _, _ in cut
+            ]))
+            if abs(math.log(r_cl)) <= 0.04:
+                continue
+            trial_jobs, trial_meta, base_scores = [], {}, []
+            for a, b, sa, sb in cut:
+                ra = r_cl if a in c_set else rs[a][0]
+                rb = r_cl if b in c_set else rs[b][0]
+                job, edge_ev, sc = _job_for(a, b, sa, sb, ra, rb)
+                trial_jobs.append(job)
+                trial_meta[(a, b)] = (edge_ev, sc)
+                r0 = results.get((a, b))
+                base_scores.append(float(r0["peaks"][0]["score"]) if (r0 and r0["peaks"]) else 0.0)
+            trial_res, cand_scores = {}, []
+            for a, b, res in ex.map(run_year._map_job, trial_jobs):
+                edge_ev, sc = trial_meta[(a, b)]
+                res = _apply_scale(res, edge_ev, sc)
+                trial_res[(a, b)] = res
+                cand_scores.append(float(res["peaks"][0]["score"]) if res["peaks"] else 0.0)
+            ratios = [
+                1.0 if (sc0 <= 0.0 and sc1 <= 0.0) else sc1 / max(sc0, 1e-12)
+                for sc1, sc0 in zip(cand_scores, base_scores)
+            ]
+            med_ratio = float(np.median(ratios))
+            improved = sum(1 for sc1, sc0 in zip(cand_scores, base_scores) if sc1 > sc0)
+            gate = 1.30 if ev == "frontier" else 2.0
+            if improved >= len(cut) - 1 and min(ratios) >= 0.95 and med_ratio > gate:
+                for u in c_set:
+                    rs[u] = (r_cl, rs[u][1])
+                    accepted.add(u)
+                _commit_trial(trial_res)
+                print(f"  scale cluster detected: {[lab[u] for u in sorted(c_set, key=run_year.nat)]} "
+                      f"working scale {r_cl:.4f} ({improved}/{len(cut)} cut edges, Step 2 median ratio {med_ratio:.2f}x)",
+                      flush=True)
+
+    # Strip full 2-D C2 surfaces from `meas` so `solve.pkl` stays compact
+    for _, _, info in meas.values():
+        info.pop("C2", None)
 
     if not accepted:
         return []

@@ -273,49 +273,93 @@ series,sheet,side,neighbour,read_from,read_by
 1921,20180102094348509,W,20180102094355582,Join Sec. 14 printed at the west edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1921,20180102094355582,N,20180102094212101,Join Sec. 5 printed at the north edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1921,20180102094355582,E,20180102094348509,Join Sec. 13 printed at the east edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1929,20180102100804566-p05,E,20180102100804566-p12,reverse of the other sheet's note: sheet 8 prints Join Sec. 1 at its west edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p05,W,20180102100804566-p06,Join Sec. 2 printed in the west margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1929,20180102100804566-p05,S,20180102100804566-p12,reverse of the other sheet's note: sheet 8 prints Join Sec. 1 at its west edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p06,E,20180102100804566-p05,Join Sec. 1 printed in the east margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1929,20180102100804566-p06,W,20180102100804566-p07,Join Sec. 3 printed in the west margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p06,S,20180102100804566-p10,reverse of the other sheet's note: sheet 6 prints Join Sec. 2 at its north edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p06,S,20180102100804566-p11,reverse of the other sheet's note: sheet 7 prints Join Sec. 2 at its north edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1929,20180102100804566-p06,W,20180102100804566-p07,Join Sec. 3 printed in the west margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p07,E,20180102100804566-p06,Join Sec 2 printed in the east margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1929,20180102100804566-p07,S,20180102100804566-p10,reverse of the other sheet's note: sheet 6 prints Join Sec. 3 at its north edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p07,W,20180102100804566-p08,Join Sec 4 printed in the west margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1929,20180102100804566-p07,S,20180102100804566-p10,reverse of the other sheet's note: sheet 6 prints Join Sec. 3 at its north edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p08,E,20180102100804566-p07,Join Sec 3 printed in the east margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p08,S,20180102100804566-p09,Join Sec 5 printed in the south margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p09,N,20180102100804566-p08,Join Sec 4 printed in the north margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p09,E,20180102100804566-p10,Join Sec. 6 printed in the east margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p10,N,20180102100804566-p06,"Join Sec. 2 printed in the north margin, right part","claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p10,N,20180102100804566-p07,"Join Sec. 3 printed in the north margin, left part","claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1929,20180102100804566-p10,W,20180102100804566-p09,Join Sec. 5 printed in the west margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p10,E,20180102100804566-p11,Join Sec. 7 printed in the east margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p10,S,20180102100804566-p16,"Join Sec 12 printed in the south margin, right part","claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1929,20180102100804566-p10,W,20180102100804566-p09,Join Sec. 5 printed in the west margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p11,N,20180102100804566-p06,Join Sec. 2 printed in the north margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1929,20180102100804566-p11,W,20180102100804566-p10,Join Sec. 6 printed in the west margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p11,E,20180102100804566-p12,Join Sec. 8 printed in the east margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p11,E,20180102100804566-p13,reverse of the other sheet's note: sheet 9 prints Join Sec. 7 at its west edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p11,S,20180102100804566-p16,Join Sec. 12 printed in the south margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1929,20180102100804566-p11,W,20180102100804566-p10,Join Sec. 6 printed in the west margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1929,20180102100804566-p12,E,20180102100804566-p13,"Join Sec. 9 printed turned along the diagonal south-east edge, lower right of the sheet","claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1929,20180102100804566-p12,S,20180102100804566-p11,Join Sec. 7 printed in the south margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p12,W,20180102100804566-p05,Join Sec. 1 printed in the west margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1929,20180102100804566-p13,N,20180102100804566-p12,Join Sec. 8 printed in the north margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1929,20180102100804566-p12,S,20180102100804566-p11,Join Sec. 7 printed in the south margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1929,20180102100804566-p12,S,20180102100804566-p13,"Join Sec. 9 printed turned along the diagonal south-east edge, lower right of the sheet","claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p13,W,20180102100804566-p11,"Join Sec. 7 printed in the west margin, upper part","claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1929,20180102100804566-p13,N,20180102100804566-p12,Join Sec. 8 printed in the north margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1929,20180102100804566-p13,S,20180102100804566-p14,"pre-1960 14-section layout (Section 9 joins Section 10 along its south edge, matching 1921)",antigravity 2026-12-10
+1929,20180102100804566-p14,N,20180102100804566-p13,"pre-1960 14-section layout (Section 9 joins Section 10 along its south edge, matching 1921)",antigravity 2026-12-10
 1929,20180102100804566-p16,N,20180102100804566-p10,reverse of the other sheet's note: sheet 6 prints Join Sec 12 at its south edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1929,20180102100804566-p16,N,20180102100804566-p11,Join Sec. 7 printed in the north margin,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1948,8,S,9,"handwritten ""Join Sec. 9"" printed on the south-east diagonal edge (lower right); the side S is the nearer of S and E, unsure","claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1948,9,N,8,reverse of sheet 8's note 'Join Sec. 9'; sheet 9 itself prints no note at its north edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1948,9,S,11,"typed ""For streets ect. See Section 11"" in the blank area at the lower left, next to the bottom edge","claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1948,11,N,9,reverse of sheet 9's note 'See Section 11'; sheet 11 itself prints no note at its north edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1935,20180102102853571-p01,S,20180102102853571-p08,"'Join Sec. 8' printed at the south edge (on the diagonal Market Street edge, lower half of the sheet)","claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1948,1,W,2,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,1,S,8,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,10,W,11,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,10,N,9,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,11,E,10,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,11,W,12,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,11,N,9,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,12,E,11,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,12,W,13,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,12,N,6a,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,12,N,7,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,13,E,12,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,13,W,14,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,13,N,6a,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,14,E,13,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,14,N,5a,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,2,E,1,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,2,W,3,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,2,S,6a,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,2,S,7,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,3,E,2,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,3,W,4,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,3,S,6a,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,4,E,3,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,4,S,5a,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,5a,S,14,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,5a,N,4,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,5a,E,6a,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,6a,S,12,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,6a,S,13,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,6a,N,2,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,6a,N,3,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,6a,W,5a,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,6a,E,7,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,7,S,12,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,7,N,2,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,7,W,6a,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,7,N,8,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,7,E,9,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,8,W,1,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,8,S,7,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,8,S,9,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,9,S,10,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,9,S,11,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,9,W,7,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
+1948,9,N,8,pre-1960 14-section layout (matching 1921/1935 section adjacency),antigravity 2026-12-10
 1935,20180102102853571-p01,W,20180102102853571-p02,'Join Sec. 2' printed at the west edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1935,20180102102853571-p01,S,20180102102853571-p08,"'Join Sec. 8' printed at the south edge (on the diagonal Market Street edge, lower half of the sheet)","claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p02,E,20180102102853571-p01,'Join Sec. 1' printed at the east edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1935,20180102102853571-p02,W,20180102102853571-p03,'Join Sec. 3' printed at the west edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p02,S,20180102102853571-p06,reverse of sheet 6's note 'Join Sec. 2' at its north edge; no note printed on this sheet,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p02,S,20180102102853571-p07,reverse of sheet 7's note 'Join Sec. 2' at its north edge; no note printed on this sheet,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1935,20180102102853571-p02,W,20180102102853571-p03,'Join Sec. 3' printed at the west edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p03,E,20180102102853571-p02,'Join Sec. 2' printed at the east edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1935,20180102102853571-p03,S,20180102102853571-p06,reverse of sheet 6's note 'Join Sec. 3' at its north edge; no note printed on this sheet,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p03,W,20180102102853571-p04,'Join Sec. 4' printed at the west edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1935,20180102102853571-p03,S,20180102102853571-p06,reverse of sheet 6's note 'Join Sec. 3' at its north edge; no note printed on this sheet,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p04,E,20180102102853571-p03,'Join Sec. 3' printed at the east edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p04,S,20180102102853571-p05,'Join Sec. 5' printed at the south edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p05,N,20180102102853571-p04,'Join Sec. 4' printed at the north edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
@@ -323,21 +367,23 @@ series,sheet,side,neighbour,read_from,read_by
 1935,20180102102853571-p05,S,20180102102853571-p14,reverse of sheet 14's note 'Join Sec. 5' at its north edge; no note printed on this sheet,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p06,N,20180102102853571-p02,'Join Sec. 2' printed at the north edge (right),"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p06,N,20180102102853571-p03,'Join Sec. 3' printed at the north edge (left),"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1935,20180102102853571-p06,W,20180102102853571-p05,'Join Sec. 5' printed at the west edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p06,E,20180102102853571-p07,'Join Sec. 7' printed at the east edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p06,S,20180102102853571-p12,'Join Sec. 12' printed at the south edge (right; the lettering is partly cut off by the scan edge),"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p06,S,20180102102853571-p13,'Join Sec. 13' printed at the south edge (left; the lettering is partly cut off by the scan edge),"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1935,20180102102853571-p06,W,20180102102853571-p05,'Join Sec. 5' printed at the west edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p07,N,20180102102853571-p02,'Join Sec. 2' printed at the north edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1935,20180102102853571-p07,W,20180102102853571-p06,'Join Sec. 6' printed at the west edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p07,E,20180102102853571-p08,'Join Sec. 8' printed at the east edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p07,E,20180102102853571-p09,reverse of sheet 9's note 'Join Sec. 7' at its west edge; no note printed on this sheet,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p07,S,20180102102853571-p12,'Join Sec. 12' printed at the south edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1935,20180102102853571-p07,W,20180102102853571-p06,'Join Sec. 6' printed at the west edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1935,20180102102853571-p08,W,20180102102853571-p01,'Join Sec. 1' printed at the west edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p08,S,20180102102853571-p07,'Join Sec. 7' printed at the south edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p08,S,20180102102853571-p09,"'Join Sec. 9' printed at the south edge (on the diagonal edge, lower right)","claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1935,20180102102853571-p08,W,20180102102853571-p01,'Join Sec. 1' printed at the west edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1935,20180102102853571-p09,N,20180102102853571-p08,'Join Sec. 8' printed at the north edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
-1935,20180102102853571-p09,S,20180102102853571-p11,'Join Sec. 11' printed at the south edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p09,W,20180102102853571-p07,'Join Sec. 7' printed at the west edge (upper left),"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1935,20180102102853571-p09,N,20180102102853571-p08,'Join Sec. 8' printed at the north edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1935,20180102102853571-p09,S,20180102102853571-p10,"pre-1960 14-section layout (Section 9 joins Section 10 along its south edge, matching 1921)",antigravity 2026-12-10
+1935,20180102102853571-p09,S,20180102102853571-p11,'Join Sec. 11' printed at the south edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
+1935,20180102102853571-p10,N,20180102102853571-p09,"pre-1960 14-section layout (Section 9 joins Section 10 along its south edge, matching 1921)",antigravity 2026-12-10
 1935,20180102102853571-p10,W,20180102102853571-p11,'Join Sec. 11' printed at the west edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p11,N,20180102102853571-p09,'Join Sec. 9' printed at the north edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"
 1935,20180102102853571-p11,E,20180102102853571-p10,'Join Sec. 10' printed at the east edge,"claude 2026-12-09, by eye from the scan; not yet checked by the owner"

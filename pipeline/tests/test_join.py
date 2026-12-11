@@ -954,7 +954,8 @@ def test_sheet_turn_scale_profile_and_resolve_sheet_scales():
     )
     assert updated == ["B"]
     assert abs(rs["B"][0] - 1.0 / 1.10) < 0.03
-    assert rs["A"][0] == pytest.approx(1.0) and rs["C"][0] == pytest.approx(1.0) and rs["D"][0] == pytest.approx(1.0)
+    assert rs["A"][0] == pytest.approx(1.0)
+    assert rs["C"][0] == pytest.approx(1.0, abs=0.02) and rs["D"][0] == pytest.approx(1.0, abs=0.02)
 
     # When the first sheet in `nat` order (`"1"`) is the zoomed sheet, gauge renormalization keeps `rs[g[0]][0] == 1.0`
     edges_g0 = [("1", "2", "E", "W"), ("1", "3", "E", "W"), ("3", "4", "E", "W")]
@@ -1132,6 +1133,258 @@ def test_mixture_consensus_cuts_repairs_bridged_rigid_blocks():
     assert np.allclose(out2["1"][2], [0.0, 0.0], atol=1e-6)
     for s in ("1", "2", "3", "4", "5"):
         assert np.hypot(*(out2[s][2] - true2[s])) < 2.0, f"sheet {s} displaced: {out2[s][2]} vs {true2[s]}"
+
+
+def test_working_scales_distinguishes_wide_margins_from_mixed_dpi(monkeypatch):
+    """`working_scales` keeps a same-DPI sheet with >20% wider photo margins at `d_base` (1948 analogue), while
+    scaling a genuine mixed-DPI scan where both page height and street width diverge >20% (1921 sheet 12 analogue)."""
+    monkeypatch.setattr(run_year, "quarter", lambda sid: 0)
+
+    # Case 1: wide-margin sheet "4" is 40% taller but has the same 24 px street width -> all sheets stay at d_base
+    shapes_margin = {"1": (600, 500), "2": (600, 500), "3": (600, 500), "4": (840, 500)}
+    monkeypatch.setattr(run_year.place_inputs, "frame_cut", lambda series, s: np.ones(shapes_margin[s], dtype=bool))
+    monkeypatch.setattr(run_year, "widths", lambda series, ss: {s: np.full(10, 24.0) for s in ss})
+    d_base, ds, med = run_year.working_scales("1948", ["1", "2", "3", "4"])
+    assert d_base == 8 and med == pytest.approx(24.0)
+    assert ds == {"1": 8, "2": 8, "3": 8, "4": 8}
+
+    # Case 2: mixed-DPI sheet "4" has BOTH 1.6x height AND 1.6x street width -> d_4 scaled by 1.6x
+    shapes_dpi = {"1": (600, 500), "2": (600, 500), "3": (600, 500), "4": (960, 800)}
+    widths_dpi = {s: np.full(10, 38.4 if s == "4" else 24.0) for s in shapes_dpi}
+    monkeypatch.setattr(run_year.place_inputs, "frame_cut", lambda series, s: np.ones(shapes_dpi[s], dtype=bool))
+    monkeypatch.setattr(run_year, "widths", lambda series, ss: widths_dpi)
+    d_base2, ds2, med2 = run_year.working_scales("1921", ["1", "2", "3", "4"])
+    assert d_base2 == 8 and med2 == pytest.approx(24.0)
+    assert ds2 == {"1": 8, "2": 8, "3": 8, "4": 13}
+
+    # Case 3: an empty-crossing sparse/water sheet ("5") must not poison w_med with NaN and disable the width guard
+    shapes_sparse = {"1": (600, 500), "2": (600, 500), "3": (600, 500), "4": (840, 500), "5": (600, 500)}
+    widths_sparse = {s: (np.array([], dtype=float) if s == "5" else np.full(10, 24.0)) for s in shapes_sparse}
+    monkeypatch.setattr(run_year.place_inputs, "frame_cut", lambda series, s: np.ones(shapes_sparse[s], dtype=bool))
+    monkeypatch.setattr(run_year, "widths", lambda series, ss: widths_sparse)
+    d_base3, ds3, med3 = run_year.working_scales("1948", ["1", "2", "3", "4", "5"])
+    assert d_base3 == 8 and med3 == pytest.approx(24.0)
+    assert ds3 == {"1": 8, "2": 8, "3": 8, "4": 8, "5": 8}
+
+
+def test_consensus_2d_sbr_excess_beats_high_background_periodic_alias():
+    """`_consensus_2d` weights maps by dimensionless SBR excess `(score - mean) / mean` so a high-SBR low-amplitude
+    diagonal seam (e.g. 1929/1935 Market St 1-8) outweighs a high-background periodic alias on a denser grid seam."""
+    sheets = ["1", "2", "3", "4", "5"]
+    true_t = {
+        "1": np.array([0.0, 0.0]),
+        "2": np.array([-100.0, 0.0]),
+        "3": np.array([-100.0, 100.0]),
+        "4": np.array([0.0, 100.0]),
+        "5": np.array([0.0, 80.0]),
+    }
+    rs = {s: (1.0, 0.0) for s in sheets}
+    cb = np.array([25.0, 25.0])
+    off = np.array([200.0, 200.0])
+    o = np.zeros(2)
+
+    def make_res(peaks, bg):
+        mp = _make_score_map(400, 400, off, o, peaks, bg=bg, sigma=1.0)
+        pks = [{"sim": (1.0, 0.0, t.copy()), "score": sc, "centre": t + cb} for t, sc in peaks]
+        return {"ratio": 1.0, "turn": 0.0, "cb": cb, "allowed_n": 400 * 400, "peaks": pks, "map": mp}
+
+    # Edge (1, 2): dense grid with high background 0.010 -> bogus alias at +60 px has raw excess 0.060 (SBR 6.0)
+    # vs true peak raw excess 0.030 (SBR 3.0).
+    # Edge (1, 5): diagonal seam with low background 0.001 -> true peak has raw excess 0.014 (SBR 14.0).
+    # Raw excess would pick bogus (0.060 > 0.030 + 0.014 = 0.044); SBR excess picks true (3.0 + 14.0 = 17.0 > 6.0).
+    res = {
+        ("2", "3"): make_res([(true_t["3"] - true_t["2"], 0.10)], bg=0.002),
+        ("3", "4"): make_res([(true_t["4"] - true_t["3"], 0.10)], bg=0.002),
+        ("4", "5"): make_res([(true_t["5"] - true_t["4"], 0.10)], bg=0.002),
+        ("2", "5"): make_res([(true_t["5"] - true_t["2"], 0.10)], bg=0.002),
+        ("1", "2"): make_res([
+            (true_t["2"] - true_t["1"] + np.array([60.0, 0.0]), 0.070),
+            (true_t["2"] - true_t["1"], 0.040),
+        ], bg=0.010),
+        ("1", "5"): make_res([(true_t["5"] - true_t["1"], 0.015)], bg=0.001),
+    }
+    keys = list(res)
+    mean_s = {k: float(res[k]["map"]["score"].mean()) for k in keys}
+    # Start sheet "1" displaced at the bogus alias (-60, 0) while core {2,3,4,5} sits at true_t
+    world0 = {s: (1.0, 0.0, (np.array([-60.0, 0.0]) if s == "1" else true_t[s].copy())) for s in sheets}
+    w0 = {k: (0.05 if k == ("1", "5") else 0.99) for k in keys}
+    out, moved = mixture._consensus_2d(sheets, keys, world0, w0, res, mean_s, rs, blur_sigma=2.0)
+    assert "1" in moved
+    assert np.allclose(out["1"][2], [0.0, 0.0], atol=1e-6)
+    for s in sheets:
+        assert np.hypot(*(out[s][2] - true_t[s])) < 2.0, f"sheet {s} displaced: {out[s][2]} vs {true_t[s]}"
+
+
+def test_irls_log_scales_turn_from_c2_and_all_scale_stages():
+    """Tests `_irls_log_scales` (robustness + disconnected guard), `_turn_from_c2` rotation re-slicing, Stage 1
+    global 2-D scale+rotation solve (`lines`), Stage 2 single-sheet outlier detection (`frontier`), and Stage 2b
+    balanced 50/50 connected-cluster detection (`frontier`, verifying cut-relative gauge and `0->0` edge handling)."""
+    # 1. `_irls_log_scales` on a 5-sheet graph with two scale clusters + 1 gross outlier edge
+    g = ["1", "2", "3", "4", "5"]
+    true_r = {"1": 1.0, "2": 1.0, "3": 1.0, "4": 1.12, "5": 1.12}
+    edges_irls = [("1", "2", "E", "W"), ("2", "3", "E", "W"), ("1", "4", "S", "N"),
+                  ("2", "4", "S", "N"), ("2", "5", "S", "N"), ("3", "5", "S", "N"), ("4", "5", "E", "W")]
+    meas_irls = {}
+    for a, b, _, _ in edges_irls:
+        dlr = math.log(true_r[b] / true_r[a])
+        if (a, b) == ("2", "4"):
+            dlr = -0.35  # gross outlier
+        meas_irls[(a, b)] = (0.0, 1.0, {"dlr_2d": dlr, "h_2d": 0.6, "pad_k": 32})
+    got_r = run_nosweep._irls_log_scales(g, edges_irls, meas_irls)
+    assert got_r is not None
+    for s in g:
+        assert got_r[s] == pytest.approx(true_r[s], rel=0.015)
+
+    # Disconnected `pad_k > 0` subgraph must return None rather than minimum-norm artifact offsets
+    meas_disc = {
+        k: (0.0, 1.0, {"dlr_2d": 0.0, "h_2d": 0.6, "pad_k": (32 if k in {("1", "2"), ("4", "5")} else 0)})
+        for k in meas_irls
+    }
+    assert run_nosweep._irls_log_scales(g, edges_irls, meas_disc) is None
+
+    # 2. `_turn_from_c2` + Stage 1 global 2-D scale & rotation solve on a rotated, multi-sheet-scaled `lines` graph
+    world = _grid_image(260, 360, xs=[20, 48, 82, 114, 148, 178, 212, 246, 280, 318],
+                        ys=[20, 52, 88, 126, 162, 198, 234], width=3)
+    a = world[:, :220].copy()
+    b_raw = world[:, 120:340].copy()
+    # Scale B by 1.12x and turn by -5 deg ccw => B-to-A has scale 1/1.12 and turn +5 deg ccw (th = -5 deg)
+    b_zoom, mb_zoom, _ = join.warp(b_raw, np.ones_like(b_raw), 1.12, math.radians(5.0))
+    b_zoom = (b_zoom > 0.3).astype(np.float32)
+    mb_zoom = (mb_zoom > 0.5).astype(np.float32)
+    ma = np.ones_like(a)
+    th_ab, r_ab, info_ab = join.sheet_turn(a, ma, 0.0, b_zoom, mb_zoom, 0.0, "E", "W")
+    assert "C2" in info_ab
+    got_c2 = run_nosweep._turn_from_c2(info_ab, 1.0 / 1.12)
+    assert got_c2 is not None
+    th_c2, h_c2, curve_c2 = got_c2
+    assert abs(-math.degrees(th_c2) - 5.0) < 1.2 and h_c2 > 0.3 and curve_c2.ndim == 1
+
+    class _SyncEx:
+        def map(self, fn, iterable):
+            return [fn(x) for x in iterable]
+
+    # 4-sheet `lines` graph: {A, D} at 1.0x / 0 deg, {B, C} at 1.12x / +5 deg (exercises Stage 1 + extra_jobs)
+    c_raw = world[:, 140:360].copy()
+    c_zoom, mc_zoom, _ = join.warp(c_raw, np.ones_like(c_raw), 1.12, math.radians(5.0))
+    c_zoom = (c_zoom > 0.3).astype(np.float32)
+    mc_zoom = (mc_zoom > 0.5).astype(np.float32)
+    d_img = world[:, :220].copy()
+    md = np.ones_like(d_img)
+    pics_s1 = {"A": (a, ma, 0), "B": (b_zoom, mb_zoom, 0), "C": (c_zoom, mc_zoom, 0), "D": (d_img, md, 0)}
+    edges_s1 = [("A", "B", "E", "W"), ("B", "C", "E", "W"), ("C", "D", "W", "E"), ("A", "D", "E", "W")]
+    meas_s1, res_s1 = {}, {}
+    for u, v, su, sv in edges_s1:
+        pu, mu, _ = pics_s1[u]
+        pv, mv, _ = pics_s1[v]
+        th_uv, r_uv, inf_uv = join.sheet_turn(pu, mu, 0.0, pv, mv, 0.0, su, sv)
+        inf_uv["curve"] = np.asarray(inf_uv.pop("C")[0], dtype=np.float32)
+        meas_s1[(u, v)] = (th_uv, r_uv, inf_uv)
+        res_s1[(u, v)] = dict(
+            join.pair_at(pu, mu, pv, mv, su, 3, th_uv, 1.0, 0.0, ev="lines", keep_map=True),
+            ev="lines", score_scale=1.0,
+        )
+    rs_s1 = {s: (1.0, 0.0) for s in pics_s1}
+    upd_s1 = run_nosweep.resolve_sheet_scales(
+        edges_s1, ["A", "B", "C", "D"], rs_s1, meas_s1, "lines", pics_s1, {},
+        {s: 0.0 for s in pics_s1}, res_s1, {}, _SyncEx(), {s: s for s in pics_s1},
+    )
+    assert {"B", "C"}.issubset(upd_s1)
+    assert rs_s1["A"][0] == pytest.approx(1.0) and rs_s1["D"][0] == pytest.approx(1.0, rel=0.03)
+    assert rs_s1["B"][0] == pytest.approx(1.0 / 1.12, rel=0.03)
+    assert rs_s1["C"][0] == pytest.approx(1.0 / 1.12, rel=0.03)
+    assert abs(-math.degrees(rs_s1["B"][1]) - 5.0) < 1.5
+    assert all("C2" not in info for _, _, info in meas_s1.values())
+
+    # 3. Stage 2 greedy single-sheet outlier on `frontier` + Stage 2b balanced 50/50 cluster (3 vs 3) with a 0->0 cut edge
+    w_big = _grid_image(300, 360, xs=[20, 48, 82, 114, 150, 180, 212, 248, 284, 322],
+                        ys=[20, 52, 88, 124, 150, 182, 218, 254], width=3)
+    top_l = np.zeros((170, 200), np.float32)
+    top_l[:152, :182] = w_big[:152, :182]
+    top_r = np.zeros((170, 200), np.float32)
+    top_r[:152, 18:198] = w_big[:152, 178:358]
+    bot_l = np.zeros((170, 200), np.float32)
+    bot_l[18:168, :182] = w_big[148:298, :182]
+    bot_r = np.zeros((170, 200), np.float32)
+    bot_r[18:168, 18:198] = w_big[148:298, 178:358]
+    m0 = np.ones((170, 200), np.float32)
+
+    def _zoom(img, z):
+        w, m, _ = join.warp(img, np.ones_like(img), z, 0.0)
+        return (w > 0.3).astype(np.float32), (m > 0.5).astype(np.float32)
+
+    # 3a. Stage 2 single-sheet `frontier` test: sheet "2" zoomed 1.15x (working scale 1/1.15 = 0.870)
+    p2_s, m2_s = _zoom(top_r, 1.15)
+    pics_f2 = {"1": (top_l, m0, 0), "2": (p2_s, m2_s, 0), "3": (bot_r, m0, 0)}
+    fpics_f2 = {s: join.frontier_pics(p, m, 3) for s, (p, m, _) in pics_f2.items()}
+    edges_f2 = [("1", "2", "E", "W"), ("2", "3", "S", "N")]
+    meas_f2, res_f2 = {}, {}
+    for u, v, su, sv in edges_f2:
+        pu, mu, _ = pics_f2[u]
+        pv, mv, _ = pics_f2[v]
+        th_uv, r_uv, inf_uv = join.sheet_turn(pu, mu, 0.0, pv, mv, 0.0, su, sv)
+        meas_f2[(u, v)] = (th_uv, r_uv, inf_uv)
+        res_f2[(u, v)] = dict(
+            join.pair_at(fpics_f2[u][su], mu, fpics_f2[v][sv], mv, su, 3, 0.0, 1.0, 0.0, ev="frontier", keep_map=True),
+            ev="frontier", score_scale=1.0,
+        )
+    rs_f2 = {s: (1.0, 0.0) for s in pics_f2}
+    upd_f2 = run_nosweep.resolve_sheet_scales(
+        edges_f2, ["1", "2", "3"], rs_f2, meas_f2, "frontier", pics_f2, fpics_f2,
+        {s: 0.0 for s in pics_f2}, res_f2, {}, _SyncEx(), {s: s for s in pics_f2},
+    )
+    assert upd_f2 == ["2"]
+    assert rs_f2["2"][0] == pytest.approx(1.0 / 1.15, rel=0.04)
+    assert rs_f2["1"][0] == pytest.approx(1.0) and rs_f2["3"][0] == pytest.approx(1.0)
+
+    # 3b. Stage 2b balanced 50/50 split (3 sheets {1,2,3} zoomed 1.15x vs 3 sheets {4,5,6} at 1.0x),
+    # PLUS a 0->0 failed cut edge (3, 6) so both the cut-relative gauge and `sc0 == sc1 == 0` guard are exercised.
+    p1, m1 = _zoom(top_l, 1.15)
+    p2, m2 = _zoom(top_r, 1.15)
+    blank = np.zeros((170, 200), np.float32)
+    pics_c = {
+        "1": (p1, m1, 0), "2": (p2, m2, 0), "3": (p2, m2, 0),
+        "4": (bot_l, m0, 0), "5": (bot_r, m0, 0), "6": (blank, m0, 0),
+    }
+    fpics_c = {s: join.frontier_pics(p, m, 3) for s, (p, m, _) in pics_c.items()}
+    # 4 cut edges: (1,4), (2,5), (3,5) improve strongly; (3,6) is 0->0 (blank sheet)
+    edges_c = [
+        ("1", "2", "E", "W"), ("2", "3", "E", "W"),
+        ("4", "5", "E", "W"), ("5", "6", "E", "W"),
+        ("1", "4", "S", "N"), ("2", "5", "S", "N"), ("3", "5", "S", "N"), ("3", "6", "S", "N"),
+    ]
+    rs_c = {s: (1.0, 0.0) for s in pics_c}
+    meas_c, res_c, fail_c = {}, {}, {}
+    for u, v, su, sv in edges_c:
+        pu, mu, _ = pics_c[u]
+        pv, mv, _ = pics_c[v]
+        th_uv, r_uv, inf_uv = join.sheet_turn(pu, mu, 0.0, pv, mv, 0.0, su, sv)
+        inf_uv["scale_profile"] = None  # exercise Stage 2b directly
+        inf_uv["pad_k"] = 32
+        ru_t = 1.0 / 1.15 if u in {"1", "2", "3"} else 1.0
+        rv_t = 1.0 / 1.15 if v in {"1", "2", "3"} else 1.0
+        inf_uv["dlr_2d"] = math.log(rv_t / ru_t)
+        inf_uv["h_2d"] = 0.7
+        meas_c[(u, v)] = (th_uv, r_uv, inf_uv)
+        r_uv_map = dict(
+            join.pair_at(fpics_c[u][su], mu, fpics_c[v][sv], mv, su, 3, 0.0, 1.0, 0.0, ev="frontier", keep_map=True),
+            ev="frontier", score_scale=1.0,
+        )
+        if r_uv_map["peaks"]:
+            res_c[(u, v)] = r_uv_map
+        else:
+            fail_c[(u, v)] = "empty"
+
+    upd_c = run_nosweep.resolve_sheet_scales(
+        edges_c, ["1", "2", "3", "4", "5", "6"], rs_c, meas_c, "frontier", pics_c, fpics_c,
+        {s: 0.0 for s in pics_c}, res_c, fail_c, _SyncEx(), {s: s for s in pics_c},
+    )
+    assert set(upd_c) == {"1", "2", "3"}
+    assert rs_c["1"][0] == pytest.approx(1.0)
+    assert rs_c["2"][0] == pytest.approx(1.0, rel=0.02) and rs_c["3"][0] == pytest.approx(1.0, rel=0.02)
+    for s in ("4", "5"):
+        assert rs_c[s][0] == pytest.approx(1.15, rel=0.04)
+    assert all("C2" not in info for _, _, info in meas_c.values())
+
 
 
 

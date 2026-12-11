@@ -153,7 +153,7 @@ def _consensus_cuts(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
             sc = mp["score"]
             pos = mp["hp"] & (sc > mean_s[k])
             L = np.zeros(sc.shape, np.float32)
-            L[pos] = (sc[pos] - mean_s[k]).astype(np.float32)
+            L[pos] = ((sc[pos] - mean_s[k]) / max(float(mean_s[k]), 1e-12)).astype(np.float32)
             dil = cv2.dilate(L, kernel)
             blur = cv2.GaussianBlur(L, (0, 0), max(float(blur_sigma), 1.0), borderType=cv2.BORDER_CONSTANT)
             lift_k = (0.95 * dil + 0.05 * blur).astype(np.float32)
@@ -279,7 +279,7 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
         sc = mp["score"]
         pos = mp["hp"] & (sc > mean_s[k])
         L = np.zeros(sc.shape, np.float32)
-        L[pos] = (sc[pos] - mean_s[k]).astype(np.float32)
+        L[pos] = ((sc[pos] - mean_s[k]) / max(float(mean_s[k]), 1e-12)).astype(np.float32)
         dil = cv2.dilate(L, kernel)
         blur = cv2.GaussianBlur(L, (0, 0), max(float(blur_sigma), 1.0), borderType=cv2.BORDER_CONSTANT)
         lift[k] = (0.95 * dil + 0.05 * blur).astype(np.float32)
