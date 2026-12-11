@@ -2,9 +2,8 @@
 
 Reads only: inputs/sheet_neighbours.csv, the series' map sheets (`place.streets.series_sheets`), each sheet's way up
 (`rough.way_up`) and printed number (inputs/page_kinds.csv `district`), frame cut (`inputs.frame_cut`, and the cut's
-angle in data/frame/<series>/<page>/outline.json), page image (data/work/<series>/<page>/page.png), the finder's street
-chance (data/find/runs/all-pieces/sheets/<series>/<page>.npz) and the crossings' street widths
-(data/streets/<series>/<page>.npz).  Every sheet is turned north up by its way up before anything is read from it.
+angle in data/frame/<series>/<page>/outline.json), page image (data/work/<series>/<page>/page.png), and the extracted
+street graph (`data/streets/<series>/<page>.npz`).  Every sheet is turned north up by its way up before anything is read.
 """
 from __future__ import annotations
 
@@ -280,10 +279,6 @@ class Year:
         return [{"a": a, "b": b, "sim": self.sims[(a, b)], "pts": self.pts[(a, b)]}
                 for (a, b) in self.sims]
 
-    def solve(self):
-        """Positions only, each sheet's rotation and size the step-1 solve's (P["rs"])."""
-        return join.solve_shift(self.P["sheets"], self.edges(), self.P["sheets"][0], self.P["rs"])
-
     def T(self, a, b):
         if (a, b) in self.sims:
             return self.sims[(a, b)]
@@ -367,7 +362,7 @@ def small_to_page(shape, sz):
 
 def run_pictures(series, out, P, gs, M, lab):
     """mosaic-<series>.jpg (the scans, blended equally where they overlap, kept-frame outlines, sheet numbers large)
-    and seams-<series>.jpg (the finder's streets, neighbours in two colours, each seam named), north up, under
+    and seams-<series>.jpg (the extracted street graphs, neighbours in two colours, each seam named), north up, under
     MAX_SIDE px a side.  M: each joined sheet's north-up page px -> its group's first sheet's.  More than one group:
     the groups side by side, a gap between, each named above."""
     d = P["d"]

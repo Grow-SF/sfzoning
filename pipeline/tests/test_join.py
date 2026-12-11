@@ -227,6 +227,17 @@ def test_frontier_and_lines_matching_with_rotated_abutting_seams():
     dx_s, dy_s = res_str["peaks"][0]["sim"][2]
     assert abs(dx_s) <= 2.0 and abs(dy_s - 80.0) <= 2.0
 
+    # Tilted N/S abutting seam (+5 deg ccw): exercises non-zero rotation warping of both F and T
+    w_v = _grid_image(260, 180, xs=[20, 48, 86, 122, 156], ys=[20, 55, 92, 130, 168, 205, 240], width=3)
+    a_s, b_n = np.zeros((160, 180), np.float32), np.zeros((160, 180), np.float32)
+    a_s[:132, :], b_n[28:158, :] = w_v[:132, :], w_v[128:258, :]
+    b_rot, mb_rot = _rotate_image(b_n, 5.0)
+    res_ns = join.pair_at(join.frontier_pics(a_s, np.ones_like(a_s), 3)["S"], np.ones_like(a_s),
+                          join.frontier_pics(b_rot, mb_rot, 3)["N"], mb_rot,
+                          "S", 3, math.radians(5.0), 1.0, 0.0, ev="frontier", keep_map=True)
+    cx, cy = res_ns["peaks"][0]["centre"]
+    assert abs(cx - 90.0) <= 3.0 and abs(cy - 180.0) <= 3.0
+
     # Sparse corner pair preserves full kept-frame `allowed_n` and is rejected as an outlier in real `mixture.solve`
     a_sp = np.zeros((180, 200), np.float32)
     b_sp = np.zeros((180, 200), np.float32)
@@ -258,18 +269,19 @@ def test_depth_weight_no_breadth_penalty():
 # ---------------------------------------------------------------- Step 3 tests
 
 def test_mixture_periodic_aliases_and_consensus_2d():
-    """`mixture.solve` resists tied periodic top peaks in Phase 1, rescues a conflicted degree-2 sheet via `_consensus_2d`
-    with SBR excess weighting, and converges without Phase 2 oscillation on a stretched grid."""
-    sheets = ["1", "2", "3", "4", "5", "6"]
+    """`mixture.solve` resists tied periodic top peaks in Phase 1 and genuinely relies on `_consensus_2d` to rescue a
+    conflicted degree-2 sheet (`"7"`) whose incident top peaks disagree and whose true peaks sit 2.5 px apart."""
+    sheets = ["1", "2", "3", "4", "5", "6", "7"]
     true_t = {
         "1": np.array([0.0, 0.0]), "2": np.array([100.0, 0.0]), "3": np.array([200.0, 0.0]),
         "4": np.array([0.0, 100.0]), "5": np.array([100.0, 100.0]), "6": np.array([200.0, 100.0]),
+        "7": np.array([-100.0, 0.0]),
     }
     rs = {s: (1.0, 0.0) for s in sheets}
     cb, off, o = np.array([25.0, 25.0]), np.array([150.0, 150.0]), np.zeros(2)
 
-    def make_res(peaks, bg=0.01):
-        mp = _make_score_map(300, 300, off, o, peaks, bg=bg, sigma=1.1)
+    def make_res(peaks, bg=0.01, sigma=1.1):
+        mp = _make_score_map(300, 300, off, o, peaks, bg=bg, sigma=sigma)
         pks = [{"sim": (1.0, 0.0, t.copy()), "score": sc, "centre": t + cb} for t, sc in peaks]
         return {"ratio": 1.0, "turn": 0.0, "cb": cb, "allowed_n": 300 * 300, "peaks": pks, "map": mp}
 
@@ -284,13 +296,17 @@ def test_mixture_periodic_aliases_and_consensus_2d():
                               (true_t["5"] - true_t["2"], 0.71)]),
         ("3", "6"): make_res([(true_t["6"] - true_t["3"] + np.array([45.0, 0.0]), 0.70),
                               (true_t["6"] - true_t["3"], 0.69)]),
+        # Conflicted degree-2 corner sheet "7": bogus top peak on 1-7 (+70 px east) and true 2.5-px-offset secondary
+        # peak vs true top peak on 4-7 — requires `_consensus_2d` (fails if `_consensus_2d` is disabled).
+        ("1", "7"): make_res([(np.array([-30.0, 0.0]), 0.045), (np.array([-97.5, 0.0]), 0.032)], bg=1e-4, sigma=0.8),
+        ("4", "7"): make_res([(true_t["7"] - true_t["4"], 0.048), (np.array([-55.0, -100.0]), 0.035)], bg=1e-4, sigma=0.8),
     }
     edges = [{"a": a, "b": b, "sim": res[(a, b)]["peaks"][0]["sim"], "pts": np.zeros((1, 2))} for a, b in res]
     P = {"d": 10, "sheets": sheets, "rs": rs, "results": res}
     world, w, _, _, rounds, *_ = mixture.solve(_DummyYear(edges), P, peak_r=3)
     assert rounds < 25
     for s in sheets:
-        assert np.hypot(*(world[s][2] - true_t[s])) < 2.0
+        assert np.hypot(*(world[s][2] - true_t[s])) < 3.0
     assert all(wv > 0.95 for wv in w.values())
 
 
@@ -458,11 +474,12 @@ def test_anchor_city_index_propagation_paper_streets_and_compass_guard():
     anc_bad = anchor._anchor_group(["1", "5"], [("1", "5", "N", "S")], cr_by, c0_by, span_by, 8, ds, 22.5, None, idx)
     assert len(anc_bad) == 1, "wrong compass side must reject propagation to the neighbour"
 
-    # Full group with Step-1 outlier on diagonal "3" (0 deg instead of +50 deg) and crisp Step-1 on "2" (+0.5 deg)
+    # Full group with Step-1 outlier on diagonal "3" (0 deg instead of +50 deg), crisp Step-1 on "2" (+0.5 deg),
+    # and `med_w=16.0` (s_base0 = 82/16 = 5.125 vs true 3.60 -> 0.70x, exercising the widened 0.65..1.35 seed range).
     edges = [("1", "2", "E", "W"), ("2", "3", "S", "N"), ("1", "4", "S", "N"), ("1", "5", "S", "N")]
     rs_rot = {"1": (1.0, 0.0), "2": (1.0, math.radians(0.5)), "3": (1.0, 0.0),
               "4": (1.0, math.radians(1.0)), "5": (1.0, math.radians(1.0))}
-    anchors = anchor._anchor_group(["1", "2", "3", "4", "5"], edges, cr_by, c0_by, span_by, 8, ds, 22.5, rs_rot, idx)
+    anchors = anchor._anchor_group(["1", "2", "3", "4", "5"], edges, cr_by, c0_by, span_by, 8, ds, 16.0, rs_rot, idx)
     assert set(anchors) == {"1", "2", "3", "5"}
     assert abs(anchors["2"].scale / anchors["1"].scale - 1.12) < 0.02
     assert abs(math.degrees(anchors["3"].angle_rad) - 48.0) < 1.0
@@ -538,15 +555,20 @@ def test_anchored_evidence_hybrid_balancing_and_contradiction_pruning():
             "map": mp,
         }
 
-    # (a) Contradiction pruning: degree-1 leaves A, B must not shield bad hub X (un-windowing weak edge (X, C) too)
+    # (a) Contradiction pruning: degree-1 leaves A, B must not shield bad hub X (un-windowing weak edge (X, C) too),
+    # while keeping unrelated consistent edge (C, D).
     t_bad, t_real = np.array([-40.0, -40.0]), np.array([50.0, 50.0])
     anc_ok = anchor.SheetAnchor(M=np.eye(3), scale=2.15, angle_rad=0.0, centre_ft=np.zeros(2), med_ft=20.0, hit80=0.9, n_in=300)
     res_hub = {("A", "X"): _mk(t_real, 0.20, 0.002, 0.75), ("B", "X"): _mk(t_real, 0.20, 0.002, 0.75),
-               ("X", "C"): _mk(t_real, 0.02, 0.002, 0.20)}
-    pr_hub = {e: (t_bad, 12.0) for e in res_hub}
-    assert run_nosweep._prune_contradicted_priors(res_hub, pr_hub, {s: anc_ok for s in "ABCX"}, {s: s for s in "ABCX"}) == {}
+               ("X", "C"): _mk(t_real, 0.02, 0.002, 0.20), ("C", "D"): _mk(t_real, 0.20, 0.002, 0.75)}
+    pr_hub = {("A", "X"): (t_bad, 12.0), ("B", "X"): (t_bad, 12.0),
+              ("X", "C"): (t_bad, 12.0), ("C", "D"): (t_real, 12.0)}
+    pruned = run_nosweep._prune_contradicted_priors(
+        res_hub, pr_hub, {s: anc_ok for s in "ABCDX"}, {s: s for s in "ABCDX"},
+    )
+    assert set(pruned) == {("C", "D")}
 
-    # (b) Hybrid windowed 3-sheet loop + abutting seam gating -> `mixture.solve`
+    # (b) Hybrid windowed 3-sheet loop + abutting seam gating -> `mixture.solve`, plus `--no-prior` `_select_auto_evidence`
     t12, t23, t13 = np.array([60.0, 0.0]), np.array([0.0, 50.0]), np.array([60.0, 50.0])
     res_l = {
         ("1", "2"): _mk(t12, 0.10, 0.002, 0.60),  # overlapping -> lines
@@ -558,6 +580,11 @@ def test_anchored_evidence_hybrid_balancing_and_contradiction_pruning():
         ("2", "3"): _mk(t23, 0.25, 0.010, 0.55),
         ("1", "3"): _mk(t13, 0.12, 0.010, 0.30),
     }
+    ev_auto, picked_auto, failed_auto = run_nosweep._select_auto_evidence(
+        {("1", "2"): res_l[("1", "2")], ("1", "3"): res_l[("1", "3")]}, {("2", "3"): "empty"},
+        res_f, {}, {"1": "1", "2": "2", "3": "3"},
+    )
+    assert ev_auto == "lines" and not failed_auto and picked_auto[("2", "3")]["ev"] == "frontier"
     priors = {("1", "2"): (t12, 15.0), ("2", "3"): (t23, 15.0), ("1", "3"): (t13, 15.0)}
     ev, picked, failed = run_nosweep._select_anchored_evidence(res_l, {}, res_f, {}, priors, {"1": "1", "2": "2", "3": "3"})
     assert ev == "hybrid" and not failed

@@ -151,9 +151,6 @@ class Overlap:
         """t' (x, y) of index (i, j) (fractional allowed)."""
         return np.array([ij[1], ij[0]], float) - self.off
 
-    def index_of(self, t):
-        return np.array([t[1], t[0]], float) + self.off[::-1]
-
 
 def half_plane(surf: Overlap, cb_prime, ca, side):
     """Bool over the shifts: B's kept centre (cb_prime in B' px) lands beyond A's kept centre `ca` on `side`."""
@@ -444,9 +441,6 @@ class _FrontierSurface:
     def shift_of(self, ij):
         return np.array([ij[1], ij[0]], float) - self.off
 
-    def index_of(self, t):
-        return np.array([t[1], t[0]], float) + self.off[::-1]
-
 
 def frontier_surface(fa, ma, fb, mb, side_a, th, r, phi_a):
     """The abutting-boundary match map of A's outer street frontier on side_a against B's outer street frontier on
@@ -507,8 +501,8 @@ def surface_for(ev, a, ma, b, mb, side_a, th, r, phi_a):
 
 def pair_at(a, ma, b, mb, side, peak_r, th, r, phi_a, ev="lines", keep_map=False):
     """The match map of B on A at a GIVEN rotation th and size r (the solved sheets'; nothing measured here), its top
-    and runner-up: `pair` without `sheet_turn`; ev: the evidence (`surface_for`).  When `keep_map` is True, also
-    returns the float32 match surface and shift metadata so Step 3 can re-read directly without recomputing FFTs."""
+    and runner-up peaks; ev: the evidence (`surface_for`).  When `keep_map` is True, also returns the float32 match
+    surface and shift metadata so Step 3 can re-read directly without recomputing FFTs."""
     t0 = time.perf_counter()
     s, o, hp = surface_for(ev, a, ma, b, mb, side, th, r, phi_a)
     cb = centroid(mb)
@@ -583,50 +577,6 @@ def overlap_points(ma, mb, sim, stride_px):
     ok = (qi[:, 0] >= 0) & (qi[:, 0] < w) & (qi[:, 1] >= 0) & (qi[:, 1] < h)
     ok[ok] = ma[qi[ok, 1], qi[ok, 0]] > 0.5
     return p[ok][::stride_px], int(ok.sum())
-
-
-def solve(sheets, edges, root):
-    """Least-squares similarity per sheet into root's frame from every edge {a, b, sim, pts, w} (x_a = sim x_b at the
-    edge's points, B px), edge weight w (default 1).  Returns {sheet: sim} and per edge the RMS residual (working px,
-    root frame)."""
-    free = [s for s in sheets if s != root]
-    col = {s: 4 * i for i, s in enumerate(free)}
-    rows, rhs = [], []
-
-    def put(row, s, coef, sign):            # coef: (ca, cb, ctx, cty) for params (a, b, tx, ty)
-        if s == root:
-            return sign * (coef[0] * 1.0)   # root's a = 1, b = 0, t = 0
-        for k in range(4):
-            row[col[s] + k] += sign * coef[k]
-        return 0.0
-
-    for e in edges:
-        p = e["pts"]
-        q = apply_sim(e["sim"], p)
-        wgt = math.sqrt(e.get("w", 1.0) / len(p))
-        for (qx, qy), (px, py) in zip(q, p):
-            for comp in (0, 1):
-                row = np.zeros(4 * len(free))
-                # S(x) = (a x - b y + tx, b x + a y + ty)
-                ca = (qx, -qy, 1, 0) if comp == 0 else (qy, qx, 0, 1)
-                cb = (px, -py, 1, 0) if comp == 0 else (py, px, 0, 1)
-                c = put(row, e["a"], ca, 1.0) + put(row, e["b"], cb, -1.0)
-                rows.append(row * wgt)
-                rhs.append(-c * wgt)
-    x = np.linalg.lstsq(np.array(rows), np.array(rhs), rcond=None)[0]
-    out = {root: (1.0, 0.0, np.zeros(2))}
-    for s in free:
-        a_, b_, tx, ty = x[col[s]:col[s] + 4]
-        out[s] = (math.hypot(a_, b_), math.atan2(b_, a_), np.array([tx, ty]))
-    res = []
-    for e in edges:
-        pts = e["pts"]
-        if len(pts):
-            d = apply_sim(out[e["a"]], apply_sim(e["sim"], pts)) - apply_sim(out[e["b"]], pts)
-            res.append(float(np.sqrt(np.mean(np.sum(d * d, 1)))))
-        else:
-            res.append(float("nan"))
-    return out, res
 
 
 def relative(world, a, b):

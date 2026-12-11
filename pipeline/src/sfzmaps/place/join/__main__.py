@@ -28,7 +28,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--no-prior",
         action="store_true",
-        help="Disable the automatic today.npz coarse global prior and run pure print-to-print.",
+        help="Disable the automatic today.npz coarse global prior (unit working scale through Steps 1-3).",
     )
     args = parser.parse_args(argv)
     join_series(args.series, out=args.out, evidence=args.evidence, use_prior=not args.no_prior)
