@@ -107,11 +107,6 @@ def north_up(arr, k):
     return np.ascontiguousarray(np.rot90(arr, k)) if k else arr
 
 
-def street_of(series, s):
-    with np.load(config.DATA_DIR / "find" / "runs" / "all-pieces" / "sheets" / series / f"{s}.npz") as z:
-        return z["street"]
-
-
 def points_north_up(xy, shape, k):
     """Points (x, row) of an (h, w) page turned as `north_up(arr, k)` turns the page's px."""
     h, w = shape
@@ -193,11 +188,6 @@ def working_scales(series, sheets):
     return d_base, ds, med
 
 
-def _pair_job(args):
-    a, b, side_a, side_b, pa, ma, pha, pb, mb, phb, peak_r = args
-    return a, b, join.pair(pa, ma, pha, pb, mb, phb, side_a, peak_r, side_b=side_b)
-
-
 def _turn_job(args):
     """Step 1 for one pair: B's measured rotation th and size r on A (`join.sheet_turn`), keeping the 1-D angle
     correlation curve (`curve = C[0]`) and dropping the full 2-D surface C."""
@@ -213,83 +203,6 @@ def _map_job(args):
     """Step 2 for one pair: its match map at the solved sheets' relative rotation th and size r (`join.pair_at`)."""
     a, b, side_a, pa, ma, pb, mb, th, r, peak_r, phi_a, ev = args
     return a, b, join.pair_at(pa, ma, pb, mb, side_a, peak_r, th, r, phi_a, ev=ev, keep_map=True)
-
-
-def boundary_flags(skel, keep, xy, width, phi_cw):
-    """Per side {N, S, E, W}: bool per crossing xy (n, 2) page px (x, row): from the crossing straight out toward the
-    kept frame's side (along the side's outward normal; the frame turned phi_cw deg clockwise, as `join.edge_weight`)
-    there is no centre-line px of the sheet (skeleton inside the kept frame) further than `width` page px from the
-    crossing.  The centre lines turned frame-aligned (x' = p.u, y' = p.v), one cumulative count per side along x' or
-    y', read at every crossing at once."""
-    ph = math.radians(phi_cw)
-    c, s = math.cos(ph), math.sin(ph)
-    R = np.array([[c, s], [-s, c]])                     # page (x, y) -> (p.u, p.v)
-    h, w = skel.shape
-    lo = np.floor((np.array([[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]], float) @ R.T).min(0))
-    hi = np.ceil((np.array([[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]], float) @ R.T).max(0))
-    W2, H2 = int(hi[0] - lo[0]) + 1, int(hi[1] - lo[1]) + 1
-    A = np.hstack([R, -lo[:, None]])
-    ink = cv2.warpAffine((skel & keep).astype(np.uint8) * 255, A, (W2, H2), flags=cv2.INTER_LINEAR,
-                         borderValue=0) > 0
-    q = xy @ R.T - lo
-    iy = np.clip(np.round(q[:, 1]).astype(int), 0, H2 - 1)
-    ix = np.clip(np.round(q[:, 0]).astype(int), 0, W2 - 1)
-    out = {}
-    for side in ("E", "W", "S", "N"):
-        ax = 1 if side in "EW" else 0
-        far = side in "ES"                               # counting toward larger x' / y'
-        cs = np.cumsum(np.flip(ink, ax) if far else ink, axis=ax, dtype=np.int32)
-        if far:
-            cs = np.flip(cs, ax)                          # cs[.., j] = ink at index >= j along the axis
-        # (not far: cs[.., j] = ink at index <= j)
-        n_ax = ink.shape[ax]
-        pos = q[:, 0] if ax == 1 else q[:, 1]
-        j = (np.floor(pos + width).astype(int) + 1) if far else (np.ceil(pos - width).astype(int) - 1)
-        inside = (j >= 0) & (j < n_ax)
-        jj = np.clip(j, 0, n_ax - 1)
-        cnt = np.where(inside, cs[iy, jj] if ax == 1 else cs[jj, ix], 0)
-        out[side] = cnt == 0
-        del cs
-    return out
-
-
-def disc_picture(xy, shape, width, keep, d):
-    """Working picture (`join.block_mean`) of filled discs of diameter `width` page px at the points xy (x, row)."""
-    seed = np.ones(shape, np.uint8)
-    if len(xy):
-        p = np.round(xy).astype(int)
-        seed[np.clip(p[:, 1], 0, shape[0] - 1), np.clip(p[:, 0], 0, shape[1] - 1)] = 0
-        disc = cv2.distanceTransform(seed, cv2.DIST_L2, cv2.DIST_MASK_PRECISE) <= width / 2
-    else:
-        disc = np.zeros(shape, bool)
-    return join.block_mean(disc.astype(np.uint8) * 255, keep, d)[0]
-
-
-def edge_working(args):
-    """The sheet's crossing picture ("all": every street crossing inside the kept frame as a disc of the sheet's median
-    street width, `graph_of`'s width) and its boundary-crossing picture per side (only the crossings that
-    `boundary_flags` marks for that side), on the working grid; and the counts {all, N, S, E, W} and the boundary
-    crossings' positions (north-up page px) per side."""
-    series, s, d, phi = args
-    k = quarter(f"{series}/{s}")
-    keep = north_up(place_inputs.frame_cut(series, s), k)
-    c = crossings.load(config.DATA_DIR / "streets" / series / f"{s}.npz")
-    width = float(np.median(c.width_px))
-    skel = north_up(c.skeleton, k)
-    xy = points_north_up(c.xy, c.skeleton.shape, k)
-    del c
-    h, w = keep.shape
-    p = np.round(xy).astype(int)
-    ok = (p[:, 0] >= 0) & (p[:, 0] < w) & (p[:, 1] >= 0) & (p[:, 1] < h)
-    ok[ok] = keep[p[ok, 1], p[ok, 0]]
-    xy = xy[ok]
-    flags = boundary_flags(skel, keep, xy, width, phi)
-    del skel
-    pics = {"all": disc_picture(xy, keep.shape, width, keep, d)}
-    for side, f in flags.items():
-        pics[side] = disc_picture(xy[f], keep.shape, width, keep, d)
-    counts = {"all": len(xy), **{side: int(f.sum()) for side, f in flags.items()}}
-    return s, pics, counts, {side: xy[f] for side, f in flags.items()}
 
 
 def _adj(edges):

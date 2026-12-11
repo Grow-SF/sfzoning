@@ -332,7 +332,7 @@ def _anchor_group(
         s0 = s_base0 * (d_base / ds[sh])
         cs = search_sheet(
             index, cr_by[sh], c0_by[sh], s0, 0.0,
-            np.linspace(0.76, 1.28, 10), (-9.0, -4.5, 0.0, 4.5, 9.0),
+            np.linspace(0.65, 1.35, 12), (-9.0, -4.5, 0.0, 4.5, 9.0),
         )
         cs_ok = [c for c in cs if _anchor_ok(c[1])]
         if cs_ok:

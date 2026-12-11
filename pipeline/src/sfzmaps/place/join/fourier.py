@@ -40,7 +40,6 @@ FADE = 0.5            # the owner's: the weight is 0 from half the sheet's depth
 TURN_MAX_DEG = 60.0   # measure-definition: way_up resolves quarter turns (mod 90 deg), so a north-up pair's relative
                       # turn lies strictly inside a quarter turn; 60 deg excludes +-90 deg grid-symmetry aliases while
                       # keeping diagonal sections (~45-55 deg)
-SCALE_MAX = 1.25      # measure-definition: max photocopy/scan zoom ratio (25%) checked in one 2-D log-polar FFT
 LOW_CELLS = 4.0       # engineering: the lowest frequency compared, cycles across the larger transform (as
                       # fingerprint.scan_log_polar): below it the fade's own shape, not the streets, fills the spectrum
 AGREE_FLOOR = 1e-9    # numerical guard: street ink in the overlap below this share of its largest is FFT round-off
@@ -88,22 +87,6 @@ def block_mean(street_u8: np.ndarray, keep: np.ndarray, d: int):
     ss = s.reshape(H, d, W, d).sum((1, 3), dtype=np.uint32).astype(np.float64)
     kk = k.reshape(H, d, W, d).sum((1, 3), dtype=np.uint32).astype(np.float64)
     pic = np.where(kk > 0, ss / np.maximum(kk, 1) / 255.0, 0.0)
-    return pic.astype(np.float32), (kk / (d * d)).astype(np.float32)
-
-
-def block_line(line: np.ndarray, keep: np.ndarray, d: int):
-    """Working picture from the extracted street centre lines (one-px skeleton, bool): 1 where a centre line passes
-    through the d x d block's kept px, else 0 (no line inside the kept frame = no street); and the block's kept
-    share (as `block_mean`)."""
-    h, w = keep.shape
-    H, W = -(-h // d), -(-w // d)
-    s = np.zeros((H * d, W * d), bool)
-    k = np.zeros((H * d, W * d), np.uint8)
-    s[:h, :w] = line & keep
-    k[:h, :w] = keep
-    on = s.reshape(H, d, W, d).any((1, 3))
-    kk = k.reshape(H, d, W, d).sum((1, 3), dtype=np.uint32).astype(np.float64)
-    pic = np.where((kk > 0) & on, 1.0, 0.0)
     return pic.astype(np.float32), (kk / (d * d)).astype(np.float32)
 
 
@@ -264,10 +247,9 @@ def _parabola(lo, c, hi):
 
 def sheet_turn(a, ma, pha, b, mb, phb, side_a, side_b):
     """B's rotation th (radians, as in `sim`) on A at unit working scale (r = 1.0), from ONE comparison of the two
-    whole sheets' faded Fourier magnitudes (see the module): A faded from side_a, B from side_b; one 2-D correlation
-    of the two log-polar magnitudes over |log r| <= log(SCALE_MAX) gives the unit-scale 1-D angle correlation curve
-    `C[0]` (highest point inside |deg| <= TURN_MAX_DEG, parabola refined) plus the 1-D log-scale consensus profile
-    `scale_profile` used to detect photocopy-zoomed pages.  pha, phb: each frame's angle, degrees clockwise.
+    whole sheets' faded Fourier magnitudes (see the module): A faded from side_a, B from side_b; one correlation of
+    the two log-polar magnitudes at equal log frequencies gives the 1-D angle correlation curve `C[0]` (highest point
+    inside |deg| <= TURN_MAX_DEG, parabola refined).  pha, phb: each frame's angle, degrees clockwise.
     Returns (th, 1.0, info)."""
     xa, _ = weighted(a, ma, pha, side_a)
     xb, _ = weighted(b, mb, phb, side_b)
@@ -281,8 +263,7 @@ def sheet_turn(a, ma, pha, b, mb, phb, side_a, side_b):
         z = np.zeros(len(theta), dtype=np.float32)
         return 0.0, 1.0, {"C": z[None, :], "k": 0, "t": 0, "height": 0.0,
                           "theta_deg": np.degrees(theta), "profile_a": z, "profile_b": z.copy(),
-                          "scale_profile": np.array([0.0], dtype=np.float32), "pad_k": 0,
-                          "dlr_2d": 0.0, "h_2d": 0.0, "C2": None, "border": False}
+                          "border": False}
     LA = fingerprint.log_polar(Pa, na, 1.0, rho, theta)
     LB = fingerprint.log_polar(Pb, nb, 1.0, rho, theta)
     C = fingerprint.surface(LA, LB)
@@ -294,30 +275,9 @@ def sheet_turn(a, ma, pha, b, mb, phb, side_a, side_b):
     ft = t + _parabola(row[(t - 1) % nt], row[t], row[(t + 1) % nt])
     deg = (ft * fingerprint.D_THETA + 90.0) % 180.0 - 90.0      # a magnitude's angle is known mod a half turn
     th = -math.radians(deg)
-    pad_k = int(round(math.log(SCALE_MAX) / fingerprint.D_RHO))
-    if len(rho) <= pad_k + 4:
-        pad_k = 0
-        scale_profile = np.array([float(row[t])], dtype=np.float32)
-        dlr_2d, h_2d, C2_out = 0.0, float(row[t]), None
-    else:
-        rho_sub = rho[:-pad_k]
-        rho_pad = np.arange(rho_sub[0] - pad_k * fingerprint.D_RHO,
-                            rho_sub[-1] + (pad_k + 0.5) * fingerprint.D_RHO, fingerprint.D_RHO)
-        LA_pad = fingerprint.log_polar(Pa, na, 1.0, rho_pad, theta)
-        C2 = fingerprint.surface(LA_pad, LB[:-pad_k])
-        scale_profile = C2[:, band].max(axis=1).astype(np.float32)
-        sub2 = np.where(band[None, :], C2, -np.inf)
-        k2, t2 = np.unravel_index(int(np.argmax(sub2)), sub2.shape)
-        fk = float(k2)
-        if 0 < k2 < C2.shape[0] - 1:
-            fk += _parabola(float(C2[k2 - 1, t2]), float(C2[k2, t2]), float(C2[k2 + 1, t2]))
-        dlr_2d = -(fk - pad_k) * fingerprint.D_RHO              # log(r_b / r_a)
-        h_2d = float(C2[k2, t2])
-        C2_out = C2.astype(np.float32)
     return th, 1.0, {"C": C, "k": 0, "t": t, "height": float(row[t]),
                      "theta_deg": np.degrees(theta), "profile_a": LA.sum(0), "profile_b": LB.sum(0),
-                     "scale_profile": scale_profile, "pad_k": pad_k,
-                     "dlr_2d": dlr_2d, "h_2d": h_2d, "C2": C2_out, "border": False}
+                     "border": False}
 
 
 # ---------------------------------------------------------------- one pair: one match map at the measured turn
@@ -543,29 +503,6 @@ def surface_for(ev, a, ma, b, mb, side_a, th, r, phi_a):
     if ev == "frontier":
         return frontier_surface(a, ma, b, mb, side_a, th, r, phi_a)
     return surface_at(a, ma, b, mb, side_a, th, r, phi_a)
-
-
-def pair(a, ma, pha, b, mb, phb, side, peak_r, side_b=None):
-    """Join B onto A (see the module); pha, phb: the frames' angles (degrees clockwise); side: where B lies on A's
-    row, side_b: where A lies on B's row (None: the opposite of side).  Returns dict: sim (the top's), peaks [{sim,
-    turn, ratio, score, N, centre}] (the top and the runner-up, best first; empty when the map has no positive spot
-    on A's side), turn, ratio, cb, ca, the rotation measurement's info, allowed_n, seconds (turn, surface, total)."""
-    side_b = OPP[side] if side_b is None else side_b
-    t0 = time.perf_counter()
-    th, r, info = sheet_turn(a, ma, pha, b, mb, phb, side, side_b)
-    t1 = time.perf_counter()
-    s, o, hp = surface_at(a, ma, b, mb, side, th, r, pha)
-    cb = centroid(mb)
-    plist = []
-    for fi, fj, _, i, j in peaks(s.score, hp, peak_r, k=2):
-        sim = (r, th, o + s.shift_of((fi, fj)))
-        plist.append({"sim": sim, "turn": th, "ratio": r, "score": float(s.score[i, j]), "N": float(s.N[i, j]),
-                      "centre": apply_sim(sim, cb[None])[0]})
-    t2 = time.perf_counter()
-    return {"sim": plist[0]["sim"] if plist else None, "peaks": plist, "turn": th, "ratio": r,
-            "cb": cb, "ca": centroid(ma), "turn_info": info, "seconds_turn": t1 - t0,
-            "allowed_n": int(np.count_nonzero(hp & np.isfinite(s.score))),   # shifts the side rule allows (working px^2)
-            "seconds_surface": t2 - t1, "seconds": t2 - t0}
 
 
 def pair_at(a, ma, b, mb, side, peak_r, th, r, phi_a, ev="lines", keep_map=False):
