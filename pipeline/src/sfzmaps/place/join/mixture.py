@@ -62,31 +62,82 @@ def _subpixel(z, i, j):
     return fi, fj
 
 
-def _reread_from_map(res, implied_c, sigma2_w, min_score=0.0):
+def _reread_from_map(res, implied_c, sigma2_w, min_score=0.0, cand=None):
     """Re-read the best shift from res['map'] under N(shift; implied, sigma2_w I) restricted to pixels at or above
     `min_score` (so a weak peak shoulder near `implied_c` cannot beat an adjacent valid peak summit or trigger an
-    oscillating fallback to `top_sim`).  Returns (sim, centre, score)."""
+    oscillating fallback to `top_sim`).  When `cand = (ii, jj, log_sc)` is precomputed for `hp & (score >= min_score)`,
+    evaluates only those candidate pixels (~100x faster than scanning the full 2-D float64 map).  Returns (sim, centre,
+    score)."""
     mp = res["map"]
     score = mp["score"]
-    hp = mp["hp"]
     off = mp["off"]
     o = mp["o"]
     r, th, cb = res["ratio"], res["turn"], res["cb"]
     cbp = r * (join.rot(th) @ cb) + o
     t_prime = implied_c - cbp
-    ic = np.array([t_prime[1], t_prime[0]], float) + off[::-1]
-    H, W = score.shape
-    lg = -(((np.arange(H) - ic[0])[:, None]) ** 2 + ((np.arange(W) - ic[1])[None, :]) ** 2) / (2.0 * sigma2_w)
-    pos = hp & (score > 0) & (score >= min_score)
-    if not pos.any():
-        pk0 = res["peaks"][0]
-        return pk0["sim"], pk0["centre"], float(pk0["score"])
-    lp = np.where(pos, np.log(np.where(pos, score, 1.0)) + lg, -np.inf)
-    i, j = (int(v) for v in np.unravel_index(int(np.argmax(lp)), lp.shape))
+    ic0 = float(t_prime[1] + off[1])
+    ic1 = float(t_prime[0] + off[0])
+    if cand is None:
+        pos = mp["hp"] & (score > 0) & (score >= min_score)
+        ii, jj = np.nonzero(pos)
+        if not len(ii):
+            pk0 = res["peaks"][0]
+            return pk0["sim"], pk0["centre"], float(pk0["score"])
+        log_sc = np.log(score[ii, jj].astype(np.float64))
+    else:
+        ii, jj, log_sc = cand
+        if not len(ii):
+            pk0 = res["peaks"][0]
+            return pk0["sim"], pk0["centre"], float(pk0["score"])
+    inv_2s2 = 1.0 / (2.0 * sigma2_w)
+    lp = log_sc - ((ii - ic0) ** 2 + (jj - ic1) ** 2) * inv_2s2
+    best = int(np.argmax(lp))
+    i, j = int(ii[best]), int(jj[best])
     fi, fj = _subpixel(score, i, j)
     sim = (r, th, o + np.array([fj, fi], float) - off)
     centre = join.apply_sim(sim, cb[None])[0]
     return sim, centre, float(score[i, j])
+
+
+def _dilated_lift(res_k, mean_s_k, kernel, blur_sigma):
+    """Build dilated excess-score lift and strong-support (>= 0.5 * top) maps for one pair's Step 2 surface."""
+    mp = res_k["map"]
+    sc = mp["score"]
+    pos = mp["hp"] & (sc > mean_s_k)
+    L = np.zeros(sc.shape, np.float32)
+    L[pos] = ((sc[pos] - mean_s_k) / max(float(mean_s_k), 1e-12)).astype(np.float32)
+    dil = cv2.dilate(L, kernel)
+    blur = cv2.GaussianBlur(L, (0, 0), max(float(blur_sigma), 1.0), borderType=cv2.BORDER_CONSTANT)
+    lift_k = (0.95 * dil + 0.05 * blur).astype(np.float32)
+    sc_pos = np.where(mp["hp"], sc, 0.0).astype(np.float32)
+    strong_k = (cv2.dilate(sc_pos, kernel) >= 0.5 * res_k["peaks"][0]["score"]).astype(np.float32)
+    return lift_k, strong_k
+
+
+def _accumulate_consensus(terms, box_cap: int = 16_000_000):
+    """Warp and sum `(lift, strong, M_lin, M_t)` terms onto their shared bounding box.
+    Returns `(acc, sup, x0, y0)` or `None` if degenerate/oversized."""
+    if not terms:
+        return None
+    pts = []
+    for L, _, M_lin, M_t in terms:
+        H, W = L.shape
+        corners = np.array([[0, 0], [W - 1, 0], [0, H - 1], [W - 1, H - 1]], float)
+        pts.append(corners @ M_lin.T + M_t)
+    all_p = np.vstack(pts)
+    x0, y0 = np.floor(all_p.min(0)).astype(int)
+    x1, y1 = np.ceil(all_p.max(0)).astype(int) + 1
+    W_box, H_box = int(x1 - x0), int(y1 - y0)
+    if W_box <= 0 or H_box <= 0 or W_box * H_box > box_cap:
+        return None
+    acc = np.zeros((H_box, W_box), np.float32)
+    sup = np.zeros((H_box, W_box), np.float32)
+    orig = np.array([x0, y0], float)
+    for L, S_k, M_lin, M_t in terms:
+        M_box = np.hstack([M_lin, (M_t - orig)[:, None]]).astype(np.float64)
+        acc += cv2.warpAffine(L, M_box, (W_box, H_box), flags=cv2.INTER_LINEAR, borderValue=0.0)
+        sup += cv2.warpAffine(S_k, M_box, (W_box, H_box), flags=cv2.INTER_NEAREST, borderValue=0.0)
+    return acc, sup, x0, y0
 
 
 def _consensus_cuts(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
@@ -149,16 +200,8 @@ def _consensus_cuts(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
     for small, cut_edges in cuts:
         terms = []
         for k in cut_edges:
+            lift_k, strong_k = _dilated_lift(res[k], mean_s[k], kernel, blur_sigma)
             mp = res[k]["map"]
-            sc = mp["score"]
-            pos = mp["hp"] & (sc > mean_s[k])
-            L = np.zeros(sc.shape, np.float32)
-            L[pos] = ((sc[pos] - mean_s[k]) / max(float(mean_s[k]), 1e-12)).astype(np.float32)
-            dil = cv2.dilate(L, kernel)
-            blur = cv2.GaussianBlur(L, (0, 0), max(float(blur_sigma), 1.0), borderType=cv2.BORDER_CONSTANT)
-            lift_k = (0.95 * dil + 0.05 * blur).astype(np.float32)
-            sc_pos = np.where(mp["hp"], sc, 0.0).astype(np.float32)
-            strong_k = (cv2.dilate(sc_pos, kernel) >= 0.5 * res[k]["peaks"][0]["score"]).astype(np.float32)
             a, b = k
             ra, tha = rs[a]
             A = ra * join.rot(tha)
@@ -173,24 +216,11 @@ def _consensus_cuts(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
                 M_lin = -A
                 M_t = cur_diff - A @ d0
             terms.append((lift_k, strong_k, M_lin, M_t))
-        pts = []
-        for L, _, M_lin, M_t in terms:
-            H, W = L.shape
-            corners = np.array([[0, 0], [W - 1, 0], [0, H - 1], [W - 1, H - 1]], float)
-            pts.append(corners @ M_lin.T + M_t)
-        all_p = np.vstack(pts)
-        x0, y0 = np.floor(all_p.min(0)).astype(int)
-        x1, y1 = np.ceil(all_p.max(0)).astype(int) + 1
-        W_box, H_box = int(x1 - x0), int(y1 - y0)
-        if W_box <= 0 or H_box <= 0 or W_box * H_box > 16_000_000:
+        got = _accumulate_consensus(terms)
+        if got is None:
             continue
-        acc = np.zeros((H_box, W_box), np.float32)
-        sup = np.zeros((H_box, W_box), np.float32)
-        orig = np.array([x0, y0], float)
-        for L, S_k, M_lin, M_t in terms:
-            M_box = np.hstack([M_lin, (M_t - orig)[:, None]]).astype(np.float64)
-            acc += cv2.warpAffine(L, M_box, (W_box, H_box), flags=cv2.INTER_LINEAR, borderValue=0.0)
-            sup += cv2.warpAffine(S_k, M_box, (W_box, H_box), flags=cv2.INTER_NEAREST, borderValue=0.0)
+        acc, sup, x0, y0 = got
+        H_box, W_box = acc.shape
         if float(acc.max()) <= 0.0:
             continue
         iy, ix = np.unravel_index(int(np.argmax(acc)), acc.shape)
@@ -273,19 +303,8 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rad + 1, 2 * rad + 1))
     lift, strong = {}, {}
     for _, k in [item for s in conflicted for item in inc[s]]:
-        if k in lift:
-            continue
-        mp = res[k]["map"]
-        sc = mp["score"]
-        pos = mp["hp"] & (sc > mean_s[k])
-        L = np.zeros(sc.shape, np.float32)
-        L[pos] = ((sc[pos] - mean_s[k]) / max(float(mean_s[k]), 1e-12)).astype(np.float32)
-        dil = cv2.dilate(L, kernel)
-        blur = cv2.GaussianBlur(L, (0, 0), max(float(blur_sigma), 1.0), borderType=cv2.BORDER_CONSTANT)
-        lift[k] = (0.95 * dil + 0.05 * blur).astype(np.float32)
-        # Local maximum of raw score within rad px (for counting strong-peak support >= 0.5 * top)
-        sc_pos = np.where(mp["hp"], sc, 0.0).astype(np.float32)
-        strong[k] = (cv2.dilate(sc_pos, kernel) >= 0.5 * res[k]["peaks"][0]["score"]).astype(np.float32)
+        if k not in lift:
+            lift[k], strong[k] = _dilated_lift(res[k], mean_s[k], kernel, blur_sigma)
 
     orig_anchored = set(anchored)
     world = dict(world)
@@ -321,24 +340,11 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma):
                 terms.append((lift[k], strong[k], M_lin, M_t))
             if not terms:
                 continue
-            pts = []
-            for L, _, M_lin, M_t in terms:
-                H, W = L.shape
-                corners = np.array([[0, 0], [W - 1, 0], [0, H - 1], [W - 1, H - 1]], float)
-                pts.append(corners @ M_lin.T + M_t)
-            all_p = np.vstack(pts)
-            x0, y0 = np.floor(all_p.min(0)).astype(int)
-            x1, y1 = np.ceil(all_p.max(0)).astype(int) + 1
-            W_box, H_box = int(x1 - x0), int(y1 - y0)
-            if W_box <= 0 or H_box <= 0 or W_box * H_box > 16_000_000:
+            got = _accumulate_consensus(terms)
+            if got is None:
                 continue
-            acc = np.zeros((H_box, W_box), np.float32)
-            sup = np.zeros((H_box, W_box), np.float32)
-            orig = np.array([x0, y0], float)
-            for L, S_k, M_lin, M_t in terms:
-                M_box = np.hstack([M_lin, (M_t - orig)[:, None]]).astype(np.float64)
-                acc += cv2.warpAffine(L, M_box, (W_box, H_box), flags=cv2.INTER_LINEAR, borderValue=0.0)
-                sup += cv2.warpAffine(S_k, M_box, (W_box, H_box), flags=cv2.INTER_NEAREST, borderValue=0.0)
+            acc, sup, x0, y0 = got
+            H_box, W_box = acc.shape
             if float(acc.max()) <= 0.0:
                 continue
             iy, ix = np.unravel_index(int(np.argmax(acc)), acc.shape)
@@ -454,6 +460,16 @@ def solve(Y, P, peak_r=3):
     cur_sim = dict(top_sim)
     cur_c = dict(top_c)
     cur_sc = {k: float(res[k]["peaks"][0]["score"]) for k in keys}
+    # Precompute sparse candidate pixels (score >= min_sc) once per edge so Phase 2 re-reads take microseconds
+    p2_cands = {}
+    for k in keys:
+        if "map" not in res[k]:
+            continue
+        mp = res[k]["map"]
+        sc = mp["score"]
+        min_sc = max(0.5 * res[k]["peaks"][0]["score"], mean_s[k])
+        ii, jj = np.nonzero(mp["hp"] & (sc > 0) & (sc >= min_sc))
+        p2_cands[k] = (ii.astype(np.float64), jj.astype(np.float64), np.log(sc[ii, jj].astype(np.float64)))
     # Floor re-read spread at one street width squared so sharp 1-px peaks offset by a few px of paper stretch stay
     # reachable on large graphs without oscillating back to distant bogus top peaks
     read_floor = max(float(peak_r) ** 2, SIGMA2_FLOOR)
@@ -464,10 +480,9 @@ def solve(Y, P, peak_r=3):
         implied_c = {k: join.apply_sim(join.relative(world, *k), res[k]["cb"][None])[0] for k in keys}
         max_shift = 0.0
         for k in keys:
-            if "map" not in res[k]:
+            if k not in p2_cands:
                 continue
-            min_sc = max(0.5 * res[k]["peaks"][0]["score"], mean_s[k])
-            sim_n, c_n, sc_n = _reread_from_map(res[k], implied_c[k], sig2_read, min_score=min_sc)
+            sim_n, c_n, sc_n = _reread_from_map(res[k], implied_c[k], sig2_read, cand=p2_cands[k])
             max_shift = max(max_shift, float(np.hypot(*(c_n - cur_c[k]))))
             cur_sim[k], cur_c[k], cur_sc[k] = sim_n, c_n, sc_n
 
@@ -501,7 +516,7 @@ def solve(Y, P, peak_r=3):
     return world, w, r_page, sigma2_w * d * d, p1_rounds + p2_rounds, cur_sim, cur_sc, q0, log
 
 
-def choose(Y, P, ex, peak_r):
+def choose(Y, P, peak_r):
     """Run the two-phase mixture solve for one group P.  Returns {pair: final peak dict}, a dict of what to report,
     log lines, (t solve, t final)."""
     t0 = time.perf_counter()

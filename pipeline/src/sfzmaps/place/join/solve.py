@@ -46,9 +46,10 @@ from __future__ import annotations
 
 import csv
 import math
+import os
 import pickle
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -63,23 +64,20 @@ from . import fourier as join
 from . import mixture
 from . import sheets as run_year
 
-POOL = 3                     # engineering (memory): worker processes at once (each holds one pair of full sheets,
-                             # about 1-2 GB at its peak)
+POOL = min(os.cpu_count() or 4, 8)  # engineering: worker threads (cv2/scipy/PIL release the GIL)
 ROUNDS = 3                   # engineering: crossing match-and-solve rounds after the coarse join
-MIN_MATCHES = 3              # the solve's need per pair, as the tile step had it (`len(pa) >= 3`): fewer matched
-                             # crossings and the pair contributes nothing
+MIN_MATCHES = 3              # geometric minimum: 2-D similarity fit needs >= 3 crossing pairs
 
 
 def _measure_job(args):
     """One seam's matched street crossings (`s2_year.match_crossings`); a failure is returned as its message, never
     raised."""
-    series, a, b, ka, kb, Mab = args
+    series, a, b, ka, kb, Mab, preloaded = args
     t0 = time.perf_counter()
     try:
-        got = s2_year.match_crossings(series, a, b, ka, kb, Mab)
+        got = s2_year.match_crossings(series, a, b, ka, kb, Mab, preloaded=preloaded)
     except Exception as err:           # noqa: BLE001  one broken pair never stops the year
         got = f"its crossing match failed: {type(err).__name__}: {err}"
-    s2_year._cache.clear()
     return (a, b), got, time.perf_counter() - t0
 
 
@@ -294,11 +292,19 @@ def _sbr_and_mean(res):
 
 
 def _window_one(res, t_prior, rad_wpx):
-    """Window a pair's Step 2 map around `t_prior`, widening once to `2 * rad_wpx` if the tight disc has no clear peak
-    above background (`SBR < 5`)."""
+    """Window a pair's Step 2 map around `t_prior`, widening once to `2 * rad_wpx` if the tight disc has no peak
+    exceeding the extreme-value Gaussian noise threshold `bg_full + sqrt(2 ln N_w) * sd_full`."""
     rw = anchor.window_pair_res(res, t_prior, rad_wpx, peak_r=run_year.STREET_PX)
     bg = float(rw.get("bg_full", 0.0))
-    weak = (not rw["peaks"]) or (bg > 0.0 and float(rw["peaks"][0]["score"]) < 5.0 * bg)
+    sd = float(rw.get("sd_full", 0.0))
+    n_w = max(int(rw.get("allowed_n", 1)), 2)
+    z_ev = math.sqrt(2.0 * math.log(n_w))
+    if not rw["peaks"]:
+        weak = True
+    elif sd > 0.0:
+        weak = (float(rw["peaks"][0]["score"]) - bg) < z_ev * sd
+    else:
+        weak = bg > 0.0 and float(rw["peaks"][0]["score"]) < (1.0 + z_ev) * bg
     if weak:
         rw2 = anchor.window_pair_res(res, t_prior, 2.0 * rad_wpx, peak_r=run_year.STREET_PX)
         if rw2["peaks"] and (not rw["peaks"] or float(rw2["peaks"][0]["score"]) > float(rw["peaks"][0]["score"])):
@@ -366,7 +372,9 @@ def _prune_contradicted_priors(res_l, priors, anchors, lab):
             nr = n_rem[u]
             frac = nr / max(n_tot.get(u, 1), 1)
             anc = anchors.get(u)
-            conf = (anc.n_in / max(anc.med_ft, 15.0)) if anc is not None else 0.0
+            conf = float(anc.llr) if (anc is not None and anc.llr > 0.0) else (
+                (anc.n_in / max(anc.med_ft, 1.0)) if anc is not None else 0.0
+            )
             return (nr, frac, -conf, u)
 
         victim = max(n_rem, key=_suspect_key)
@@ -382,11 +390,11 @@ def _select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, lab):
     """Per-pair `lines` vs `frontier` selection when `today.npz` coarse priors are available.
 
     For each anchored pair (`e in priors`), windows both `lines` and `frontier` maps around `t_prior` and selects
-    `lines` iff `lines` has a strong overlapping-street peak (`SBR_lines > SBR_frontier`, `SBR_lines >= 12`, and
-    local street-ink agreement `agree >= 0.25`, or `agree >= 0.15` for narrow overlapping strips where `SBR_frontier < 5`);
-    abutting and open-water seams cleanly pick `frontier` instead of letting bogus deep-overlap `lines` peaks hijack
-    them.  Any unanchored edge uses the series' majority evidence without unwindowed `lines` overrides.  Mixed-evidence
-    edges are normalized onto the majority background scale."""
+    `lines` iff its scale-invariant signal-to-background ratio beats `frontier` (`sl > sf`), its peak exceeds the
+    extreme-value Gaussian noise bound `sqrt(2 ln N_w)`, and its local street-ink agreement beats both background
+    (`al > bg_al`) and the overlap floor (`>= 0.50` when `frontier` also has a significant agreeing border match,
+    `>= 0.25` when `frontier` is significant, or `> bg_al` when `frontier` is at noise level).  Any unanchored edge
+    uses the series' majority evidence, and minority-evidence maps are normalized onto the majority `bg_full`."""
     all_edges = list(dict.fromkeys([*res_l, *fail_l, *res_f, *fail_f]))
     picked = {}
     failed = {}
@@ -401,10 +409,26 @@ def _select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, lab):
         rfw = _window_one(res_f[e], t_prior, rad_wpx) if e in res_f else None
         bg_l = float(rlw.get("bg_full", _sbr_and_mean(rlw)[1])) if rlw else 0.0
         bg_f = float(rfw.get("bg_full", _sbr_and_mean(rfw)[1])) if rfw else 0.0
-        sl = (float(rlw["peaks"][0]["score"]) / bg_l) if (rlw and rlw.get("peaks") and bg_l > 0) else 0.0
-        sf = (float(rfw["peaks"][0]["score"]) / bg_f) if (rfw and rfw.get("peaks") and bg_f > 0) else 0.0
+        sd_l = float(rlw.get("sd_full", 0.0)) if rlw else 0.0
+        sd_f = float(rfw.get("sd_full", 0.0)) if rfw else 0.0
+        sc_l = float(rlw["peaks"][0]["score"]) if (rlw and rlw.get("peaks")) else 0.0
+        sc_f = float(rfw["peaks"][0]["score"]) if (rfw and rfw.get("peaks")) else 0.0
+        sl = (sc_l / bg_l) if bg_l > 0 else 0.0
+        sf = (sc_f / bg_f) if bg_f > 0 else 0.0
+        z_ev_l = math.sqrt(2.0 * math.log(max(int(rlw.get("allowed_n", 2)), 2))) if rlw else 0.0
+        z_ev_f = math.sqrt(2.0 * math.log(max(int(rfw.get("allowed_n", 2)), 2))) if rfw else 0.0
+        lines_sig = ((sc_l - bg_l) >= z_ev_l * sd_l) if sd_l > 0 else (sl >= 1.0 + z_ev_l)
+        front_sig = ((sc_f - bg_f) >= z_ev_f * sd_f) if sd_f > 0 else (sf >= 1.0 + z_ev_f)
         al = float(rlw["peaks"][0].get("agree", 0.0)) if (rlw and rlw.get("peaks")) else 0.0
-        if rlw and rlw.get("peaks") and sl > sf and sl >= 12.0 and (al >= 0.25 or (al >= 0.15 and sf < 5.0)):
+        af = float(rfw["peaks"][0].get("agree", 0.0)) if (rfw and rfw.get("peaks")) else 0.0
+        bg_al = float(rlw.get("bg_agree", 0.0)) if rlw else 0.0
+        if front_sig and af >= 0.50:
+            ag_ok = al >= 0.50 and al > bg_al
+        elif front_sig:
+            ag_ok = al >= 0.25 and al > bg_al
+        else:
+            ag_ok = al > bg_al
+        if rlw and rlw.get("peaks") and sl > sf and lines_sig and ag_ok:
             chosen = dict(rlw, ev="lines", score_scale=1.0)
         elif rfw and rfw.get("peaks"):
             chosen = dict(rfw, ev="frontier", score_scale=1.0)
@@ -509,9 +533,9 @@ def _select_auto_evidence(res_l, fail_l, res_f, fail_f, lab):
     return evidence, results, failed
 
 
-def join_group(series, g, P, ex, T, lab):
+def join_group(series, g, P, ex, T, lab, sheet_data=None):
     """Steps 2-3 for one group g of sheets (`nat` order, the first fixed).  Returns the group's record."""
-    d, results = P["d"], P["results"]
+    results = P["results"]
     d_root = P["ds"][g[0]]
     ge = [e for e in P["edges"] if e[0] in g and (e[0], e[1]) in results]
     Pg = {"edges": ge, "sheets": g, "d": d_root, "ds": P["ds"], "pics": P["pics"], "rs": P["rs"], "phi": P["phi"],
@@ -522,7 +546,7 @@ def join_group(series, g, P, ex, T, lab):
     Y = run_year.Year(Pg)
     cyc = run_year.cycles(ge)
     before = Y.closures(cyc)
-    final, mix, clog, (ts, tf) = mixture.choose(Y, Pg, ex, run_year.STREET_PX)
+    final, mix, clog, (ts, tf) = mixture.choose(Y, Pg, run_year.STREET_PX)
     T["mixture solve"] = T.get("mixture solve", 0.0) + ts
     T["final matches"] = T.get("final matches", 0.0) + tf
     for e, pk in final.items():
@@ -542,7 +566,14 @@ def join_group(series, g, P, ex, T, lab):
     s_size_g = P["s_size"]
     for rnd in range(ROUNDS + 1):
         tr = time.perf_counter()
-        jobs = [(series, a, b, ks[a], ks[b], np.linalg.inv(M[a]) @ M[b]) for a, b in eds]
+        jobs = [
+            (
+                series, a, b, ks[a], ks[b], np.linalg.inv(M[a]) @ M[b],
+                (P["pics"][a][0], ds[a], sheet_data[a][0], sheet_data[a][1], sheet_data[b][0], sheet_data[b][1])
+                if sheet_data is not None else None,
+            )
+            for a, b in eds
+        ]
         found, corr, radii, why = {}, {}, {}, {}
         for e, got, sec in ex.map(_measure_job, jobs):
             Mab = np.linalg.inv(M[e[0]]) @ M[e[1]]
@@ -608,6 +639,9 @@ def join_group(series, g, P, ex, T, lab):
             break
         M = Mn
         Ms.append(M)
+    if sheet_data is None:
+        with s2_year._cache_lock:
+            s2_year._cache.clear()
     T["year solve"] = T.get("year solve", 0.0) + time.perf_counter() - t0
     esim = {e: s2_year.edge_sim(*corr[e]) for e in corr}
 
@@ -637,21 +671,26 @@ def run(series, out, evidence="auto", use_prior=True):
         print(f"sheet {lab[s]} ({s}) has no neighbour in the table: not joined", flush=True)
     joined = [s for s in sheets if s in in_table]
     joined.sort(key=run_year.nat)
-    d, ds, med = run_year.working_scales(series, joined)
-    phi = {s: run_year.frame_angle(series, s) for s in joined}
-    diff_ds = {lab[s]: ds[s] for s in joined if ds[s] != d}
-    print(f"{series}: {len(sheets)} sheets, {len(edges)} pairs; {POOL} processes; working px {d} page px (median "
-          f"street width {med:.1f} page px / STREET_PX {run_year.STREET_PX})"
-          + (f"; scaled sheets: {diff_ds}" if diff_ds else ""), flush=True)
-    with ProcessPoolExecutor(POOL) as ex:
+    with ThreadPoolExecutor(POOL) as ex:
         t0 = time.perf_counter()
-        pics = {s: (p, m, k) for s, p, m, k in ex.map(run_year.sheet_working, [(series, s, ds[s]) for s in joined])}
+        sheet_data = run_year.load_series_data(series, joined, ex)
+        d, ds, med = run_year.working_scales(series, joined, sheet_data=sheet_data)
+        phi = {s: run_year.frame_angle(series, s) for s in joined}
+        diff_ds = {lab[s]: ds[s] for s in joined if ds[s] != d}
+        print(f"{series}: {len(sheets)} sheets, {len(edges)} pairs; {POOL} threads; working px {d} page px (median "
+              f"street width {med:.1f} page px / STREET_PX {run_year.STREET_PX})"
+              + (f"; scaled sheets: {diff_ds}" if diff_ds else ""), flush=True)
+        pic_jobs = [(s, sheet_data[s][0], sheet_data[s][2], sheet_data[s][3], sheet_data[s][5], ds[s]) for s in joined]
+        pics = {s: (p, m, k) for s, p, m, k in ex.map(run_year.sheet_working_from_data, pic_jobs)}
         T["street pictures"] = time.perf_counter() - t0
         print("way up (quarter turns to north up):", {lab[s]: pics[s][2] for s in joined}, flush=True)
         frontier_pics = {}
         if evidence in ("auto", "frontier"):
             t0 = time.perf_counter()
-            frontier_pics = {s: join.frontier_pics(pics[s][0], pics[s][1], run_year.STREET_PX) for s in joined}
+            frontier_pics = dict(ex.map(
+                lambda s: (s, join.frontier_pics(pics[s][0], pics[s][1], run_year.STREET_PX)),
+                joined,
+            ))
             T["frontier pictures"] = time.perf_counter() - t0
         # step 1: each pair's rotation measured at unit working scale; then solved by mixture EM
         t0 = time.perf_counter()
@@ -665,7 +704,6 @@ def run(series, out, evidence="auto", use_prior=True):
             sa, sb = side[(a, b)]
             print(f"  {lab[a]:>3}-{lab[b]:<3} {b} {sa} of {a}, {a} {sb} of {b}: rotation {-math.degrees(th):+.2f} deg "
                   f"ccw (spectra correlation {info['height']:.2f})", flush=True)
-        border = []
         rs, rot_w = {}, {}
         s_rots = []
         for g in run_year.groups(joined, edges):
@@ -681,7 +719,6 @@ def run(series, out, evidence="auto", use_prior=True):
               + ", ".join(f"{lab[s]} {-math.degrees(rs[s][1]):+.3f} {rs[s][0]:.4f}" for s in joined), flush=True)
         s_rot = float(np.median(s_rots)) if s_rots else math.radians(fingerprint.D_THETA)
         s_size = fingerprint.D_RHO
-        floors = []
         print(f"hold on rotation s_rot {math.degrees(s_rot):.4f} deg (mixture EM); size hold measured per group from "
               f"round-0 crossings (floor {100 * s_size:.3f} %)", flush=True)
         T["rotations and sizes"] = time.perf_counter() - t0
@@ -692,7 +729,10 @@ def run(series, out, evidence="auto", use_prior=True):
             t0 = time.perf_counter()
             city_idx = anchor.load_city_index()
             if city_idx is not None:
-                anchors = anchor.anchor_series(series, joined, edges, d, ds, med, rs_rot=rs, index=city_idx)
+                pre_anc = {s: (sheet_data[s][1], sheet_data[s][0].shape) for s in joined}
+                anchors = anchor.anchor_series(
+                    series, joined, edges, d, ds, med, rs_rot=rs, index=city_idx, preloaded=pre_anc,
+                )
                 T["today prior"] = time.perf_counter() - t0
                 if anchors:
                     med_ft = float(np.median([a.med_ft for a in anchors.values()]))
@@ -700,11 +740,12 @@ def run(series, out, evidence="auto", use_prior=True):
                           f"(median {med_ft:.1f} ft, {T['today prior']:.1f} s)", flush=True)
                     rs_rot = dict(rs)
                     for g in run_year.groups(joined, edges):
-                        rs.update(anchor.anchor_rs(g, anchors, rs_rot, d, ds))
+                        rs.update(anchor.anchor_rs(g, anchors, rs_rot, d, ds, s_rot=s_rot, d_block=city_idx.d_block))
                     for a, b, _, _ in edges:
                         pr = anchor.pair_prior(
                             anchors, a, b, ds[a], ds[b],
                             th_ba=rs[b][1] - rs[a][1], r_ba=rs[b][0] / rs[a][0],
+                            d_block=city_idx.d_block, peak_r=run_year.STREET_PX,
                         )
                         if pr is not None:
                             pair_priors[(a, b)] = pr
@@ -722,8 +763,7 @@ def run(series, out, evidence="auto", use_prior=True):
             res_ev, fail_ev = {}, {}
             for a, b, res in ex.map(run_year._map_job, jobs):
                 th_m, r_m, info = meas[(a, b)]
-                res.update(meas_turn=th_m, meas_ratio=r_m, turn_info=info, border=info["border"],
-                           ev=ev, score_scale=1.0)
+                res.update(meas_turn=th_m, meas_ratio=r_m, turn_info=info, ev=ev, score_scale=1.0)
                 if not res["peaks"]:
                     fail_ev[(a, b)] = "the match map has no positive spot on A's side: pair not used"
                 else:
@@ -769,47 +809,45 @@ def run(series, out, evidence="auto", use_prior=True):
                   f"{res['peaks'][1]['score'] if len(res['peaks']) > 1 else 0.0:.4f}; {res['seconds']:.2f} s",
                   flush=True)
         T["pairs"] = time.perf_counter() - t0
-    gs = run_year.groups(joined, [e for e in edges if (e[0], e[1]) in results])
-    if not gs:
-        raise run_year.Stop(f"{series}: no pair has a positive spot on its match map; nothing joined")
-    in_group = {s for g in gs for s in g}
-    for s in joined:
-        if s not in in_group:
-            not_joined[s] = "every pair of it failed"
-            print(f"sheet {lab[s]} ({s}): every pair of it failed: not joined", flush=True)
-    if len(gs) > 1:
-        print(f"the pairs split the year into {len(gs)} separate groups, each joined on its own: "
-              + "; ".join(", ".join(lab[s] for s in g) for g in gs), flush=True)
-    P = {"edges": edges, "sheets": joined, "d": d, "ds": ds, "median_width": med, "pics": pics, "results": results,
-         "phi": phi, "rs": rs, "border": border, "meas": meas, "rot_w": rot_w, "s_rot": s_rot, "s_size": s_size,
-         "floors": floors, "evidence": evidence, "frontier_pics": frontier_pics}
-    G = []
-    with ProcessPoolExecutor(POOL) as ex:
+        gs = run_year.groups(joined, [e for e in edges if (e[0], e[1]) in results])
+        if not gs:
+            raise run_year.Stop(f"{series}: no pair has a positive spot on its match map; nothing joined")
+        in_group = {s for g in gs for s in g}
+        for s in joined:
+            if s not in in_group:
+                not_joined[s] = "every pair of it failed"
+                print(f"sheet {lab[s]} ({s}): every pair of it failed: not joined", flush=True)
+        if len(gs) > 1:
+            print(f"the pairs split the year into {len(gs)} separate groups, each joined on its own: "
+                  + "; ".join(", ".join(lab[s] for s in g) for g in gs), flush=True)
+        P = {"edges": edges, "sheets": joined, "d": d, "ds": ds, "median_width": med, "pics": pics, "results": results,
+             "phi": phi, "rs": rs, "meas": meas, "rot_w": rot_w, "s_rot": s_rot, "s_size": s_size,
+             "evidence": evidence, "frontier_pics": frontier_pics}
+        G = []
         for i, g in enumerate(gs):
             if len(gs) > 1:
                 print(f"\ngroup {i + 1}: sheets " + ", ".join(lab[s] for s in g), flush=True)
-            G.append(join_group(series, g, P, ex, T, lab))
-    M = {s: m for r in G for s, m in r["M"].items()}
-    T["total before pictures"] = time.perf_counter() - t_all
-    # strip large 2-D match maps before pickling solve.pkl
-    slim_results = {e: {k: v for k, v in r.items() if k != "map"} for e, r in results.items()}
-    S = {"series": series, "M": M, "groups": G, "not_joined": not_joined, "failed_pairs": failed, "labels": lab,
-         "edges": edges, "d": d, "ds": ds, "median_width": med, "phi": phi,
-         "way_up_quarters": {s: pics[s][2] for s in joined}, "pair_results": slim_results, "T": T,
-         "evidence": evidence}
-    with open(out / "solve.pkl", "wb") as f:
-        pickle.dump(S, f)
-    report(out, P, S)
-    t0 = time.perf_counter()
-    run_year.run_pictures(series, out, P, gs, M, lab)
-    T["pictures"] = time.perf_counter() - t0
+            G.append(join_group(series, g, P, ex, T, lab, sheet_data=sheet_data))
+        M = {s: m for r in G for s, m in r["M"].items()}
+        T["total before pictures"] = time.perf_counter() - t_all
+        # strip large 2-D match maps before pickling solve.pkl
+        slim_results = {e: {k: v for k, v in r.items() if k != "map"} for e, r in results.items()}
+        S = {"series": series, "M": M, "groups": G, "not_joined": not_joined, "failed_pairs": failed, "labels": lab,
+             "edges": edges, "d": d, "ds": ds, "median_width": med, "phi": phi,
+             "way_up_quarters": {s: pics[s][2] for s in joined}, "pair_results": slim_results, "T": T,
+             "evidence": evidence}
+        with open(out / "solve.pkl", "wb") as f:
+            pickle.dump(S, f)
+        report(out, P, S)
+        t0 = time.perf_counter()
+        run_year.run_pictures(series, out, P, gs, M, lab, sheet_data=sheet_data, ex=ex)
+        T["pictures"] = time.perf_counter() - t0
     T["total"] = time.perf_counter() - t_all
     print("\ntimes (s):", {k: round(v, 1) for k, v in T.items()})
 
 
 def report(out, P, S):
-    series, d, lab = S["series"], P["d"], S["labels"]
-    res_all = P["results"]
+    series, lab = S["series"], S["labels"]
     turn = {e: -math.degrees(m[0]) for e, m in P["meas"].items()}          # each pair's measured rotation
     gi = {s: i + 1 for i, g in enumerate(S["groups"]) for s in g["sheets"]}
     name = lambda e: f"{lab[e[0]]}-{lab[e[1]]}"   # noqa: E731
@@ -850,15 +888,13 @@ def report(out, P, S):
                       + ("top" if inf["is_top"] else f"NOT top: {inf['from_top_w'] * d_g:.0f} page px from it")
                       + f", value {inf['share']:.3f} of top")
     rs = P["rs"]
-    print("\npairs left out of the rotation/size solve (highest point on the border of the size range): "
-          + (", ".join(name(e) for e in P["border"]) or "none"))
     print("\nper pair: sides; rotation (deg ccw) and size measured by the pair | implied by the solved sheets | "
           "difference (rotation deg, size ratio); final match; street crossings matched after the final fit: median / "
           "90th pct distance apart (page px), matched crossings (window R); what the seam's own crossings (as matched "
           "for the final fit) leave over (deg)")
     with open(out / f"pairs-{series}.csv", "w", newline="") as f:
         wr = csv.writer(f)
-        wr.writerow(["group", "pair", "pair_pages", "b_side_of_a", "a_side_of_b", "status", "border_peak",
+        wr.writerow(["group", "pair", "pair_pages", "b_side_of_a", "a_side_of_b", "status",
                      "measured_rotation_deg_ccw", "measured_size", "solved_rotation_deg_ccw", "solved_size",
                      "rotation_difference_deg", "size_difference_ratio", "spectra_peak_height", "final_match",
                      "matched_crossings", "window_R_page_px", "median_distance_page_px", "p90_distance_page_px",
@@ -869,10 +905,10 @@ def report(out, P, S):
             st = -math.degrees(rs[b][1] - rs[a][1])
             sr = rs[b][0] / rs[a][0]
             mt = -math.degrees(th_m)
-            cmp_cols = ["yes" if inf_m["border"] else "no", f"{mt:+.3f}", f"{r_m:.4f}", f"{st:+.3f}", f"{sr:.4f}",
+            cmp_cols = [f"{mt:+.3f}", f"{r_m:.4f}", f"{st:+.3f}", f"{sr:.4f}",
                         f"{mt - st:+.3f}", f"{r_m / sr:.4f}", f"{inf_m['height']:.3f}"]
             cmp_txt = (f"measured {mt:+6.2f} {r_m:.4f} | solved {st:+6.2f} {sr:.4f} | diff {mt - st:+5.2f} "
-                       f"{r_m / sr:.4f}" + (" (border: not used)" if inf_m["border"] else ""))
+                       f"{r_m / sr:.4f}")
             if e in S["failed_pairs"]:
                 wr.writerow(["", name(e), f"{a}-{b}", sa, sb, S["failed_pairs"][e]] + cmp_cols + [""] * 6)
                 print(f"  {name(e):>9} {sa}/{sb}: {cmp_txt}; {S['failed_pairs'][e]}")
@@ -900,8 +936,7 @@ def report(out, P, S):
                       for i, G in enumerate(S["groups"])))
     sz_str = "; ".join(f"group {i + 1} {100 * G.get('s_size', P['s_size']):.4f} %"
                        for i, G in enumerate(S["groups"]))
-    print(f"hold: s_rot {math.degrees(P['s_rot']):.4f} deg, s_size {sz_str} (log)"
-          + ("; " + "; ".join(P["floors"]) if P["floors"] else ""))
+    print(f"hold: s_rot {math.degrees(P['s_rot']):.4f} deg, s_size {sz_str} (log)")
     print("\nsheets (relative to each group's first sheet): rotation deg ccw, size, position page px; Fourier-solved "
           "rotation and size; the final fit's correction (rotation deg, size %)")
     with open(out / f"sheets-{series}.csv", "w", newline="") as f:

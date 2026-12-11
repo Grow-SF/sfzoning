@@ -2,26 +2,35 @@
 from __future__ import annotations
 
 import math
+import threading
 
 import cv2
 import numpy as np
 from scipy.special import expit
 
+from sfzmaps import config
+from sfzmaps.place import crossings as place_crossings
 from sfzmaps.place import inputs as place_inputs
 
 from . import fourier as join
 from . import sheets as run_year
 
-CACHE_SHEETS = 2  # engineering (memory): full-resolution sheets kept per process, the pair being measured
+CACHE_SHEETS = 2  # engineering (memory): full-resolution sheets kept per process when called standalone
 
 _cache = {}
+_cache_lock = threading.Lock()
 
 
 def bbox_overlap(keep_a, keep_b, Mab, pad=0):
     h, w = keep_a.shape
-    s = 8          # engineering: the bounding box is found on a grid 8 px coarse
-    kb = cv2.warpAffine(keep_b.astype(np.uint8), Mab[:2], (w, h), flags=cv2.INTER_NEAREST)
-    ov = (kb[::s, ::s] > 0) & keep_a[::s, ::s]
+    s = 8          # engineering: overlap bbox found on an 8-px coarse grid (64x faster warp)
+    ka_s = keep_a[::s, ::s]
+    kb_s = keep_b[::s, ::s].astype(np.uint8)
+    hs, ws = ka_s.shape
+    Ms = Mab[:2].copy()
+    Ms[:, 2] /= s
+    kb = cv2.warpAffine(kb_s, Ms, (ws, hs), flags=cv2.INTER_NEAREST)
+    ov = (kb > 0) & ka_s
     ys, xs = np.nonzero(ov)
     if not len(xs):                # the two kept frames do not overlap
         return None
@@ -29,16 +38,17 @@ def bbox_overlap(keep_a, keep_b, Mab, pad=0):
             min(h, (ys.max() + 1) * s + pad))
 
 
-def repeat_r(street_a, box):
-    """Half the shortest street repeat (page px) in A's street picture over box, along x and y: the first side
-    peak of the autocorrelation's profile along each axis."""
+def repeat_r(street_a, box, scale: int = 1):
+    """Half the shortest street repeat (page px) in A's street picture over `box`, along x and y: the first side
+    peak of the autocorrelation's profile along each axis.  `scale` is page px per cell of `street_a` (1 for full-res,
+    `da` for working-res)."""
     x0, y0, x1, y1 = box
     sub = street_a[y0:y1, x0:x1]
+    if sub.shape[0] < 3 or sub.shape[1] < 3:
+        return max(4, scale), [scale, scale]
     mean = float(sub.mean(dtype=np.float64))
 
     def lag_profile(arr):
-        """sum over rows of each row's linear autocorrelation (= the 2-D zero-padded autocorrelation at no shift
-        across), lags 0..; rows taken a block at a time so memory stays small."""
         n = arr.shape[1]
         acc = np.zeros(n + 1)
         for r0 in range(0, arr.shape[0], 256):
@@ -47,8 +57,10 @@ def repeat_r(street_a, box):
             acc += (F.real ** 2 + F.imag ** 2).sum(0)
         return np.fft.irfft(acc, n=2 * n)
 
+    max_lag = max(int(round(400 / scale)), 16)
     out = []
-    for prof in (lag_profile(sub)[:400], lag_profile(sub.T)[:400]):
+    for arr in (sub, sub.T):
+        prof = lag_profile(arr)[:min(arr.shape[1], max_lag)]
         if prof[0] <= 0:
             out.append(1)
             continue
@@ -59,21 +71,33 @@ def repeat_r(street_a, box):
         while i < len(prof) - 1 and prof[i + 1] >= prof[i]:    # up to the first side peak
             i += 1
         out.append(i)
-    return max(4, int(min(out) // 2)), out
+    reps_px = [int(v * scale) for v in out]
+    return max(4, int(min(reps_px) // 2)), reps_px
 
 
 # ---------------------------------------------------------------- the street graph's crossings (the run's step 4)
 
 def graph_sheet(series, s, k):
-    """(streets bool: centre lines at the sheet's street width, `run_year.graph_of`; keep bool; crossings (n, 2) page
-    px) of one sheet, north up by k quarter turns."""
-    if ("graph", series, s) not in _cache:
-        while len(_cache) >= CACHE_SHEETS:
-            _cache.pop(next(iter(_cache)))
+    """(streets bool, keep bool, crossings (n, 2) page px) of one sheet, north up by k quarter turns."""
+    key = ("graph", series, s)
+    with _cache_lock:
+        val = _cache.get(key)
+    if val is None:
         keep = run_year.north_up(place_inputs.frame_cut(series, s), k)
         line, xy, _ = run_year.graph_of(series, s, k)
-        _cache[("graph", series, s)] = (line, keep, xy)
-    return _cache[("graph", series, s)]
+        val = (line, keep, xy)
+        with _cache_lock:
+            while len(_cache) >= CACHE_SHEETS:
+                _cache.pop(next(iter(_cache)))
+            _cache[key] = val
+    return val
+
+
+def _crossings_and_keep(series, s, k):
+    """(keep bool, crossings (n, 2) page px) without running a distance transform."""
+    keep = run_year.north_up(place_inputs.frame_cut(series, s), k)
+    c = place_crossings.load(config.DATA_DIR / "streets" / series / f"{s}.npz")
+    return keep, run_year.points_north_up(c.xy, c.skeleton.shape, k)
 
 
 def _inside(keep, p):
@@ -85,20 +109,33 @@ def _inside(keep, p):
     return ok
 
 
-def match_crossings(series, a, b, ka, kb, Mab):
+def match_crossings(series, a, b, ka, kb, Mab, preloaded=None):
     """The seam's matched street crossings, B placed on A by Mab (B page px -> A page px): the crossings of A and of B
     inside both kept frames; a crossing of A and one of B are the same when each is the other's nearest and they lie
-    within R page px (R = half the seam's shortest street repeat, `repeat_r` on A's widened centre-line picture over the
-    overlap's bounding box).  Returns (pa (n, 2) A page px, pb (n, 2) B page px, R, repeats, crossings of A and of B in
-    the overlap); R None when the two kept frames do not overlap under Mab."""
+    within R page px (R = half the seam's shortest street repeat).  When `preloaded` is supplied as
+    `(pic_a, da, keep_a, xa, keep_b, xb)`, uses working-resolution `pic_a` for `repeat_r` and avoids disk/DT work."""
     from scipy.spatial import cKDTree
-    la, keep_a, xa = graph_sheet(series, a, ka)
-    _, keep_b, xb = graph_sheet(series, b, kb)
-    box = bbox_overlap(keep_a, keep_b, Mab)
     empty = np.zeros((0, 2))
-    if box is None:
-        return empty, empty, None, None, (0, 0)
-    R, reps = repeat_r(la, box)
+    if preloaded is not None:
+        pic_a, da, keep_a, xa, keep_b, xb = preloaded
+        box = bbox_overlap(keep_a, keep_b, Mab)
+        if box is None:
+            return empty, empty, None, None, (0, 0)
+        h_w, w_w = pic_a.shape
+        wbox = (
+            max(0, box[0] // da),
+            max(0, box[1] // da),
+            min(w_w, max(box[0] // da + 3, (box[2] + da - 1) // da)),
+            min(h_w, max(box[1] // da + 3, (box[3] + da - 1) // da)),
+        )
+        R, reps = repeat_r(pic_a, wbox, scale=da)
+    else:
+        la, keep_a, xa = graph_sheet(series, a, ka)
+        keep_b, xb = _crossings_and_keep(series, b, kb)
+        box = bbox_overlap(keep_a, keep_b, Mab)
+        if box is None:
+            return empty, empty, None, None, (0, 0)
+        R, reps = repeat_r(la, box, scale=1)
     inv = np.linalg.inv(Mab)
     xa_in = xa[_inside(keep_a, xa) & _inside(keep_b, xa @ inv[:2, :2].T + inv[:2, 2])]
     xb_on_a = xb @ Mab[:2, :2].T + Mab[:2, 2]

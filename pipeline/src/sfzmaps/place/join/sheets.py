@@ -31,6 +31,7 @@ MAX_SIDE = 7999        # the owner's limit: pictures under 8000 px a side
 LOOP_MAX = 4           # the owner's: loops reported are the cycles of three or four sheets in the neighbour table
 
 Image.MAX_IMAGE_PIXELS = None
+Image.preinit()
 
 
 class Stop(SystemExit):
@@ -158,18 +159,39 @@ def widths(series, sheets):
     return {s: crossings.load(config.DATA_DIR / "streets" / series / f"{s}.npz").width_px for s in sheets}
 
 
-def working_scales(series, sheets):
+def load_series_data(series, sheets, ex=None):
+    """Load each sheet's north-up `(keep, xy, skeleton, width_med, width_px, k)` once in parallel.
+    Avoids redundant PNG/NPZ disk reads across `working_scales`, Steps 0/1b/4, and `run_pictures`."""
+    def _one(s):
+        k = quarter(f"{series}/{s}")
+        keep = north_up(place_inputs.frame_cut(series, s), k)
+        c = crossings.load(config.DATA_DIR / "streets" / series / f"{s}.npz")
+        skel = north_up(c.skeleton, k)
+        xy = points_north_up(c.xy, c.skeleton.shape, k)
+        wpx = c.width_px
+        return s, (keep, xy, skel, float(np.median(wpx)) if len(wpx) else 1.0, wpx, k)
+
+    if ex is not None:
+        return dict(ex.map(_one, sheets))
+    return dict(_one(s) for s in sheets)
+
+
+def working_scales(series, sheets, sheet_data=None):
     """Per-sheet working px size d_s (page px per working px): base d = round(median street width / STREET_PX) over
     sheets at the series' median north-up page height, scaled by each sheet's north-up page height ratio so a sheet
     scanned at a different DPI (e.g. 1921 sheet 12: 5400 vs 3312 px) shares the same working scale.  Returns (d_base,
     ds {sheet: d_s}, med_width_base)."""
-    hs = {}
-    for s in sheets:
-        k = quarter(f"{series}/{s}")
-        keep = north_up(place_inputs.frame_cut(series, s), k)
-        hs[s] = keep.shape[0]
+    if sheet_data is not None:
+        hs = {s: sheet_data[s][0].shape[0] for s in sheets}
+        w = {s: sheet_data[s][4] for s in sheets}
+    else:
+        hs = {}
+        for s in sheets:
+            k = quarter(f"{series}/{s}")
+            keep = north_up(place_inputs.frame_cut(series, s), k)
+            hs[s] = keep.shape[0]
+        w = widths(series, sheets)
     h_med = float(np.median(list(hs.values())))
-    w = widths(series, sheets)
     ws_med = {s: float(np.median(w[s])) for s in sheets if len(w[s])}
     w_med = float(np.median(list(ws_med.values()))) if ws_med else 0.0
     # Only assign a separate integer working pixel size when BOTH page height and street width diverge >20%
@@ -185,6 +207,18 @@ def working_scales(series, sheets):
     d_base = max(1, int(round(med / STREET_PX)))
     ds = {s: d_base if s in base_set else max(1, int(round(d_base * hs[s] / h_med))) for s in sheets}
     return d_base, ds, med
+
+
+def sheet_working_from_data(args):
+    """Build `(s, pic, m, k)` from preloaded `sheet_data` without re-reading PNG/NPZ from disk."""
+    s, keep, skel, width, k, d = args
+    if skel.shape != keep.shape:
+        raise ValueError(f"{s}: centre lines {skel.shape} and frame cut {keep.shape} differ in size")
+    dist = cv2.distanceTransform((~skel).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    wide = (dist <= width / 2).astype(np.uint8) * 255
+    del dist
+    pic, m = join.block_mean(wide, keep, d)
+    return s, pic, m, k
 
 
 def _turn_job(args):
@@ -360,7 +394,7 @@ def small_to_page(shape, sz):
     return np.array([[kx, 0, (kx - 1) / 2], [0, ky, (ky - 1) / 2], [0, 0, 1]])
 
 
-def run_pictures(series, out, P, gs, M, lab):
+def run_pictures(series, out, P, gs, M, lab, sheet_data=None, ex=None):
     """mosaic-<series>.jpg (the scans, blended equally where they overlap, kept-frame outlines, sheet numbers large)
     and seams-<series>.jpg (the extracted street graphs, neighbours in two colours, each seam named), north up, under
     MAX_SIDE px a side.  M: each joined sheet's north-up page px -> its group's first sheet's.  More than one group:
@@ -369,14 +403,17 @@ def run_pictures(series, out, P, gs, M, lab):
     sheets = [s for g in gs for s in g]
     edges = [e for e in P["edges"] if (e[0], e[1]) in P["results"] and e[0] in M and e[1] in M]
     shapes, outlines, centres = {}, {}, {}
-    for s in sheets:
-        keep = north_up(place_inputs.frame_cut(series, s), P["pics"][s][2])
-        shapes[s] = keep.shape
+
+    def _outline_one(s):
+        keep = sheet_data[s][0] if sheet_data is not None else north_up(place_inputs.frame_cut(series, s), P["pics"][s][2])
         poly = rough.kept_outline(keep)
         if poly.geom_type != "Polygon":
             poly = max(poly.geoms, key=lambda g: g.area)
-        outlines[s] = np.asarray(poly.exterior.coords)
-        centres[s] = np.asarray(poly.centroid.coords[0])
+        return s, keep.shape, np.asarray(poly.exterior.coords), np.asarray(poly.centroid.coords[0])
+
+    mapper = ex.map if ex is not None else map
+    for s, shp, outl, cen in mapper(_outline_one, sheets):
+        shapes[s], outlines[s], centres[s] = shp, outl, cen
     boxes = []
     for g in gs:
         c = np.vstack([(M[s][:2, :2] @ outlines[s].T).T + M[s][:2, 2] for s in g])
@@ -407,23 +444,42 @@ def run_pictures(series, out, P, gs, M, lab):
             label(img, f"group {i + 1}: sheets " + ", ".join(lab[s] for s in g), ((x0 + x1) / 2 / f, band / 2 / f),
                   max(W, H) / 2400, colour, max(2, int(round(max(W, H) / 1800))))
 
-    # the scans, blended equally where they overlap
-    acc = np.zeros((H, W), np.uint32)
-    cnt = np.zeros((H, W), np.uint8)
+    # Per-sheet destination bounding box on the (H, W) canvas so warpAffine only touches each sheet's ROI (~10x faster)
+    sheet_rois = {}
     for s in sheets:
+        h_s, w_s = shapes[s]
+        corners = np.array([[0, 0, 1], [w_s, 0, 1], [0, h_s, 1], [w_s, h_s, 1]], float)
+        proj = (D @ L[s] @ corners.T)[:2].T
+        x0 = max(0, int(math.floor(proj[:, 0].min())) - 1)
+        y0 = max(0, int(math.floor(proj[:, 1].min())) - 1)
+        x1 = min(W, int(math.ceil(proj[:, 0].max())) + 2)
+        y1 = min(H, int(math.ceil(proj[:, 1].max())) + 2)
+        sheet_rois[s] = (x0, y0, max(x1 - x0, 1), max(y1 - y0, 1))
+
+    # the scans, blended equally where they overlap (per-sheet load + resize + ROI warp in parallel)
+    def _warp_scan(s):
         k = P["pics"][s][2]
+        x0, y0, rw, rh = sheet_rois[s]
         with Image.open(config.WORK_DIR / series / s / "page.png") as im:
             page = north_up(np.asarray(im.convert("L")), k)
-        keep = north_up(place_inputs.frame_cut(series, s), k)
-        sz = (int(round(page.shape[1] / f)), int(round(page.shape[0] / f)))
+        keep = sheet_data[s][0] if sheet_data is not None else north_up(place_inputs.frame_cut(series, s), k)
+        sz = (max(1, int(round(page.shape[1] / f))), max(1, int(round(page.shape[0] / f))))
         small = cv2.resize(page, sz, interpolation=cv2.INTER_AREA)
         ksmall = cv2.resize(keep.astype(np.float32), sz, interpolation=cv2.INTER_AREA)
-        del page, keep
-        A = (D @ L[s] @ small_to_page(shapes[s], sz))[:2]
-        g = cv2.warpAffine(small, A, (W, H), flags=cv2.INTER_LINEAR, borderValue=0)
-        kk = cv2.warpAffine(ksmall, A, (W, H), flags=cv2.INTER_LINEAR, borderValue=0) > 0.5
-        acc[kk] += g[kk]
-        cnt[kk] += 1
+        del page
+        T_roi = np.array([[1.0, 0.0, -x0], [0.0, 1.0, -y0], [0.0, 0.0, 1.0]])
+        A = (T_roi @ D @ L[s] @ small_to_page(shapes[s], sz))[:2]
+        g = cv2.warpAffine(small, A, (rw, rh), flags=cv2.INTER_LINEAR, borderValue=0)
+        kk = cv2.warpAffine(ksmall, A, (rw, rh), flags=cv2.INTER_LINEAR, borderValue=0) > 0.5
+        return x0, y0, rw, rh, g, kk
+
+    acc = np.zeros((H, W), np.uint32)
+    cnt = np.zeros((H, W), np.uint8)
+    for x0, y0, rw, rh, g, kk in mapper(_warp_scan, sheets):
+        acc_s = acc[y0:y0 + rh, x0:x0 + rw]
+        cnt_s = cnt[y0:y0 + rh, x0:x0 + rw]
+        acc_s[kk] += g[kk]
+        cnt_s[kk] += 1
     grey = np.where(cnt > 0, acc // np.maximum(cnt, 1), 30).astype(np.uint8)
     del acc
     rgb = np.repeat(grey[:, :, None], 3, 2)
@@ -439,20 +495,35 @@ def run_pictures(series, out, P, gs, M, lab):
     save_jpg(out / f"mosaic-{series}.jpg", rgb)
     del rgb, cnt
 
-    # the extracted centre lines drawn at the sheet's street width (`graph_of`), two colours
+    # the extracted centre lines drawn at the sheet's street width, two colours (parallel ROI warp at output scale)
     col, same = two_colours(gs, edges)
-    img = np.zeros((H, W, 3), np.uint8)
-    for s in sheets:
+
+    def _warp_street(s):
         k = P["pics"][s][2]
-        st, _, _ = graph_of(series, s, k)
-        st = st.astype(np.uint8) * 255
-        sz = (int(round(st.shape[1] / f)), int(round(st.shape[0] / f)))
-        small = cv2.resize(st, sz, interpolation=cv2.INTER_AREA)
-        del st
-        g = cv2.warpAffine(small, (D @ L[s] @ small_to_page(shapes[s], sz))[:2], (W, H), flags=cv2.INTER_LINEAR,
-                           borderValue=0)
+        x0, y0, rw, rh = sheet_rois[s]
+        if sheet_data is not None:
+            skel, width = sheet_data[s][2], sheet_data[s][3]
+            sz = (max(1, int(round(skel.shape[1] / f))), max(1, int(round(skel.shape[0] / f))))
+            sk_s = cv2.resize(skel.astype(np.uint8) * 255, sz, interpolation=cv2.INTER_AREA)
+            rad = max(1, int(round(width / (2.0 * f))))
+            ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rad + 1, 2 * rad + 1))
+            small = cv2.dilate((sk_s > 0).astype(np.uint8) * 255, ker)
+        else:
+            st, _, _ = graph_of(series, s, k)
+            st = st.astype(np.uint8) * 255
+            sz = (max(1, int(round(st.shape[1] / f))), max(1, int(round(st.shape[0] / f))))
+            small = cv2.resize(st, sz, interpolation=cv2.INTER_AREA)
+            del st
+        T_roi = np.array([[1.0, 0.0, -x0], [0.0, 1.0, -y0], [0.0, 0.0, 1.0]])
+        g = cv2.warpAffine(small, (T_roi @ D @ L[s] @ small_to_page(shapes[s], sz))[:2], (rw, rh),
+                           flags=cv2.INTER_LINEAR, borderValue=0)
+        return s, x0, y0, rw, rh, g
+
+    img = np.zeros((H, W, 3), np.uint8)
+    for s, x0, y0, rw, rh, g in mapper(_warp_street, sheets):
         for c in ((1,) if col[s] == 0 else (0, 2)):
-            np.maximum(img[:, :, c], g, out=img[:, :, c])
+            sl = img[y0:y0 + rh, x0:x0 + rw, c]
+            np.maximum(sl, g, out=sl)
     ds = P.get("ds") or {s: d for s in sheets}
     for a, b, _, _ in edges:
         ma = P["pics"][a][1]

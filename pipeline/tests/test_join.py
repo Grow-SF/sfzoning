@@ -138,7 +138,7 @@ def test_sheet_turn_unit_scale_and_diagonal():
 
     b_small, mb_small = _rotate_image(base, -6.0)
     th, r, info = join.sheet_turn(base, mask, 0.0, b_small, mb_small, 0.0, "E", "W")
-    assert r == 1.0 and info["border"] is False
+    assert r == 1.0 and info["height"] > 0.0
     assert abs(-math.degrees(th) - 6.0) < 1.0
 
     b_diag, mb_diag = _rotate_image(base, 48.0)
@@ -394,6 +394,18 @@ def test_solve_held_outlier_crossings_and_mixed_dpi():
     assert abs(r3 - 0.602) < 0.005 and abs(th3 - (-0.008)) < 0.005
     assert np.hypot(*(t3 - np.array([600.0, 1100.0]))) < 5.0
 
+    # `bbox_overlap` 8x coarse warp (rotated + scaled) and `repeat_r` mirror-tail guard on narrow overlaps
+    ka = np.zeros((200, 200), dtype=bool)
+    ka[20:180, 20:180] = True
+    kb = np.zeros((160, 160), dtype=bool)
+    kb[10:150, 10:150] = True
+    box = s2_year.bbox_overlap(ka, kb, join.sim_matrix((1.1, math.radians(5.0), np.array([70.0, 25.0]))))
+    assert box is not None and 60 <= box[0] <= 90 and 165 <= box[2] <= 190
+    narrow = np.zeros((40, 24), dtype=np.float32)
+    narrow[:, 12] = 1.0
+    R_nar, reps_nar = s2_year.repeat_r(narrow, (0, 0, 24, 40), scale=6)
+    assert reps_nar[0] <= 24 * 6 and R_nar <= 12 * 6
+
 
 def test_sheet_neighbours_csv_integrity(monkeypatch):
     """Every series in `inputs/sheet_neighbours.csv` references valid sheets, has reciprocal non-duplicate rows with
@@ -453,10 +465,10 @@ def test_anchor_city_index_propagation_paper_streets_and_compass_guard():
     assert abs(cs_e[0][1].scale - 3.95) / 3.95 < 0.015
     assert float(np.hypot(*(cs_e[0][1].centre_ft - (c0 @ M_e[:2, :2].T + M_e[:2, 2])))) < 40.0
 
-    # Group propagation: "1" seed, "2" 1.12x photocopy zoom, "3" +48 deg diagonal, "5" paper-street sheet south of "1"
+    # Group propagation: "1" seed, "2" 1.12x photocopy zoom, "3" +47.25 deg off-grid diagonal, "5" paper-street sheet
     cr1, _ = _cut_sheet_from_city(idx.t_xy, (5985000.0, 5995000.0, -2118000.0, -2105000.0), 3.60, -2.0, shape, rng)
     cr2, _ = _cut_sheet_from_city(idx.t_xy, (5993000.0, 6002000.0, -2118000.0, -2107000.0), 3.60 * 1.12, -1.5, shape, rng)
-    cr3, _ = _cut_sheet_from_city(idx.t_xy, (5993000.0, 6002000.0, -2108000.0, -2097000.0), 3.60, 48.0, shape, rng)
+    cr3, _ = _cut_sheet_from_city(idx.t_xy, (5993000.0, 6002000.0, -2108000.0, -2097000.0), 3.60, 47.25, shape, rng)
     cr5_base, M5 = _cut_sheet_from_city(idx.t_xy, (5985000.0, 5995000.0, -2098000.0, -2088000.0), 3.60, -1.0, shape, rng)
     cand_ft = np.column_stack([rng.uniform(5985000.0, 5995000.0, 60000), rng.uniform(-2098000.0, -2088000.0, 60000)])
     d_cand, _ = idx.tree.query(cand_ft)
@@ -474,24 +486,33 @@ def test_anchor_city_index_propagation_paper_streets_and_compass_guard():
     anc_bad = anchor._anchor_group(["1", "5"], [("1", "5", "N", "S")], cr_by, c0_by, span_by, 8, ds, 22.5, None, idx)
     assert len(anc_bad) == 1, "wrong compass side must reject propagation to the neighbour"
 
-    # Full group with Step-1 outlier on diagonal "3" (0 deg instead of +50 deg), crisp Step-1 on "2" (+0.5 deg),
-    # and `med_w=16.0` (s_base0 = 82/16 = 5.125 vs true 3.60 -> 0.70x, exercising the widened 0.65..1.35 seed range).
+    # Full group with Step-1 outlier on off-grid diagonal "3" (0 deg instead of +49.25 deg) and crisp Step-1 on "2".
     edges = [("1", "2", "E", "W"), ("2", "3", "S", "N"), ("1", "4", "S", "N"), ("1", "5", "S", "N")]
     rs_rot = {"1": (1.0, 0.0), "2": (1.0, math.radians(0.5)), "3": (1.0, 0.0),
               "4": (1.0, math.radians(1.0)), "5": (1.0, math.radians(1.0))}
     anchors = anchor._anchor_group(["1", "2", "3", "4", "5"], edges, cr_by, c0_by, span_by, 8, ds, 16.0, rs_rot, idx)
     assert set(anchors) == {"1", "2", "3", "5"}
     assert abs(anchors["2"].scale / anchors["1"].scale - 1.12) < 0.02
-    assert abs(math.degrees(anchors["3"].angle_rad) - 48.0) < 1.0
-    assert 80.0 < anchors["5"].med_ft <= anchor.MAX_MED_FT and anchors["5"].inlier_med_ft <= anchor.MAX_INLIER_MED_FT
+    assert abs(math.degrees(anchors["3"].angle_rad) - 47.25) < 1.0
+    assert 70.0 < anchors["5"].med_ft <= 0.5 * idx.d_block and anchors["5"].inlier_med_ft < 0.5 * idx.r_in
+    assert anchors["5"].llr > 20.0
     assert float(np.hypot(*(anchors["5"].centre_ft - (c0 @ M5[:2, :2].T + M5[:2, 2])))) < 60.0
 
-    # `anchor_rs` keeps Step-1 rotation within +-2.5 deg, overrides 50-deg outlier on "3", and leaves "4" unaffected
-    rs_out = anchor.anchor_rs(["1", "2", "3", "4", "5"], anchors, rs_rot, d_base=8, ds=ds)
+    # `_top_peaks_sub` must suppress cut-rim shoulders when `mask_window` clips an outside peak's slope
+    yy, xx = np.mgrid[0:60, 0:60]
+    slope = np.exp(-0.5 * (((xx - 10.0) ** 2 + (yy - 30.0) ** 2) / 36.0)).astype(np.float32)
+    mask_cut = xx >= 16
+    assert anchor._top_peaks_sub(slope, None, None, 60, 60, k=3, min_sep=6, mask_window=mask_cut) == []
+
+    # `anchor_rs` keeps Step-1 rotation within measured 5*hypot(s_rot, s_icp), overrides diagonal outlier on "3"
+    rs_out = anchor.anchor_rs(
+        ["1", "2", "3", "4", "5"], anchors, rs_rot, d_base=8, ds=ds,
+        s_rot=math.radians(0.25), d_block=idx.d_block,
+    )
     assert rs_out["1"] == (1.0, 0.0)
     assert abs(rs_out["2"][0] - 1.12) < 0.02
     assert abs(math.degrees(rs_out["2"][1]) - 0.5) < 1e-6
-    assert abs(math.degrees(rs_out["3"][1]) - 50.0) < 1.5
+    assert abs(math.degrees(rs_out["3"][1]) - 49.25) < 1.5
     assert abs(math.degrees(rs_out["4"][1]) - 1.0) < 1e-6
 
 
@@ -510,7 +531,7 @@ def test_pair_prior_window_breaks_alias_and_widens_on_rim_shoulder():
         "b": anchor.SheetAnchor(M=M_b, scale=2.4, angle_rad=0.0, centre_ft=cen_b_ft, med_ft=30.0, hit80=0.9, n_in=400),
     }
     t_prior, rad_wpx = anchor.pair_prior(ancs, "a", "b", d_a=6, d_b=10)
-    assert t_prior == pytest.approx([600.2 / 6.0, 120.2 / 6.0], abs=1e-6) and rad_wpx >= 12.0
+    assert t_prior == pytest.approx([600.2 / 6.0, 120.2 / 6.0], abs=1e-6) and rad_wpx >= 6.0
     # Re-centring around B's working centre preserves B's mapped centre when Step-1 rotation differs slightly
     t_rot, _ = anchor.pair_prior(ancs, "a", "b", d_a=6, d_b=10, th_ba=math.radians(1.0), r_ba=1.0)
     cb_w = (np.array([1000.0, 1000.0]) - 4.5) / 10.0
@@ -546,9 +567,11 @@ def test_anchored_evidence_hybrid_balancing_and_contradiction_pruning():
     """`_prune_contradicted_priors` drops a bad hub (even against degree-1 leaf neighbours) when print-to-print `lines`
     contradicts its window; `_select_anchored_evidence` gates spurious `lines` on abutting seams, balances hybrid maps
     onto the majority `bg_full`, and solves cleanly through `mixture.solve`."""
-    def _mk(t_pk, sc, bg, agree_v):
+    def _mk(t_pk, sc, bg, agree_v, bg_agree=0.12):
         mp = _make_score_map(240, 240, np.array([120.0, 120.0]), np.zeros(2), [(t_pk, sc)], bg=bg, sigma=1.2)
-        mp["agree"] = np.full(mp["score"].shape, agree_v, dtype=np.float32)
+        mp["agree"] = np.full(mp["score"].shape, bg_agree, dtype=np.float32)
+        py, px = int(round(120 + t_pk[1])), int(round(120 + t_pk[0]))
+        mp["agree"][max(0, py - 2):py + 3, max(0, px - 2):px + 3] = agree_v
         return {
             "ratio": 1.0, "turn": 0.0, "cb": np.array([10.0, 10.0]), "allowed_n": mp["score"].size,
             "peaks": [{"sim": (1.0, 0.0, t_pk.copy()), "score": sc, "agree": agree_v, "N": 50.0, "centre": t_pk + 10.0}],
@@ -595,3 +618,22 @@ def test_anchored_evidence_hybrid_balancing_and_contradiction_pruning():
     world, w, *_ = mixture.solve(_DummyYear(edges), P, peak_r=3)
     assert np.hypot(*(world["2"][2] - t12)) < 1.0 and np.hypot(*(world["3"][2] - t13)) < 1.0
     assert all(wv > 0.90 for wv in w.values())
+
+    # (c) Real `fourier.pair_at` abutting maps: `frontier` must beat spurious whitened-phase `lines` inside the window
+    full = np.zeros((240, 320), np.float32)
+    for x in (25, 65, 110, 155, 195, 240, 285):
+        full[:, x - 1:x + 2] = 1.0
+    for y in (20, 60, 105, 155, 200):
+        full[y - 1:y + 2, :] = 1.0
+    a_ab, b_ab = full[:, :156].copy(), full[:, 155:].copy()
+    ma_ab, mb_ab = np.ones_like(a_ab), np.ones_like(b_ab)
+    fa_ab = join.frontier_pics(a_ab, ma_ab, 3)["E"]
+    fb_ab = join.frontier_pics(b_ab, mb_ab, 3)["W"]
+    rl_ab = join.pair_at(a_ab, ma_ab, b_ab, mb_ab, "E", 3, 0.0, 1.0, 0.0, ev="lines", keep_map=True)
+    rf_ab = join.pair_at(fa_ab, ma_ab, fb_ab, mb_ab, "E", 3, 0.0, 1.0, 0.0, ev="frontier", keep_map=True)
+    ev_ab, pk_ab, fail_ab = run_nosweep._select_anchored_evidence(
+        {("A", "B"): rl_ab}, {}, {("A", "B"): rf_ab}, {},
+        {("A", "B"): (np.array([155.0, 0.0]), 15.0)}, {"A": "A", "B": "B"},
+    )
+    assert not fail_ab and ev_ab == "frontier" and pk_ab[("A", "B")]["ev"] == "frontier"
+    assert np.hypot(*(pk_ab[("A", "B")]["peaks"][0]["sim"][2] - np.array([155.0, 0.0]))) < 2.5

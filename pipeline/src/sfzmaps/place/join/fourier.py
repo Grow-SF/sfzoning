@@ -258,9 +258,7 @@ def sheet_turn(a, ma, pha, b, mb, phb, side_a, side_b):
     rho = np.arange(rho_lo, math.log(0.5), fingerprint.D_RHO)
     if len(rho) == 0:
         z = np.zeros(len(theta), dtype=np.float32)
-        return 0.0, 1.0, {"C": z[None, :], "k": 0, "t": 0, "height": 0.0,
-                          "theta_deg": np.degrees(theta), "profile_a": z, "profile_b": z.copy(),
-                          "border": False}
+        return 0.0, 1.0, {"C": z[None, :], "height": 0.0}
     LA = fingerprint.log_polar(Pa, na, 1.0, rho, theta)
     LB = fingerprint.log_polar(Pb, nb, 1.0, rho, theta)
     C = fingerprint.surface(LA, LB)
@@ -272,9 +270,7 @@ def sheet_turn(a, ma, pha, b, mb, phb, side_a, side_b):
     ft = t + _parabola(row[(t - 1) % nt], row[t], row[(t + 1) % nt])
     deg = (ft * fingerprint.D_THETA + 90.0) % 180.0 - 90.0      # a magnitude's angle is known mod a half turn
     th = -math.radians(deg)
-    return th, 1.0, {"C": C, "k": 0, "t": t, "height": float(row[t]),
-                     "theta_deg": np.degrees(theta), "profile_a": LA.sum(0), "profile_b": LB.sum(0),
-                     "border": False}
+    return th, 1.0, {"C": C, "height": float(row[t])}
 
 
 # ---------------------------------------------------------------- one pair: one match map at the measured turn
