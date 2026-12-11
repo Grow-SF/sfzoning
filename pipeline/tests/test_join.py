@@ -1703,6 +1703,156 @@ def test_anchor_inlier_gate_compass_guard_and_retry_on_new_neighbour():
     assert set(anc3) == {"1", "2", "3"}
 
 
+def test_anchor_edge_cases_rot_preservation_rim_widening_and_mixture_integration(tmp_path, monkeypatch):
+    """Covers review edge cases: `load_city_index` missing/sparse (`None`), `anchor_rs` keeping crisp Step-1 rotations
+    within +-2.5 deg while overriding a 45 deg outlier via circular median, `pair_prior` with rotation + centre-anchored
+    `(th_ba, r_ba)` and half-anchored `None`, `window_pair_res` rim-shoulder suppression triggering `_window_one` 2x
+    widening, empty/no-map windows, and end-to-end `mixture.solve` with windowed hybrid maps."""
+    from sfzmaps import config
+
+    # (a) Missing or <10-point `today.npz` returns None / {}
+    assert anchor.load_city_index(tmp_path / "does-not-exist.npz") is None
+    tiny_npz = tmp_path / "tiny.npz"
+    np.savez(tiny_npz, xy=np.zeros((5, 2), dtype=np.float64))
+    assert anchor.load_city_index(tiny_npz) is None
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    assert anchor.anchor_series("1980", ["1", "2"], [("1", "2", "E", "W")], 6, {"1": 6, "2": 6}, 18.0) == {}
+
+    # (b) `anchor_rs` keeps Step-1 rotation within +-2.5 deg (ignoring 0.7 deg ICP noise), overrides a 45 deg Step-1
+    # outlier on sheet "3", and uses circular median so the 45 deg outlier does not bias unanchored sheet "4".
+    def _mk_anc(sc, ang_deg, cen=(0.0, 0.0)):
+        R = join.rot(math.radians(ang_deg))
+        M = np.eye(3, dtype=np.float64)
+        M[:2, :2] = sc * R
+        M[:2, 2] = np.array(cen, dtype=np.float64) - sc * (R @ np.array([1000.0, 1000.0]))
+        return anchor.SheetAnchor(M=M, scale=sc, angle_rad=math.radians(ang_deg),
+                                  centre_ft=np.array(cen, dtype=np.float64), med_ft=20.0, hit80=0.85, n_in=300)
+
+    ancs = {
+        "1": _mk_anc(4.0, -3.0, (0.0, 0.0)),
+        "2": _mk_anc(4.4, -2.3, (8000.0, 0.0)),   # +0.7 deg ICP noise vs Step-1 0.0 deg relative to "1"
+        "3": _mk_anc(4.0, 45.0, (8000.0, 8000.0)), # diagonal sheet where Step-1 missed (+0.0 deg)
+    }
+    rs_rot = {
+        "1": (1.0, 0.0),
+        "2": (1.0, 0.0),         # crisp Step-1 says 0.0 deg relative to "1"
+        "3": (1.0, 0.0),         # Step-1 missed diagonal (+48 deg error)
+        "4": (1.0, math.radians(1.0)),  # unanchored sheet
+    }
+    ds = {s: 8 for s in ("1", "2", "3", "4")}
+    rs_out = anchor.anchor_rs(["1", "2", "3", "4"], ancs, rs_rot, d_base=8, ds=ds)
+    assert rs_out["1"] == (1.0, 0.0)
+    assert rs_out["2"][0] == pytest.approx(1.10, abs=1e-6)
+    assert abs(math.degrees(rs_out["2"][1])) < 1e-6, "must preserve crisp Step-1 0.0 deg instead of +0.7 deg ICP noise"
+    # Median of [-3.0, -2.3, +45.0] is -2.3 deg, so outlier "3" gets 45.0 - (-2.3) = 47.3 deg (unaffected by circular mean pull)
+    assert abs(math.degrees(rs_out["3"][1]) - 47.3) < 1e-6, "must override Step-1 48 deg outlier with anchored angle"
+    assert abs(math.degrees(rs_out["4"][1]) - 1.0) < 1e-6, "circular median must keep unanchored sheet unaffected"
+
+    # (c) `pair_prior` returns None if either sheet is unanchored, and re-centres t_wpx around B's centre when rotated
+    assert anchor.pair_prior(ancs, "1", "4", 8, 8) is None
+    pr_raw = anchor.pair_prior(ancs, "1", "2", 8, 8)
+    pr_rot = anchor.pair_prior(ancs, "1", "2", 8, 8, th_ba=rs_out["2"][1], r_ba=rs_out["2"][0])
+    assert pr_raw is not None and pr_rot is not None
+    # B's centre in working px (124.5625, 124.5625) must map to the SAME point in A under both transforms
+    cb_w = (np.array([1000.0, 1000.0]) - 3.5) / 8.0
+    r_raw = ancs["2"].scale / ancs["1"].scale
+    th_raw = ancs["2"].angle_rad - ancs["1"].angle_rad
+    p_raw = r_raw * (join.rot(th_raw) @ cb_w) + pr_raw[0]
+    p_rot = rs_out["2"][0] * (join.rot(rs_out["2"][1]) @ cb_w) + pr_rot[0]
+    assert np.allclose(p_raw, p_rot, atol=1e-6)
+
+    # (d) `window_pair_res` suppresses rim-clipped shoulders so `_window_one` widens 2x to capture a true peak at r+2
+    off = np.array([100.0, 100.0])
+    o = np.zeros(2)
+    t_true = np.array([17.0, 0.0])  # sits 17 wpx from t_prior=(0,0): outside rad=14, inside 2*rad=28
+    mp_rim = _make_score_map(200, 200, off, o, [(t_true, 0.80)], bg=0.005, sigma=3.5)
+    mp_rim["agree"] = np.full(mp_rim["score"].shape, 0.60, dtype=np.float32)
+    res_rim = {
+        "ratio": 1.0, "turn": 0.0, "cb": np.zeros(2), "allowed_n": mp_rim["score"].size,
+        "peaks": [{"sim": (1.0, 0.0, t_true.copy()), "score": 0.80, "agree": 0.60, "N": 50.0, "centre": t_true.copy()}],
+        "map": mp_rim,
+    }
+    rw_tight = anchor.window_pair_res(res_rim, np.array([0.0, 0.0]), rad_wpx=14.0, peak_r=3)
+    # The clipped rim shoulder at (+14, 0) has score ~0.55; unmasked peak detection must suppress it, leaving only
+    # <= bg background ripples so `_window_one` widens 2x and captures the true peak at (17, 0).
+    assert not rw_tight["peaks"] or rw_tight["peaks"][0]["score"] <= 0.01
+    rw_wide = run_nosweep._window_one(res_rim, np.array([0.0, 0.0]), rad_wpx=14.0)
+    assert rw_wide["peaks"] and np.hypot(*(rw_wide["peaks"][0]["sim"][2] - t_true)) < 0.6
+
+    # Empty window and `map=None` do not crash
+    rw_empty = anchor.window_pair_res(res_rim, np.array([9999.0, 9999.0]), rad_wpx=10.0, peak_r=3)
+    assert rw_empty["peaks"] == [] and rw_empty["sim"] is None and rw_empty["allowed_n"] == 1
+    assert anchor.window_pair_res({"peaks": [], "map": None}, np.zeros(2), 10.0)["peaks"] == []
+
+    # (e) End-to-end `window_pair_res` + `_select_anchored_evidence` -> `mixture.solve` places a 3-sheet loop cleanly
+    # and all-empty anchored windows do NOT resurrect failed anchored edges as unwindowed maps.
+    def _mk_ev(t_pk, sc, bg, agree_v):
+        mp = _make_score_map(240, 240, np.array([120.0, 120.0]), np.zeros(2), [(t_pk, sc)], bg=bg, sigma=1.2)
+        mp["agree"] = np.full(mp["score"].shape, agree_v, dtype=np.float32)
+        return {
+            "ratio": 1.0, "turn": 0.0, "cb": np.array([10.0, 10.0]), "allowed_n": mp["score"].size,
+            "peaks": [{"sim": (1.0, 0.0, t_pk.copy()), "score": sc, "agree": agree_v, "N": 50.0, "centre": t_pk + 10.0}],
+            "map": mp,
+        }
+
+    # All-empty anchored windows stay in `failed` rather than resurrecting unwindowed
+    _, pk_fail, fl_fail = run_nosweep._select_anchored_evidence(
+        {("1", "2"): _mk_ev(np.array([40.0, 0.0]), 0.5, 0.01, 0.6)}, {},
+        {("1", "2"): _mk_ev(np.array([40.0, 0.0]), 0.5, 0.01, 0.6)}, {},
+        {("1", "2"): (np.array([-9999.0, -9999.0]), 10.0)}, {"1": "1", "2": "2"},
+    )
+    assert ("1", "2") not in pk_fail and ("1", "2") in fl_fail
+
+    # Hybrid windowed 3-sheet loop into `mixture.solve`
+    t12, t23, t13 = np.array([60.0, 0.0]), np.array([0.0, 50.0]), np.array([60.0, 50.0])
+    res_l3 = {
+        ("1", "2"): _mk_ev(t12, 0.10, 0.002, 0.60),
+        ("2", "3"): _mk_ev(t23, 0.04, 0.002, 0.05),  # low agree -> frontier
+        ("1", "3"): _mk_ev(t13, 0.10, 0.002, 0.60),
+    }
+    res_f3 = {
+        ("1", "2"): _mk_ev(t12, 0.12, 0.010, 0.30),
+        ("2", "3"): _mk_ev(t23, 0.25, 0.010, 0.55),
+        ("1", "3"): _mk_ev(t13, 0.12, 0.010, 0.30),
+    }
+    priors3 = {("1", "2"): (t12, 15.0), ("2", "3"): (t23, 15.0), ("1", "3"): (t13, 15.0)}
+    ev3, picked3, failed3 = run_nosweep._select_anchored_evidence(res_l3, {}, res_f3, {}, priors3, {"1": "1", "2": "2", "3": "3"})
+    assert ev3 == "hybrid" and not failed3
+    edges3 = [{"a": a, "b": b, "sim": picked3[(a, b)]["peaks"][0]["sim"], "pts": np.zeros((1, 2))} for a, b in picked3]
+    P3 = {"d": 10, "sheets": ["1", "2", "3"], "rs": {s: (1.0, 0.0) for s in ("1", "2", "3")}, "results": picked3}
+    world3, w3, *_ = mixture.solve(_DummyYear(edges3), P3, peak_r=3)
+    assert np.hypot(*(world3["2"][2] - t12)) < 1.0
+    assert np.hypot(*(world3["3"][2] - t13)) < 1.0
+    assert all(wv > 0.90 for wv in w3.values())
+
+    # (f) `_prune_contradicted_priors` drops all incident priors for a sheet whose `today.npz` anchor is contradicted
+    # by an unmistakable print-to-print `lines` overlap peak (`agree >= 0.50`, `sc1 >= 1.8*sc2`, `>= 3x` window peak),
+    # while leaving good edges (where full peak is inside window or periodic/low-agree) untouched.
+    t_bad_prior = np.array([-40.0, -40.0])
+    t_real_10 = np.array([50.0, 50.0])
+    res_l_p = {
+        ("9", "10"): _mk_ev(t_real_10, 0.20, 0.002, 0.75),  # strong unique overlap far from t_bad_prior -> contradicted!
+        ("9", "11"): _mk_ev(t12, 0.20, 0.002, 0.75),        # agrees with prior -> consistent
+        ("10", "11"): _mk_ev(t_real_10, 0.02, 0.002, 0.20), # weak seam touching sheet 10 -> must also be dropped!
+    }
+    priors_p = {
+        ("9", "10"): (t_bad_prior, 12.0),
+        ("9", "11"): (t12, 12.0),
+        ("10", "11"): (t_bad_prior, 12.0),
+    }
+    ancs_p = {
+        "9": _mk_anc(2.15, -3.0),
+        "10": anchor.SheetAnchor(M=np.eye(3), scale=2.43, angle_rad=0.0, centre_ft=np.zeros(2),
+                                 med_ft=95.0, hit80=0.45, n_in=200),
+        "11": _mk_anc(2.14, 1.0),
+    }
+    pruned = run_nosweep._prune_contradicted_priors(res_l_p, priors_p, ancs_p, {"9": "9", "10": "10", "11": "11"})
+    assert ("9", "11") in pruned
+    assert ("9", "10") not in pruned and ("10", "11") not in pruned
+
+
+
+
 
 
 

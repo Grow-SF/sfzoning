@@ -20,7 +20,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from scipy import fft as sfft
+from scipy import fft as sfft, ndimage
 from scipy.spatial import cKDTree
 
 from sfzmaps import config
@@ -103,17 +103,23 @@ class CityIndex:
 
 
 def load_city_index(path: Path | None = None) -> CityIndex | None:
-    """Load `data/placeref/today.npz` (or `path`) into a `CityIndex`, returning `None` if absent."""
+    """Load `data/placeref/today.npz` (or `path`) into a `CityIndex`, returning `None` if absent or too sparse."""
     p = Path(path) if path is not None else (config.DATA_DIR / "placeref" / placeref.TODAY)
-    if not p.exists():
+    if not p.is_file():
         return None
     with np.load(p, allow_pickle=False) as z:
-        xy = np.asarray(z["xy"], dtype=np.float64)
+        xy = np.asarray(z["xy"], dtype=np.float64).reshape(-1, 2)
+    if len(xy) < 10:
+        return None
     return CityIndex.from_points(xy)
 
 
 def fit_similarity(src: np.ndarray, dst: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
     """Closed-form Procrustes 2-D similarity `dst ≈ s * (src @ R.T) + t` with `det(R) = +1`."""
+    src = np.asarray(src, dtype=np.float64).reshape(-1, 2)
+    dst = np.asarray(dst, dtype=np.float64).reshape(-1, 2)
+    if len(src) == 0 or len(src) != len(dst):
+        raise ValueError("fit_similarity requires non-empty equal-length point arrays")
     ms = src.mean(axis=0)
     md = dst.mean(axis=0)
     cs = src - ms
@@ -130,6 +136,8 @@ def fit_similarity(src: np.ndarray, dst: np.ndarray) -> tuple[float, np.ndarray,
 
 
 def _sheet_fft_map(index: CityIndex, cr: np.ndarray, c0: np.ndarray, ang_rad: float, scale: float):
+    if len(cr) < 3 or scale <= 0.0:
+        return None
     ca, sa = math.cos(ang_rad), math.sin(ang_rad)
     R = np.array([[ca, -sa], [sa, ca]], dtype=np.float64)
     q = ((cr - c0) @ R.T) * scale
@@ -150,17 +158,17 @@ def _sheet_fft_map(index: CityIndex, cr: np.ndarray, c0: np.ndarray, ang_rad: fl
 def _top_peaks_2d(arr: np.ndarray, k: int = 3, min_sep: int = 12, mask_window: np.ndarray | None = None):
     h, w = arr.shape
     a = arr if mask_window is None else np.where(mask_window, arr, np.float32(-1.0))
-    flat = a.ravel()
-    n_top = min(150, flat.size)
-    flat_idx = np.argpartition(flat, -n_top)[-n_top:]
-    order = flat_idx[np.argsort(flat[flat_idx])[::-1]]
+    mx = ndimage.maximum_filter(a, size=3, mode="wrap")
+    ii, jj = np.nonzero((a == mx) & (a > 0.0))
+    if len(ii) == 0:
+        return []
+    vals = a[ii, jj]
+    order = np.argsort(vals)[::-1]
     peaks = []
     sep2 = min_sep * min_sep
     for idx in order:
-        iy, ix = divmod(int(idx), w)
-        v = float(a[iy, ix])
-        if v <= 0.0:
-            break
+        iy, ix = int(ii[idx]), int(jj[idx])
+        v = float(vals[idx])
         ok = True
         for _, py, px in peaks:
             dy = min(abs(iy - py), h - abs(iy - py))
@@ -177,6 +185,7 @@ def _top_peaks_2d(arr: np.ndarray, k: int = 3, min_sep: int = 12, mask_window: n
 
 def icp_refine(index: CityIndex, cr: np.ndarray, s: float, R: np.ndarray, t: np.ndarray):
     """Iterative similarity ICP refining `(s, R, t)` against `index.tree`."""
+    s_init = s
     for cut in (300.0, 180.0, 110.0, 70.0, 50.0):
         q = cr @ (s * R.T) + t
         d, idx = index.tree.query(q)
@@ -184,7 +193,7 @@ def icp_refine(index: CityIndex, cr: np.ndarray, s: float, R: np.ndarray, t: np.
         if int(m.sum()) < 12:
             break
         s_new, R_new, t_new = fit_similarity(cr[m], index.t_xy[idx[m]])
-        if 0.85 <= s_new / s <= 1.18:
+        if 0.85 <= s_new / s <= 1.18 and 0.75 <= s_new / s_init <= 1.35:
             s, R, t = s_new, R_new, t_new
     q = cr @ (s * R.T) + t
     d, _ = index.tree.query(q)
@@ -282,6 +291,14 @@ def _wrap_pi(rad: float) -> float:
     return ((rad + math.pi) % (2.0 * math.pi)) - math.pi
 
 
+def _circ_median(angles: list[float]) -> float:
+    """Circular median of wrapped radian angles (robust to up to 49% outliers, e.g. a 45 deg Step-1 outlier)."""
+    if len(angles) == 1:
+        return _wrap_pi(angles[0])
+    a0 = min(angles, key=lambda x: sum(abs(_wrap_pi(a - x)) for a in angles))
+    return _wrap_pi(a0 + float(np.median([_wrap_pi(a - a0) for a in angles])))
+
+
 def _anchor_group(
     g: list[str],
     g_edges: list[tuple[str, str, str, str]],
@@ -294,6 +311,14 @@ def _anchor_group(
     rs_rot: dict[str, tuple[float, float]] | None,
     index: CityIndex,
 ) -> dict[str, SheetAnchor]:
+    def _anchor_ok(anc: SheetAnchor) -> bool:
+        return (
+            anc.hit80 >= MIN_HIT80
+            and anc.n_in >= MIN_INLIERS
+            and anc.med_ft <= MAX_MED_FT
+            and anc.inlier_med_ft <= MAX_INLIER_MED_FT
+        )
+
     s_base0 = STREET_ROW_FT / max(med_w, 1.0)
     dense = [sh for sh in sorted(g, key=lambda s: len(cr_by[s]), reverse=True) if len(cr_by[sh]) >= MIN_CROSSINGS][:3]
     if not dense:
@@ -306,27 +331,19 @@ def _anchor_group(
             index, cr_by[sh], c0_by[sh], s0, 0.0,
             np.linspace(0.76, 1.28, 10), (-9.0, -4.5, 0.0, 4.5, 9.0),
         )
-        if cs:
-            s1 = cs[0][0]
-            s2 = cs[1][0] if len(cs) > 1 else 0.0
+        cs_ok = [c for c in cs if _anchor_ok(c[1])]
+        if cs_ok:
+            s1 = cs_ok[0][0]
+            s2 = cs[1][0] if (len(cs) > 1 and cs[0][1] is cs_ok[0][1]) else (cs[0][0] if cs[0][1] is not cs_ok[0][1] else 0.0)
             distinct = s1 * (1.0 - 0.5 * s2 / max(s1, 1e-9))
-            seed_pool.append((distinct, sh, cs[0][1]))
-            if cs[0][1].hit80 >= 0.70 and cs[0][1].med_ft <= 35.0 and s1 >= 1.5 * max(s2, 1e-9):
+            seed_pool.append((distinct, sh, cs_ok[0][1]))
+            if cs_ok[0][1].hit80 >= 0.70 and cs_ok[0][1].med_ft <= 35.0 and s1 >= 1.5 * max(s2, 1e-9):
                 break
     if not seed_pool:
         return {}
-    def _anchor_ok(anc: SheetAnchor) -> bool:
-        return (
-            anc.hit80 >= MIN_HIT80
-            and anc.n_in >= MIN_INLIERS
-            and anc.med_ft <= MAX_MED_FT
-            and anc.inlier_med_ft <= MAX_INLIER_MED_FT
-        )
 
     seed_pool.sort(key=lambda x: x[0], reverse=True)
     _, seed, seed_anc = seed_pool[0]
-    if not _anchor_ok(seed_anc):
-        return {}
 
     chosen: dict[str, SheetAnchor] = {seed: seed_anc}
     # Store `(neighbour, side_of_u_on_neighbour)` so compass masks use each already-anchored neighbour's KNOWN rotation!
@@ -341,10 +358,7 @@ def _anchor_group(
         diffs = [_wrap_pi(chosen[sh].angle_rad - rs_rot[sh][1]) for sh in chosen if sh in rs_rot]
         if not diffs:
             return None
-        return math.atan2(
-            float(np.mean([math.sin(d) for d in diffs])),
-            float(np.mean([math.cos(d) for d in diffs])),
-        )
+        return _circ_median(diffs)
 
     def _make_compat(u_id, anbs_loc, span_u_px, min_proj=0.25):
         nb_set = {nb for nb, _ in adj[u_id]}
@@ -401,26 +415,22 @@ def _anchor_group(
             index, cr_by[u], c0_by[u], s_sh0, ang_pred,
             np.linspace(0.82, 1.22, 11), ang_offsets, compat_fn=cfn,
         )
-        ok = bool(cs and _anchor_ok(cs[0][1]))
-        if not ok:
+        ok_cand = next((c for c in cs if _anchor_ok(c[1])), None)
+        if ok_cand is None:
             # Fallback if Step 1 had a rotation outlier on `u` or `u` is a tilted diagonal section (~+-48 deg),
             # keeping the neighbour-frame compass half-plane active so `u` cannot jump across the city.
-            cfn_d = _make_compat(u, anbs, span_by[u], min_proj=0.25)
             ang_nb = float(np.median([math.degrees(chosen[nb].angle_rad) for nb, _ in anbs]))
             cs2 = search_sheet(
                 index, cr_by[u], c0_by[u], s_sh0, ang_nb,
                 np.linspace(0.80, 1.25, 11),
                 (-54.0, -48.0, -42.0, -12.0, -9.0, -6.0, -3.0, 0.0, 3.0, 6.0, 9.0, 12.0, 42.0, 48.0, 54.0),
-                compat_fn=cfn_d,
+                compat_fn=cfn,
             )
-            if cs2 and (not cs or cs2[0][0] > cs[0][0]):
-                cs = cs2
-            ok = bool(cs and _anchor_ok(cs[0][1]))
-        if ok:
-            chosen[u] = cs[0][1]
+            ok_cand = next((c for c in cs2 if _anchor_ok(c[1])), None)
+        if ok_cand is not None:
+            chosen[u] = ok_cand[1]
 
-    # Consistency prune: drop any sheet whose base-normalized scale diverges wildly (>40%) from the group median
-    # or whose anchored neighbours violate its compass half-plane.
+    # Consistency prune: drop any sheet whose base-normalized scale falls outside [0.65, 1.55] of the group median.
     if len(chosen) >= 3:
         base_scales = [chosen[sh].scale * (ds[sh] / d_base) for sh in chosen]
         s_med = float(np.median(base_scales))
@@ -467,6 +477,9 @@ def anchor_series(
     return anchors
 
 
+ROT_KEEP_DEG = 2.5     # Keep Step-1 print-to-print rotation whenever it agrees with `today.npz` within +-2.5 deg
+
+
 def anchor_rs(
     g: list[str],
     anchors: dict[str, SheetAnchor],
@@ -474,27 +487,36 @@ def anchor_rs(
     d_base: int,
     ds: dict[str, int],
 ) -> dict[str, tuple[float, float]]:
-    """Convert `anchors` for one group `g` into working-grid `(r, th)` relative to `g[0]` (with `rs[g[0]] == (1, 0)`),
-    falling back to `rs_rot` + median base scale for any unanchored sheet."""
+    """Convert `anchors` for one group `g` into working-grid `(r, th)` relative to `g[0]` (with `rs[g[0]] == (1, 0)`).
+
+    Preserves Step 1's print-to-print relative rotations (`rs_rot`) whenever they agree with `today.npz` within
+    `ROT_KEEP_DEG` (so ICP noise from historic street shifts never leaks into Steps 2-4), substituting the anchored
+    angle only when Step 1 had an actual rotation outlier.  Unanchored sheets inherit the median base scale and
+    their Step-1 rotation."""
     anch = [s for s in g if s in anchors]
     if len(anch) < 2:
         return {s: rs_rot[s] for s in g}
     s_med_base = float(np.median([anchors[s].scale * (ds[s] / d_base) for s in anch]))
     diffs = [_wrap_pi(anchors[s].angle_rad - rs_rot[s][1]) for s in anch]
-    ang_off = math.atan2(
-        float(np.mean([math.sin(d) for d in diffs])),
-        float(np.mean([math.cos(d) for d in diffs])),
-    )
-    g0 = g[0]
-    s_root = anchors[g0].scale if g0 in anchors else s_med_base * (d_base / ds[g0])
-    th_root = anchors[g0].angle_rad if g0 in anchors else _wrap_pi(rs_rot[g0][1] + ang_off)
-    out = {}
-    for s in g:
+    ang_off = _circ_median(diffs)
+    rot_tol = math.radians(ROT_KEEP_DEG)
+
+    def _sheet_pose(s: str) -> tuple[float, float]:
+        th_step1 = _wrap_pi(rs_rot[s][1] + ang_off)
         if s in anchors:
-            s_sh, th_sh = anchors[s].scale, anchors[s].angle_rad
+            s_sh = anchors[s].scale
+            th_anc = anchors[s].angle_rad
+            th_sh = th_step1 if abs(_wrap_pi(th_anc - th_step1)) <= rot_tol else th_anc
         else:
             s_sh = s_med_base * (d_base / ds[s])
-            th_sh = _wrap_pi(rs_rot[s][1] + ang_off)
+            th_sh = th_step1
+        return s_sh, th_sh
+
+    g0 = g[0]
+    s_root, th_root = _sheet_pose(g0)
+    out = {}
+    for s in g:
+        s_sh, th_sh = _sheet_pose(s)
         r_w = (s_sh / s_root) * (ds[s] / ds[g0])
         dth = _wrap_pi(th_sh - th_root)
         out[s] = (r_w, dth)
@@ -508,17 +530,31 @@ def pair_prior(
     b: str,
     d_a: int,
     d_b: int,
+    th_ba: float | None = None,
+    r_ba: float | None = None,
 ) -> tuple[np.ndarray, float] | None:
     """Predicted working-px translation `t_prior` of B on A and search radius `rad_wpx` (working px) when both
-    sheets are anchored; else `None`."""
+    sheets are anchored; else `None`.  When `th_ba` / `r_ba` are given (the exact Step-2 rotation and scale ratio
+    from `rs`), `t_prior` is anchored at sheet B's centre so small Step-1 vs ICP rotation differences stay centred."""
     if a not in anchors or b not in anchors:
         return None
     anc_a, anc_b = anchors[a], anchors[b]
-    M_ba = np.linalg.inv(anc_a.M) @ anc_b.M
+    inv_a = np.linalg.inv(anc_a.M)
+    M_ba = inv_a @ anc_b.M
     W2P_a = np.array([[d_a, 0.0, (d_a - 1) / 2.0], [0.0, d_a, (d_a - 1) / 2.0], [0.0, 0.0, 1.0]], dtype=np.float64)
     W2P_b = np.array([[d_b, 0.0, (d_b - 1) / 2.0], [0.0, d_b, (d_b - 1) / 2.0], [0.0, 0.0, 1.0]], dtype=np.float64)
-    W_ba = np.linalg.inv(W2P_a) @ M_ba @ W2P_b
-    _, _, t_wpx = join.matrix_sim(W_ba)
+    inv_W2P_a = np.linalg.inv(W2P_a)
+    W_ba = inv_W2P_a @ M_ba @ W2P_b
+    r_w, th_w, t_wpx = join.matrix_sim(W_ba)
+    if th_ba is not None or r_ba is not None:
+        r_use = r_w if r_ba is None else float(r_ba)
+        th_use = th_w if th_ba is None else float(th_ba)
+        # Re-centre t_wpx around B's working-grid centre mapped into A's working grid
+        c_b_px = np.linalg.inv(anc_b.M)[:2, :2] @ (anc_b.centre_ft - anc_b.M[:2, 2])
+        c_b_w = (c_b_px - (d_b - 1) / 2.0) / d_b
+        c_a_px = inv_a[:2, :2] @ (anc_b.centre_ft - anc_a.M[:2, 2])
+        c_a_w = (c_a_px - (d_a - 1) / 2.0) / d_a
+        t_wpx = c_a_w - r_use * (join.rot(th_use) @ c_b_w)
     rad_ft = min(max(WINDOW_MIN_FT, 4.0 * max(anc_a.med_ft, anc_b.med_ft)), WINDOW_MAX_FT)
     ft_per_wpx = max(anc_a.scale * d_a, 1e-6)
     rad_wpx = max(12.0, rad_ft / ft_per_wpx)
@@ -547,9 +583,12 @@ def window_pair_res(res: dict, t_prior: np.ndarray, rad_wpx: float, peak_r: int 
     hp_w = hp & win
     sc_w = np.where(hp_w, sc, 0.0).astype(np.float32)
 
+    # Detect local maxima on the unmasked score map restricted to `hp_w` so clipped shoulders on the rim of `win`
+    # cannot impersonate peaks and block `_window_one`'s 2x widening fallback.
+    sc_unmasked = np.where(hp, sc, 0.0).astype(np.float32)
     plist = []
     if hp_w.any() and float(sc_w.max()) > 0.0:
-        for fi, fj, v, i, j in join.peaks(sc_w, hp_w, peak_r, k=2):
+        for fi, fj, v, i, j in join.peaks(sc_unmasked, hp_w, peak_r, k=2):
             t_pk = o + np.array([fj, fi], dtype=np.float64) - off
             sim = (res["ratio"], res["turn"], t_pk)
             cen = join.apply_sim(sim, res["cb"][None])[0]

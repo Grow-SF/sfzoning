@@ -1,11 +1,11 @@
 """Join a year's scanned zoning-map sheets to each other from the print alone.
 
-uv run --project pipeline python -m sfzmaps.place.join <series> [--evidence auto|lines|frontier]
+uv run --project pipeline python -m sfzmaps.place.join <series> [--evidence auto|lines|frontier] [--no-prior]
 
 The evidence is each sheet's extracted street graph (data/streets/<S>/<sheet>.npz: centre lines and crossings); the
 street picture of steps 1-2 is the centre lines drawn at the sheet's median crossing width_px (`sheets.graph_of`),
 reduced to each sheet's working grid (`sheets.working_scales`, scaled by north-up page height so mixed-DPI scans
-such as 1921 sheet 12 share one working scale).  Steps 1-3 only solve rotations and translations at unit working scale;
+such as 1921 sheet 12 share one working scale).  Steps 1-3 only solve rotations, scales, and translations;
 Step 4 (`crossings.solve_held`) jointly refines each sheet's shift, rotation, and scale from matched street crossings.
 The scans are read for the mosaic picture only.
 
@@ -17,11 +17,16 @@ The scans are read for the mosaic picture only.
    outvote sharp grid seams), then anchored-neighbour 1-D log-lift consensus across the correlation curves (`C[0]`),
    local-peak re-read, and a second curvature-weighted EM solve; `s_rot` is the settled EM spread (floored at
    `D_THETA / 2`).
+1b. Optional automatic coarse global prior (`anchor.anchor_series`, enabled unless `--no-prior` or `today.npz` is
+   absent): matches each sheet's street crossings against `data/placeref/today.npz` via a single-FFT Chamfer field,
+   neighbour-frame compass propagation, and similarity ICP (zero hand-picked control points).  Provides photocopy/camera
+   scale ratios (preserving Step 1's print-to-print rotations within +-2.5 deg) and ~1-block search windows for Step 2
+   only; Steps 3-4 remain strictly print-to-print so historic street positions are preserved faithfully.
 2. Match map (`fourier.pair_at`, `evidence=auto` by default): automatically selects `lines` (2-D overlapping street
    interiors: phase correlation x street-ink agreement x `depth_weight`) vs. `frontier` (two-channel abutting outer
    street frontier `F` + zero-mean inward-arriving perpendicular-street density `T` from `fourier.frontier_pics`, matched
-   by unit-norm FFT cross-correlation) by comparing median top-peak overlapping street agreement against median frontier
-   street-ink correlation.  Match maps are kept in memory for Step 3.
+   by unit-norm FFT cross-correlation) by signal-to-background ratio (and per-pair hybrid selection inside each coarse
+   prior window when Step 1b is active).  Match maps are kept in memory for Step 3.
 3. Placing (`mixture.choose`): per group of sheets, Phase 1 distinctness-weighted Gaussian + uniform(`A_w`) mixture EM
    on top peaks (with Rayleigh-median initial spread so tied periodic aliases drop out before re-reading), 2-D dilated
    excess-score consensus for any sheet touching a Phase 1 outlier, and Phase 2 alternating 2-D match-map re-read and
@@ -289,10 +294,15 @@ def _sbr_and_mean(res):
 
 
 def _window_one(res, t_prior, rad_wpx):
-    """Window a pair's Step 2 map around `t_prior`, widening once to `2 * rad_wpx` if the tight disc has no peak."""
+    """Window a pair's Step 2 map around `t_prior`, widening once to `2 * rad_wpx` if the tight disc has no clear peak
+    above background (`SBR < 5`)."""
     rw = anchor.window_pair_res(res, t_prior, rad_wpx, peak_r=run_year.STREET_PX)
-    if not rw["peaks"]:
-        rw = anchor.window_pair_res(res, t_prior, 2.0 * rad_wpx, peak_r=run_year.STREET_PX)
+    bg = float(rw.get("bg_full", 0.0))
+    weak = (not rw["peaks"]) or (bg > 0.0 and float(rw["peaks"][0]["score"]) < 5.0 * bg)
+    if weak:
+        rw2 = anchor.window_pair_res(res, t_prior, 2.0 * rad_wpx, peak_r=run_year.STREET_PX)
+        if rw2["peaks"] and (not rw["peaks"] or float(rw2["peaks"][0]["score"]) > float(rw["peaks"][0]["score"])):
+            return rw2
     return rw
 
 
@@ -303,9 +313,66 @@ def _scale_pair_res(res, k_sc):
     out["peaks"] = [dict(p, score=float(p["score"]) * k_sc) for p in out["peaks"]]
     if "bg_full" in out:
         out["bg_full"] = float(out["bg_full"]) * k_sc
-    if "map" in out:
+    if out.get("map") is not None:
         out["map"] = dict(out["map"], score=(out["map"]["score"] * k_sc).astype(np.float32))
     return out
+
+
+def _prune_contradicted_priors(res_l, priors, anchors, lab):
+    """Drop translation priors for any sheet whose `today.npz` anchor is contradicted by an unmistakable
+    print-to-print overlapping-street match (`lines`: `agree >= 0.50`, unique `sc1 >= 1.8 * sc2`, and `>= 3x`
+    stronger than anything inside the prior window).  Keeps `rs`'s solved scale/rotation intact while letting
+    all edges incident to the contradicted sheet run unwindowed print-to-print matching."""
+    if not priors or not res_l:
+        return dict(priors)
+    bad_edges = []
+    for e, (t_prior, rad_wpx) in priors.items():
+        rl = res_l.get(e)
+        if not rl or not rl.get("peaks"):
+            continue
+        pk1 = rl["peaks"][0]
+        sc1 = float(pk1["score"])
+        ag1 = float(pk1.get("agree", 0.0))
+        sc2 = float(rl["peaks"][1]["score"]) if len(rl["peaks"]) > 1 else 0.0
+        t1 = pk1["sim"][2]
+        if float(np.hypot(*(t1 - t_prior))) <= rad_wpx:
+            continue
+        if ag1 < 0.50 or sc1 < 1.8 * max(sc2, 1e-12):
+            continue
+        rlw = _window_one(rl, t_prior, rad_wpx)
+        sc_win = float(rlw["peaks"][0]["score"]) if rlw.get("peaks") else 0.0
+        if sc1 >= 3.0 * max(sc_win, 1e-12):
+            bad_edges.append(e)
+    if not bad_edges:
+        return dict(priors)
+
+    bad_set = set(bad_edges)
+    n_bad: dict[str, int] = {}
+    n_tot: dict[str, int] = {}
+    for a, b in priors:
+        n_tot[a] = n_tot.get(a, 0) + 1
+        n_tot[b] = n_tot.get(b, 0) + 1
+        if (a, b) in bad_set:
+            n_bad[a] = n_bad.get(a, 0) + 1
+            n_bad[b] = n_bad.get(b, 0) + 1
+
+    def _suspect_key(u: str) -> tuple[float, float]:
+        frac = n_bad.get(u, 0) / max(n_tot.get(u, 1), 1)
+        anc = anchors.get(u)
+        # Higher bad-edge share first; break ties by weaker `today.npz` anchor (smaller n_in / med_ft).
+        conf = (anc.n_in / max(anc.med_ft, 15.0)) if anc is not None else 0.0
+        return (frac, -conf)
+
+    dropped: set[str] = set()
+    for a, b in bad_edges:
+        if a in dropped or b in dropped:
+            continue
+        victim = a if _suspect_key(a) >= _suspect_key(b) else b
+        dropped.add(victim)
+    print("  print-to-print overlap contradicted coarse prior on sheet(s): "
+          + ", ".join(lab.get(u, u) for u in sorted(dropped, key=run_year.nat))
+          + " (un-windowing their seams while keeping scale/rotation)", flush=True)
+    return {e: pr for e, pr in priors.items() if e[0] not in dropped and e[1] not in dropped}
 
 
 def _select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, lab):
@@ -328,14 +395,16 @@ def _select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, lab):
         t_prior, rad_wpx = priors[e]
         rlw = _window_one(res_l[e], t_prior, rad_wpx) if e in res_l else None
         rfw = _window_one(res_f[e], t_prior, rad_wpx) if e in res_f else None
-        sl = (float(rlw["peaks"][0]["score"]) / max(rlw["bg_full"], 1e-12)) if (rlw and rlw["peaks"] and rlw["bg_full"] > 0) else 0.0
-        sf = (float(rfw["peaks"][0]["score"]) / max(rfw["bg_full"], 1e-12)) if (rfw and rfw["peaks"] and rfw["bg_full"] > 0) else 0.0
-        al = float(rlw["peaks"][0]["agree"]) if (rlw and rlw["peaks"]) else 0.0
-        if rlw and rlw["peaks"] and sl > sf and sl >= 12.0 and (al >= 0.25 or (al >= 0.15 and sf < 5.0)):
+        bg_l = float(rlw.get("bg_full", _sbr_and_mean(rlw)[1])) if rlw else 0.0
+        bg_f = float(rfw.get("bg_full", _sbr_and_mean(rfw)[1])) if rfw else 0.0
+        sl = (float(rlw["peaks"][0]["score"]) / bg_l) if (rlw and rlw.get("peaks") and bg_l > 0) else 0.0
+        sf = (float(rfw["peaks"][0]["score"]) / bg_f) if (rfw and rfw.get("peaks") and bg_f > 0) else 0.0
+        al = float(rlw["peaks"][0].get("agree", 0.0)) if (rlw and rlw.get("peaks")) else 0.0
+        if rlw and rlw.get("peaks") and sl > sf and sl >= 12.0 and (al >= 0.25 or (al >= 0.15 and sf < 5.0)):
             chosen = dict(rlw, ev="lines", score_scale=1.0)
-        elif rfw and rfw["peaks"]:
+        elif rfw and rfw.get("peaks"):
             chosen = dict(rfw, ev="frontier", score_scale=1.0)
-        elif rlw and rlw["peaks"]:
+        elif rlw and rlw.get("peaks"):
             chosen = dict(rlw, ev="lines", score_scale=1.0)
         else:
             failed[e] = "no positive spot inside the coarse prior window: pair not used"
@@ -346,9 +415,14 @@ def _select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, lab):
 
     n_l = sum(1 for r in picked.values() if r["ev"] == "lines")
     n_f = sum(1 for r in picked.values() if r["ev"] == "frontier")
-    if n_l == 0 and n_f == 0:
-        return _select_auto_evidence(res_l, fail_l, res_f, fail_f, lab)
-    maj_ev = "lines" if n_l >= n_f else "frontier"
+    if n_l > 0 or n_f > 0:
+        maj_ev = "lines" if n_l >= n_f else "frontier"
+    else:
+        # All anchored prior windows were empty; pick majority evidence from unanchored pairs without resurrecting
+        # the failed anchored pairs as unwindowed maps.
+        un_l = [_sbr_and_mean(res_l[e])[0] for e in all_edges if e not in priors and e in res_l]
+        un_f = [_sbr_and_mean(res_f[e])[0] for e in all_edges if e not in priors and e in res_f]
+        maj_ev = "frontier" if (un_f and (not un_l or float(np.median(un_f)) > float(np.median(un_l)))) else "lines"
 
     # Second pass: unanchored edges inherit the series' majority evidence (never unwindowed `lines` on a `frontier` year)
     for e in all_edges:
@@ -359,7 +433,7 @@ def _select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, lab):
         alt = res_f if maj_ev == "lines" else res_l
         if e in src:
             r = dict(src[e], ev=maj_ev, score_scale=1.0)
-            if "map" in r:
+            if r.get("map") is not None:
                 r["map"] = {k: v for k, v in r["map"].items() if k != "agree"}
             _, bg = _sbr_and_mean(r)
             r["bg_full"] = bg
@@ -369,11 +443,12 @@ def _select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, lab):
         elif e in alt and maj_ev == "lines":
             # In a `lines` series, rescue an unanchored failed edge if `frontier` has strong agreement
             r = dict(alt[e], ev="frontier", score_scale=1.0)
-            if "map" in r:
+            if r.get("map") is not None:
                 r["map"] = {k: v for k, v in r["map"].items() if k != "agree"}
             _, bg = _sbr_and_mean(r)
             r["bg_full"] = bg
-            if float(r["peaks"][0]["agree"]) >= 0.50:
+            al_f = float(r["peaks"][0].get("agree", 0.0)) if r.get("peaks") else 0.0
+            if al_f >= 0.50:
                 picked[e] = r
             else:
                 failed[e] = src_fail.get(e, "no positive spot: pair not used")
@@ -483,7 +558,10 @@ def _turn_from_c2(info, r_ab):
     return -math.radians(deg), float(row[t]), np.asarray(row, dtype=np.float32)
 
 
-def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, results, failed, ex, lab):
+def resolve_sheet_scales(
+    edges, joined, rs, meas, ev, pics, frontier_pics, phi, results, failed, ex, lab,
+    locked=None, pair_priors=None,
+):
     """Detect photocopy/camera-height scale variation across sheets using Step 1's 2-D log-polar FFT surfaces,
     verified directly against Step 2 spatial match scores:
     1. Global 2-D log-polar IRLS per group (`lines` series): resolves multi-sheet scale clusters (e.g. `1921`, `1948`,
@@ -491,7 +569,10 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
        changed edges improve decisively (>1.5x median).
     2. Greedy single-sheet + connected-cluster verification (for `frontier` photocopy zooms like `1980-1990-zoning`
        `p01–p03` & `p11`, or any residual single-sheet outlier).
-    Updates `rs`, `meas`, `results`, and `failed` in place and returns updated sheet ids."""
+    Sheets in `locked` (e.g. already anchored against `today.npz`) keep their scales fixed; any edge in `pair_priors`
+    that is recomputed is re-windowed.  Updates `rs`, `meas`, `results`, and `failed` in place and returns updated ids."""
+    locked_set = set(locked) if locked else set()
+    priors = pair_priors or {}
     all_inc_by = {s: [] for s in joined}
     inc_by = {s: [] for s in joined}
     for a, b, sa, sb in edges:
@@ -520,13 +601,13 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
                turn, rb / ra, run_year.STREET_PX, phi[a], edge_ev)
         return job, edge_ev, sc
 
-    def _apply_scale(res, edge_ev, sc):
-        res = dict(res, ev=edge_ev, score_scale=sc)
-        if sc != 1.0:
-            res["peaks"] = [dict(p, score=float(p["score"]) * sc) for p in res["peaks"]]
-            if "map" in res:
-                res["map"] = dict(res["map"], score=(res["map"]["score"] * sc).astype(np.float32))
-        return res
+    def _apply_scale(res, edge_ev, sc, pair_key=None):
+        if pair_key is not None and pair_key in priors:
+            res = _window_one(res, *priors[pair_key])
+        elif res.get("map") is not None:
+            res = dict(res, map={k: v for k, v in res["map"].items() if k != "agree"})
+        res = dict(res, ev=edge_ev, score_scale=1.0)
+        return _scale_pair_res(res, sc) if sc != 1.0 else res
 
     def _commit_trial(trial_res):
         for (a, b), res in trial_res.items():
@@ -558,6 +639,8 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
         if r_irls is None:
             continue
         irls_by_group[gi] = (g, g_edges, r_irls)
+        if sum(1 for u in g if u in locked_set) >= 2:
+            continue
         spread = max(r_irls.values()) / max(min(r_irls.values()), 1e-9)
         if ev != "lines" or spread <= 1.06:
             continue
@@ -589,7 +672,7 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
         trial_res, cand_scores = {}, []
         for a, b, res in ex.map(run_year._map_job, trial_jobs):
             edge_ev, sc = trial_meta[(a, b)]
-            res = _apply_scale(res, edge_ev, sc)
+            res = _apply_scale(res, edge_ev, sc, (a, b))
             trial_res[(a, b)] = res
             cand_scores.append(float(res["peaks"][0]["score"]) if res["peaks"] else 0.0)
         med0 = float(np.median(base_scores))
@@ -617,7 +700,7 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
             if extra_jobs:
                 for a, b, res in ex.map(run_year._map_job, extra_jobs):
                     edge_ev, sc = extra_meta[(a, b)]
-                    trial_res[(a, b)] = _apply_scale(res, edge_ev, sc)
+                    trial_res[(a, b)] = _apply_scale(res, edge_ev, sc, (a, b))
             _commit_trial(trial_res)
             ratio = med1 / max(med0, 1e-12)
             print(f"  global 2-D log-scale solve accepted (spread {spread:.3f}, {improved}/{len(changed)} edges "
@@ -629,7 +712,7 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
     while True:
         cands = []
         for s in joined:
-            if s in solved_sheets or s in accepted or s in rejected:
+            if s in solved_sheets or s in accepted or s in rejected or s in locked_set:
                 continue
             inc = inc_by[s]
             if len(inc) < 2:
@@ -668,7 +751,7 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
         trial_res, cand_scores = {}, []
         for a, b, res in ex.map(run_year._map_job, trial_jobs):
             edge_ev, sc = trial_meta[(a, b)]
-            res = _apply_scale(res, edge_ev, sc)
+            res = _apply_scale(res, edge_ev, sc, (a, b))
             trial_res[(a, b)] = res
             cand_scores.append(float(res["peaks"][0]["score"]) if res["peaks"] else 0.0)
         med0 = float(np.median(base_scores))
@@ -695,7 +778,7 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
             if extra_jobs:
                 for a, b, res in ex.map(run_year._map_job, extra_jobs):
                     edge_ev, sc = extra_meta[(a, b)]
-                    trial_res[(a, b)] = _apply_scale(res, edge_ev, sc)
+                    trial_res[(a, b)] = _apply_scale(res, edge_ev, sc, (a, b))
             _commit_trial(trial_res)
         else:
             rejected.add(s)
@@ -710,7 +793,7 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
             adj[b].append(a)
         seen_clusters = set()
         for s0 in g:
-            if s0 in accepted or not any(abs(math.log(r_irls[s0] / r_irls[nb])) > 0.04 for nb in adj[s0]):
+            if s0 in accepted or s0 in locked_set or not any(abs(math.log(r_irls[s0] / r_irls[nb])) > 0.04 for nb in adj[s0]):
                 continue
             # Tight connected cluster of sheets sharing the same IRLS zoom factor (within +/-4%)
             c_set, stack = set(), [s0]
@@ -720,7 +803,7 @@ def resolve_sheet_scales(edges, joined, rs, meas, ev, pics, frontier_pics, phi, 
                     continue
                 c_set.add(u)
                 for nb in adj[u]:
-                    if nb not in c_set and nb not in accepted and abs(math.log(r_irls[nb] / r_irls[s0])) <= 0.04:
+                    if nb not in c_set and nb not in accepted and nb not in locked_set and abs(math.log(r_irls[nb] / r_irls[s0])) <= 0.04:
                         stack.append(nb)
             sig = frozenset(c_set)
             if len(c_set) < 2 or len(c_set) > len(g) // 2 or sig in seen_clusters:
@@ -977,7 +1060,10 @@ def run(series, out, evidence="auto", use_prior=True):
                     for g in run_year.groups(joined, edges):
                         rs.update(anchor.anchor_rs(g, anchors, rs_rot, d, ds))
                     for a, b, _, _ in edges:
-                        pr = anchor.pair_prior(anchors, a, b, ds[a], ds[b])
+                        pr = anchor.pair_prior(
+                            anchors, a, b, ds[a], ds[b],
+                            th_ba=rs[b][1] - rs[a][1], r_ba=rs[b][0] / rs[a][0],
+                        )
                         if pr is not None:
                             pair_priors[(a, b)] = pr
         # step 2: each pair's match map at the solved sheets' relative rotation and scale
@@ -1006,11 +1092,15 @@ def run(series, out, evidence="auto", use_prior=True):
             res_l, fail_l = run_maps("lines")
             res_f, fail_f = run_maps("frontier")
             if pair_priors:
+                pair_priors = _prune_contradicted_priors(res_l, pair_priors, anchors, lab)
+            if pair_priors:
                 evidence, results, failed = _select_anchored_evidence(res_l, fail_l, res_f, fail_f, pair_priors, lab)
             else:
                 evidence, results, failed = _select_auto_evidence(res_l, fail_l, res_f, fail_f, lab)
         else:
             results, failed = run_maps(evidence)
+            if pair_priors and evidence == "lines":
+                pair_priors = _prune_contradicted_priors(results, pair_priors, anchors, lab)
             if pair_priors:
                 for e, (t_prior, rad_wpx) in pair_priors.items():
                     if e not in results:
@@ -1023,10 +1113,13 @@ def run(series, out, evidence="auto", use_prior=True):
                         failed[e] = "no positive spot inside the coarse prior window: pair not used"
         # Strip temporary `agree` grids from non-windowed maps to keep memory small
         for r in results.values():
-            if "map" in r:
+            if r.get("map") is not None:
                 r["map"].pop("agree", None)
-        if not pair_priors:
-            resolve_sheet_scales(edges, joined, rs, meas, evidence, pics, frontier_pics, phi, results, failed, ex, lab)
+        if len(anchors) < len(joined):
+            resolve_sheet_scales(
+                edges, joined, rs, meas, evidence, pics, frontier_pics, phi, results, failed, ex, lab,
+                locked=set(anchors), pair_priors=pair_priors,
+            )
         else:
             for _, _, info in meas.values():
                 info.pop("C2", None)

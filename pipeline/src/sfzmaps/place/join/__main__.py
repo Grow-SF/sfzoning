@@ -1,4 +1,4 @@
-"""CLI entrypoint: `uv run python -m sfzmaps.place.join <series> [--evidence auto|lines|frontier] [--out DIR]`."""
+"""CLI entrypoint: `uv run python -m sfzmaps.place.join <series> [--evidence auto|lines|frontier] [--no-prior] [--out DIR]`."""
 from __future__ import annotations
 
 import argparse
