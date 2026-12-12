@@ -115,7 +115,7 @@ def page_path(series: str, sheet: str, work: Path = WORK) -> Path:
 
 def duplicate_scans(inputs: Path = INPUTS_DIR) -> set[SheetId]:
     """The duplicate scans: every `sheet` of `inputs/<series>/duplicate_scans.csv` (columns sheet, kept, reason; as
-    `place.inputs.duplicate_scans` reads them)."""
+    `place.data.duplicate_scans` reads them)."""
     out = set()
     for path in sorted(inputs.glob("*/duplicate_scans.csv")):
         with open(path, newline="") as f:

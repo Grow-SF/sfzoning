@@ -1,4 +1,4 @@
-"""Stage tests for `place.streets.streets_series` and `place.stage.place_series`.
+"""Stage tests for `place.streets.streets_series` and `place.warp.place_series`.
 
 Covers: named refusals before anything is read or written (missing/stale crossings, missing
 frame cut, missing `today.npz`, missing neighbours), duplicate-scan exclusion, atomic folder
@@ -14,9 +14,9 @@ from place_synthetic import plus_mask
 from sfzmaps import config
 from sfzmaps.find import read, wholesheet
 from sfzmaps.frame import data as frame_data
-from sfzmaps.place import crossings, look, placeref, stage, streets
-from sfzmaps.place.join import run as join_run, warp as coupled_warp
-from sfzmaps.place.similarity import Similarity
+from sfzmaps.place import data as place_data, join as join_run, look, streets, warp as stage
+from sfzmaps.place.data import Similarity
+coupled_warp = stage
 
 SERIES = "1921"
 SIZE, STREET_PX = 201, 14
@@ -67,14 +67,14 @@ def _tree(root):
 def _write_crossings(data, sheet, frame_sha=None):
     c, info = streets.street_crossings(plus_mask(SIZE, (100, 100), STREET_PX))
     cut = data / "frame" / SERIES / sheet / "outside.png"
-    crossings.save(crossings.path(data / "streets", SERIES, sheet), c,
-                   {"frame_cut_sha256": frame_sha or streets.sha256(cut), **info})
+    place_data.save_crossings(place_data.crossings_path(data / "streets", SERIES, sheet), c,
+                              {"frame_cut_sha256": frame_sha or streets.sha256(cut), **info})
 
 
 def _write_reference(data):
     root = data / "placeref"
     pts = np.array([[6_000_000.0 + i * 220.0, 2_100_000.0 + j * 220.0] for i in range(4) for j in range(4)])
-    placeref.save_city(root, placeref.City(pts, np.array(["today"] * len(pts)), [np.zeros((2, 2))]), 1.0, 2.0)
+    place_data.save_city(root, place_data.City(pts, np.array(["today"] * len(pts)), [np.zeros((2, 2))]), 1.0, 2.0)
 
 
 def _refuse_if_reached(monkeypatch):
@@ -328,7 +328,7 @@ def test_the_streets_of_a_series_leave_a_duplicate_out_and_refuse_an_uncut_sheet
     assert streets.streets_series(SERIES, root=data, device="cpu") == {"s1": 1, "s3": 1}
     assert streets.series_sheets(SERIES) == ["s1", "s3"]
     assert sorted(p.name for p in (data / "streets" / SERIES).iterdir()) == ["s1.json", "s1.npz", "s3.json", "s3.npz"]
-    meta = crossings.meta(crossings.path(data / "streets", SERIES, "s3"))
+    meta = place_data.crossings_meta(place_data.crossings_path(data / "streets", SERIES, "s3"))
     assert meta["frame_cut_sha256"] == streets.sha256(data / "frame" / SERIES / "s3" / "outside.png")
     assert meta["model_sha256"] == streets.sha256(run / "model.pt")
     assert meta["read_sha256"] == streets.sha256(run / "sheets" / SERIES / "s3.npz")

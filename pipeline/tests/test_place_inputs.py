@@ -1,4 +1,4 @@
-"""Tests for `sfzmaps.place.inputs`: frame cuts, `on_map`, `kept_outline`, `way_up`, districts, and duplicate scans."""
+"""Tests for `sfzmaps.place.data`: frame cuts, `on_map`, `kept_outline`, `way_up`, districts, and duplicate scans."""
 import math
 
 import cv2
@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from sfzmaps import config
-from sfzmaps.place import inputs
+from sfzmaps.place import data as inputs
 
 SER, SHT = "s", "a"
 

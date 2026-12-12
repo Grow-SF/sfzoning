@@ -342,7 +342,7 @@ their kind in `page.json`.
 ## Coupled sheet placement and warp (`sfzmaps place series`)
 
 Every series is placed and warped as a coupled multi-sheet citywide fit on CPU (`sfzmaps place series <series>`,
-stage `warp-<series>`). See [src/sfzmaps/place/join/README.md](src/sfzmaps/place/join/README.md) for the full
+stage `warp-<series>`). See [src/sfzmaps/place/README.md](src/sfzmaps/place/README.md) for the full
 walkthrough of the 7-step street-prior join and coupled crossing-TPS warp.
 
 Each finished sheet under `pipeline/data/warp/<series>/<sheet>/` holds:
@@ -350,7 +350,7 @@ Each finished sheet under `pipeline/data/warp/<series>/<sheet>/` holds:
 | File | What |
 |---|---|
 | `transform.json` | exact per-sheet affine base plus `"correction": {"file": "correction.npz"}`; load with `SheetTransform.from_json(d, folder=...)` |
-| `correction.npz` | smooth 25 px displacement residual grid (`Correction`) |
+| `correction.npz` | smooth 50 px displacement residual grid (`Correction`) |
 | `scores.json` | coupled world/seam residuals, pad/edge shifts, and series summary |
 | `warped.tif`, `warped_paper.tif` | the warped ink and opaque-paper GeoTIFFs, each with its `.footprint.geojson` |
 

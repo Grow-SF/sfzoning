@@ -5,7 +5,7 @@ Stages, in order: `render` -> `classify`. Outputs live in `config.WORK_DIR/<seri
   page.json  page classification and mask boxes (`reading.classify_page`), storing `page_sha256`
              so a byte-identical re-render costs no vision API calls
 
-Sheet placement and warping are handled citywide by `sfzmaps place series` (`place.stage`).
+Sheet placement and warping are handled citywide by `sfzmaps place series` (`place.warp`).
 """
 from __future__ import annotations
 

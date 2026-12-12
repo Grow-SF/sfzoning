@@ -1,11 +1,11 @@
-"""Tests for `sfzmaps.place.reference` and `sfzmaps.place.placeref` (`data/placeref/today.npz`)."""
+"""Tests for `sfzmaps.place.reference` and `sfzmaps.place.data` (`data/placeref/today.npz`)."""
 import math
 
 import numpy as np
 import shapely
 
-from sfzmaps.place import placeref, reference
-from sfzmaps.place.placeref import City
+from sfzmaps.place import data as placeref, reference
+from sfzmaps.place.data import City
 
 JOIN_FT, SPLIT_FT = 1.1244038508988852, 12.393678197336598  # measured on data/ref/streets.parquet
 SPACING_FT = 223.18

@@ -386,7 +386,7 @@ def test_a_command_stage_depends_on_its_import_closure_and_reads(monkeypatch):
     for d in ("src/sfzmaps/solver/paths.py", "src/sfzmaps/config.py", "pyproject.toml", "uv.lock",
               "data/warp/2000-digital-zoning"):
         assert d in deps
-    assert not any(d.startswith("src/sfzmaps/districts") or d.endswith("sheetwarp/apply.py")
+    assert not any(d.startswith("src/sfzmaps/districts") or d.endswith("place/warp.py")
                    for d in deps)
     assert not any(d.endswith("build.py") for d in deps)
     assert build.stage_outs(st) == ["data/solver/page"]
@@ -767,10 +767,10 @@ def test_streets_and_reference_do_not_depend_on_the_stitch_or_the_warp():
     t = build.stages()
     for n in ("streets-1921", "streets-2000-digital-zoning"):
         deps = build.stage_deps(t[n])
-        assert "src/sfzmaps/place/streets.py" in deps and "src/sfzmaps/place/crossings.py" in deps
-        assert not any(p.endswith(("place/join/warp.py", "place/join/solve.py", "sheetwarp/apply.py")) for p in deps)
+        assert "src/sfzmaps/place/streets.py" in deps and "src/sfzmaps/place/data.py" in deps
+        assert not any(p.endswith(("place/warp.py", "place/join.py", "sfzmaps/warp.py")) for p in deps)
     deps = build.stage_deps(t["place-reference"])
-    assert not any(p.endswith(("place/join/warp.py", "place/stage.py", "place/streets.py"))
+    assert not any(p.endswith(("place/warp.py", "place/join.py", "place/streets.py"))
                    for p in deps)
     # the tile layer and the district readers never run in a placement stage (build.PLACEMENT_NOT_RUN)
     for n in ("streets-1921", "streets-2000-digital-zoning", "place-reference", "warp-1921"):

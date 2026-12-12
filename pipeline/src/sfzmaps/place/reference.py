@@ -16,8 +16,8 @@ from scipy.spatial import cKDTree
 from skimage.filters import threshold_otsu
 
 from sfzmaps import config
-from sfzmaps.place import placeref
-from sfzmaps.place.placeref import City
+from sfzmaps.place import data as place_data
+from sfzmaps.place.data import City
 
 log = logging.getLogger(__name__)
 
@@ -124,9 +124,9 @@ def build_city(streets: gpd.GeoDataFrame) -> tuple[City, float, float]:
     return City(xy=xy, status=status, lines=centre), join_ft, split_ft
 
 
-def write_reference(root: Path = placeref.ROOT) -> None:
+def write_reference(root: Path = place_data.PLACEREF_ROOT) -> None:
     """Stage `place-reference`: build today's crossings from `data/ref/streets.parquet` and write `today.npz`."""
     city, join_ft, split_ft = build_city(gpd.read_parquet(config.REF_DIR / "streets.parquet"))
     log.info("today's crossings: %d (%d today), node join %.4f ft, retired split %.4f ft", len(city.xy),
              int((city.status == "today").sum()), join_ft, split_ft)
-    placeref.save_city(root, city, join_ft, split_ft)
+    place_data.save_city(root, city, join_ft, split_ft)

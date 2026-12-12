@@ -342,7 +342,7 @@ def _placement_stages(owner: dict[str, str]) -> dict[str, Stage]:
                    "inputs/page_kinds.csv", "inputs/sheet_neighbours.csv",
                    *_present(f"inputs/{s}/duplicate_scans.csv", f"inputs/{s}/pages"),
                    "../pixi.toml", "../pixi.lock"),
-            writes=(f"data/warp/{s}", f"data/stitch/{s}"), code=("sfzmaps.place.stage",), cut=PLACEMENT_NOT_RUN,
+            writes=(f"data/warp/{s}", f"data/stitch/{s}"), code=("sfzmaps.place.warp",), cut=PLACEMENT_NOT_RUN,
             alone=True)
     return out
 

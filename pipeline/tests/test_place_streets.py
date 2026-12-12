@@ -1,4 +1,4 @@
-"""sfzmaps.place.streets and sfzmaps.place.crossings: the street mask, the skeleton graph (skan's step rewritten),
+"""sfzmaps.place.streets and sfzmaps.place.data: the street mask, the skeleton graph (skan's step rewritten),
 the crossings read off it, and their file."""
 import json
 import math
@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from place_synthetic import angle_set_close, band_with_spur, chance_with_holes, jogged_crossing, plus_mask
-from sfzmaps.place import crossings, streets
+from sfzmaps.place import data as place_data, streets
 
 STREET_PX = 14   # the 1921 whole page's measured street width, 13.93 px (data/place/stitch-first/whole/c2/fit.json
                  # inputs.street_px), to a whole px: a mask is whole px
@@ -72,22 +72,22 @@ def test_crossings_round_trip_through_their_file(tmp_path):
     skeleton = np.zeros((7, 11), bool)
     skeleton[3, 1:10] = True
     skeleton[1:6, 5] = True
-    c = crossings.Crossings(xy=np.array([[5.0, 3.0], [9.25, 2.5]]),
-                            arms=[np.array([0.0, math.pi / 2, math.pi, -math.pi / 2]), np.array([0.1, 2.0, -2.0])],
-                            width_px=np.array([14.0, 12.5]), reach_px=np.array([14.0, 16.75]), skeleton=skeleton)
+    c = place_data.Crossings(xy=np.array([[5.0, 3.0], [9.25, 2.5]]),
+                             arms=[np.array([0.0, math.pi / 2, math.pi, -math.pi / 2]), np.array([0.1, 2.0, -2.0])],
+                             width_px=np.array([14.0, 12.5]), reach_px=np.array([14.0, 16.75]), skeleton=skeleton)
     meta = {"model_sha256": "ab" * 32, "frame_sha256": "cd" * 32, "crossings": 2}
-    f = crossings.path(tmp_path, "1921", "20180102094142210")
+    f = place_data.crossings_path(tmp_path, "1921", "20180102094142210")
     assert f == tmp_path / "1921" / "20180102094142210.npz"
-    crossings.save(f, c, meta)
-    got = crossings.load(f)
+    place_data.save_crossings(f, c, meta)
+    got = place_data.load_crossings(f)
     for name in ("xy", "width_px", "reach_px", "skeleton"):
         assert np.array_equal(getattr(got, name), getattr(c, name)) and getattr(got, name).dtype == getattr(c, name).dtype
     assert len(got.arms) == len(c.arms) and all(np.array_equal(a, b) for a, b in zip(got.arms, c.arms))
     assert np.array_equal(got.scan_xy, c.xy * [1, -1])
-    assert crossings.meta(f) == meta
+    assert place_data.crossings_meta(f) == meta
     assert list(json.loads(f.with_suffix(".json").read_text())) == sorted(meta)
     first = f.read_bytes()
-    crossings.save(f, c, meta)
+    place_data.save_crossings(f, c, meta)
     assert f.read_bytes() == first                                       # the same crossings, the same bytes
 
 

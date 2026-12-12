@@ -13,8 +13,7 @@ import numpy as np
 import pytest
 
 from sfzmaps import config
-from sfzmaps.place import streets as place_streets
-from sfzmaps.place.join import anchor, match, run, solve
+from sfzmaps.place import join as anchor, join as match, join as run, join as solve, streets as place_streets
 
 
 # ---------------------------------------------------------------- synthetic helpers

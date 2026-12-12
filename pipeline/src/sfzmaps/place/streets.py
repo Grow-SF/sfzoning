@@ -18,7 +18,7 @@ its junction set and groups in the spike's Python order.
 
 Stage `streets-<series>` (`streets_series`, `sfzmaps place streets`): every sheet of `series_sheets` read by the
 finder's recorded run (RUN) in one exclusive GPU turn, then its crossings on the CPU, written to
-`data/streets/<series>/<sheet>.npz` with what they were made from (`place.crossings`). This module imports only the
+`data/streets/<series>/<sheet>.npz` with what they were made from (`place.data`). This module imports only the
 crossings' file format and the finder, never the stitch or the warp.
 """
 import csv
@@ -38,8 +38,8 @@ from skimage.morphology import skeletonize
 from sfzmaps import config
 from sfzmaps.find import pages, read, wholesheet
 from sfzmaps.frame import data as frame_data
-from sfzmaps.place import crossings
-from sfzmaps.place.crossings import Crossings
+from sfzmaps.place import data as place_data
+from sfzmaps.place.data import Crossings
 
 log = logging.getLogger(__name__)
 
@@ -442,7 +442,7 @@ def streets_series(series: str, root: Path = config.DATA_DIR, device: str | None
         c, info = street_crossings(mask)
         meta = {"run": RUN, "model_sha256": model_sha, "frame_cut_sha256": sha256(frame_cut_path(series, s)),
                 "read_sha256": sha256(f_read), **mask_info, **info}
-        crossings.save(crossings.path(out_dir.parent, series, s), c, meta)
+        place_data.save_crossings(place_data.crossings_path(out_dir.parent, series, s), c, meta)
         found[s] = len(c.xy)
         log.info("%s/%s: %d crossings in %.1f s", series, s, found[s], time.perf_counter() - t)
     log.info("%s: crossings of %d sheets in %.1f s", series, len(sheets), time.perf_counter() - t1)

@@ -34,7 +34,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates
@@ -76,7 +75,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates
@@ -118,7 +116,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates
@@ -160,7 +157,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates
@@ -202,7 +198,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates
@@ -244,7 +239,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates
@@ -286,7 +280,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates
@@ -328,7 +321,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates
@@ -370,7 +362,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates
@@ -412,7 +403,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates
@@ -454,7 +444,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates
@@ -508,7 +497,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates
@@ -562,7 +550,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates
@@ -616,7 +603,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates
@@ -670,7 +656,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates
@@ -871,7 +856,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -924,7 +909,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -977,7 +962,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1030,7 +1015,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1082,7 +1067,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1134,7 +1119,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1186,7 +1171,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1238,7 +1223,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1290,7 +1275,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1343,7 +1328,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1396,7 +1381,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1448,7 +1433,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1500,7 +1485,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1552,7 +1537,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1604,7 +1589,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1656,7 +1641,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1708,7 +1693,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1760,7 +1745,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1813,7 +1798,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1865,7 +1850,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1917,7 +1902,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1969,7 +1954,7 @@ stages:
       - src/sfzmaps/frame/data.py
       - src/sfzmaps/inputs.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
@@ -1998,8 +1983,7 @@ stages:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/placeref.py
+      - src/sfzmaps/place/data.py
       - src/sfzmaps/place/reference.py
       - pyproject.toml
       - uv.lock
@@ -2038,22 +2022,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -2112,22 +2085,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -2186,22 +2148,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -2260,22 +2211,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -2333,22 +2273,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -2406,22 +2335,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -2479,22 +2397,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -2552,22 +2459,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -2625,22 +2521,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -2699,22 +2584,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -2773,22 +2647,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -2846,22 +2709,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -2919,22 +2771,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -2992,22 +2833,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -3065,22 +2895,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -3138,22 +2957,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -3212,22 +3020,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -3285,22 +3082,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -3359,22 +3145,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -3432,22 +3207,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -3505,22 +3269,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -3578,22 +3331,11 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/join/__init__.py
-      - src/sfzmaps/place/join/anchor.py
-      - src/sfzmaps/place/join/match.py
-      - src/sfzmaps/place/join/run.py
-      - src/sfzmaps/place/join/solve.py
-      - src/sfzmaps/place/join/warp.py
-      - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/similarity.py
-      - src/sfzmaps/place/stage.py
+      - src/sfzmaps/place/data.py
+      - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
+      - src/sfzmaps/place/warp.py
       - src/sfzmaps/reading.py
-      - src/sfzmaps/sheetwarp/__init__.py
-      - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/solver/__init__.py
       - src/sfzmaps/solver/codes.py
       - src/sfzmaps/solver/frame.py
@@ -11342,7 +11084,6 @@ stages:
       - src/sfzmaps/reviewpage.py
       - src/sfzmaps/runner.py
       - src/sfzmaps/score.py
-      - src/sfzmaps/sheetwarp
       - src/sfzmaps/sources
       - src/sfzmaps/stitch.py
       - src/sfzmaps/templates

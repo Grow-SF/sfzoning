@@ -889,15 +889,15 @@ def place_reference() -> None:
     """Stage place-reference: build today's street crossings from data/ref/streets.parquet into data/placeref/today.npz.  $0."""
     import logging
 
-    from sfzmaps.place import placeref, reference
+    from sfzmaps.place import data as place_data, reference
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    root = placeref.ROOT                # the stage's output folder, as the module decides it
+    root = place_data.PLACEREF_ROOT     # the stage's output folder, as the module decides it
     try:
         reference.write_reference()
     except (ValueError, FileNotFoundError) as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from None
-    city = placeref.load_city(root)
+    city = place_data.load_city(root)
     typer.echo(f"{len(city.xy)} crossings of today's map ({int((city.status == 'today').sum())} today) -> {root}")
 
 
@@ -911,11 +911,11 @@ def place_series(
     into warp/<series>/<sheet>/ and stitch/<series>/ (CPU, $0)."""
     import logging
 
-    from sfzmaps.place import stage
+    from sfzmaps.place import warp as place_warp
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     kwargs = {"out_root": out} if out is not None else {}
     try:
-        got = stage.place_series(series, **kwargs)
+        got = place_warp.place_series(series, **kwargs)
     except ValueError as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from None
