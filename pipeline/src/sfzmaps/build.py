@@ -59,9 +59,9 @@ log = logging.getLogger(__name__)
 # DVC runs pinned, outside the project environment: upgrading it must not change uv.lock (a dep
 # of every stage) and so restale everything.
 DVC = ["uv", "tool", "run", "--from", "dvc==3.67.1", "dvc"]
-# Code that can't change a build output: the editor, the build driver, bundling, evaluation,
-# shipping (ship, cachepack, datapack, release), the toolchain check, the GIS downloads and the GPU's turns.
-CODE_EXCLUDE = {"editor", "build.py", "share.py", "evaluate.py", "ship.py", "cachepack.py",
+# Code that can't change a build output: the build driver, bundling, shipping (ship, cachepack, datapack,
+# release), the toolchain check, the GIS downloads and the GPU's turns.
+CODE_EXCLUDE = {"build.py", "share.py", "ship.py", "cachepack.py",
                 "datapack.py", "release.py", "toolchain.py", "downloads", "savedreads.py", "solver", "gpu.py",
                 "place", "frame", "find", "__pycache__"}
 # (solver: the 2000 solver's stages name their own code, as an import closure.  place, frame, find: the placement's

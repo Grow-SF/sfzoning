@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from shapely.geometry import Point, box, mapping
 
-from sfzmaps import build, config, manifest, runner, tiles
+from sfzmaps import build, config, manifest, tiles
 from test_stitch import _score, _tif
 
 X0, Y0 = 6_000_000, 2_100_000
@@ -71,7 +71,6 @@ def test_publish_reads_data_warp_and_writes_declared_outputs(tmp_tree, monkeypat
         return tiles.TileReport(5, {11: 5})
 
     monkeypatch.setattr(tiles, "make_pmtiles", make_pmtiles)
-    monkeypatch.setattr(runner, "_warp_checked", lambda *a, **k: pytest.fail("re-warped a sheet"))
     for module, name in ((assemble, "run_series"), (read, "read_raw"), (read, "readings")):  # no district read
         monkeypatch.setattr(module, name, lambda *a, **k: pytest.fail("read the districts"))
     work = tmp_tree / "work" / "1921"

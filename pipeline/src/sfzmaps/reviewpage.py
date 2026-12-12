@@ -14,7 +14,6 @@ from pathlib import Path
 
 from sfzmaps import config
 
-EDITOR_URL = "http://127.0.0.1:8765/"
 TEMPLATE = Path(__file__).parent / "templates" / "review.html"
 
 
@@ -32,13 +31,7 @@ def sorted_sheets(series: str, sheets: list[dict]) -> list[dict]:
         p95 = s.get("holdout_p95_ft")
         return (0 if bad else 1, -(p95 if (bad and p95 is not None) else 0),
                 len(s["sheet_id"]), s["sheet_id"])
-    out = []
-    for s in sorted(sheets, key=key):
-        s = dict(s)
-        s["editor_url"] = (f"{EDITOR_URL}?series={series}&sheet={s['sheet_id']}"
-                           if s["status"] == "needs_review" else None)
-        out.append(s)
-    return out
+    return [dict(s) for s in sorted(sheets, key=key)]
 
 
 def write_changes(series: str, sheets: list[dict]) -> Path:

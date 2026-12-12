@@ -46,11 +46,11 @@ def test_dvc_yaml_is_the_same_with_no_data(tmp_path, monkeypatch):
     assert build.dvc_yaml() == build.dvc_yaml_path().read_text()
 
 
-def test_stage_deps_are_per_series_and_skip_the_editor():
+def test_stage_deps_are_per_series_and_skip_build_driver():
     st = build.stages()["edition-1960"]
     deps = build.stage_deps(st)
     assert "inputs/1960" in deps and "inputs/1921" not in deps and "data/raw" in deps
-    assert not any(d.startswith("src/sfzmaps/editor") or d.endswith("build.py") for d in deps)
+    assert not any(d.endswith("build.py") for d in deps)
     assert build.stage_outs(st) == ["data/work/1960", "data/out/1960/districts"]
     assert "data/out/1975/districts" in build.stage_deps(build.stages()["shared"])
     assert "data/out/1980-1990-height/districts" not in build.stage_deps(build.stages()["shared"])

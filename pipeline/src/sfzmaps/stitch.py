@@ -27,7 +27,7 @@ import subprocess
 from pathlib import Path
 
 from sfzmaps import config, inputs, manifest
-from sfzmaps.score import SheetScore
+from sfzmaps.score import SheetScore, load_score
 
 
 def _warp_root(series: str) -> Path:
@@ -42,14 +42,12 @@ def _sheet_folder(series: str, sheet_id: str) -> Path:
 
 def load_scores(series: str) -> dict[str, SheetScore]:
     """Scores from each sheet dir's score.json (SheetScore.empty('no_score') when missing)."""
-    from sfzmaps import runner
-
     scores: dict[str, SheetScore] = {}
     base = config.WORK_DIR / series
     for d in sorted(p for p in base.iterdir() if p.is_dir()) if base.exists() else []:
         sj = d / "score.json"
         try:
-            scores[d.name] = runner._score_load(json.loads(sj.read_text()))
+            scores[d.name] = load_score(json.loads(sj.read_text()))
         except (OSError, ValueError, KeyError):
             scores[d.name] = SheetScore.empty("no_score")
     return scores

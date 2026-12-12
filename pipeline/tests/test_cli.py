@@ -307,7 +307,6 @@ def _publish_spies(monkeypatch, calls, fail_paper=False, fail_review=False):
     monkeypatch.setattr(stitch, "publish_layer", layer)
     monkeypatch.setattr(manifest, "write", lambda s, sc, r: calls.append(("manifest", s, sc, r)) or Path("m.json"))
     monkeypatch.setattr(reviewpage, "write", review)
-    monkeypatch.setattr(runner, "_warp_checked", lambda *a, **k: pytest.fail("re-warped a sheet"))
     return scores, report
 
 
@@ -356,9 +355,7 @@ def test_run_publishes_known_series_only_through_their_publish_stage(monkeypatch
     from typer.testing import CliRunner
 
     from sfzmaps import cli, pages
-    from sfzmaps.sources import datasf
 
-    monkeypatch.setattr(datasf, "load_reference", lambda: None)
     monkeypatch.setattr(pages, "discover", lambda: [Page(s, "s1", Path("x"), None) for s in ("1921", "custom")])
     ran, published = [], []
     monkeypatch.setattr(runner, "run_series", lambda s, **k: ran.append(s) or {})
@@ -377,35 +374,6 @@ def test_run_publishes_known_series_only_through_their_publish_stage(monkeypatch
     assert res.exit_code == 0, res.output
     assert sorted(ran[-2:]) == ["1921", "custom"] and published == ["custom"]
     assert "1921: not published (1921 is placed by the stitch" in res.output
-
-
-def test_paper_leaves_known_series_to_their_publish_stage(monkeypatch, tmp_path):
-    from typer.testing import CliRunner
-
-    from sfzmaps import cli, config, fresh, reading, stitch, tiles
-    from sfzmaps.transform import SheetTransform
-
-    monkeypatch.setattr(config, "WORK_DIR", tmp_path)
-    for s in ("1921", "2000-digital-zoning", "custom"):
-        d = tmp_path / s / "s1"
-        d.mkdir(parents=True)
-        for f in ("transform.json", "page.png", "page.json", "warped.tif"):
-            (d / f).write_text("{}")
-    warped, layers = [], []
-    monkeypatch.setattr(fresh, "is_fresh", lambda out, srcs, force: False)
-    monkeypatch.setattr(fresh, "record", lambda out, srcs: None)
-    monkeypatch.setattr(SheetTransform, "from_json", classmethod(lambda cls, j, folder=None: "T"))
-    monkeypatch.setattr(reading, "load_page", lambda p: types.SimpleNamespace(mask_boxes=[]))
-    monkeypatch.setattr(runner, "_warp_checked", lambda png, t, boxes, out, paper: warped.append(out))
-    monkeypatch.setattr(stitch, "publish_layer", lambda s, paper, min_zoom, max_zoom, force: layers.append(
-        (s, paper, min_zoom, max_zoom)) or (Path("p.pmtiles"), tiles.TileReport(1, {}), True))
-    res = CliRunner().invoke(cli.app, ["paper", "--all"])
-    assert res.exit_code == 0, res.output
-    assert warped == [tmp_path / "custom" / "s1" / "warped_paper.tif"] and layers == [("custom", True, 11, 18)]
-    assert "1921: left out (1921 is placed by the stitch" in res.output
-    assert "2000-digital-zoning: left out (2000-digital-zoning is placed by the stitch" in res.output
-    res = CliRunner().invoke(cli.app, ["paper", "--year", "2000-digital-zoning"])
-    assert res.exit_code == 2 and len(warped) == 1 and len(layers) == 1
 
 
 def test_districts_without_the_review_page(monkeypatch, tmp_path):

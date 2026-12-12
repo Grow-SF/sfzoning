@@ -51,12 +51,6 @@ def test_review_html_has_credit_for_1948(out):
     assert "Rumsey" not in html and d["credit"] is None
 
 
-def test_review_html_editor_link_only_for_needs_review(out):
-    _, d = _data(out("1960", [_sheet("1"), _sheet("2", "needs_review", reason="x")]))
-    links = {s["sheet_id"]: s["editor_url"] for s in d["sheets"]}
-    assert links == {"1": None, "2": "http://127.0.0.1:8765/?series=1960&sheet=2"}
-
-
 def test_changes_reprojected_to_wgs84(out):
     w = config.WORK_DIR / "1960" / "1"
     w.mkdir(parents=True)

@@ -51,6 +51,27 @@ def _sources(vrt):
     return out
 
 
+def test_load_score_handles_legacy_stale_and_null_fields():
+    import math
+    from sfzmaps.score import load_score
+
+    # Legacy pre-holdout score.json -> stale_score, passed=False, NaN for None/missing
+    old = load_score({"n_scored": 20, "frac_within": 0.8, "p50_ft": 3.0, "p95_ft": 8.0, "max_ft": 10.0,
+                      "n_real_change": 1, "n_no_equivalent": 0, "passed": True, "reason": None})
+    assert old.passed is False and old.reason == "stale_score"
+    assert old.insample_p50_ft == 3.0 and math.isnan(old.holdout_p50_ft)
+    # Older score_version -> stale_score even when holdout_p50_ft is present
+    v0 = load_score({"n_scored": 20, "insample_frac_within": 0.8, "insample_p50_ft": 3.0, "insample_p95_ft": 8.0,
+                     "insample_max_ft": 10.0, "n_real_change": 0, "n_no_equivalent": 0, "passed": True,
+                     "reason": None, "holdout_p50_ft": None, "score_version": config.SCORE_VERSION - 1})
+    assert v0.passed is False and v0.reason == "stale_score" and math.isnan(v0.holdout_p50_ft)
+    # Current version passes cleanly
+    cur = load_score({"n_scored": 20, "insample_frac_within": 0.8, "insample_p50_ft": 3.0, "insample_p95_ft": 8.0,
+                      "insample_max_ft": 10.0, "n_real_change": 0, "n_no_equivalent": 0, "passed": True,
+                      "reason": None, "holdout_p50_ft": 4.2, "score_version": config.SCORE_VERSION})
+    assert cur.passed is True and cur.reason is None and cur.holdout_p50_ft == 4.2
+
+
 def test_vrt_order_passed_on_top(work):
     w, p = config.WORK_DIR / "1960", config.DATA_DIR / "warp" / "1960"
     for i, (sid, ok, p50, reason) in enumerate([("a", False, 6.0, "holdout_median"), ("b", True, 4.9, None),
