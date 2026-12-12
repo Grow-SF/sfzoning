@@ -262,8 +262,8 @@ def _join_group(g: list[str], P: dict, sheet_data: dict, ex, T: dict) -> dict:
             "mixture": {"w": w_mix, "sigma": sigma_mix, "rounds": rounds, "sim": cur_sim}, "skipped": skipped}
 
 
-def join_series(series: str, out: Path | None = None) -> dict:
-    """Join a series' sheets into one citywide frame and write outputs to `out` (default `data/place/join/<series>`)."""
+def join_series(series: str, out: Path | None = None, previews: bool = True) -> dict:
+    """Join a series' sheets into one citywide frame, place onto `today.npz`, and write outputs to `out`."""
     dest = Path(out) if out is not None else (config.DATA_DIR / "place" / "join" / series)
     dest.mkdir(parents=True, exist_ok=True)
     T, t_all = {}, time.perf_counter()
@@ -338,27 +338,24 @@ def join_series(series: str, out: Path | None = None) -> dict:
                 if pr is not None:
                     pair_priors[(a, b)] = pr
 
-        # Step 3: pairwise match maps + contradiction pruning + evidence selection
+        # Step 3: pairwise match maps (lines + frontier together in one thread-pool sweep) + evidence choice
         t0 = time.perf_counter()
-        def _run_maps(ev):
-            def _one(e):
-                a, b, sa, sb = e
-                pa, pb = (frontier_pics[a][sa], frontier_pics[b][sb]) if ev == "frontier" else (pics[a][0], pics[b][0])
-                res = match.pair_at(pa, pics[a][1], pb, pics[b][1], sa, STREET_PX,
-                                    rs[b][1] - rs[a][1], rs[b][0] / rs[a][0], phi[a], ev=ev, keep_map=True)
-                res.update(ev=ev, score_scale=1.0)
-                return (a, b), res
+        def _one_map(job):
+            ev, e = job
+            a, b, sa, sb = e
+            pa, pb = (frontier_pics[a][sa], frontier_pics[b][sb]) if ev == "frontier" else (pics[a][0], pics[b][0])
+            res = match.pair_at(pa, pics[a][1], pb, pics[b][1], sa, STREET_PX,
+                                rs[b][1] - rs[a][1], rs[b][0] / rs[a][0], phi[a], ev=ev, keep_map=True)
+            res.update(ev=ev, score_scale=1.0)
+            return ev, (a, b), res
 
-            res_ev, fail_ev = {}, {}
-            for k_e, res in ex.map(_one, edges):
-                if res["peaks"]:
-                    res_ev[k_e] = res
-                else:
-                    fail_ev[k_e] = "no positive spot on match map"
-            return res_ev, fail_ev
-
-        res_l, fail_l = _run_maps("lines")
-        res_f, fail_f = _run_maps("frontier")
+        res_l, fail_l, res_f, fail_f = {}, {}, {}, {}
+        for ev, k_e, res in ex.map(_one_map, [(ev, e) for ev in ("lines", "frontier") for e in edges]):
+            tgt_r, tgt_f = (res_l, fail_l) if ev == "lines" else (res_f, fail_f)
+            if res["peaks"]:
+                tgt_r[k_e] = res
+            else:
+                tgt_f[k_e] = "no positive spot on match map"
         if pair_priors:
             pair_priors = solve.prune_contradicted_priors(res_l, pair_priors, anchors, lab, peak_r=STREET_PX)
         evidence, results, failed = solve.select_anchored_evidence(res_l, fail_l, res_f, fail_f, pair_priors, peak_r=STREET_PX)
@@ -402,9 +399,10 @@ def join_series(series: str, out: Path | None = None) -> dict:
             "labels": lab, "T": T, "evidence": evidence,
         }
         write_placement(dest, S)
-        t0 = time.perf_counter()
-        render_previews(series, dest, gs, M, lab, sheet_data, ex, world=W, world_groups=W_groups)
-        T["pictures"] = time.perf_counter() - t0
+        if previews:
+            t0 = time.perf_counter()
+            render_previews(series, dest, gs, M, lab, sheet_data, ex, world=W, world_groups=W_groups)
+            T["pictures"] = time.perf_counter() - t0
     T["total"] = time.perf_counter() - t_all
     print(f"{series}: done in {T['total']:.1f}s (core {T['total before pictures']:.1f}s)", flush=True)
     return S

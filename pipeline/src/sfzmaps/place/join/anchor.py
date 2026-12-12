@@ -6,6 +6,7 @@ grids and open water cannot hijack matching. Steps 4-5 stay print-to-print to pr
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -60,7 +61,7 @@ class CityIndex:
         self.t_max = self.t_xy.max(axis=0) + pad_ft
         self.h_t = int(math.ceil((self.t_max[1] - self.t_min[1]) / self.bin_ft))
         self.w_t = int(math.ceil((self.t_max[0] - self.t_min[0]) / self.bin_ft))
-        headroom = max(int(math.ceil(0.75 * max(self.h_t, self.w_t))), 16)
+        headroom = max(int(math.ceil(0.45 * max(self.h_t, self.w_t))), 16)
         self.ny = int(sfft.next_fast_len(self.h_t + headroom, real=True))
         self.nx = int(sfft.next_fast_len(self.w_t + headroom, real=True))
         self.wrap_y = self.ny - self.h_t
@@ -71,6 +72,7 @@ class CityIndex:
         seed[np.clip(ti[:, 1], 0, self.h_t - 1), np.clip(ti[:, 0], 0, self.w_t - 1)] = 0
         dist_ft = cv2.distanceTransform(seed, cv2.DIST_L2, cv2.DIST_MASK_PRECISE) * self.bin_ft
         t_chamf = np.exp(-0.5 * (dist_ft / self.sigma_ft) ** 2).astype(np.float32)
+        self.t_chamf = t_chamf
         self.ft = np.conj(sfft.rfft2(t_chamf, (self.ny, self.nx), workers=-1))
 
         # Measure empirical background hit rate inside the occupied street network (deterministic 2x2 sub-grid)
@@ -95,14 +97,23 @@ class CityIndex:
         return cls(pts, **kwargs)
 
 
+_CITY_CACHE: dict[tuple[str, int, int], CityIndex | None] = {}
+_CITY_LOCK = threading.Lock()
+
+
 def load_city_index(path: Path | None = None) -> CityIndex | None:
-    """Load `data/placeref/today.npz` into a `CityIndex`, or `None` if absent/sparse."""
-    p = Path(path) if path is not None else (config.DATA_DIR / "placeref" / placeref.TODAY)
+    """Load `data/placeref/today.npz` into a `CityIndex` (cached by file mtime/size), or `None` if absent/sparse."""
+    p = (Path(path) if path is not None else (config.DATA_DIR / "placeref" / placeref.TODAY)).resolve()
     if not p.is_file():
         return None
-    with np.load(p, allow_pickle=False) as z:
-        xy = np.asarray(z["xy"], dtype=np.float64).reshape(-1, 2)
-    return CityIndex.from_points(xy) if len(xy) >= 10 else None
+    st = p.stat()
+    key = (str(p), st.st_mtime_ns, st.st_size)
+    with _CITY_LOCK:
+        if key not in _CITY_CACHE:
+            with np.load(p, allow_pickle=False) as z:
+                xy = np.asarray(z["xy"], dtype=np.float64).reshape(-1, 2)
+            _CITY_CACHE[key] = CityIndex.from_points(xy) if len(xy) >= 10 else None
+        return _CITY_CACHE[key]
 
 
 def fit_similarity(src: np.ndarray, dst: np.ndarray):
@@ -228,10 +239,39 @@ def search_sheet(index: CityIndex, cr: np.ndarray, c0: np.ndarray, s_center: flo
                 valid.append((k_idx, sc, ang, R, q_min))
         if not valid:
             continue
-        F = sfft.rfft2(batch, s=(index.ny, index.nx), axes=(-2, -1), workers=-1)
-        F *= index.ft
-        maps = sfft.irfft2(F, s=(index.ny, index.nx), axes=(-2, -1), workers=-1)
-        del F, batch
+
+        # When `roi_ft` constrains the search to a local patch of SF, crop `t_chamf` and run a much smaller FFT
+        use_crop = False
+        if roi_ft is not None:
+            x_lo, y_lo, x_hi, y_hi = roi_ft
+            q_mins = np.array([q_min for _, _, _, _, q_min in valid], dtype=np.float64)
+            sx_lo_c = max(int(math.floor(((index.t_min[0] - float(q_mins[:, 0].max())) - x_hi) / index.bin_ft)) - 1, index.wrap_x - index.nx)
+            sx_hi_c = min(int(math.ceil(((index.t_min[0] - float(q_mins[:, 0].min())) - x_lo) / index.bin_ft)) + 1, index.wrap_x - 1)
+            sy_lo_c = max(int(math.floor(((index.t_min[1] - float(q_mins[:, 1].max())) - y_hi) / index.bin_ft)) - 1, index.wrap_y - index.ny)
+            sy_hi_c = min(int(math.ceil(((index.t_min[1] - float(q_mins[:, 1].min())) - y_lo) / index.bin_ft)) + 1, index.wrap_y - 1)
+            tx0, tx1 = max(0, -sx_hi_c), min(index.w_t - 1, (ch_w - 1) - sx_lo_c)
+            ty0, ty1 = max(0, -sy_hi_c), min(index.h_t - 1, (ch_h - 1) - sy_lo_c)
+            if tx1 < tx0 or ty1 < ty0:
+                del batch
+                continue
+            hp, wp = ty1 - ty0 + 1, tx1 - tx0 + 1
+            ny_loc = int(sfft.next_fast_len(hp + ch_h + 1, real=True))
+            nx_loc = int(sfft.next_fast_len(wp + ch_w + 1, real=True))
+            if ny_loc * nx_loc < int(0.75 * index.ny * index.nx):
+                use_crop = True
+
+        if use_crop:
+            ft_loc = np.conj(sfft.rfft2(index.t_chamf[ty0:ty1 + 1, tx0:tx1 + 1], (ny_loc, nx_loc), workers=-1))
+            F = sfft.rfft2(batch, s=(ny_loc, nx_loc), axes=(-2, -1), workers=-1)
+            F *= ft_loc
+            maps = sfft.irfft2(F, s=(ny_loc, nx_loc), axes=(-2, -1), workers=-1)
+            del F, ft_loc, batch
+        else:
+            F = sfft.rfft2(batch, s=(index.ny, index.nx), axes=(-2, -1), workers=-1)
+            F *= index.ft
+            maps = sfft.irfft2(F, s=(index.ny, index.nx), axes=(-2, -1), workers=-1)
+            del F, batch
+
         for k_idx, sc, ang, R, q_min in valid:
             sc_map = maps[k_idx]
             ys = xs = mw = None
@@ -242,9 +282,24 @@ def search_sheet(index: CityIndex, cr: np.ndarray, c0: np.ndarray, s_center: flo
                 sx_hi = min(int(math.ceil(((index.t_min[0] - q_min[0]) - x_lo) / index.bin_ft)) + 1, index.wrap_x - 1)
                 sy_lo = max(int(math.floor(((index.t_min[1] - q_min[1]) - y_hi) / index.bin_ft)) - 1, index.wrap_y - index.ny)
                 sy_hi = min(int(math.ceil(((index.t_min[1] - q_min[1]) - y_lo) / index.bin_ft)) + 1, index.wrap_y - 1)
+                if use_crop:
+                    sx_lo, sx_hi = max(sx_lo, -tx1 - 1), min(sx_hi, ch_w - tx0)
+                    sy_lo, sy_hi = max(sy_lo, -ty1 - 1), min(sy_hi, ch_h - ty0)
                 if sx_hi - sx_lo < 2 or sy_hi - sy_lo < 2:
                     continue
-                if (sy_hi - sy_lo + 1) < index.ny or (sx_hi - sx_lo + 1) < index.nx:
+                if use_crop:
+                    sxs, sys_ = np.arange(sx_lo, sx_hi + 1, dtype=np.intp), np.arange(sy_lo, sy_hi + 1, dtype=np.intp)
+                    sub = sc_map[np.ix_((sys_ + ty0) % ny_loc, (sxs + tx0) % nx_loc)]
+                    xs, ys = sxs % index.nx, sys_ % index.ny
+                    if compat_fn is not None:
+                        mw = compat_fn(
+                            (index.t_min[0] - q_min[0]) - sxs[None, :].astype(np.float32) * index.bin_ft,
+                            (index.t_min[1] - q_min[1]) - sys_[:, None].astype(np.float32) * index.bin_ft,
+                            sc,
+                        )
+                        if not np.any(mw):
+                            continue
+                elif (sy_hi - sy_lo + 1) < index.ny or (sx_hi - sx_lo + 1) < index.nx:
                     sxs, sys_ = np.arange(sx_lo, sx_hi + 1, dtype=np.intp), np.arange(sy_lo, sy_hi + 1, dtype=np.intp)
                     xs, ys = sxs % index.nx, sys_ % index.ny
                     sub = sc_map[np.ix_(ys, xs)]
@@ -381,11 +436,24 @@ def _anchor_group(g, g_edges, cr_by, c0_by, span_by, d_base, ds, med_w, rs_rot, 
     def _compat_and_roi(u_id, anbs_loc, span_u_px, s_max_u):
         nb_set = {nb for nb, _ in adj[u_id]}
         x_lo, y_lo, x_hi, y_hi = -math.inf, -math.inf, math.inf, math.inf
-        for nb, _ in anbs_loc:
+        # Tight bounding box of the compass cone `{v: |v| <= max_d, v.sv >= 0.25*|v|}` per anchored neighbour
+        cone_half = math.acos(0.25)
+        for nb, side_nb in anbs_loc:
             anc_nb = chosen[nb]
             max_d = 1.85 * max(span_u_px * s_max_u, span_by[nb] * anc_nb.scale)
-            x_lo, x_hi = max(x_lo, anc_nb.centre_ft[0] - max_d), min(x_hi, anc_nb.centre_ft[0] + max_d)
-            y_lo, y_hi = max(y_lo, anc_nb.centre_ft[1] - max_d), min(y_hi, anc_nb.centre_ft[1] + max_d)
+            sv = match.rot(anc_nb.angle_rad) @ SIDE_VEC[side_nb]
+            a0 = math.atan2(float(sv[1]), float(sv[0]))
+            pts = [anc_nb.centre_ft]
+            for ang in (a0 - cone_half, a0 + cone_half):
+                pts.append(anc_nb.centre_ft + max_d * np.array([math.cos(ang), math.sin(ang)]))
+            for card in (0.0, math.pi / 2.0, math.pi, -math.pi / 2.0):
+                if abs(_wrap_pi(card - a0)) <= cone_half:
+                    pts.append(anc_nb.centre_ft + max_d * np.array([math.cos(card), math.sin(card)]))
+            arr = np.asarray(pts)
+            x_lo, x_hi = max(x_lo, float(arr[:, 0].min())), min(x_hi, float(arr[:, 0].max()))
+            y_lo, y_hi = max(y_lo, float(arr[:, 1].min())), min(y_hi, float(arr[:, 1].max()))
+        x_lo, x_hi = max(x_lo, float(index.t_min[0])), min(x_hi, float(index.t_max[0]))
+        y_lo, y_hi = max(y_lo, float(index.t_min[1])), min(y_hi, float(index.t_max[1]))
         roi = (x_lo, y_lo, x_hi, y_hi) if (x_lo < x_hi and y_lo < y_hi) else None
 
         def _fn(cx_g, cy_g, sc_u):
@@ -407,6 +475,7 @@ def _anchor_group(g, g_edges, cr_by, c0_by, span_by, d_base, ds, med_w, rs_rot, 
         return _fn, roi
 
     tried_deg: dict[str, int] = {}
+    tried_wide: set[str] = set()
     while True:
         frontier = [
             (len(anbs), len(cr_by[u]), u, anbs)
@@ -440,7 +509,9 @@ def _anchor_group(g, g_edges, cr_by, c0_by, span_by, d_base, ds, med_w, rs_rot, 
             cs2 = search_sheet(index, cr_by[u], c0_by[u], s_sh0, ang_pred, wide_scales, fast_angs,
                                compat_fn=cfn2, roi_ft=roi2, span_px=span_by[u])
             ok_cand = next((c for c in cs2 if _ok(c[1], len(wide_scales) * len(fast_angs))), None)
-            if ok_cand is None:
+            if ok_cand is None and u not in tried_wide:
+                if len(anbs) >= 2:
+                    tried_wide.add(u)
                 ang_nb = float(np.median([math.degrees(chosen[nb].angle_rad) for nb, _ in anbs]))
                 wide_angs = tuple(np.linspace(-60.0, 60.0, int(math.ceil(120.0 / math.degrees(step))) | 1))
                 for scs, c_fn, r_oi in ((fast_scales, cfn, roi), (wide_scales, cfn2, roi2)):
