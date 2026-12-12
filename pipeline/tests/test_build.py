@@ -1063,8 +1063,9 @@ def test_publish_1921_reads_the_placement_and_the_sheets_records_and_writes_what
     # page.json: the sheet numbers; changes.geojson: the review page's overlay); the sheets' reviews (manifest's
     # status; 1921 has no page patches); the districts folder (whether the review page links its pmtiles); the parcels
     # (the review page's blocks); the review page's template; the pinned GDAL tools
-    assert p.reads == ("data/warp/1921", "data/work/1921", "inputs/1921/reviews", "data/out/1921/districts",
-                       "data/ref/parcels.parquet", "src/sfzmaps/templates/review.html", "../pixi.toml", "../pixi.lock")
+    assert p.reads == ("data/warp/1921", "data/work/1921", "inputs/page_kinds.csv", "inputs/1921/reviews",
+                       "data/out/1921/districts", "data/ref/parcels.parquet", "src/sfzmaps/templates/review.html",
+                       "../pixi.toml", "../pixi.lock")
     # its code holds the order of the writes and the zooms (reviewpage.publish_series, stitch's MIN_ZOOM/MAX_ZOOM)
     assert "src/sfzmaps/reviewpage.py" in build.stage_deps(p) and "src/sfzmaps/stitch.py" in build.stage_deps(p)
     assert build.stage_outs(p) == [f"data/out/1921/{f}" for f in TILE_FILES]
@@ -1090,10 +1091,10 @@ def test_a_switched_series_page_patches_are_read_by_its_publish_once_there(tmp_p
     # the layers (stitch.layer_sheets): read once the folder exists, as warp-<S> reads it; nothing when it does not
     owner = {"1921": "edition-1921"}
     monkeypatch.setattr(config, "PIPELINE_DIR", tmp_path)
-    assert not any(r.startswith("inputs/") for r in build.publish_tiles_stage("1921", owner).reads)
+    assert [r for r in build.publish_tiles_stage("1921", owner).reads if r.startswith("inputs/")] == ["inputs/page_kinds.csv"]
     (tmp_path / "inputs" / "1921" / "pages").mkdir(parents=True)
     reads = build.publish_tiles_stage("1921", owner).reads
-    assert [r for r in reads if r.startswith("inputs/")] == ["inputs/1921/pages"]
+    assert [r for r in reads if r.startswith("inputs/")] == ["inputs/page_kinds.csv", "inputs/1921/pages"]
 
 
 def test_with_nothing_switched_no_stage_publishes_and_the_edition_publishes_as_before(monkeypatch):

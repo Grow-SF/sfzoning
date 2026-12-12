@@ -400,7 +400,8 @@ def publish_tiles_stage(s: str, owner: dict[str, str]) -> Stage:
     (with `reviewpage.publish_series`, the order of the writes and the zooms) and the tiling, their import closure."""
     return Stage(
         f"publish-{s}", (), (), (f"warp-{s}", owner[s], "refdata"), command=("tiles", "--year", s, "--with-paper"),
-        reads=(f"data/warp/{s}", f"data/work/{s}", *_present(f"inputs/{s}/reviews", f"inputs/{s}/pages"),
+        reads=(f"data/warp/{s}", f"data/work/{s}", "inputs/page_kinds.csv",
+               *_present(f"inputs/{s}/reviews", f"inputs/{s}/pages"),
                f"data/out/{s}/districts", "data/ref/parcels.parquet", "src/sfzmaps/templates/review.html",
                "../pixi.toml", "../pixi.lock"),
         writes=tuple(f"data/out/{s}/{f}" for f in _tile_files(s)),

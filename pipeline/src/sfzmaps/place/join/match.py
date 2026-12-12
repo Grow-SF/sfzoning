@@ -198,6 +198,9 @@ class Overlap:
         Ns = np.maximum(N, 1e-12)
         ok = (N > FLOOR * N.max()) & ((Saa - Sa * Sa / Ns) > FLOOR * Saa.max()) & ((Sbb - Sb * Sb / Ns) > FLOOR * Sbb.max())
         self.N = np.where(ok, N, 0.0)
+        self._sz, self._out = s, out
+        self._A1, self._Aa, self._B1, self._Bb = A1, Aa, B1, Bb
+        self._Sa, self._Sb = Sa, Sb
 
     def shift_of(self, ij):
         return np.array([ij[1], ij[0]], float) - self.off
@@ -309,23 +312,18 @@ def _lines_surface(a, ma, b, mb, side_a, th, r, phi_a):
     """Overlapping-streets match map: phase correlation x street-ink agreement x shallow-depth weight."""
     bw, mw, o = warp(b, mb, r, th)
     s = Overlap(a, ma, bw, mw)
-    ha, wa = a.shape
-    hb, wb = bw.shape
-    sz = (sfft.next_fast_len(ha + hb - 1, real=True), sfft.next_fast_len(wa + wb - 1, real=True))
-    rv = (slice(None, None, -1), slice(None, None, -1))
+    sz, out = s._sz, s._out
     ma64 = np.asarray(ma, np.float64)
     a64 = np.asarray(a, np.float64)
     mu_a = float((ma64 * a64).sum() / ma64.sum())
     mu_b = float((mb * b).sum() / mb.sum())
-    # Whitened phase correlation
-    C = sfft.rfft2(ma64 * (a64 - mu_a), sz, workers=WORKERS) * sfft.rfft2((mw * (bw - mu_b))[rv], sz, workers=WORKERS)
+    # Reuse Overlap's forward FFTs by linearity: F(ma*(a - mu_a)) = Aa - mu_a*A1
+    C = (s._Aa - mu_a * s._A1) * (s._Bb - mu_b * s._B1)
     mag = np.abs(C)
-    ph = sfft.irfft2(np.where(mag > FLOOR * mag.max(), C / np.maximum(mag, 1e-300), 0.0), sz, workers=WORKERS)[:ha + hb - 1, :wa + wb - 1]
-    # Local street-ink agreement 2 S_AB / (S_A + S_B)
-    Fpa, Fma = sfft.rfft2(ma64 * a64, sz, workers=WORKERS), sfft.rfft2(ma64, sz, workers=WORKERS)
-    Fpb, Fmb = sfft.rfft2((mw * bw)[rv], sz, workers=WORKERS), sfft.rfft2(mw[rv], sz, workers=WORKERS)
-    S_ab, S_a, S_b = (sfft.irfft2(X, sz, workers=WORKERS)[:ha + hb - 1, :wa + wb - 1] for X in (Fpa * Fpb, Fpa * Fmb, Fma * Fpb))
-    den = S_a + S_b
+    ph = sfft.irfft2(np.where(mag > FLOOR * mag.max(), C / np.maximum(mag, 1e-300), 0.0), sz, workers=WORKERS)[:out[0], :out[1]]
+    # Local street-ink agreement 2 S_AB / (S_A + S_B) reusing Sa, Sb from Overlap
+    S_ab = sfft.irfft2(s._Aa * s._Bb, sz, workers=WORKERS)[:out[0], :out[1]]
+    den = s._Sa + s._Sb
     ok = den > FLOOR * den.max()
     ag = np.where(ok, 2.0 * S_ab / np.where(ok, den, 1.0), 0.0)
     hp = half_plane(s.N.shape, s.off, r * (rot(th) @ centroid(mb)) + o, centroid(ma), side_a)

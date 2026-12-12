@@ -1,11 +1,10 @@
-"""End-to-end sheet joiner: loads a series, runs Steps 1-5, writes outputs, and renders preview mosaics."""
+"""End-to-end sheet joiner: loads a series, runs Steps 1-6, writes `placement-<series>.json`, and renders previews."""
 from __future__ import annotations
 
 import csv
 import json
 import math
 import os
-import pickle
 import re
 import time
 from collections import deque
@@ -15,11 +14,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image
-from scipy import ndimage
 
 from sfzmaps import config
-from sfzmaps.place import crossings, fingerprint, rough
+from sfzmaps.place import crossings, fingerprint, placeref, rough
 from sfzmaps.place import inputs as place_inputs
+from sfzmaps.place.similarity import Similarity
 from sfzmaps.place.streets import series_sheets
 
 from . import anchor, match, solve
@@ -263,8 +262,8 @@ def _join_group(g: list[str], P: dict, sheet_data: dict, ex, T: dict) -> dict:
             "mixture": {"w": w_mix, "sigma": sigma_mix, "rounds": rounds, "sim": cur_sim}, "skipped": skipped}
 
 
-def join_series(series: str, out: Path | None = None) -> dict:
-    """Join a series' sheets into one citywide frame and write outputs to `out` (default `data/place/join/<series>`)."""
+def join_series(series: str, out: Path | None = None, previews: bool = True) -> dict:
+    """Join a series' sheets into one citywide frame, place onto `today.npz`, and write outputs to `out`."""
     dest = Path(out) if out is not None else (config.DATA_DIR / "place" / "join" / series)
     dest.mkdir(parents=True, exist_ok=True)
     T, t_all = {}, time.perf_counter()
@@ -339,27 +338,24 @@ def join_series(series: str, out: Path | None = None) -> dict:
                 if pr is not None:
                     pair_priors[(a, b)] = pr
 
-        # Step 3: pairwise match maps + contradiction pruning + evidence selection
+        # Step 3: pairwise match maps (lines + frontier together in one thread-pool sweep) + evidence choice
         t0 = time.perf_counter()
-        def _run_maps(ev):
-            def _one(e):
-                a, b, sa, sb = e
-                pa, pb = (frontier_pics[a][sa], frontier_pics[b][sb]) if ev == "frontier" else (pics[a][0], pics[b][0])
-                res = match.pair_at(pa, pics[a][1], pb, pics[b][1], sa, STREET_PX,
-                                    rs[b][1] - rs[a][1], rs[b][0] / rs[a][0], phi[a], ev=ev, keep_map=True)
-                res.update(ev=ev, score_scale=1.0)
-                return (a, b), res
+        def _one_map(job):
+            ev, e = job
+            a, b, sa, sb = e
+            pa, pb = (frontier_pics[a][sa], frontier_pics[b][sb]) if ev == "frontier" else (pics[a][0], pics[b][0])
+            res = match.pair_at(pa, pics[a][1], pb, pics[b][1], sa, STREET_PX,
+                                rs[b][1] - rs[a][1], rs[b][0] / rs[a][0], phi[a], ev=ev, keep_map=True)
+            res.update(ev=ev, score_scale=1.0)
+            return ev, (a, b), res
 
-            res_ev, fail_ev = {}, {}
-            for k_e, res in ex.map(_one, edges):
-                if res["peaks"]:
-                    res_ev[k_e] = res
-                else:
-                    fail_ev[k_e] = "no positive spot on match map"
-            return res_ev, fail_ev
-
-        res_l, fail_l = _run_maps("lines")
-        res_f, fail_f = _run_maps("frontier")
+        res_l, fail_l, res_f, fail_f = {}, {}, {}, {}
+        for ev, k_e, res in ex.map(_one_map, [(ev, e) for ev in ("lines", "frontier") for e in edges]):
+            tgt_r, tgt_f = (res_l, fail_l) if ev == "lines" else (res_f, fail_f)
+            if res["peaks"]:
+                tgt_r[k_e] = res
+            else:
+                tgt_f[k_e] = "no positive spot on match map"
         if pair_priors:
             pair_priors = solve.prune_contradicted_priors(res_l, pair_priors, anchors, lab, peak_r=STREET_PX)
         evidence, results, failed = solve.select_anchored_evidence(res_l, fail_l, res_f, fail_f, pair_priors, peak_r=STREET_PX)
@@ -380,20 +376,33 @@ def join_series(series: str, out: Path | None = None) -> dict:
              "rs": rs, "s_rot": s_rot, "s_size": fingerprint.D_RHO}
         G = [_join_group(g, P, sheet_data, ex, T) for g in gs]
         M = {s: m for r in G for s, m in r["M"].items()}
+
+        # Step 6: place each joined group once onto today.npz (today's + retired crossings) -> EPSG:2227 ft
+        t0 = time.perf_counter()
+        cr_by = {s: sheet_data[s][1] for s in joined}
+        keep_by = {s: sheet_data[s][0] for s in joined}
+        k_by = {s: sheet_data[s][5] for s in joined}
+        W, W_groups = {}, []
+        for grp in G:
+            wg = anchor.place_group(grp["sheets"], grp["M"], cr_by, keep_by, k_by, anchors, city_idx)
+            grp["world"] = wg
+            W.update(wg["world"])
+            W_groups.append(wg)
+            print(f"  world placement ({len(grp['sheets'])} sheets): median {wg['med_ft']:.1f} ft, "
+                  f"p90 {wg['p90_ft']:.1f} ft, inliers {wg['n_in']}/{wg['n_total']} ({wg['hit_in']:.0%})", flush=True)
+        T["world placement"] = time.perf_counter() - t0
         T["total before pictures"] = time.perf_counter() - t_all
 
-        # Outputs & preview mosaics
+        # Outputs & preview images
         S = {
-            "series": series, "M": M, "groups": G, "not_joined": not_joined, "failed_pairs": failed, "labels": lab,
-            "edges": edges, "d": d, "ds": ds, "median_width": med, "phi": phi,
-            "way_up_quarters": {s: pics[s][2] for s in joined},
-            "pair_results": {e: {k: v for k, v in r.items() if k != "map"} for e, r in results.items()},
-            "T": T, "evidence": evidence,
+            "series": series, "M": M, "world": W, "groups": G, "not_joined": not_joined, "failed_pairs": failed,
+            "labels": lab, "T": T, "evidence": evidence,
         }
-        _write_reports(dest, P, S)
-        t0 = time.perf_counter()
-        render_previews(series, dest, P, gs, M, lab, sheet_data, ex)
-        T["pictures"] = time.perf_counter() - t0
+        write_placement(dest, S)
+        if previews:
+            t0 = time.perf_counter()
+            render_previews(series, dest, gs, M, lab, sheet_data, ex, world=W, world_groups=W_groups)
+            T["pictures"] = time.perf_counter() - t0
     T["total"] = time.perf_counter() - t_all
     print(f"{series}: done in {T['total']:.1f}s (core {T['total before pictures']:.1f}s)", flush=True)
     return S
@@ -401,33 +410,49 @@ def join_series(series: str, out: Path | None = None) -> dict:
 
 # ---------------------------------------------------------------- outputs & preview renders
 
-def _write_reports(out: Path, P: dict, S: dict) -> None:
-    series, lab, rs = S["series"], S["labels"], P["rs"]
+def load_placement(series: str, out: Path | None = None) -> dict[str, Similarity]:
+    """Load `{sheet: Similarity}` (original scan px -> EPSG:2227 ft) written by `join_series`."""
+    dest = Path(out) if out is not None else (config.DATA_DIR / "place" / "join" / series)
+    doc = json.loads((dest / f"placement-{series}.json").read_text())
+    return {
+        s: Similarity(d["ft_per_px"], math.radians(d["rotation_deg"]), np.asarray(d["shift_ft"], float))
+        for s, d in doc["sheets"].items()
+    }
+
+
+def write_placement(out: Path, S: dict) -> Path:
+    """Write deterministic `placement-<series>.json` (per-sheet world `Similarity` + group/seam summary)."""
+    series, lab = S["series"], S["labels"]
     gi = {s: i + 1 for i, g in enumerate(S["groups"]) for s in g["sheets"]}
-    with open(out / "solve.pkl", "wb") as f:
-        pickle.dump(S, f)
-    with open(out / f"sheets-{series}.csv", "w", newline="") as f:
-        wr = csv.writer(f)
-        wr.writerow(["sheet", "page", "group", "status", "way_up_quarters", "rotation_deg_ccw", "size", "x_page_px", "y_page_px"])
-        for s in sorted(lab, key=nat):
-            if s in S["not_joined"]:
-                wr.writerow([lab[s], s, "", f"not joined: {S['not_joined'][s]}", "", "", "", "", ""])
-                continue
-            sx, th, (x, y) = match.matrix_sim(S["M"][s])
-            wr.writerow([lab[s], s, gi[s], "joined", S["way_up_quarters"][s], f"{-math.degrees(th):+.4f}", f"{sx:.5f}", f"{x:.1f}", f"{y:.1f}"])
-    with open(out / f"pairs-{series}.csv", "w", newline="") as f:
-        wr = csv.writer(f)
-        wr.writerow(["group", "pair", "sides", "status", "solved_rot_deg", "solved_size", "matched_crossings", "med_px", "p90_px"])
-        for a, b, sa, sb in S["edges"]:
-            e = (a, b)
-            st_deg, sr = -math.degrees(rs[b][1] - rs[a][1]), rs[b][0] / rs[a][0]
-            if e in S["failed_pairs"]:
-                wr.writerow(["", f"{lab[a]}-{lab[b]}", f"{sa}/{sb}", S["failed_pairs"][e], f"{st_deg:+.3f}", f"{sr:.4f}", "", "", ""])
-                continue
-            G = S["groups"][gi[a] - 1]
-            s1 = G["stats"].get(e, {})
-            wr.writerow([gi[a], f"{lab[a]}-{lab[b]}", f"{sa}/{sb}", "used", f"{st_deg:+.3f}", f"{sr:.4f}",
-                         s1.get("n", 0), f"{s1.get('med', float('nan')):.1f}", f"{s1.get('p90', float('nan')):.1f}"])
+    world = S.get("world") or {}
+    per_sheet_w = {s: info for g in S["groups"] for s, info in (g.get("world") or {}).get("per_sheet", {}).items()}
+    doc = {
+        "series": series,
+        "evidence": S["evidence"],
+        "groups": [
+            {
+                "group": i + 1, "sheets": g["sheets"],
+                "med_ft": round(g["world"]["med_ft"], 2), "p90_ft": round(g["world"]["p90_ft"], 2),
+                "hit_in": round(g["world"]["hit_in"], 4), "n_in": g["world"]["n_in"],
+                "n_total": g["world"]["n_total"], "llr": round(g["world"]["llr"], 1),
+            }
+            for i, g in enumerate(S["groups"]) if g.get("world")
+        ],
+        "sheets": {
+            s: {
+                **world[s].as_dict(),
+                "label": lab.get(s, s),
+                "group": gi[s],
+                "med_ft": round(per_sheet_w[s]["med_ft"], 2) if s in per_sheet_w and math.isfinite(per_sheet_w[s]["med_ft"]) else None,
+            }
+            for s in sorted(world, key=nat)
+        },
+        "not_joined": {s: S["not_joined"][s] for s in sorted(S.get("not_joined") or {}, key=nat)},
+        "failed_pairs": {f"{a}/{b}": v for (a, b), v in sorted((S.get("failed_pairs") or {}).items())},
+    }
+    path = out / f"placement-{series}.json"
+    path.write_text(json.dumps(doc, sort_keys=True, indent=2, allow_nan=False) + "\n")
+    return path
 
 
 def _label(img, text: str, xy, scale: float, colour, thick: int):
@@ -437,10 +462,10 @@ def _label(img, text: str, xy, scale: float, colour, thick: int):
     cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, colour, thick, cv2.LINE_AA)
 
 
-def render_previews(series: str, out: Path, P: dict, gs, M: dict, lab: dict, sheet_data: dict, ex) -> None:
-    """Render `mosaic-<series>.jpg` (blended scans) and `seams-<series>.jpg` (two-colour street overlap)."""
+def render_previews(series: str, out: Path, gs, M: dict, lab: dict, sheet_data: dict, ex,
+                    world: dict[str, Similarity] | None = None, world_groups: list[dict] | None = None) -> None:
+    """Render `mosaic-<series>.jpg` (blended scans) and `world-<series>.jpg` (streets over modern SF)."""
     sheets = [s for g in gs for s in g]
-    edges = [e for e in P["edges"] if (e[0], e[1]) in P["results"] and e[0] in M and e[1] in M]
 
     def _outline(s):
         keep = sheet_data[s][0]
@@ -485,7 +510,7 @@ def render_previews(series: str, out: Path, P: dict, gs, M: dict, lab: dict, she
     def _warp_scan(s):
         x0, y0, rw, rh = rois[s]
         with Image.open(config.WORK_DIR / series / s / "page.png") as im:
-            page = north_up(np.asarray(im.convert("L")), P["pics"][s][2])
+            page = north_up(np.asarray(im.convert("L")), sheet_data[s][5])
         sz = (max(1, int(round(page.shape[1] / f))), max(1, int(round(page.shape[0] / f))))
         small = cv2.resize(page, sz, interpolation=cv2.INTER_AREA)
         ksmall = cv2.resize(sheet_data[s][0].astype(np.float32), sz, interpolation=cv2.INTER_AREA)
@@ -512,52 +537,87 @@ def render_previews(series: str, out: Path, P: dict, gs, M: dict, lab: dict, she
     Image.fromarray(rgb).save(out / f"mosaic-{series}.jpg", quality=88)
     del rgb
 
-    # 2. Two-colour street seam overlay (green vs magenta; white = aligned overlap)
-    adj: dict[str, set[str]] = {}
-    for a, b, _, _ in edges:
-        adj.setdefault(a, set()).add(b)
-        adj.setdefault(b, set()).add(a)
-    col = {}
-    for g in gs:
-        col[g[0]] = 0
-        q = deque([g[0]])
-        while q:
-            u = q.popleft()
-            for v in sorted(adj.get(u, ()), key=nat):
-                if v not in col:
-                    col[v] = 1 - col[u]
-                    q.append(v)
+    # 2. World street overlay (today.npz streets in cyan, joined historic streets in magenta; white = aligned)
+    if world and (config.DATA_DIR / "placeref" / placeref.TODAY).is_file():
+        city = placeref.load_city(config.DATA_DIR / "placeref")
+        per_s = {s: info for wg in (world_groups or []) for s, info in wg.get("per_sheet", {}).items()}
+        bounds_pts = []
+        w_outlines, w_centres = {}, {}
+        for s in sheets:
+            if s not in world:
+                continue
+            k = sheet_data[s][5]
+            h_nu, w_nu = shapes[s]
+            orig_shp = (w_nu, h_nu) if (k % 2) else (h_nu, w_nu)
+            inv_u = np.linalg.inv(anchor.north_up_matrix(orig_shp, k))
+            out_scan = (inv_u[:2, :2] @ outlines[s].T).T + inv_u[:2, 2]
+            cen_scan = inv_u[:2, :2] @ centres[s] + inv_u[:2, 2]
+            w_out = world[s].to_world(out_scan)
+            w_outlines[s] = w_out
+            w_centres[s] = world[s].to_world(cen_scan)[0]
+            bounds_pts.append(w_out)
+        if bounds_pts:
+            all_w = np.vstack(bounds_pts)
+            x0_ft, y0_ft = all_w.min(0)
+            x1_ft, y1_ft = all_w.max(0)
+            pad_ft = 0.02 * max(x1_ft - x0_ft, y1_ft - y0_ft, 1.0)
+            x0_ft, y0_ft, x1_ft, y1_ft = x0_ft - pad_ft, y0_ft - pad_ft, x1_ft + pad_ft, y1_ft + pad_ft
+            ft_px = max((x1_ft - x0_ft) / 3600.0, (y1_ft - y0_ft) / 3600.0, 1.0)
+            Ww = int(math.ceil((x1_ft - x0_ft) / ft_px)) + 1
+            Hw = int(math.ceil((y1_ft - y0_ft) / ft_px)) + 1
+            wimg = np.zeros((Hw, Ww, 3), np.uint8)
 
-    def _warp_street(s):
-        x0, y0, rw, rh = rois[s]
-        skel, width = sheet_data[s][2], sheet_data[s][3]
-        sz = (max(1, int(round(skel.shape[1] / f))), max(1, int(round(skel.shape[0] / f))))
-        sk_s = cv2.resize(skel.astype(np.uint8) * 255, sz, interpolation=cv2.INTER_AREA)
-        rad = max(1, int(round(width / (2.0 * f))))
-        small = cv2.dilate((sk_s > 0).astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rad + 1, 2 * rad + 1)))
-        T_roi = np.array([[1.0, 0.0, -x0], [0.0, 1.0, -y0], [0.0, 0.0, 1.0]])
-        return s, x0, y0, rw, rh, cv2.warpAffine(small, (T_roi @ D @ L[s] @ _s2p(shapes[s], sz))[:2], (rw, rh),
-                                                 flags=cv2.INTER_LINEAR, borderValue=0)
+            def _ft_to_px(xy_ft: np.ndarray) -> np.ndarray:
+                return np.column_stack([(xy_ft[:, 0] - x0_ft) / ft_px, (y1_ft - xy_ft[:, 1]) / ft_px])
 
-    img = np.zeros((H, W, 3), np.uint8)
-    for s, x0, y0, rw, rh, g_img in ex.map(_warp_street, sheets):
-        for c in ((1,) if col[s] == 0 else (0, 2)):
-            sl = img[y0:y0 + rh, x0:x0 + rw, c]
-            np.maximum(sl, g_img, out=sl)
-    ds = P["ds"]
-    Pm = np.array([[0, 1], [1, 0]])
-    for a, b, _, _ in edges:
-        ma, mb, da, db = P["pics"][a][1], P["pics"][b][1], ds[a], ds[b]
-        W2P_a = np.array([[da, 0, (da - 1) / 2], [0, da, (da - 1) / 2], [0, 0, 1]], float)
-        W2P_b = np.array([[db, 0, (db - 1) / 2], [0, db, (db - 1) / 2], [0, 0, 1]], float)
-        inv = np.linalg.inv(np.linalg.inv(W2P_a) @ (np.linalg.inv(M[a]) @ M[b]) @ W2P_b)
-        mb_on_a = ndimage.affine_transform(np.asarray(mb, np.float64), Pm @ inv[:2, :2] @ Pm,
-                                           offset=Pm @ inv[:2, 2], output_shape=ma.shape, order=1, cval=0.0)
-        ov = (ma > 0.5) & (mb_on_a > 0.5)
-        if ov.any():
-            c = match.centroid(ov.astype(float))
-            _label(img, f"{lab[a]}-{lab[b]}", (D @ L[a] @ np.array([da * c[0] + (da - 1) / 2, da * c[1] + (da - 1) / 2, 1]))[:2],
-                   max(W, H) / 1400, (255, 255, 0), max(2, thick // 2))
-    for s in sheets:
-        _label(img, lab[s], (D @ L[s] @ np.append(centres[s], 1))[:2], max(W, H) / 900, (255, 255, 255), max(3, thick))
-    Image.fromarray(img).save(out / f"seams-{series}.jpg", quality=88)
+            # Draw today's active street lines in cyan
+            for ln in city.lines:
+                if len(ln) < 2:
+                    continue
+                if ln[:, 0].max() < x0_ft or ln[:, 0].min() > x1_ft or ln[:, 1].max() < y0_ft or ln[:, 1].min() > y1_ft:
+                    continue
+                pts_i = np.round(_ft_to_px(ln)).astype(np.int32)
+                cv2.polylines(wimg, [pts_i], False, (0, 200, 200), 1, cv2.LINE_AA)
+
+            # Warp each placed sheet's north-up street skeleton onto the EPSG:2227 canvas in magenta
+            def _warp_world_street(s):
+                skel, width, k = sheet_data[s][2], sheet_data[s][3], sheet_data[s][5]
+                h_nu, w_nu = shapes[s]
+                orig_shp = (w_nu, h_nu) if (k % 2) else (h_nu, w_nu)
+                inv_u = np.linalg.inv(anchor.north_up_matrix(orig_shp, k))
+                M_ft_up = np.eye(3, dtype=np.float64)
+                M_ft_up[:2, :2], M_ft_up[:2, 2] = world[s].matrix(), world[s].shift_ft
+                M_px = np.array([[1.0 / ft_px, 0.0, -x0_ft / ft_px], [0.0, -1.0 / ft_px, y1_ft / ft_px], [0.0, 0.0, 1.0]])
+                M_nu_to_wpx = M_px @ M_ft_up @ inv_u
+                f_s = max(ft_px / max(world[s].scale_ft_per_px, 1e-6), 1.0)
+                sz = (max(1, int(round(w_nu / f_s))), max(1, int(round(h_nu / f_s))))
+                sk_s = cv2.resize(skel.astype(np.uint8) * 255, sz, interpolation=cv2.INTER_AREA)
+                rad = max(1, int(round(width / (2.0 * f_s))))
+                small = cv2.dilate((sk_s > 0).astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rad + 1, 2 * rad + 1)))
+                A_full = M_nu_to_wpx @ _s2p(shapes[s], sz)
+                proj = (A_full @ np.array([[0, sz[0], 0, sz[0]], [0, 0, sz[1], sz[1]], [1, 1, 1, 1]], float))[:2].T
+                rx0, ry0 = max(0, int(math.floor(proj[:, 0].min())) - 1), max(0, int(math.floor(proj[:, 1].min())) - 1)
+                rx1, ry1 = min(Ww, int(math.ceil(proj[:, 0].max())) + 2), min(Hw, int(math.ceil(proj[:, 1].max())) + 2)
+                if rx1 <= rx0 or ry1 <= ry0:
+                    return None
+                rw, rh = rx1 - rx0, ry1 - ry0
+                T_roi = np.array([[1.0, 0.0, -rx0], [0.0, 1.0, -ry0], [0.0, 0.0, 1.0]])
+                warped = cv2.warpAffine(small, (T_roi @ A_full)[:2], (rw, rh), flags=cv2.INTER_LINEAR, borderValue=0)
+                return rx0, ry0, rw, rh, warped
+
+            placed_sheets = [s for s in sheets if s in world]
+            for item in ex.map(_warp_world_street, placed_sheets):
+                if item is None:
+                    continue
+                rx0, ry0, rw, rh, g_img = item
+                for c in (0, 2):
+                    sl = wimg[ry0:ry0 + rh, rx0:rx0 + rw, c]
+                    np.maximum(sl, g_img, out=sl)
+            th_w = max(2, int(round(max(Ww, Hw) / 1200)))
+            for s in placed_sheets:
+                pts_o = np.round(_ft_to_px(w_outlines[s])).astype(np.int32)
+                cv2.polylines(wimg, [pts_o], True, (255, 220, 0), th_w, cv2.LINE_AA)
+                mf = per_s.get(s, {}).get("med_ft")
+                txt = f"{lab[s]} ({mf:.0f}ft)" if (mf is not None and math.isfinite(mf)) else lab[s]
+                _label(wimg, txt, _ft_to_px(w_centres[s][None])[0], max(Ww, Hw) / 1800, (255, 255, 255), max(2, th_w))
+            Image.fromarray(wimg).save(out / f"world-{series}.jpg", quality=88)

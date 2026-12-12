@@ -210,13 +210,15 @@ _NON_ZONING_SHEET = re.compile(r"\d*(H|SH|SU[a-z]?|SSD)")
 
 
 def layer_sheets(series: str, order: list[str]) -> list[str]:
-    """`order` without the non-zoning sheets when `series` is a zoning (use) edition; height
-    and other series keep every sheet.  An unread sheet number keeps the sheet."""
+    """`order` filtered to the series' edition role using `inputs/page_kinds.csv`'s `map_type` column
+    (`zoning` for use editions, `height` for height editions), falling back to `page.json`'s
+    `sheet_number` when a sheet has no `map_type` recorded."""
     from sfzmaps.districts.series import SERIES
 
     info = SERIES.get(series)
-    if info is None or info.role != "use":
+    if info is None or info.role not in ("use", "height"):
         return order
+    mt = inputs.map_types(series)
 
     def number(sid: str) -> str:
         try:
@@ -225,7 +227,9 @@ def layer_sheets(series: str, order: list[str]) -> list[str]:
             return ""
         return str(n or "").strip()
 
-    return [s for s in order if not _NON_ZONING_SHEET.fullmatch(number(s))]
+    if info.role == "height":
+        return [s for s in order if mt.get(s, "height") == "height"]
+    return [s for s in order if (mt[s] == "zoning" if s in mt else not _NON_ZONING_SHEET.fullmatch(number(s)))]
 
 
 def build_vrt(series: str, scores: dict[str, SheetScore] | None = None, paper: bool = False) -> Path:

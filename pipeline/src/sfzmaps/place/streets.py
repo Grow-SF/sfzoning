@@ -356,12 +356,21 @@ def street_crossings(street: np.ndarray) -> tuple[Crossings, dict]:
 
 # ---------------------------------------------------------------- the stage: streets-<series>
 
-def series_sheets(series: str) -> list[str]:
+def series_sheets(series: str, map_type: str | None = None) -> list[str]:
     """The series' sheets the placement works on: its `map` pages in inputs/page_kinds.csv less its duplicate scans
-    (inputs/<series>/duplicate_scans.csv, left out: a duplicate is never read or placed), sorted. The same list for
-    the streets stage and the placement (`place.stage`)."""
+    (inputs/<series>/duplicate_scans.csv, left out: a duplicate is never read or placed), sorted. Optional `map_type`
+    filters by `page_kinds.csv`'s `map_type` column (e.g. `"zoning"`, `"height"`, `"su"`)."""
+    from sfzmaps import inputs as sfz_inputs
+
+    if map_type is not None and map_type not in sfz_inputs.MAP_TYPES:
+        raise ValueError(f"unknown map_type {map_type!r}; expected one of {sfz_inputs.MAP_TYPES}")
     with open(config.INPUTS_DIR / "page_kinds.csv", newline="") as f:
-        maps = {r["sheet"] for r in csv.DictReader(f) if r["series"] == series and r["kind"] == "map"}
+        maps = {
+            r["sheet"]
+            for r in csv.DictReader(f)
+            if r["series"] == series and r["kind"] == "map"
+            and (map_type is None or (r.get("map_type") or "").strip() == map_type)
+        }
     dup = pages.duplicate_scans(series)
     return sorted(s for s in maps if s not in dup)
 
