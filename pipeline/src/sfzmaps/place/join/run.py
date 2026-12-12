@@ -123,14 +123,10 @@ def load_series_data(series: str, sheets: list[str], ex=None) -> dict:
     return dict(ex.map(_one, sheets) if ex is not None else (_one(s) for s in sheets))
 
 
-def working_scales(series: str, sheets: list[str], sheet_data: dict | None = None):
+def working_scales(sheets: list[str], sheet_data: dict):
     """Per-sheet working pixel sizes `(d_base, ds, med_width)`. Gives a mixed-DPI sheet its own `d_s`."""
-    if sheet_data is not None:
-        hs = {s: sheet_data[s][0].shape[0] for s in sheets}
-        w = {s: sheet_data[s][4] for s in sheets}
-    else:
-        hs = {s: north_up(place_inputs.frame_cut(series, s), quarter(f"{series}/{s}")).shape[0] for s in sheets}
-        w = {s: crossings.load(config.DATA_DIR / "streets" / series / f"{s}.npz").width_px for s in sheets}
+    hs = {s: sheet_data[s][0].shape[0] for s in sheets}
+    w = {s: sheet_data[s][4] for s in sheets}
     h_med = float(np.median(list(hs.values())))
     ws_med = {s: float(np.median(w[s])) for s in sheets if len(w[s])}
     w_med = float(np.median(list(ws_med.values()))) if ws_med else 0.0
@@ -220,21 +216,20 @@ def _join_group(g: list[str], P: dict, sheet_data: dict, ex, T: dict) -> dict:
             if isinstance(got, str) or got[2] is None:
                 stats_last[e] = {"n": 0, "R": None}
                 continue
-            pa, pb, R, _, _ = got
+            pa, pb, R = got
             if len(pa):
                 d_ep = np.hypot(*(pa - (pb @ Mab[:2, :2].T + Mab[:2, 2])).T)
                 stats_last[e] = {"n": len(pa), "R": R, "med": float(np.median(d_ep)), "p90": float(np.percentile(d_ep, 90))}
             else:
                 stats_last[e] = {"n": 0, "R": R}
             if not (rnd == 0 and w_mix.get(e, 1.0) < 0.5) and len(pa) >= MIN_MATCHES:
-                corr[e], radii[e] = (pa, pb, np.ones(len(pa))), R
+                corr[e], radii[e] = (pa, pb), R
         if corr:
             sig_c[rnd] = math.sqrt(match.crossing_sigma2(corr, M))
             if rnd == 0:
                 dls = []
-                for e, (pa, pb, w_e) in corr.items():
-                    sm = match.edge_sim(pa, pb, w_e)
-                    r_m, r_h = math.hypot(sm[0, 0], sm[1, 0]), hold_page[e[1]][0] / hold_page[e[0]][0]
+                for e, (pa, pb) in corr.items():
+                    r_m, r_h = anchor.fit_similarity(pb, pa)[0], hold_page[e[1]][0] / hold_page[e[0]][0]
                     if r_m > 0 and r_h > 0:
                         dls.append(abs(math.log(r_m / r_h)))
                 if dls:
@@ -268,10 +263,8 @@ def _join_group(g: list[str], P: dict, sheet_data: dict, ex, T: dict) -> dict:
             "mixture": {"w": w_mix, "sigma": sigma_mix, "rounds": rounds, "sim": cur_sim}, "skipped": skipped}
 
 
-def join_series(series: str, out: Path | None = None, evidence: str = "auto", use_prior: bool = True) -> dict:
+def join_series(series: str, out: Path | None = None) -> dict:
     """Join a series' sheets into one citywide frame and write outputs to `out` (default `data/place/join/<series>`)."""
-    if evidence not in ("auto", "lines", "frontier"):
-        raise ValueError(f"evidence must be auto, lines or frontier, got {evidence!r}")
     dest = Path(out) if out is not None else (config.DATA_DIR / "place" / "join" / series)
     dest.mkdir(parents=True, exist_ok=True)
     T, t_all = {}, time.perf_counter()
@@ -287,7 +280,7 @@ def join_series(series: str, out: Path | None = None, evidence: str = "auto", us
         # Step 0: load sheets once and build working-resolution street pictures
         t0 = time.perf_counter()
         sheet_data = load_series_data(series, joined, ex)
-        d, ds, med = working_scales(series, joined, sheet_data=sheet_data)
+        d, ds, med = working_scales(joined, sheet_data)
         phi = {s: frame_angle(series, s) for s in joined}
 
         def _work_pic(s):
@@ -300,23 +293,23 @@ def join_series(series: str, out: Path | None = None, evidence: str = "auto", us
 
         pics = dict(ex.map(_work_pic, joined))
         T["street pictures"] = time.perf_counter() - t0
-        frontier_pics = dict(ex.map(lambda s: (s, match.frontier_pics(pics[s][0], pics[s][1], STREET_PX)), joined)) if evidence in ("auto", "frontier") else {}
+        frontier_pics = dict(ex.map(lambda s: (s, match.frontier_pics(pics[s][0], pics[s][1], STREET_PX)), joined))
 
         # Step 1: pairwise rotation spectra + global rotation EM
         t0 = time.perf_counter()
         def _turn(e):
             a, b, sa, sb = e
-            th, r, info = match.sheet_turn(pics[a][0], pics[a][1], phi[a], pics[b][0], pics[b][1], phi[b], sa, sb)
+            th, info = match.sheet_turn(pics[a][0], pics[a][1], phi[a], pics[b][0], pics[b][1], phi[b], sa, sb)
             C = info.pop("C", None)
             if C is not None:
                 info["curve"] = np.asarray(C[0], dtype=np.float32)
-            return (a, b), (th, r, info)
+            return (a, b), (th, info)
 
         meas = dict(ex.map(_turn, edges))
         rs, s_rots = {}, []
         for g in groups(joined, edges):
             got, sr_g, _, notes = solve.solve_turns(
-                g, {e: (meas[e][0], meas[e][2]["height"], meas[e][2].get("curve")) for e in meas if e[0] in g}, lab,
+                g, {e: (meas[e][0], meas[e][1]["height"], meas[e][1].get("curve")) for e in meas if e[0] in g}, lab,
             )
             rs.update(got)
             s_rots.append(sr_g)
@@ -325,26 +318,26 @@ def join_series(series: str, out: Path | None = None, evidence: str = "auto", us
         s_rot = float(np.median(s_rots)) if s_rots else math.radians(fingerprint.D_THETA)
         T["rotations"] = time.perf_counter() - t0
 
-        # Step 2: optional automatic coarse global prior against today.npz
-        anchors, pair_priors = {}, {}
-        if use_prior:
-            t0 = time.perf_counter()
-            city_idx = anchor.load_city_index()
-            if city_idx is not None:
-                pre = {s: (sheet_data[s][1], sheet_data[s][0].shape) for s in joined}
-                anchors = anchor.anchor_series(groups(joined, edges), edges, pre, d, ds, med, rs_rot=rs, index=city_idx)
-                T["today prior"] = time.perf_counter() - t0
-                if anchors:
-                    print(f"today.npz prior: {len(anchors)}/{len(joined)} sheets "
-                          f"(median {float(np.median([a.med_ft for a in anchors.values()])):.1f} ft, {T['today prior']:.1f}s)", flush=True)
-                    rs_rot = dict(rs)
-                    for g in groups(joined, edges):
-                        rs.update(anchor.anchor_rs(g, anchors, rs_rot, d, ds, s_rot=s_rot, d_block=city_idx.d_block))
-                    for a, b, _, _ in edges:
-                        pr = anchor.pair_prior(anchors, a, b, ds[a], ds[b], th_ba=rs[b][1] - rs[a][1],
-                                               r_ba=rs[b][0] / rs[a][0], d_block=city_idx.d_block, peak_r=STREET_PX)
-                        if pr is not None:
-                            pair_priors[(a, b)] = pr
+        # Step 2: coarse global prior against today.npz
+        t0 = time.perf_counter()
+        city_idx = anchor.load_city_index()
+        if city_idx is None:
+            raise Stop(f"{series}: missing modern street reference (data/placeref/today.npz)")
+        pre = {s: (sheet_data[s][1], sheet_data[s][0].shape) for s in joined}
+        anchors = anchor.anchor_series(groups(joined, edges), edges, pre, d, ds, med, rs_rot=rs, index=city_idx)
+        T["today prior"] = time.perf_counter() - t0
+        pair_priors = {}
+        if anchors:
+            print(f"today.npz prior: {len(anchors)}/{len(joined)} sheets "
+                  f"(median {float(np.median([a.med_ft for a in anchors.values()])):.1f} ft, {T['today prior']:.1f}s)", flush=True)
+            rs_rot = dict(rs)
+            for g in groups(joined, edges):
+                rs.update(anchor.anchor_rs(g, anchors, rs_rot, d, ds, s_rot=s_rot, d_block=city_idx.d_block))
+            for a, b, _, _ in edges:
+                pr = anchor.pair_prior(anchors, a, b, ds[a], ds[b], th_ba=rs[b][1] - rs[a][1],
+                                       r_ba=rs[b][0] / rs[a][0], d_block=city_idx.d_block, peak_r=STREET_PX)
+                if pr is not None:
+                    pair_priors[(a, b)] = pr
 
         # Step 3: pairwise match maps + contradiction pruning + evidence selection
         t0 = time.perf_counter()
@@ -365,28 +358,11 @@ def join_series(series: str, out: Path | None = None, evidence: str = "auto", us
                     fail_ev[k_e] = "no positive spot on match map"
             return res_ev, fail_ev
 
-        if evidence == "auto":
-            res_l, fail_l = _run_maps("lines")
-            res_f, fail_f = _run_maps("frontier")
-            if pair_priors:
-                pair_priors = solve.prune_contradicted_priors(res_l, pair_priors, anchors, lab, peak_r=STREET_PX)
-            if pair_priors:
-                evidence, results, failed = solve.select_anchored_evidence(res_l, fail_l, res_f, fail_f, pair_priors, peak_r=STREET_PX)
-            else:
-                evidence, results, failed = solve.select_auto_evidence(res_l, fail_l, res_f, fail_f)
-        else:
-            results, failed = _run_maps(evidence)
-            if pair_priors and evidence == "lines":
-                pair_priors = solve.prune_contradicted_priors(results, pair_priors, anchors, lab, peak_r=STREET_PX)
-            for e, (t_p, rad) in pair_priors.items():
-                if e not in results:
-                    continue
-                rw = solve.window_one(results[e], t_p, rad, peak_r=STREET_PX)
-                if rw["peaks"]:
-                    results[e] = rw
-                else:
-                    results.pop(e, None)
-                    failed[e] = "no positive spot inside prior window"
+        res_l, fail_l = _run_maps("lines")
+        res_f, fail_f = _run_maps("frontier")
+        if pair_priors:
+            pair_priors = solve.prune_contradicted_priors(res_l, pair_priors, anchors, lab, peak_r=STREET_PX)
+        evidence, results, failed = solve.select_anchored_evidence(res_l, fail_l, res_f, fail_f, pair_priors, peak_r=STREET_PX)
         for r in results.values():
             if r.get("map") is not None:
                 r["map"].pop("agree", None)
@@ -437,9 +413,8 @@ def _write_reports(out: Path, P: dict, S: dict) -> None:
             if s in S["not_joined"]:
                 wr.writerow([lab[s], s, "", f"not joined: {S['not_joined'][s]}", "", "", "", "", ""])
                 continue
-            sx, _, _, deg = match.decompose(S["M"][s])
-            x, y = S["M"][s][:2, 2]
-            wr.writerow([lab[s], s, gi[s], "joined", S["way_up_quarters"][s], f"{deg:+.4f}", f"{sx:.5f}", f"{x:.1f}", f"{y:.1f}"])
+            sx, th, (x, y) = match.matrix_sim(S["M"][s])
+            wr.writerow([lab[s], s, gi[s], "joined", S["way_up_quarters"][s], f"{-math.degrees(th):+.4f}", f"{sx:.5f}", f"{x:.1f}", f"{y:.1f}"])
     with open(out / f"pairs-{series}.csv", "w", newline="") as f:
         wr = csv.writer(f)
         wr.writerow(["group", "pair", "sides", "status", "solved_rot_deg", "solved_size", "matched_crossings", "med_px", "p90_px"])

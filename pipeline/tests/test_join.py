@@ -98,12 +98,12 @@ def test_sheet_turn_unit_scale_and_diagonal():
     mask = np.ones_like(base)
 
     b_small, mb_small = _rotate_image(base, -6.0)
-    th, r, info = match.sheet_turn(base, mask, 0.0, b_small, mb_small, 0.0, "E", "W")
-    assert r == 1.0 and info["height"] > 0.0 and abs(-math.degrees(th) - 6.0) < 1.0
+    th, info = match.sheet_turn(base, mask, 0.0, b_small, mb_small, 0.0, "E", "W")
+    assert info["height"] > 0.0 and abs(-math.degrees(th) - 6.0) < 1.0
 
     b_diag, mb_diag = _rotate_image(base, 48.0)
-    th_d, r_d, _ = match.sheet_turn(base, mask, 0.0, b_diag, mb_diag, 0.0, "S", "N")
-    assert r_d == 1.0 and abs(-math.degrees(th_d) - (-48.0)) < 1.5
+    th_d, _ = match.sheet_turn(base, mask, 0.0, b_diag, mb_diag, 0.0, "S", "N")
+    assert abs(-math.degrees(th_d) - (-48.0)) < 1.5
 
 
 def test_solve_turns_outlier_curvature_and_diagonal_consensus():
@@ -285,7 +285,7 @@ def test_solve_held_outlier_crossings_and_mixed_dpi():
         pa = pb @ M_ba[:2, :2].T + M_ba[:2, 2] + rng.normal(0.0, 1.0, size=(n, 2))
         if n_out:
             pa[:n_out] += np.array([45.0, -35.0])
-        return pa, pb, np.ones(n)
+        return pa, pb
 
     corr = {("1", "2"): make_corr("1", "2", n_out=4), ("1", "3"): make_corr("1", "3"), ("2", "3"): make_corr("2", "3")}
     M_init = {"1": np.eye(3), "2": match.sim_matrix((1.0, 0.0, np.array([1190.0, 28.0]))),
@@ -295,7 +295,7 @@ def test_solve_held_outlier_crossings_and_mixed_dpi():
     M_rob = solve.solve_held(["1", "2", "3"], corr, "1", M_init, hold, 0.02, 0.02, sig2, radii={k: 60 for k in corr})
     M_pln = solve.solve_held(["1", "2", "3"], corr, "1", M_init, hold, 0.02, 0.02, sig2, radii=None)
 
-    pa12, pb12, _ = corr[("1", "2")]
+    pa12, pb12 = corr[("1", "2")]
     err_rob = np.median(np.hypot(*(pa12[4:] - (pb12[4:] @ M_rob["2"][:2, :2].T + M_rob["2"][:2, 2])).T))
     err_pln = np.median(np.hypot(*(pa12[4:] - (pb12[4:] @ M_pln["2"][:2, :2].T + M_pln["2"][:2, 2])).T))
     assert err_rob < 2.0 and err_rob < 0.5 * err_pln
@@ -453,10 +453,6 @@ def test_anchored_evidence_hybrid_balancing_and_contradiction_pruning():
     t12, t23, t13 = np.array([60.0, 0.0]), np.array([0.0, 50.0]), np.array([60.0, 50.0])
     res_l = {("1", "2"): _mk(t12, 0.10, 0.002, 0.60), ("2", "3"): _mk(t23, 0.06, 0.002, 0.05), ("1", "3"): _mk(t13, 0.10, 0.002, 0.60)}
     res_f = {("1", "2"): _mk(t12, 0.12, 0.010, 0.30), ("2", "3"): _mk(t23, 0.25, 0.010, 0.55), ("1", "3"): _mk(t13, 0.12, 0.010, 0.30)}
-    ev_auto, picked_auto, failed_auto = solve.select_auto_evidence(
-        {("1", "2"): res_l[("1", "2")], ("1", "3"): res_l[("1", "3")]}, {("2", "3"): "empty"}, res_f, {},
-    )
-    assert ev_auto == "lines" and not failed_auto and picked_auto[("2", "3")]["ev"] == "frontier"
 
     ev, picked, failed = solve.select_anchored_evidence(
         res_l, {}, res_f, {}, {("1", "2"): (t12, 15.0), ("2", "3"): (t23, 15.0), ("1", "3"): (t13, 15.0)},
@@ -498,7 +494,7 @@ def test_run_helpers_group_split_and_empty_guards(tmp_path):
         "b": (np.ones((1000, 800), bool), None, None, 18.0, np.full(20, 18.0), 0),
         "c": (np.ones((2000, 1600), bool), None, None, 36.0, np.full(20, 36.0), 0),
     }
-    d_base, ds_dpi, _ = run.working_scales("syn", ["a", "b", "c"], sheet_data=sd_dpi)
+    d_base, ds_dpi, _ = run.working_scales(["a", "b", "c"], sd_dpi)
     assert d_base == 6 and ds_dpi == {"a": 6, "b": 6, "c": 12}
 
     # 3. `match_crossings` recovers true mutual-nearest correspondences on an overlapping street grid
@@ -510,7 +506,7 @@ def test_run_helpers_group_split_and_empty_guards(tmp_path):
     cr_b = pts_w[pts_w[:, 0] >= 165] - np.array([160.0, 0.0])
     pic_a, _ = match.block_mean((world_img[:, :280] * 255).astype(np.uint8), keep_a, 4)
     Mab_true = match.sim_matrix((1.0, 0.0, np.array([160.0, 0.0])))
-    pa, pb, R, _, _ = match.match_crossings(pic_a, 4, keep_a, cr_a, keep_b, cr_b, Mab_true)
+    pa, pb, R = match.match_crossings(pic_a, 4, keep_a, cr_a, keep_b, cr_b, Mab_true)
     assert R is not None and len(pa) >= 8 and np.max(np.hypot(*(pa - (pb + np.array([160.0, 0.0]))).T)) < 1e-6
 
     # 4. `_join_group` re-normalizes `P["rs"]` when a split component's root had non-identity `(r, th)`

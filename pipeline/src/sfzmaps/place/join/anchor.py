@@ -548,7 +548,6 @@ def window_pair_res(res: dict, t_prior: np.ndarray, rad_wpx: float, peak_r: int 
             ag_val = float(ag_map[i, j]) if ag_map is not None else float(res["peaks"][0].get("agree", 0.0) if res["peaks"] else 0.0)
             plist.append({
                 "sim": sim, "turn": res["turn"], "ratio": res["ratio"], "score": float(v), "agree": ag_val,
-                "N": float(res["peaks"][0].get("N", 0.0) if res["peaks"] else 0.0),
                 "centre": match.apply_sim(sim, res["cb"][None])[0],
             })
 

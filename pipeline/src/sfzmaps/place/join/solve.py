@@ -333,29 +333,6 @@ def select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, peak_r: int =
     return ev_label, picked, failed
 
 
-def select_auto_evidence(res_l, fail_l, res_f, fail_f):
-    """Fallback evidence selector when no `today.npz` prior is active (`--no-prior`)."""
-    sbr_l_map = {e: _sbr_and_mean(r) for e, r in res_l.items()}
-    sbr_f_map = {e: _sbr_and_mean(r) for e, r in res_f.items()}
-    sbr_l = float(np.median([v[0] for v in sbr_l_map.values()])) if sbr_l_map else 0.0
-    sbr_f = float(np.median([v[0] for v in sbr_f_map.values()])) if sbr_f_map else 0.0
-    ev = "lines" if sbr_l >= sbr_f else "frontier"
-    results, failed = dict(res_l if ev == "lines" else res_f), dict(fail_l if ev == "lines" else fail_f)
-    if ev == "lines":
-        pos_ml = [v[1] for v in sbr_l_map.values() if v[1] > 0]
-        med_ml = float(np.median(pos_ml)) if pos_ml else 0.0
-        for e in list(results) + [e for e in fail_l if e in res_f]:
-            if e not in res_f:
-                continue
-            sl, _ = sbr_l_map.get(e, (0.0, 0.0))
-            sf, mf = sbr_f_map[e]
-            af = float(res_f[e]["peaks"][0]["agree"])
-            if sf > sl and af >= 0.50 and sl < 25.0 and mf > 0:
-                results[e] = _scale_pair_res(dict(res_f[e], ev="frontier", score_scale=1.0), (med_ml / mf) if med_ml > 0 else 1.0)
-                failed.pop(e, None)
-    return ev, results, failed
-
-
 # ---------------------------------------------------------------- Step 4: two-phase translation mixture & consensus
 
 def _subpixel(z, i: int, j: int):
@@ -707,7 +684,7 @@ def solve_held(sheets, corr: dict, root: str, M: dict, hold: dict,
     for it in range(5 if radii else 1):
         if radii and it > 0:
             all_d2, all_w, edge_d2 = [], [], {}
-            for e, (pa, pb, _) in corr.items():
+            for e, (pa, pb) in corr.items():
                 a, b = e
                 u = (pa @ M_cur[a][:2, :2].T + M_cur[a][:2, 2]) - (pb @ M_cur[b][:2, :2].T + M_cur[b][:2, 2])
                 d2 = (u * u).sum(1)
@@ -726,7 +703,7 @@ def solve_held(sheets, corr: dict, root: str, M: dict, hold: dict,
 
         cur = {s: match.matrix_sim(M_cur[s])[:2] for s in sheets}
         rows, rhs = [], []
-        for (a, b), (pa, pb, _) in corr.items():
+        for (a, b), (pa, pb) in corr.items():
             wc = np.sqrt(np.maximum(w_cr[(a, b)], 1e-12) / sig2)
             qa, qb = pa @ M_cur[a][:2, :2].T, pb @ M_cur[b][:2, :2].T
             for c in (0, 1):

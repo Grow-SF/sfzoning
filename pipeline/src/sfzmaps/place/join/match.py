@@ -6,7 +6,6 @@ Coordinates are image (x, y) with y pointing down. A similarity `sim = (r, th, t
 from __future__ import annotations
 
 import math
-import time
 
 import cv2
 import numpy as np
@@ -55,16 +54,6 @@ def matrix_sim(m: np.ndarray):
 def relative(world: dict, a: str, b: str):
     """Relative similarity `x_a = T(x_b)` implied by two world transforms."""
     return matrix_sim(np.linalg.inv(sim_matrix(world[a])) @ sim_matrix(world[b]))
-
-
-def decompose(m: np.ndarray):
-    """Decompose a 3x3 affine matrix into `(scale_x, scale_y, shear_deg, turn_deg_ccw)`."""
-    A = m[:2, :2]
-    sx = math.hypot(A[0, 0], A[1, 0])
-    th = math.atan2(A[1, 0], A[0, 0])
-    U = rot(th).T @ A
-    sy = U[1, 1]
-    return sx, sy, math.degrees(math.atan2(U[0, 1], sy)), -math.degrees(th)
 
 
 def block_mean(street_u8: np.ndarray, keep: np.ndarray, d: int):
@@ -166,14 +155,14 @@ def _faded_power(pic: np.ndarray, mask: np.ndarray, phi_cw: float, side: str):
 
 
 def sheet_turn(a, ma, pha, b, mb, phb, side_a, side_b):
-    """Measure B's relative rotation on A at unit scale via log-polar FFT magnitude correlation.
-    Returns `(th_rad, 1.0, {"C": surface, "height": peak_height})`."""
+    """Measure B's relative rotation on A via log-polar FFT magnitude correlation.
+    Returns `(th_rad, {"C": surface, "height": peak_height})`."""
     Pa, na = _faded_power(a, ma, pha, side_a)
     Pb, nb = _faded_power(b, mb, phb, side_b)
     theta = fingerprint.grids(1)[0]
     rho = np.arange(math.log(LOW_CELLS / max(na, nb)), math.log(0.5), fingerprint.D_RHO)
     if len(rho) == 0:
-        return 0.0, 1.0, {"C": np.zeros((1, len(theta)), dtype=np.float32), "height": 0.0}
+        return 0.0, {"C": np.zeros((1, len(theta)), dtype=np.float32), "height": 0.0}
     LA = fingerprint.log_polar(Pa, na, 1.0, rho, theta)
     LB = fingerprint.log_polar(Pb, nb, 1.0, rho, theta)
     C = fingerprint.surface(LA, LB)
@@ -183,7 +172,7 @@ def sheet_turn(a, ma, pha, b, mb, phb, side_a, side_b):
     t = int(np.argmax(np.where(np.abs(angs) <= TURN_MAX_DEG, row, -np.inf)))
     ft = t + parabola(row[(t - 1) % nt], row[t], row[(t + 1) % nt])
     deg = (ft * fingerprint.D_THETA + 90.0) % 180.0 - 90.0
-    return -math.radians(deg), 1.0, {"C": C, "height": float(row[t])}
+    return -math.radians(deg), {"C": C, "height": float(row[t])}
 
 
 # ---------------------------------------------------------------- Step 3: 2-D match surfaces (lines & frontier)
@@ -394,7 +383,6 @@ def _frontier_surface(fa, ma, fb, mb, side_a, th, r):
 def pair_at(a, ma, b, mb, side: str, peak_r: int, th: float, r: float, phi_a: float,
             ev: str = "lines", keep_map: bool = False) -> dict:
     """Compute a pair's 2-D match map (`lines` or `frontier`) at fixed `(r, th)` and extract top-2 peaks."""
-    t0 = time.perf_counter()
     s, o, hp = _frontier_surface(a, ma, b, mb, side, th, r) if ev == "frontier" else _lines_surface(
         a, ma, b, mb, side, th, r, phi_a,
     )
@@ -403,11 +391,9 @@ def pair_at(a, ma, b, mb, side: str, peak_r: int, th: float, r: float, phi_a: fl
     for fi, fj, _, i, j in peaks(s.score, hp, peak_r, k=2):
         sim = (r, th, o + s.shift_of((fi, fj)))
         plist.append({"sim": sim, "turn": th, "ratio": r, "score": float(s.score[i, j]),
-                      "agree": float(s.agree[i, j]), "N": float(s.N[i, j]),
-                      "centre": apply_sim(sim, cb[None])[0]})
-    dt = time.perf_counter() - t0
+                      "agree": float(s.agree[i, j]), "centre": apply_sim(sim, cb[None])[0]})
     out = {"sim": plist[0]["sim"] if plist else None, "peaks": plist, "turn": th, "ratio": r,
-           "cb": cb, "allowed_n": int(np.count_nonzero(hp & (s.N > 0))), "seconds": dt}
+           "cb": cb, "allowed_n": int(np.count_nonzero(hp & (s.N > 0)))}
     if keep_map:
         out["map"] = {
             "score": np.where(np.isfinite(s.score) & (s.score > 0), s.score, 0.0).astype(np.float32),
@@ -483,45 +469,33 @@ def _inside(keep: np.ndarray, p: np.ndarray) -> np.ndarray:
 def match_crossings(pic_a: np.ndarray, da: int, keep_a: np.ndarray, xa: np.ndarray,
                     keep_b: np.ndarray, xb: np.ndarray, Mab: np.ndarray):
     """Find mutual-nearest street crossings within half a street repeat `R` inside both kept frames.
-    Returns `(pa, pb, R, repeats_px, (n_in_a, n_in_b))`."""
+    Returns `(pa, pb, R)`."""
     empty = np.zeros((0, 2))
     box = bbox_overlap(keep_a, keep_b, Mab)
     if box is None:
-        return empty, empty, None, None, (0, 0)
+        return empty, empty, None
     h_w, w_w = pic_a.shape
     wbox = (max(0, box[0] // da), max(0, box[1] // da),
             min(w_w, max(box[0] // da + 3, (box[2] + da - 1) // da)),
             min(h_w, max(box[1] // da + 3, (box[3] + da - 1) // da)))
-    R, reps = repeat_r(pic_a, wbox, scale=da)
+    R, _ = repeat_r(pic_a, wbox, scale=da)
     inv = np.linalg.inv(Mab)
     xa_in = xa[_inside(keep_a, xa) & _inside(keep_b, xa @ inv[:2, :2].T + inv[:2, 2])]
     xb_on_a = xb @ Mab[:2, :2].T + Mab[:2, 2]
     ib = _inside(keep_b, xb) & _inside(keep_a, xb_on_a)
     xb_in, xb_on_a = xb[ib], xb_on_a[ib]
     if not len(xa_in) or not len(xb_in):
-        return empty, empty, R, reps, (len(xa_in), len(xb_in))
+        return empty, empty, R
     da_nn, ja = cKDTree(xb_on_a).query(xa_in)
     _, jb = cKDTree(xa_in).query(xb_on_a)
     m = (jb[ja] == np.arange(len(xa_in))) & (da_nn <= R)
-    return xa_in[m], xb_in[ja[m]], R, reps, (len(xa_in), len(xb_in))
+    return xa_in[m], xb_in[ja[m]], R
 
 
 def crossing_sigma2(corr: dict, M: dict) -> float:
     """Mean squared per-coordinate crossing residual (page px^2) across all seams."""
     d2 = []
-    for (a, b), (pa, pb, _) in corr.items():
+    for (a, b), (pa, pb) in corr.items():
         u = (pa @ M[a][:2, :2].T + M[a][:2, 2]) - (pb @ M[b][:2, :2].T + M[b][:2, 2])
         d2.append((u * u).sum(1))
     return float(np.concatenate(d2).mean() / 2.0)
-
-
-def edge_sim(pa: np.ndarray, pb: np.ndarray, w: np.ndarray) -> np.ndarray:
-    """Fit one 3x3 similarity `x_a = S @ x_b` to a single seam's matched crossings."""
-    A, r = [], []
-    for (xa, ya), (xb, yb), s in zip(pa, pb, np.sqrt(w)):
-        A.append(np.array([xb, -yb, 1, 0]) * s)
-        r.append(xa * s)
-        A.append(np.array([yb, xb, 0, 1]) * s)
-        r.append(ya * s)
-    a, b, tx, ty = np.linalg.lstsq(np.array(A), np.array(r), rcond=None)[0]
-    return np.array([[a, -b, tx], [b, a, ty], [0, 0, 1]])
