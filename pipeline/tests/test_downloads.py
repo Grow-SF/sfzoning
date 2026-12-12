@@ -4,14 +4,6 @@ import pytest
 
 from sfzmaps import config, downloads
 from sfzmaps.downloads.readme import readme
-from sfzmaps.place import switch
-
-
-@pytest.fixture(autouse=True)
-def placed_per_sheet(monkeypatch):
-    """These tests are the downloads of a series placed by the per-sheet warp (its sheets in data/work), with 1948
-    standing for one; a switched series' downloads (data/warp) are tested at the end, with the switch set there."""
-    monkeypatch.setattr(switch, "SWITCHED", frozenset())
 
 
 def _touch(p, data=b"x"):
@@ -27,14 +19,14 @@ def tmp_data(tmp_path, monkeypatch):
     d = tmp_path / "out" / "1948" / "districts"
     _touch(d / "parcels.fgb")
     _touch(d / "districts.fgb")
-    _touch(tmp_path / "work" / "1948" / "1" / "warped_paper.tif")
-    _touch(tmp_path / "work" / "1948" / "1" / "warped_paper.footprint.geojson")
+    _touch(tmp_path / "warp" / "1948" / "1" / "warped_paper.tif")
+    _touch(tmp_path / "warp" / "1948" / "1" / "warped_paper.footprint.geojson")
     return tmp_path
 
 
 @pytest.fixture
 def tmp_data_su(tmp_data):
-    _touch(tmp_data / "work" / "1980-1990-su" / "1" / "warped_paper.tif")
+    _touch(tmp_data / "warp" / "1980-1990-su" / "1" / "warped_paper.tif")
     _touch(tmp_data / "out" / "1980-1990-su" / "districts" / "parcels.fgb")
     return tmp_data
 
@@ -66,7 +58,7 @@ def test_su_series_gets_citywide_only(tmp_data_su):
 
 
 def test_fingerprint_changes_with_source_bytes_and_version(tmp_data):
-    fpj = tmp_data / "work/1948/1/warped_paper.footprint.geojson"
+    fpj = tmp_data / "warp/1948/1/warped_paper.footprint.geojson"
     cw = {i.key: i for i in downloads.catalog()}["1948/citywide.cog"]
     before = downloads.fingerprint(cw, "1")
     _touch(fpj, b"moved")
@@ -173,7 +165,7 @@ def test_scan_readmes_describe_the_warp_honestly():
 
 
 def test_citywide_sources_skip_missing_footprint(tmp_data):
-    (tmp_data / "work/1948/1/warped_paper.footprint.geojson").unlink()
+    (tmp_data / "warp/1948/1/warped_paper.footprint.geojson").unlink()
     cw = {i.key: i for i in downloads.catalog()}["1948/citywide.cog"]
     downloads.fingerprint(cw, "1")
 
@@ -304,7 +296,7 @@ def _make_sheets(work, series="1948"):
 def _fake_build_vrt(monkeypatch):
     def build(series, scores=None, paper=False):
         assert paper
-        tifs = sorted((config.WORK_DIR / series).glob("*/warped_paper.tif"))
+        tifs = sorted((config.DATA_DIR / "warp" / series).glob("*/warped_paper.tif"))
         out = config.OUT_DIR / series / f"{series}-paper.vrt"
         out.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["gdalbuildvrt", "-overwrite", str(out), *map(str, tifs)], check=True, capture_output=True)
@@ -316,8 +308,8 @@ def _fake_build_vrt(monkeypatch):
 def test_citywide_is_cog_with_license_tags(tmp_data, monkeypatch):
     import json
     from sfzmaps.downloads import rasters
-    shutil.rmtree(tmp_data / "work" / "1948")
-    _make_sheets(tmp_data / "work")
+    shutil.rmtree(tmp_data / "warp" / "1948")
+    _make_sheets(tmp_data / "warp")
     _fake_build_vrt(monkeypatch)
     item = {i.key: i for i in downloads.catalog()}["1948/citywide.cog"]
     out = tmp_data / "dl" / item.filename
@@ -349,8 +341,8 @@ def test_write_sidecars_writes_readme_and_license_and_returns_index_paths(tmp_da
 @needs_gdal_raster
 def test_citywide_image_is_deterministic_and_dateless(tmp_data, monkeypatch):
     from sfzmaps.downloads import rasters
-    shutil.rmtree(tmp_data / "work" / "1948")
-    _make_sheets(tmp_data / "work")
+    shutil.rmtree(tmp_data / "warp" / "1948")
+    _make_sheets(tmp_data / "warp")
     _fake_build_vrt(monkeypatch)
     item = {i.key: i for i in downloads.catalog()}["1948/citywide.cog"]
     (tmp_data / "dl").mkdir()
@@ -368,15 +360,16 @@ def test_citywide_image_is_deterministic_and_dateless(tmp_data, monkeypatch):
 def test_sheet_entries_md5_matches_file(tmp_data):
     from sfzmaps.downloads import sheets as rasters
     for sid, data in (("10", b"ten"), ("2", b"two" * 1000)):
-        _touch(tmp_data / "work" / "1948" / sid / "warped_paper.tif", data)
-    (tmp_data / "work" / "1948" / "9").mkdir()  # no warped_paper.tif: not listed
+        _touch(tmp_data / "warp" / "1948" / sid / "warped_paper.tif", data)
+    (tmp_data / "warp" / "1948" / "9").mkdir()  # no warped_paper.tif: not listed
     es = rasters.sheet_entries("1948")
     assert [e["sheet"] for e in es] == ["1", "2", "10"]
     e = next(e for e in es if e["sheet"] == "2")
-    raw = (tmp_data / "work" / "1948" / "2" / "warped_paper.tif").read_bytes()
+    raw = (tmp_data / "warp" / "1948" / "2" / "warped_paper.tif").read_bytes()
     assert e == {"sheet": "2", "name": "1948-sheet-2.tif", "md5": hashlib.md5(raw).hexdigest(),
                  "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
-                 "mtime_ns": (tmp_data / "work" / "1948" / "2" / "warped_paper.tif").stat().st_mtime_ns}
+                 "mtime_ns": (tmp_data / "warp" / "1948" / "2" / "warped_paper.tif").stat().st_mtime_ns,
+                 "root": "warp"}
 
 
 def test_failed_tool_call_shows_gdal_stderr(tmp_path):
@@ -387,18 +380,18 @@ def test_failed_tool_call_shows_gdal_stderr(tmp_path):
 def test_sheet_entries_sort_naturally(tmp_data):
     from sfzmaps.downloads import sheets as rasters
     for sid in ("10", "5a", "2", "5", "1"):
-        _touch(tmp_data / "work" / "1948" / sid / "warped_paper.tif")
+        _touch(tmp_data / "warp" / "1948" / sid / "warped_paper.tif")
     assert [e["sheet"] for e in rasters.sheet_entries("1948")] == ["1", "2", "5", "5a", "10"]
     for sid in ("1948-02-01T000000", "1948-01-31T235959"):
-        _touch(tmp_data / "work" / "t" / sid / "warped_paper.tif")
+        _touch(tmp_data / "warp" / "t" / sid / "warped_paper.tif")
     assert [e["sheet"] for e in rasters.sheet_entries("t")] == ["1948-01-31T235959", "1948-02-01T000000"]
 
 
 @needs_gdal_raster
 def test_failed_gdal_translate_leaves_no_part(tmp_data, monkeypatch):
     from sfzmaps.downloads import rasters
-    shutil.rmtree(tmp_data / "work" / "1948")
-    _make_sheets(tmp_data / "work")
+    shutil.rmtree(tmp_data / "warp" / "1948")
+    _make_sheets(tmp_data / "warp")
     _fake_build_vrt(monkeypatch)
     monkeypatch.setattr(rasters, "run_tool", lambda *a: (Path(a[-1]).write_bytes(b"half"), 1 / 0))
     item = {i.key: i for i in downloads.catalog()}["1948/citywide.cog"]
@@ -492,7 +485,7 @@ def test_unchanged_sheet_is_not_rehashed(tmp_data, monkeypatch):
     monkeypatch.setattr(rasters, "_md5", lambda p: calls.append(p) or "x")
     monkeypatch.setattr(stitch, "_sha256", lambda p: calls.append(p) or "x")
     assert rasters.sheet_entries("1948", first) == first and calls == []
-    _touch(tmp_data / "work" / "1948" / "1" / "warped_paper.tif", b"changed!")
+    _touch(tmp_data / "warp" / "1948" / "1" / "warped_paper.tif", b"changed!")
     assert rasters.sheet_entries("1948", first)[0]["md5"] == "x" and calls
 
 
@@ -816,23 +809,16 @@ def test_rumsey_credit_feeds_the_text_fingerprint_only(tmp_data, monkeypatch):
     assert downloads.data_fingerprint(city, "1") == d and downloads.fingerprint(city, "1") != f
 
 
-# --- a series placed by the stitch (place.switch.SWITCHED): its downloads follow its placement ------------------
-# 1921 switched: its old placement in work/1921/{a,b,dup} (dup a duplicate scan, with no data/warp folder), the
-# stitch's in warp/1921/{a,b}; beside them 1948 (unswitched) and a decoy warp/1948 (the per-sheet warp's own folder,
-# never what 1948's downloads are made of).  The bytes only tell the files apart.
+# --- downloads always read placed sheets from data/warp (ignoring data/work) ------------------------------------
 
 @pytest.fixture
-def switched(tmp_data, monkeypatch):
-    from sfzmaps.place import switch
-    monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921"}))
+def placed_warp(tmp_data):
     for sid in ("a", "b", "dup"):
         _touch(tmp_data / "work/1921" / sid / "warped_paper.tif", f"old {sid}".encode())
         _touch(tmp_data / "work/1921" / sid / "warped_paper.footprint.geojson", f"old fp {sid}".encode())
     for sid in ("a", "b"):
         _touch(tmp_data / "warp/1921" / sid / "warped_paper.tif", f"new {sid}".encode())
         _touch(tmp_data / "warp/1921" / sid / "warped_paper.footprint.geojson", f"new fp {sid}".encode())
-    _touch(tmp_data / "warp/1948/1/warped_paper.tif", b"decoy")
-    _touch(tmp_data / "warp/1948/1/warped_paper.footprint.geojson", b"decoy fp")
     return tmp_data
 
 
@@ -840,70 +826,26 @@ def _citywide(series):
     return {i.key: i for i in downloads.catalog()}[f"{series}/citywide.cog"]
 
 
-def test_a_switched_series_downloads_come_from_its_placement_without_its_duplicates(switched):
+def test_downloads_come_from_data_warp_without_duplicates_and_invalidate_old_work_cache(placed_warp):
     from sfzmaps import stitch
     from sfzmaps.downloads import sheets
-    w = switched / "warp/1921"
+    w = placed_warp / "warp/1921"
     assert downloads.citywide_sources("1921") == [w / "a/warped_paper.tif", w / "a/warped_paper.footprint.geojson",
                                                   w / "b/warped_paper.tif", w / "b/warped_paper.footprint.geojson",
                                                   Path(stitch.__file__)]
     es = sheets.sheet_entries("1921")
     assert [(e["sheet"], e["root"], e["sha256"]) for e in es] == [
         (s, "warp", hashlib.sha256(f"new {s}".encode()).hexdigest()) for s in ("a", "b")]
-    # the citywide image is stale when the new placement changes, and not when the old placement is re-warped
+    # the citywide image is stale when data/warp changes, and not when data/work changes
     before = downloads.data_fingerprint(_citywide("1921"), "1")
-    _touch(switched / "work/1921/a/warped_paper.tif", b"old a, re-warped")
+    _touch(placed_warp / "work/1921/a/warped_paper.tif", b"old a, re-warped")
     assert downloads.data_fingerprint(_citywide("1921"), "1") == before
     _touch(w / "a/warped_paper.tif", b"new a, placed again")
     assert downloads.data_fingerprint(_citywide("1921"), "1") != before
-    # an index entry of the old placement (no root), even with the new file's size and time, is never reused
+    # an index entry from the old data/work placement (no root), even with matching size/mtime, is never reused
     st = (w / "a/warped_paper.tif").stat()
     old = [{"sheet": "a", "name": "1921-sheet-a.tif", "md5": "0" * 32, "bytes": st.st_size, "sha256": "0" * 64,
             "mtime_ns": st.st_mtime_ns}]
     a = sheets.sheet_entries("1921", old)[0]
     assert a["sha256"] == hashlib.sha256(b"new a, placed again").hexdigest() and a["md5"] != "0" * 32
     assert sheets.sheet_entries("1921", [a])[0] == a
-
-
-def _frozen_citywide_sources(series):
-    """downloads.citywide_sources before the switch (35714d1), frozen."""
-    from sfzmaps import stitch
-    tifs = sorted((config.WORK_DIR / series).glob("*/warped_paper.tif"))
-    out = []
-    for t in tifs:
-        fp = t.with_name("warped_paper.footprint.geojson")
-        out += [t, fp] if fp.exists() else [t]
-    return out + [Path(stitch.__file__)] if tifs else []
-
-
-def _frozen_sheet_entries(series, known=None):
-    """downloads.sheets.sheet_entries before the switch (35714d1), frozen."""
-    from sfzmaps import stitch
-    from sfzmaps.downloads.sheets import _md5, _natural
-    entries = []
-    old = {e["sheet"]: e for e in known or []}
-    for tif in (config.WORK_DIR / series).glob("*/warped_paper.tif"):
-        st = tif.stat()
-        sheet = tif.parent.name
-        k = old.get(sheet)
-        if k and k.get("bytes") == st.st_size and k.get("mtime_ns") == st.st_mtime_ns:
-            md5, sha = k["md5"], k["sha256"]
-        else:
-            md5, sha = _md5(tif), stitch._sha256(tif)
-        entries.append({"sheet": sheet, "name": f"{series}-sheet-{sheet}.tif", "md5": md5,
-                        "bytes": st.st_size, "sha256": sha, "mtime_ns": st.st_mtime_ns})
-    return sorted(entries, key=lambda e: _natural(e["sheet"]))
-
-
-def test_an_unswitched_series_downloads_are_made_of_what_they_were_before(switched):
-    from sfzmaps.downloads import sheets
-    for sid, data in (("10", b"ten"), ("2", b"two"), ("5a", b"five a")):
-        _touch(switched / "work/1948" / sid / "warped_paper.tif", data)
-    _touch(switched / "work/1948/2/warped_paper.footprint.geojson", b"fp two")      # 10 and 5a without one
-    assert downloads.citywide_sources("1948") == _frozen_citywide_sources("1948")
-    assert _citywide("1948").sources == _frozen_citywide_sources("1948")
-    first = _frozen_sheet_entries("1948")
-    assert sheets.sheet_entries("1948") == first
-    stale = [{**e, "md5": "x"} for e in first]                    # a known index: reused as before
-    assert sheets.sheet_entries("1948", stale) == _frozen_sheet_entries("1948", stale)
-    assert not any((switched / "warp") in p.parents for p in downloads.citywide_sources("1948"))

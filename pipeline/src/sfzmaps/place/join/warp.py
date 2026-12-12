@@ -34,7 +34,7 @@ from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
 from sfzmaps import config
-from sfzmaps.place import crossings, inputs as place_inputs, placeref, warpkind
+from sfzmaps.place import crossings, inputs as place_inputs, placeref
 from sfzmaps.place.crossings import save_npz
 from sfzmaps.place.similarity import Similarity
 from sfzmaps.sheetwarp import apply
@@ -45,7 +45,7 @@ from sfzmaps.place.join import run as join_run
 
 log = logging.getLogger(__name__)
 
-KIND = warpkind.STITCHED
+KIND = "coupled crossing-tps"
 CHOSEN = "coupled crossing tps"
 CORRECTION_SPACING_PX = 50.0
 

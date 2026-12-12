@@ -6,14 +6,6 @@ import rasterio
 from rasterio.transform import from_origin
 
 from sfzmaps import config, stitch
-from sfzmaps.place import switch
-
-
-@pytest.fixture(autouse=True)
-def placed_per_sheet(monkeypatch):
-    """These tests are the tile layer of a series placed by the per-sheet warp (its sheets in data/work), with 1929 and
-    1948 standing for one; a switched series' layer (data/warp) is test_place_switch's."""
-    monkeypatch.setattr(switch, "SWITCHED", frozenset())
 
 
 def _tif(path, x0, value):
@@ -29,6 +21,7 @@ def _tif(path, x0, value):
 
 
 def _score(sheet_dir, passed, p50, reason=None):
+    sheet_dir.mkdir(parents=True, exist_ok=True)
     (sheet_dir / "score.json").write_text(json.dumps({
         "n_scored": 50, "insample_frac_within": 0.5, "insample_p50_ft": p50, "insample_p95_ft": 9.0,
         "insample_max_ft": 12.0, "n_real_change": 0, "n_no_equivalent": 0, "passed": passed,
@@ -38,6 +31,7 @@ def _score(sheet_dir, passed, p50, reason=None):
 
 @pytest.fixture
 def work(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
     monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
     return tmp_path
@@ -58,11 +52,11 @@ def _sources(vrt):
 
 
 def test_vrt_order_passed_on_top(work):
-    w = config.WORK_DIR / "1960"
-    for i, (sid, p, p50, reason) in enumerate([("a", False, 6.0, "holdout_median"), ("b", True, 4.9, None),
-                                               ("c", True, 3.0, None), ("d", False, 5.5, "holdout_median")]):
-        _tif(w / sid / "warped.tif", 6_000_000 + 45 * i, 100)   # disjoint: no cutting
-        _score(w / sid, p, p50, reason)
+    w, p = config.WORK_DIR / "1960", config.DATA_DIR / "warp" / "1960"
+    for i, (sid, ok, p50, reason) in enumerate([("a", False, 6.0, "holdout_median"), ("b", True, 4.9, None),
+                                                ("c", True, 3.0, None), ("d", False, 5.5, "holdout_median")]):
+        _tif(p / sid / "warped.tif", 6_000_000 + 45 * i, 100)   # disjoint: no cutting
+        _score(w / sid, ok, p50, reason)
     vrt = stitch.build_vrt("1960")
     assert vrt == config.OUT_DIR / "1960" / "1960.vrt"
     names = [_sid(s) for s in _sources(vrt)]
@@ -71,22 +65,27 @@ def test_vrt_order_passed_on_top(work):
 
 
 def test_vrt_skips_sheets_without_warp(work):
-    w = config.WORK_DIR / "1960"
-    _tif(w / "a" / "warped.tif", 6_000_000, 100)
+    w, p = config.WORK_DIR / "1960", config.DATA_DIR / "warp" / "1960"
+    _tif(p / "a" / "warped.tif", 6_000_000, 100)
     _score(w / "a", True, 3.0)
-    (w / "b").mkdir()
     _score(w / "b", False, 9.0, "x")
     names = [_sid(s) for s in _sources(stitch.build_vrt("1960"))]
     assert names == ["a"]
 
 
-def test_vrt_no_sheets_raises(work, monkeypatch):
-    with pytest.raises(RuntimeError):
-        stitch.build_vrt("1960")
-    monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921"}))       # placed by the stitch: its stage is named
-    monkeypatch.setattr(config, "DATA_DIR", work)
+def test_vrt_no_sheets_raises(work):
     with pytest.raises(RuntimeError, match="no warped sheets for series 1921; run `sfzmaps build warp-1921`"):
         stitch.build_vrt("1921")
+    with pytest.raises(RuntimeError, match="no warped sheets for series demo; run `sfzmaps run --year demo`"):
+        stitch.build_vrt("demo")
+
+
+def test_demo_series_stitches_from_work_dir(work):
+    w = config.WORK_DIR / "demo"
+    _tif(w / "1" / "warped.tif", 6_000_000, 100)
+    _score(w / "1", True, 3.0)
+    vrt = stitch.build_vrt("demo")
+    assert [_sid(s) for s in _sources(vrt)] == ["1"]
 
 
 def _px(vrt, x, y=2_100_000 - 10):
@@ -99,9 +98,9 @@ def _px(vrt, x, y=2_100_000 - 10):
 def test_overlap_shows_only_top_sheet(work, top):
     """a spans x 6000000-6000040 (value 50), b 6000020-6000060 (value 200). Only the
     higher-priority sheet has pixels in the overlap 6000020-6000040; the other keeps the rest."""
-    w = config.WORK_DIR / "1960"
-    _tif(w / "a" / "warped.tif", 6_000_000, 50)
-    _tif(w / "b" / "warped.tif", 6_000_020, 200)
+    w, p = config.WORK_DIR / "1960", config.DATA_DIR / "warp" / "1960"
+    _tif(p / "a" / "warped.tif", 6_000_000, 50)
+    _tif(p / "b" / "warped.tif", 6_000_020, 200)
     bad = "b" if top == "a" else "a"
     _score(w / top, True, 3.0)
     _score(w / bad, False, 9.0, "holdout_median")
@@ -119,9 +118,9 @@ def test_overlap_shows_only_top_sheet(work, top):
 
 def test_fully_covered_sheet_dropped(work):
     """Sanity: a fully covered lower sheet is dropped from the VRT."""
-    w = config.WORK_DIR / "1960"
-    _tif(w / "a" / "warped.tif", 6_000_000, 50)
-    _tif(w / "b" / "warped.tif", 6_000_000, 200)
+    w, p = config.WORK_DIR / "1960", config.DATA_DIR / "warp" / "1960"
+    _tif(p / "a" / "warped.tif", 6_000_000, 50)
+    _tif(p / "b" / "warped.tif", 6_000_000, 200)
     _score(w / "a", False, 9.0, "holdout_median")
     _score(w / "b", True, 3.0)
     assert [_sid(s) for s in _sources(stitch.build_vrt("1960"))] == ["b"]
@@ -141,9 +140,9 @@ def test_polygonal_drops_lines_from_collections():
 
 def test_black_ink_is_not_nodata(work):
     """A source carrying nodata=0 must not make pure-black ink transparent in the stitch."""
-    w = config.WORK_DIR / "1929"
-    _tif(w / "a" / "warped.tif", 6_000_000, 0)          # solid black, opaque
-    with rasterio.open(w / "a" / "warped.tif", "r+") as ds:
+    w, p = config.WORK_DIR / "1929", config.DATA_DIR / "warp" / "1929"
+    _tif(p / "a" / "warped.tif", 6_000_000, 0)          # solid black, opaque
+    with rasterio.open(p / "a" / "warped.tif", "r+") as ds:
         ds.nodata = 0
     _score(w / "a", True, 3.0)
     vrt = stitch.build_vrt("1929")
@@ -160,10 +159,11 @@ def _page(sheet_dir, number):
 def test_zoning_layer_leaves_out_height_su_and_sign_sheets(work):
     # mixed books (1964-1980) bind 1..13 with 1H..13H, SH, SU and SSD sheets; only zoning
     # sheets belong in a zoning edition's map layers
-    w = config.WORK_DIR / "1972"
+    w, p = config.WORK_DIR / "1972", config.DATA_DIR / "warp" / "1972"
     nums = {"z1": "1", "z5a": "5A", "unread": None, "h": "10H", "sh": "13SH", "su": "1SUa",
             "su2": "2SU", "ssd": "SSD"}
     for i, (sid, num) in enumerate(nums.items()):
+        _tif(p / sid / "warped.tif", 6_000_000 + 45 * i, 100)
         _tif(w / sid / "warped.tif", 6_000_000 + 45 * i, 100)
         _score(w / sid, True, 3.0 + i)
         _page(w / sid, num)
@@ -174,9 +174,9 @@ def test_zoning_layer_leaves_out_height_su_and_sign_sheets(work):
 
 
 def test_height_series_keeps_its_height_sheets(work):
-    w = config.WORK_DIR / "1980-1990-height"
+    w, p = config.WORK_DIR / "1980-1990-height", config.DATA_DIR / "warp" / "1980-1990-height"
     for i, (sid, num) in enumerate([("a", "1H"), ("b", "2H")]):
-        _tif(w / sid / "warped.tif", 6_000_000 + 45 * i, 100)
+        _tif(p / sid / "warped.tif", 6_000_000 + 45 * i, 100)
         _score(w / sid, True, 3.0)
         _page(w / sid, num)
     assert sorted(_sid(s) for s in _sources(stitch.build_vrt("1980-1990-height"))) == ["a", "b"]
@@ -188,10 +188,11 @@ def test_height_series_keeps_its_height_sheets(work):
 def layer(tmp_path, monkeypatch):
     from sfzmaps import stitch, tiles
     from sfzmaps.score import SheetScore
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
     monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
     for sid in ("a", "b"):
-        d = tmp_path / "work" / "1948" / sid
+        d = tmp_path / "warp" / "1948" / sid
         d.mkdir(parents=True)
         (d / "warped.tif").write_bytes(sid.encode())
     built = []
@@ -205,7 +206,7 @@ def layer(tmp_path, monkeypatch):
     monkeypatch.setattr(stitch, "build_vrt", lambda *a, **k: tmp_path / "x.vrt")
     monkeypatch.setattr(tiles, "make_pmtiles", make)
     scores = {s: SheetScore.empty("no_score") for s in ("a", "b")}
-    return stitch, scores, built, tmp_path / "work" / "1948"
+    return stitch, scores, built, tmp_path / "warp" / "1948"
 
 
 def test_an_unchanged_layer_is_not_re_tiled(layer):

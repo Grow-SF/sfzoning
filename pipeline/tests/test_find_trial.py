@@ -476,5 +476,5 @@ def test_compare_refuses_a_sheet_with_no_placement(src, tmp_path, monkeypatch):
     r = invoke(["find", "trial", "compare", "--trial", "T", "--run", "all-pieces"])
     assert r.exit_code == 1
     assert "s/a finder" in r.output and "sfzmaps run --year s --sheet a" in r.output
-    assert "sfzmaps warp s" in r.output
+    assert "sfzmaps place series s" in r.output
     assert not (trial.TRIAL / "T/compare.json").exists() and not (trial.TRIAL / "T/look").exists()

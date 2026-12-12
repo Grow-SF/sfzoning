@@ -41,8 +41,7 @@ from sfzmaps.find.pages import SheetId
 
 TRIAL = pages.OUT / "trial"
 ARMS = ("traced", "finder")
-# The work files a sheet's placement starts from: everything up to and including its blocks, and the paper warp
-# (`sfzmaps warp` reads it and copies it when a sheet is left uncorrected).
+# The work files a sheet's placement starts from: everything up to and including its blocks, and the paper warp.
 KEPT = ("page.png", "page.json", "labels.json", "blocks_px.geojson", "warped_paper.tif",
         "warped_paper.footprint.geojson")
 SIDECARS = (".inputs.json", ".answers")   # a file's freshness record and its saved answers, copied beside it
@@ -584,5 +583,5 @@ def unplaced(root: Path, sid: SheetId, label: str) -> list[str]:
     w = Path(root) / "warp" / series / sheet / "warped.tif"
     if not w.is_file():
         why.append(f"{series}/{sheet} {label}: no warped scan ({w}); run "
-                   f"`{env}SFZMAPS_MAX_USD=0 pixi run uv run sfzmaps warp {series}`")
+                   f"`{env}SFZMAPS_MAX_USD=0 pixi run uv run sfzmaps place series {series}`")
     return why

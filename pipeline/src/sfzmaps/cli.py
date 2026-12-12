@@ -6,7 +6,6 @@ import cv2
 import typer
 
 from sfzmaps import config, inputs
-from sfzmaps.build import WARP_WORKERS
 from sfzmaps.sources import drive
 
 app = typer.Typer(no_args_is_help=True, help="Georeference historic SF zoning maps.")
@@ -27,8 +26,8 @@ find_app.add_typer(trial_app, name="trial")
 # Exit status of a command stopped by llm.FATAL (quota, spend cap, missing key): `sfzmaps build`
 # reports it as "needs a paid read". Not 2, which click uses for usage errors.
 PAID_READ_EXIT = 75
-# `sfzmaps build --system-tools` sets this for its stages, so a stage's command (`sfzmaps warp`) accepts the same
-# tools. Same value as build.SYSTEM_TOOLS_ENV (a test keeps them equal).
+# `sfzmaps build --system-tools` sets this for its stages, so a stage's command accepts the same tools.
+# Same value as build.SYSTEM_TOOLS_ENV (a test keeps them equal).
 SYSTEM_TOOLS_ENV = "SFZMAPS_SYSTEM_TOOLS"
 
 
@@ -298,11 +297,11 @@ def _publish(series: str, min_zoom: int | None = None, max_zoom: int | None = No
 
 
 def _published_by_its_stage(series: str) -> str | None:
-    """Why `series`' tiles are not published here: a series placed by the stitch (place.switch.SWITCHED) is published
-    by its stage, from data/warp; None for any other series."""
-    from sfzmaps.place import switch
+    """Why `series`' tiles are not published here: every series is placed by `sfzmaps place series`
+    and published by `publish-<series>` from `data/warp`; None for unknown/synthetic test series."""
+    from sfzmaps.districts.series import SERIES
 
-    if series not in switch.SWITCHED:
+    if series not in SERIES:
         return None
     return (f"{series} is placed by the stitch and published by its stage: run `sfzmaps build publish-{series}` "
             f"(`sfzmaps tiles --year {series} --with-paper`)")
@@ -335,9 +334,9 @@ def paper(
     force: bool = typer.Option(False, "--force", help="Re-warp sheets even when fresh."),
 ) -> None:
     """Warp every placed sheet as it looks on paper (opaque, untouched RGB) and publish
-    out/<series>/<series>-paper.pmtiles, the layer the site shows as "the map as drawn".  A series placed by the
-    stitch (place.switch.SWITCHED) is refused by name and left out of --all: its paper sheets come from `sfzmaps
-    place series` and its layer from stage publish-<series>."""
+    out/<series>/<series>-paper.pmtiles, the layer the site shows as "the map as drawn".  Known series
+    (`districts.series.SERIES`) are refused by name and left out of --all: their paper sheets come from
+    `sfzmaps place series` and their layer from stage publish-<series>."""
     from sfzmaps import fresh, reading, runner, stitch, tiles as tiles_mod, warp
     from sfzmaps.transform import SheetTransform
 
@@ -862,52 +861,6 @@ def review(
 
 
 @app.command()
-def warp(
-    series: list[str] = typer.Argument(None, help="Only these series (default: every series with placed sheets)."),
-    jobs: int = typer.Option(WARP_WORKERS, "--jobs", "-j", help="Sheets fitted at once."),
-    force: bool = typer.Option(False, "--force", help="Correct sheets again even when their inputs are unchanged."),
-    system_tools: bool = typer.Option(False, "--system-tools", envvar=SYSTEM_TOOLS_ENV,
-                                      help="Warp with tools that aren't from the pixi environment (not recommended)."),
-) -> None:
-    """Correct every placed sheet's placement and warp it, into data/warp/<series>/<sheet>/ (skips a sheet whose
-    inputs haven't changed). Run inside `pixi shell` so gdalwarp is the pinned one. On the Mac's GPU the fits take a
-    shared turn (`sfzmaps.gpu`): they wait while a text detector has the GPU. A series placed by the stitch
-    (`place.switch.SWITCHED`) is never warped here: left out of every series, and refused when named."""
-    import logging
-
-    from sfzmaps import build as build_mod
-    from sfzmaps import gpu
-    from sfzmaps.districts.series import SERIES
-    from sfzmaps.place import switch
-    from sfzmaps.sheetwarp import run as sheetwarp
-    from sfzmaps.sheetwarp.device import fit_device
-    from sfzmaps.sheetwarp.sheet import placed_sheets
-
-    unknown = [s for s in series or [] if s not in SERIES]
-    if unknown:
-        raise typer.BadParameter(f"unknown series {', '.join(unknown)}; known: {', '.join(SERIES)}")
-    switched = [s for s in series or [] if s in switch.SWITCHED]
-    if switched:
-        raise typer.BadParameter("; ".join(f"{s} is placed by `sfzmaps place series`; run `sfzmaps build warp-{s}`"
-                                           for s in switched))
-    build_mod.require_toolchain(system_tools)
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    if not series:
-        for s in sorted(switch.SWITCHED):
-            typer.echo(f"{s}: left out (placed by `sfzmaps place series`; `sfzmaps build warp-{s}`)")
-    failed = []
-    with gpu.gpu_turn(False, fit_device()):
-        for s in series or [s for s in SERIES if s not in switch.SWITCHED and placed_sheets(s)]:
-            try:
-                sheetwarp.correct_series(s, jobs, force)
-            except RuntimeError as e:
-                typer.echo(f"error: {e}", err=True)
-                failed.append(s)
-    if failed:
-        raise typer.Exit(1)
-
-
-@app.command()
 def stage(name: str = typer.Argument(..., help="A build stage, e.g. edition-1948, period-1980-1990, "
                                                "today, shared, warp-1948 (see `sfzmaps build --list`).")) -> None:
     """Run one build stage's commands, at $0 (what `sfzmaps build` and `dvc repro` run)."""
@@ -1134,9 +1087,7 @@ def place_streets(
 
 @place_app.command("reference")
 def place_reference() -> None:
-    """Stage place-reference: today's street crossings (data/ref), the crossing allowances (2000 p08's crossings,
-    data/streets, against its data/warp placement) and the warp's stretch spread (data/warp/2000-digital-zoning), into
-    data/placeref/. Prints the allowances' extra and the stretch spread; exit status 1 on a refusal.  $0."""
+    """Stage place-reference: build today's street crossings from data/ref/streets.parquet into data/placeref/today.npz.  $0."""
     import logging
 
     from sfzmaps.place import placeref, reference
@@ -1147,10 +1098,8 @@ def place_reference() -> None:
     except (ValueError, FileNotFoundError) as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from None
-    city, allow, stretch = placeref.load(root)
-    typer.echo(f"{len(city.xy)} crossings of today's map ({int((city.status == 'today').sum())} today); allowances "
-               f"from {', '.join(allow.training)}: extra {allow.extra:.4f}, vote tolerance {allow.tol:.2f} ft; "
-               f"stretch spread {stretch:.6f} -> {root}")
+    city = placeref.load_city(root)
+    typer.echo(f"{len(city.xy)} crossings of today's map ({int((city.status == 'today').sum())} today) -> {root}")
 
 
 @place_app.command("series")

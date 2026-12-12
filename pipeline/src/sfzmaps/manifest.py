@@ -1,9 +1,9 @@
 """manifest.json for one series: the site and review page read it (sheet status, credit, tiles).
 
-A sheet's bounds are those of its placed warped.tif (`place.switch.sheet_folder`: data/warp for a series placed by the
-stitch, data/work for every other), null where it has none (a duplicate scan of a switched series has no data/warp
-folder); its score.json stays data/work's.  It holds no clock time: the same inputs write the same bytes (it is a
-declared output of the publish stage)."""
+A sheet's bounds are those of its placed `data/warp/<series>/<sheet>/warped.tif`, null where it
+has none (e.g. a duplicate scan has no data/warp folder); its score.json stays data/work's.  It
+holds no clock time: the same inputs write the same bytes (it is a declared output of the publish
+stage)."""
 from __future__ import annotations
 
 import json
@@ -14,7 +14,6 @@ import rasterio
 from rasterio.warp import transform_bounds
 
 from sfzmaps import config, inputs
-from sfzmaps.place import switch
 from sfzmaps.score import SheetScore
 
 
@@ -47,6 +46,9 @@ def bounds_wgs84(warped: Path) -> list[float] | None:
 
 
 def write(series: str, scores: dict[str, SheetScore], tile_report=None) -> Path:
+    from sfzmaps.districts.series import SERIES
+
+    warp_root = config.DATA_DIR / "warp" if series in SERIES else config.WORK_DIR
     sheets = []
     for sid in sorted(scores, key=lambda s: (len(s), s)):
         sc = scores[sid]
@@ -63,7 +65,7 @@ def write(series: str, scores: dict[str, SheetScore], tile_report=None) -> Path:
             "pass_p95_limit_ft": _num(sc.pass_p95_limit_ft),
             "reason": sc.reason,
             "answer_key_fallback": bool(extra.get("answer_key_fallback", False)),
-            "bounds_wgs84": bounds_wgs84(switch.sheet_folder(series, sid) / "warped.tif"),
+            "bounds_wgs84": bounds_wgs84(warp_root / series / sid / "warped.tif"),
         })
     out = config.OUT_DIR / series / "manifest.json"
     if tile_report is None:   # a rewrite without a tile build keeps the last tile report

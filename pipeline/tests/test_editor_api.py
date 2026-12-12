@@ -161,15 +161,14 @@ def test_accept_below_threshold_requires_note(env):
     assert good.status_code == 200
 
 
-def test_save_refuses_a_series_placed_by_the_stitch(env, monkeypatch):
-    from sfzmaps.place import switch
+def test_save_refuses_any_known_series(env):
     demo, c, rebuilt = env
-    monkeypatch.setattr(switch, "SWITCHED", frozenset({demo.series}))
-    r = c.post(url(demo, "/save"), json={"gcps": _gcps(demo.true_gcps), "change_areas": None,
-                                         "status": "edited", "note": ""})
-    assert r.status_code == 400
-    assert r.json()["detail"] == f"{demo.series} is placed by the stitch; the editor does not edit it"
-    assert not inputs.review_path(demo.series, demo.sheet_id).exists() and rebuilt == []
+    for series in ("1921", "2000-digital-zoning"):
+        r = c.post(f"/api/sheet/{series}/{demo.sheet_id}/save",
+                   json={"gcps": _gcps(demo.true_gcps), "change_areas": None, "status": "edited", "note": ""})
+        assert r.status_code == 400
+        assert r.json()["detail"] == f"{series} is placed by the stitch; the editor does not edit it"
+    assert not inputs.review_path("1921", demo.sheet_id).exists() and rebuilt == []
 
 
 def test_save_rejects_bad_status(env):
@@ -209,26 +208,27 @@ def test_rebuild_series_failing_steps_do_not_raise(monkeypatch, tmp_path, caplog
     monkeypatch.setattr(manifest, "write", lambda s, sc, tr=None: seen.append(tr))
     monkeypatch.setattr(reviewpage, "write", lambda s: (_ for _ in ()).throw(RuntimeError("no blocks")))
     with caplog.at_level("WARNING"):
-        server._rebuild_series("1960")  # must not raise
+        server._rebuild_series("demo")  # must not raise
     assert "skipping" in caplog.text
     assert seen == [None]  # manifest still rewritten, no tile report (previous one is kept)
 
 
 def test_rebuild_series_calls_task14_functions_in_order(monkeypatch, tmp_path):
-    from sfzmaps import manifest, reviewpage, stitch, tiles
+    from sfzmaps import manifest, reviewpage, stitch
     monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
     calls = []
     sentinel = {"s1": object()}
     monkeypatch.setattr(stitch, "load_scores", lambda s: sentinel)
     monkeypatch.setattr(stitch, "publish_layer",
-                        lambda s, sc=None, **k: calls.append(("layer", sc)) or (tmp_path / "1960.pmtiles", "REPORT", True))
+                        lambda s, sc=None, **k: calls.append(("layer", sc)) or (tmp_path / "demo.pmtiles", "REPORT", True))
     monkeypatch.setattr(manifest, "write", lambda s, sc, tr=None: calls.append(("manifest", tr)))
     monkeypatch.setattr(reviewpage, "write", lambda s: calls.append(("review", s)))
-    server._rebuild_series("1960")
-    assert calls == [("layer", sentinel), ("manifest", "REPORT"), ("review", "1960")]
+    server._rebuild_series("demo")
+    assert calls == [("layer", sentinel), ("manifest", "REPORT"), ("review", "demo")]
     calls.clear()
-    server._rebuild_series("1948")                  # placed by the stitch: its layers are the build's
+    for s in ("1948", "1960", "2000-digital-zoning"):
+        server._rebuild_series(s)                  # known series: published by publish-<S>
     assert calls == []
 
 
