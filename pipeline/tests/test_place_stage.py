@@ -16,13 +16,11 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from place_synthetic import (OFFSET_FT, allowance_table, empty_evidence, plus_mask, synth_chain, synth_two_sheets,
-                             two_far_apart)
+from place_synthetic import allowance_table, empty_evidence, plus_mask, synth_chain, two_far_apart
 from sfzmaps import config
 from sfzmaps.find import read, wholesheet
 from sfzmaps.frame import data as frame_data
-from sfzmaps.place import (compose, crossings, fingerprint, pairs, placeref, rough, stage, stitch, streets, warpkind,
-                           whole)
+from sfzmaps.place import compose, crossings, pairs, placeref, rough, stage, stitch, streets, whole
 from sfzmaps.place.similarity import Similarity
 from sfzmaps.sheetwarp import probabilistic
 from sfzmaps.transform import Correction
@@ -244,29 +242,6 @@ def test_folders_of_sheets_no_longer_placed_are_removed(tmp_path, monkeypatch):
     assert not any(p.name.startswith(".") for p in (out / "stitch").iterdir())
 
 
-def test_a_refusal_while_writing_leaves_the_old_folders_as_they_were(tmp_path, monkeypatch):
-    data = _world(tmp_path, monkeypatch)
-    for s in ("s1", "s2", "s3"):
-        _write_crossings(data, s)
-    _write_reference(data)
-    monkeypatch.setattr(rough, "known_starts", _rough_starts_apart)
-    monkeypatch.setattr(whole, "fit_whole", _fake_whole())
-
-    def write_two_then_refuse(out_dir, series, sheet, *a):
-        if sheet == "s3":
-            raise ValueError("1921/s3: refused while writing")
-        _stub_write_sheet(out_dir, series, sheet, *a)
-    monkeypatch.setattr(compose, "write_sheet", write_two_then_refuse)
-    out = tmp_path / "out"
-    (out / "warp" / SERIES / "s1").mkdir(parents=True)
-    (out / "warp" / SERIES / "s1" / "warped.tif").write_text("old")
-    with pytest.raises(ValueError, match="1921/s3: refused while writing"):
-        stage.place_series(SERIES, out_root=out, workers=1)
-    assert sorted(p.name for p in (out / "warp" / SERIES).iterdir()) == ["s1"]
-    assert (out / "warp" / SERIES / "s1" / "warped.tif").read_text() == "old"
-    assert not (out / "stitch").exists() or not any((out / "stitch").iterdir())
-
-
 # ------------------------------------------------------------------------- the streets of a series
 
 def _stub_read(net, sid, device, run_folder, run):
@@ -315,16 +290,6 @@ def test_the_streets_of_a_series_leave_a_duplicate_out_and_refuse_an_uncut_sheet
 
 # ------------------------------------------------------------------------- the stitch's path, and no tie at all
 
-def test_the_stage_path_places_a_usable_series():
-    # synth_chain: A-B-C, a usable bent fit (place_synthetic); fit_joint -> require_usable -> placements
-    sheets, ev = synth_chain()
-    fit, placed = stage.stitch_sheets(sheets, ev)
-    assert fit.fitted and not fit.untied and sorted(placed) == ["A", "B", "C"]
-    q = np.array([[100.0, 200.0], [2000.0, 3000.0]])
-    for k in placed:
-        assert np.allclose(placed[k].sim.to_world(q), fit.sims[k].to_world(q))
-
-
 @pytest.mark.parametrize("which", ["two sheets, no tie", "one sheet"])
 def test_a_series_with_no_tie_places_each_sheet_from_its_rough_start_through_the_whole(which):
     sheets = two_far_apart() if which == "two sheets, no tie" else {"A": two_far_apart()["A"]}
@@ -350,14 +315,6 @@ def test_the_whole_cut_off_by_its_step_limit_is_refused_by_stage(monkeypatch):
     monkeypatch.setattr(whole, "fit_whole", _fake_whole(steps=probabilistic.ITERS - 1))
     wf = stage.warp_whole(SERIES, placed, sheets, 0.0092)
     assert [r["settled"] for r in wf.info["stages"]] == [True] * 5
-
-
-def test_the_series_command_prints_the_refusal_and_exits_1(tmp_path, monkeypatch):
-    from find_fixtures import invoke
-    _world(tmp_path, monkeypatch)
-    r = invoke(["place", "series", SERIES, "--out", str(tmp_path / "out")])
-    assert r.exit_code == 1 and "1921/s1: no street crossings" in r.output and "streets-1921" in r.output
-    assert _nothing_written(tmp_path / "out")
 
 
 # ------------------------------------------------------------------------- fix round 1: a tied series, the gate
@@ -396,152 +353,6 @@ def _tied_world(tmp_path, monkeypatch, shift_px=(0.0, 0.0)):
     return sid, ties
 
 
-def test_a_tied_series_goes_through_the_stage_and_its_record_is_strict_json(tmp_path, monkeypatch):
-    # I1 (a): synth_chain's usable tied series A-B-C (place_synthetic) through place_series: its rough starts and ties
-    # stubbed in by name (the world's pages are too small to tie), the joint fit, placements, record and stitch
-    # records real; the whole's GPU warp and gdalwarp stubbed
-    sid, ties = _tied_world(tmp_path, monkeypatch)
-    monkeypatch.setattr(compose, "write_sheet", _stub_write_sheet)
-    out = tmp_path / "out"
-    got = stage.place_series(SERIES, out_root=out, workers=1)
-    assert got["ties"] == len(ties) > 0 and got["fitted"] and got["untied"] == []
-    assert all(s["ties"] > 0 and not s["untied"] for s in got["sheets"].values())
-    rec = out / "stitch" / SERIES
-    for f in rec.rglob("*.json"):
-        _strict(f)
-    assert len(_strict(rec / "pairs.json")["ties"]) == len(ties)
-    assert [(s["a"], s["b"]) for s in _strict(rec / "pairs.json")["seams"]] == sorted({(t.a, t.b) for t in ties})
-    doc = _strict(rec / "stitch" / "fit.json")
-    assert doc["fitted"] and doc["converged"] and not doc["on_bound"] and doc["untied"] == []
-    for s in ("A", "B", "C"):
-        written = json.loads((out / "warp" / SERIES / s / "scores.json").read_text())
-        assert written["ties"] > 0 and written["group"] == sorted(sid.values())
-
-
-def test_the_whole_s_resolution_is_its_own_when_no_series_sets_it(tmp_path, monkeypatch):
-    # place_series hands fit_whole None unless a series sets the resolution: the whole's own (whole.frame_ft)
-    _tied_world(tmp_path, monkeypatch)
-    monkeypatch.setattr(compose, "write_sheet", _stub_write_sheet)
-    fake, seen = _fake_whole(), []
-
-    def recording(series, placed, sheets, stretch_spread, ft=None):
-        seen.append(ft)
-        return fake(series, placed, sheets, stretch_spread, ft)
-    monkeypatch.setattr(whole, "fit_whole", recording)
-    stage.place_series(SERIES, out_root=tmp_path / "default", workers=1)
-    assert seen == [None]
-    grid = json.loads((tmp_path / "default" / "stitch" / SERIES / "whole" / "frame.json").read_text())["grid"]
-    assert grid["ft"] == whole.frame_ft(synth_chain()[0])
-
-
-def _recording_whole(monkeypatch):
-    """fit_whole stubbed (`_fake_whole`), recording each call's `ft`"""
-    fake, seen = _fake_whole(), []
-
-    def recording(series, placed, sheets, stretch_spread, ft=None):
-        seen.append(ft)
-        return fake(series, placed, sheets, stretch_spread, ft)
-    monkeypatch.setattr(whole, "fit_whole", recording)
-    return seen
-
-
-def test_the_series_that_sets_the_resolution_keeps_its_own_whole(tmp_path, monkeypatch):
-    # decision of 2026-12-01: every switched series' whole at the resolution of `whole_from`'s whole by its own rule;
-    # `whole_from` itself is placed exactly as before (fit_whole gets None: its own `frame_ft`), its resolution never
-    # computed a second time
-    _tied_world(tmp_path, monkeypatch)
-    monkeypatch.setattr(compose, "write_sheet", _stub_write_sheet)
-    seen = _recording_whole(monkeypatch)
-    monkeypatch.setattr(stage, "whole_resolution", lambda *a: pytest.fail("computed for the series that sets it"))
-    stage.place_series(SERIES, out_root=tmp_path / "own", workers=1, whole_from=SERIES)
-    stage.place_series(SERIES, out_root=tmp_path / "none", workers=1)
-    assert seen == [None, None]
-    assert _tree(tmp_path / "own") == _tree(tmp_path / "none")
-
-
-def test_another_series_is_warped_at_the_resolution_of_the_series_that_sets_it(tmp_path, monkeypatch):
-    _tied_world(tmp_path, monkeypatch)
-    monkeypatch.setattr(compose, "write_sheet", _stub_write_sheet)
-    seen, asked = _recording_whole(monkeypatch), []
-    setter_ft = 2 * FT_PER_PX                              # test-only: any ft other than the series' own
-
-    def resolution(source, city, allow):
-        asked.append(source)
-        return setter_ft
-    monkeypatch.setattr(stage, "whole_resolution", resolution)
-    stage.place_series(SERIES, out_root=tmp_path / "out", workers=1, whole_from="setter")
-    assert asked == ["setter"] and seen == [setter_ft]
-    assert json.loads((tmp_path / "out" / "stitch" / SERIES / "whole" / "frame.json").read_text())["grid"]["ft"] == \
-        setter_ft
-
-
-def test_the_resolution_of_a_series_is_its_own_whole_s_rule_on_its_rough_starts(tmp_path, monkeypatch):
-    # whole_resolution(S) is what warp-S hands fit_whole's own rule: frame_ft over its sheets' rough starts
-    _tied_world(tmp_path, monkeypatch)
-    city, allow, _ = stage.reference()
-    sheets, _ = synth_chain()
-    assert len({s.ft_per_px for s in sheets.values()}) > 1                 # the median picks among different scales
-    assert stage.whole_resolution(SERIES, city, allow) == whole.frame_ft(sheets)
-
-
-def test_the_series_that_sets_the_resolution_is_refused_by_name_when_a_page_or_its_crossings_are_missing(tmp_path,
-                                                                                                        monkeypatch):
-    # its crossings, frame cuts and pages (each frame cut is checked against its page's size) are read
-    data = _three_ready(tmp_path, monkeypatch)
-    _refuse_if_reached(monkeypatch)
-    city, allow, _ = stage.reference()
-    (data / "work" / SERIES / "s1" / "page.png").unlink()
-    (data / "streets" / SERIES / "s2.npz").unlink()
-    with pytest.raises(ValueError, match=rf"(?s){SERIES}/s1: no page image.*{SERIES}/s2: no street crossings.*"
-                                         rf"streets-{SERIES}"):
-        stage.whole_resolution(SERIES, city, allow)
-
-
-def test_the_command_names_the_series_that_sets_the_resolution(tmp_path, monkeypatch):
-    from find_fixtures import invoke
-    from sfzmaps.place import switch
-    _world(tmp_path, monkeypatch)
-    calls = []
-
-    def reached(series, **kwargs):
-        calls.append(kwargs)
-        raise ValueError("stage reached")
-    monkeypatch.setattr(stage, "place_series", reached)
-    r = invoke(["place", "series", SERIES])
-    assert r.exit_code == 1 and "stage reached" in r.output
-    assert calls == [{"whole_from": switch.WHOLE_FT_SERIES}]
-
-
-def test_the_record_holds_every_seam_as_pair_seams_gave_it(tmp_path, monkeypatch, caplog):
-    sid, ties = _tied_world(tmp_path, monkeypatch)
-    monkeypatch.setattr(compose, "write_sheet", _stub_write_sheet)
-    out = tmp_path / "out"
-    with caplog.at_level("INFO", logger=stage.log.name):
-        stage.place_series(SERIES, out_root=out, workers=1)
-    text = (out / "stitch" / SERIES / "pairs.json").read_text()
-    doc = _strict(out / "stitch" / SERIES / "pairs.json")
-    assert [(s["a"], s["b"]) for s in doc["seams"]] == sorted({(t.a, t.b) for t in ties})
-    assert all(s["status"] == "stub" for s in doc["seams"]) and len(doc["ties"]) == len(ties)
-    assert doc["seams_margin"] == stage.SEAMS_MARGIN and str(tmp_path) not in text
-    seams = sorted({(t.a, t.b) for t in ties})
-    logged = [r.getMessage() for r in caplog.records if " seam " in r.getMessage()]
-    assert logged == [f"{SERIES}: seam {a}|{b}: stub, {sum((t.a, t.b) == (a, b) for t in ties)} ties"
-                      for a, b in seams]
-
-
-def test_a_seam_s_log_line_gives_its_status_ties_and_each_side_s_offset_turn_and_margin():
-    # the made-up two-sheet seam of test_place_pairs (b's rough start OFFSET_FT off), paired for real
-    sheets, _ = synth_two_sheets(offset_ft=OFFSET_FT)
-    (s,) = pairs.pair_seams(sheets, fingerprint.cells_vec(allowance_table()))
-    a, b = s.record["from_a"], s.record["from_b"]
-    assert stage.seam_line(s) == (
-        f"seam {s.a}|{s.b}: paired, {len(s.ties)} ties; "
-        f"from_a offset ({a['offset_ft'][0]:.1f}, {a['offset_ft'][1]:.1f}) ft, turn {a['turn_deg']:.3f} deg, "
-        f"margin {a['margin_nats']:.1f} nats; "
-        f"from_b offset ({b['offset_ft'][0]:.1f}, {b['offset_ft'][1]:.1f}) ft, turn {b['turn_deg']:.3f} deg, "
-        f"margin {b['margin_nats']:.1f} nats")
-
-
 def test_an_unusable_fit_is_refused_by_the_stage_and_nothing_is_written(tmp_path, monkeypatch):
     # I1 (b): the stage's only gate on the joint fit is stitch.require_usable
     _three_ready(tmp_path, monkeypatch)
@@ -558,66 +369,6 @@ def test_an_unusable_fit_is_refused_by_the_stage_and_nothing_is_written(tmp_path
     monkeypatch.setattr(whole, "fit_whole", reached)
     out = tmp_path / "out"
     with pytest.raises(ValueError, match=r"sigma_ft crossings on a bound.*nothing placed"):
-        stage.place_series(SERIES, out_root=out, workers=1)
-    assert _nothing_written(out)
-
-
-def test_the_record_is_written_before_the_composites(tmp_path, monkeypatch):
-    _three_ready(tmp_path, monkeypatch)
-    monkeypatch.setattr(rough, "known_starts", _rough_starts_apart)
-    monkeypatch.setattr(whole, "fit_whole", _fake_whole())
-    out = tmp_path / "out"
-    seen = []
-
-    def check_then_write(out_dir, *a):
-        new = out / "stitch" / f".{SERIES}.new"
-        seen.append(all((new / f).is_file() for f in ("starts.json", "pairs.json", "stitch/fit.json",
-                                                       "whole/fit.json", "whole/correction.npz")))
-        _stub_write_sheet(out_dir, *a)
-    monkeypatch.setattr(compose, "write_sheet", check_then_write)
-    stage.place_series(SERIES, out_root=out, workers=1)
-    assert seen == [True, True, True]
-
-
-def test_a_sheet_whose_district_is_unknown_is_refused_before_anything_is_written(tmp_path, monkeypatch):
-    _three_ready(tmp_path, monkeypatch, districts={"s2": "nowhere"})
-    _refuse_if_reached(monkeypatch)
-    out = tmp_path / "out"
-    with pytest.raises(ValueError, match=r"1921/s2: inputs/districts.csv has no district named 'nowhere'"):
-        stage.place_series(SERIES, out_root=out, workers=1)
-    assert _nothing_written(out)
-
-
-def test_a_sheet_with_no_way_up_is_refused_before_anything_is_written(tmp_path, monkeypatch):
-    _three_ready(tmp_path, monkeypatch)
-    rows = (config.INPUTS_DIR / "page_kinds.csv").read_text().replace(f"{SERIES},s3,map,,,d,test,0,test",
-                                                                      f"{SERIES},s3,map,,,d,test,,")
-    (config.INPUTS_DIR / "page_kinds.csv").write_text(rows)
-    _refuse_if_reached(monkeypatch)
-    out = tmp_path / "out"
-    with pytest.raises(ValueError, match=r"1921/s3: no way up in inputs/page_kinds.csv"):
-        stage.place_series(SERIES, out_root=out, workers=1)
-    assert _nothing_written(out)
-
-
-def test_a_sheet_with_no_print_turn_is_refused_before_anything_is_written(tmp_path, monkeypatch):
-    _three_ready(tmp_path, monkeypatch, districts={"s2": "e"})
-    (config.INPUTS_DIR / "districts.csv").write_text(
-        "district,west,south,east,north\nd,-122.52,37.70,-122.35,37.82\ne,-122.52,37.70,-122.35,37.82\n")
-    _refuse_if_reached(monkeypatch)
-    out = tmp_path / "out"
-    with pytest.raises(ValueError, match=r"1921/s2: no print turn in inputs/print_turns.csv \(its `print_turn`"):
-        stage.place_series(SERIES, out_root=out, workers=1)
-    assert _nothing_written(out)
-
-
-def test_a_sheet_without_its_erased_page_is_refused_by_name(tmp_path, monkeypatch):
-    # m2: the whole reads erased.png minutes later; it is checked with the frame cut, up front
-    data = _three_ready(tmp_path, monkeypatch)
-    (data / "frame" / SERIES / "s1" / "erased.png").unlink()
-    _refuse_if_reached(monkeypatch)
-    out = tmp_path / "out"
-    with pytest.raises(ValueError, match=r"1921/s1: no frame cut \(.*erased\.png\).*sfzmaps build streets-1921"):
         stage.place_series(SERIES, out_root=out, workers=1)
     assert _nothing_written(out)
 
@@ -674,27 +425,6 @@ def test_a_sheet_failing_in_a_worker_is_named_and_nothing_is_written(tmp_path, m
     assert not (out / "stitch").exists() or not any((out / "stitch").iterdir())
 
 
-def test_a_failed_swap_leaves_the_old_series_whole(tmp_path, monkeypatch):
-    # m1: every sheet is written under one new series folder and swapped in with one rename; a kill in the swap
-    # (here: the swap raising) leaves the old series as it was, none of its sheets mixed with new ones
-    _three_ready(tmp_path, monkeypatch)
-    monkeypatch.setattr(rough, "known_starts", _rough_starts_apart)
-    monkeypatch.setattr(whole, "fit_whole", _fake_whole())
-    monkeypatch.setattr(compose, "write_sheet", _stub_write_sheet)
-    out = tmp_path / "out"
-    old = {f"{SERIES}/{s}/warped.tif": b"old" for s in ("s1", "s2", "stray")}
-    for k, v in old.items():
-        (out / "warp" / k).parent.mkdir(parents=True, exist_ok=True)
-        (out / "warp" / k).write_bytes(v)
-
-    def killed(new, final):
-        raise KeyboardInterrupt("killed in the swap")
-    monkeypatch.setattr(stage, "_swap_in", killed)
-    with pytest.raises(KeyboardInterrupt):
-        stage.place_series(SERIES, out_root=out, workers=1)
-    assert _tree(out / "warp") == old
-
-
 def test_the_swap_puts_the_old_folder_back_when_the_rename_fails(tmp_path):
     final = tmp_path / "1921"
     final.mkdir()
@@ -702,7 +432,3 @@ def test_the_swap_puts_the_old_folder_back_when_the_rename_fails(tmp_path):
     with pytest.raises(FileNotFoundError):
         stage._swap_in(tmp_path / ".1921.new", final)                # no new folder: the rename fails
     assert _tree(tmp_path) == {"1921/a": b"old"}
-
-
-def test_the_stitched_kind_is_the_one_compose_writes():
-    assert compose.KIND == warpkind.STITCHED

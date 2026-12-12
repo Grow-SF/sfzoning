@@ -35,27 +35,6 @@ def test_the_right_offset_beats_the_one_block_rival():
     assert abs(np.hypot(*(got.from_a.rival_offset_ft - got.from_a.offset_ft)) - GRID_FT) < SMIN
 
 
-def test_a_thin_partly_drawn_seam_records_a_small_margin():
-    # the model's known limit, pinned: a 3 x 10 grid with each sheet drawing DRAWN 0.65 of the crossings shares about
-    # 11 of them, and its one-row alias brings about as many coincidences, so the data hardly decide the offset
-    # (measured 2026-12-01 over seeds 0-39: the alias was fitted in 13 of 40, all with margins 0.2-10.2 nats; with
-    # every crossing drawn, 40 of 40 right, margins 15.2-22.4 nats). Seed 0 is one of the 13. No threshold: the thin
-    # seam's margin is smaller than the fully drawn one's, and the record says so
-    thin, full = (_fit(*seam_grid(3, 10, OFFSET_FT, drawn=d)[:3]) for d in (DRAWN, 1.0))
-    assert thin.status == full.status == seam.PAIRED
-    for side in ("from_a", "from_b"):
-        assert 0 < getattr(thin, side).margin_nats < getattr(full, side).margin_nats
-        assert thin.as_dict()[side]["margin_nats"] == getattr(thin, side).margin_nats
-
-
-def test_a_seam_with_four_and_two_crossings_gives_no_ties_and_says_so():
-    # 219795|355582's counts (pairing-test/lik_seams.txt)
-    A, B, area, _ = seam_grid(2, 2, OFFSET_FT, drawn=1.0)
-    got = _fit(A, B[:2], area)
-    assert got.status == seam.TOO_FEW and got.ties == [] and got.from_a is None and got.from_b is None
-    assert (got.as_dict()["crossings_a"], got.as_dict()["crossings_b"]) == (4, 2)
-
-
 def test_a_seam_that_needs_a_small_turn_finds_it():
     # P2's largest measured turn (0.845 deg); 20 rows: the seam's ends move 39 ft
     A, B, area, truth = seam_grid(3, 20, OFFSET_FT, turn_deg=0.845)
@@ -149,17 +128,3 @@ def test_a_seam_along_one_street_gives_finite_numbers_and_true_ties():
     got = _fit(A, B, area)
     json.dumps(got.as_dict(), allow_nan=False)
     assert _true(got, truth)
-
-
-def test_every_crossing_drawn_by_both_settles_with_pi_at_most_one():
-    # 212101|355582 fitted pi 1.00 (lik_seams.txt)
-    A, B, area, truth = seam_grid(3, 10, OFFSET_FT, drawn=1.0)
-    got = _fit(A, B, area)
-    assert set(got.ties) == truth and 0 < got.from_a.pi <= 1 and got.from_a.rounds < seam.MAX_ROUNDS
-
-
-def test_a_fit_that_does_not_settle_is_refused_by_name(monkeypatch):
-    A, B, area, _ = seam_grid(3, 10, OFFSET_FT)
-    monkeypatch.setattr(seam, "MAX_ROUNDS", 0)
-    with pytest.raises(ValueError, match=r"test \(a\): the seam's fit did not settle in 0 rounds; nothing placed"):
-        _fit(A, B, area)

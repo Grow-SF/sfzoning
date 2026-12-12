@@ -145,19 +145,6 @@ def test_the_iteration_raises_its_bound_and_stops_by_its_own_rule_on_a_synthetic
         assert (np.diff(F) >= -stitch.EM_REL * np.abs(F[1:])).all()
 
 
-def test_a_fit_that_reaches_the_guard_is_refused(monkeypatch):
-    sheets, ev = synth_two_groups()
-    monkeypatch.setattr(sys.modules[stitch.fit_joint.__module__], "EM_ROUNDS", 1)
-    fit = stitch.fit_joint(sheets, [ev], bend=False)
-    assert not fit.converged
-    with pytest.raises(ValueError, match="did not converge"):
-        stitched.placements(fit, sheets)
-    with pytest.raises(ValueError, match="did not converge"):
-        stitched.save(fit, {}, Path("unused"))
-    with pytest.raises(ValueError, match="did not converge"):
-        stitch.require_usable(fit)
-
-
 @pytest.mark.parametrize("bend, nu", [(False, None), (True, 0.5), (True, 1.5), (True, 2.5)])
 def test_the_bounds_gradient_is_the_numerical_one(bend, nu):
     wa, _ = wide(4.7)

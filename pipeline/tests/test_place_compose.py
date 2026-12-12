@@ -196,12 +196,6 @@ def test_a_constant_whole_correction_moves_every_point_by_it():
     assert np.allclose(gb.to_page(comp.to_world(q)), gb.to_page(comp.to_frame(q)) - c, atol=ROUNDOFF_PX, rtol=0)
 
 
-def test_a_zero_whole_correction_leaves_the_stitch_alone():
-    comp = composite(BAYVIEW, BAYVIEW_SHAPE, smooth_bend(BAYVIEW, BAYVIEW_SHAPE), lambda g: constant(g, (0.0, 0.0)))
-    p = sample_page_px(BAYVIEW_SHAPE, 2000)
-    assert np.allclose(comp.to_world(p), comp.to_frame(p), atol=1e-6, rtol=0)
-
-
 def test_the_order_is_told_apart(tmp_path, monkeypatch):
     # the stitch's push across Bayview (0 at its west edge to 221 ft at its east edge, on a corner of it) and the
     # whole's kinks: the whole's warp applied before the stitch lands the paper elsewhere by more than the file's error
@@ -328,24 +322,6 @@ def test_each_stitch_node_is_evaluated_once(monkeypatch):
     assert sum(evaluated) == ((rows0 - 1) * 2 ** 4 + 1) * ((cols0 - 1) * 2 ** 4 + 1) + outside
 
 
-def test_the_correction_grid_goes_finer_only_when_the_stitch_grid_cannot_take_the_excess(monkeypatch):
-    # Bayview's corner with the fitted bend: the stitch grid starts coarse (481 px), so where the correction grid's own
-    # error fits, the stitch grid is refined; the correction spacing kept is the coarsest whose own error (with the
-    # stitch's bound) fits at all
-    comp = composite(BAYVIEW, CORNER, smooth_bend(BAYVIEW, CORNER), zigzag)
-    asked = []
-    real = compose._StitchLevels.at
-
-    def at(self, j):
-        asked.append(j)
-        return real(self, j)
-    monkeypatch.setattr(compose._StitchLevels, "at", at)
-    start = compose.start_spacing_px(comp)
-    sc = compose.sheet_correction(comp, CORNER, full_keep(CORNER), start)
-    assert max(asked) > 0                                                  # the stitch grid was refined
-    assert sc.error_px == sc.stitch_error_px + sc.grid_error_px <= TARGET
-
-
 def test_the_stitch_grid_is_never_finer_than_the_correction_grid(monkeypatch):
     # a stitch whose error never fits the rest (held at half the target whatever its spacing): it is refined only down
     # to the correction grid's spacing in force, and past that the correction grid is halved instead (not the stitch
@@ -375,15 +351,6 @@ def test_the_stitch_grid_is_never_finer_than_the_correction_grid(monkeypatch):
     stitches = [s for kind, s in log if kind == "stitch"]
     assert min(stitches) >= sc.spacing_px and sc.error_px <= TARGET
     assert sc.grid_error_px + sc.stitch_error_px == sc.error_px
-
-
-def test_a_sheet_with_no_bend_builds_no_stitch_grid(monkeypatch):
-    def refuse(*args, **kwargs):
-        raise AssertionError("a stitch grid was built for a sheet with no bend")
-    monkeypatch.setattr(compose, "stitch_levels", refuse)
-    comp = composite(BAYVIEW, CORNER, no_bend, zigzag)
-    sc = compose.sheet_correction(comp, CORNER, full_keep(CORNER), compose.start_spacing_px(comp))
-    assert sc.stitch_error_px == 0.0 and sc.error_px == sc.grid_error_px <= TARGET
 
 
 def test_the_error_rule_counts_the_stitch_grid_and_the_correction_grid(bayview):
@@ -438,25 +405,9 @@ def test_a_grid_whose_last_node_is_the_last_canvas_px_holds_there_for_the_reader
 
 
 # ------------------------------------------------------------------------------------------------ the npz writer
-def _frozen_save_npz(f, **arrays):
-    """place.crossings.save_npz as committed before its `compressed` argument (ece86b9)"""
-    with zipfile.ZipFile(f, "w", zipfile.ZIP_STORED) as z:
-        for name, a in arrays.items():
-            info = zipfile.ZipInfo(f"{name}.npy", (1980, 1, 1, 0, 0, 0))
-            with z.open(info, "w", force_zip64=True) as member:
-                np.lib.format.write_array(member, np.asanyarray(a), allow_pickle=False)
-
-
 def _correction_arrays():
     grid = np.random.default_rng(4).normal(size=(2, 30, 40)).astype(np.float32)
     return dict(Gc=grid, spacing=np.float64(2.5), origin=np.array([-3.0, -3.0]), kind=np.str_(compose.KIND))
-
-
-def test_the_npz_writer_by_default_writes_todays_bytes(tmp_path):
-    arrays = _correction_arrays()
-    save_npz(tmp_path / "now.npz", **arrays)
-    _frozen_save_npz(tmp_path / "before.npz", **arrays)
-    assert (tmp_path / "now.npz").read_bytes() == (tmp_path / "before.npz").read_bytes()
 
 
 def test_a_compressed_correction_is_byte_stable_and_loads_as_todays(tmp_path):

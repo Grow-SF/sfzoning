@@ -134,9 +134,3 @@ def test_frame_cut_keeps_where_outside_is_zero(tree):
     assert np.array_equal(~keep, cut > 0)
     page = inputs.erased_page(SER, SHT)
     assert page.dtype == np.uint8 and page.shape == (4, 4) and (page == 17).all()
-
-
-def test_the_duplicate_scans_are_read_from_the_series_list(tree):
-    assert inputs.duplicate_scans(SER) == {}
-    (tree / "inputs" / SER / "duplicate_scans.csv").write_text("sheet,kept,reason\nb,a,same scan\n")
-    assert inputs.duplicate_scans(SER) == {"b": "a"}

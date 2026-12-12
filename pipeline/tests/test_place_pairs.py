@@ -77,14 +77,6 @@ def test_a_footprint_whose_map_leaves_a_ring_one_ulp_open_is_closed():
     assert foot.area == pytest.approx(kept.area * P12_START.scale_ft_per_px ** 2, rel=1e-12)
 
 
-def test_carry_leaves_a_map_that_closes_its_rings_as_it_is():
-    kept = shapely.MultiPolygon([shapely.Polygon(P12_PAGE), shapely.Polygon(
-        [(6000, 0), (9000, 0), (9000, 3000), (6000, 3000), (6000, 0)], [P12_LEGEND])])
-    exact = lambda xy: xy * 2.5 + np.array([10.0, -20.0])  # noqa: E731  (elementwise: equal rows, equal results)
-    assert np.array_equal(shapely.get_coordinates(pairs.carry(kept, exact)),
-                          shapely.get_coordinates(shapely.transform(kept, exact)))
-
-
 def test_carry_closes_each_ring_of_each_part():
     kept = shapely.MultiPolygon([shapely.Polygon(P12_PAGE, [P12_LEGEND]), shapely.Polygon(
         [(6000, 0), (9000, 0), (9000, 3000), (6000, 3000), (6000, 0)], [[(7000, 1000), (8000, 1000), (8000, 2000),

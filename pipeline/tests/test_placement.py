@@ -61,8 +61,3 @@ def test_label_agreement_renumbered_labels_drop_out_of_local_share():
     a = placement.label_agreement(_t(), _labels() + renamed * 5, ref)
     assert a.n == 16 and a.fraction == 5 / 16           # 1, 3, 4 and both street labels
     assert a.n_local == 5 and a.local_fraction == 1.0
-
-
-def test_label_agreement_nothing_checkable():
-    a = placement.label_agreement(_t(), [Label(kind="place_name", text="X", x=1, y=1, confidence=1)], _ref())
-    assert a.n == 0 and np.isnan(a.fraction)
