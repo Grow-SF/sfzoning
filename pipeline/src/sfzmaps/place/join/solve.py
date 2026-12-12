@@ -240,7 +240,7 @@ def prune_contradicted_priors(res_l: dict, priors: dict, anchors: dict, lab: dic
         def _key(u: str):
             anc = anchors.get(u)
             conf = float(anc.llr) if (anc is not None and anc.llr > 0.0) else ((anc.n_in / max(anc.med_ft, 1.0)) if anc else 0.0)
-            return (n_rem[u], n_rem[u] / max(n_tot.get(u, 1), 1), -conf, u)
+            return (n_rem[u], -conf, u)
 
         victim = max(n_rem, key=_key)
         dropped.add(victim)
@@ -472,6 +472,11 @@ def _consensus_cuts(sheets, keys, world, w, res, mean_s, rs, blur_sigma: float):
             repaired.append(k)
     if len(repaired) <= max(sup_old, 1):
         return world, [], []
+    # Do not accept a cut shift that breaks more `today.npz`-windowed edges than it repairs
+    win_old = sum(1 for k in cut_edges if w[k] >= 0.5 and "bg_full" in res[k])
+    win_new = sum(1 for k in repaired if "bg_full" in res[k])
+    if win_new < win_old:
+        return world, [], []
     for s in small:
         world[s] = (world[s][0], world[s][1], np.asarray(world[s][2], float) + dt)
     t_root = np.asarray(world[root][2], float)
@@ -504,7 +509,12 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma: float):
                     stack.append(nb)
         comps.append(comp)
     core = max(comps, key=lambda c: (len(c), root in c))
-    conflicted = [s for s in sheets if (s not in core and inc[s]) or any(w[k] < 0.5 for _, k in inc[s])]
+    # Do not let coarse 2-D consensus move sheets whose incident edges already carry `today.npz` prior windows
+    conflicted = [
+        s for s in sheets
+        if ((s not in core and inc[s]) or any(w[k] < 0.5 for _, k in inc[s]))
+        and not any("bg_full" in res[k] for _, k in inc[s])
+    ]
     if not conflicted:
         return world, []
     anchored = {s for s in core if inlier_n[s] > 0 and s not in conflicted}

@@ -1159,31 +1159,27 @@ def place_series(
     out: Path = typer.Option(None, "--out", help="Write warp/<series>/ and stitch/<series>/ under this folder "
                                                  "(default: the data folder, data/warp and data/stitch)."),
 ) -> None:
-    """Stage warp-<series> for a series placed by the stitch: its sheets' rough starts, ties, joint stitch and the one
-    warp of the stitched whole (one exclusive GPU turn), then each sheet's files in today's per-sheet format
-    (warp/<series>/<sheet>/) and the record (stitch/<series>/). One line per sheet; exit status 1, writing nothing, on
-    a refusal (named: a sheet whose crossings are missing or made from another frame cut, a missing district or
-    reference, a fit that cannot be used).  $0."""
+    """Stage warp-<series>: join a series' sheets and warp them together with coupled crossing-TPS
+    into warp/<series>/<sheet>/ and stitch/<series>/ (CPU, $0)."""
     import logging
 
-    from sfzmaps.place import stage, switch
+    from sfzmaps.place import stage
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    kwargs = {"out_root": out} if out is not None else {}                                  # else the stage's own
-    kwargs["whole_from"] = switch.WHOLE_FT_SERIES          # the series whose whole's resolution every whole has
+    kwargs = {"out_root": out} if out is not None else {}
     try:
         got = stage.place_series(series, **kwargs)
     except ValueError as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from None
     for sid, s in got["sheets"].items():
-        typer.echo(f"{sid}: pick {s['pick']} of {s['candidates']}; {s['ties']} ties"
-                   f"{' (untied: its rough start)' if s['untied'] else ''}; pad {s['pad_px']} px; grid "
-                   f"{s['grid_spacing_px']:.2f} px ({s['error_px']:.3f} px off at most); {s['seconds']:.0f} s")
-    stages = ", ".join(f"{r['steps']}" for r in got["whole_stages"])
-    typer.echo(f"{got['ties']} ties; untied: {', '.join(got['untied']) or 'none'}; the whole's warp settled in every "
-               f"stage (steps {stages})")
-    typer.echo("seconds: " + ", ".join(f"{k} {v:.0f}" for k, v in got["seconds"].items())
-               + f"; total {sum(got['seconds'].values()):.0f}")
+        typer.echo(f"{sid}: pad {s['pad_px']} px; world med {s['world_med_ft']} ft ({s['n_world_ties']} ties); "
+                   f"{s['seconds']:.1f} s")
+    st = got["stats"]
+    typer.echo(f"coupled warp ({st['n_sheets']} sheets): seam med {st['seam_med_ft']} ft (p90 {st['seam_p90_ft']}, "
+               f"{st['n_seam_ties']} ties); world med {st['world_med_ft']} ft (p90 {st['world_p90_ft']}, "
+               f"{st['n_world_ties']} ties)")
+    typer.echo("seconds: " + ", ".join(f"{k} {v:.1f}" for k, v in got["seconds"].items())
+               + f"; total {sum(got['seconds'].values()):.1f}")
     typer.echo(f"-> {got['warp']}, {got['record']}")
 
 

@@ -490,14 +490,23 @@ def _anchor_group(g, g_edges, cr_by, c0_by, span_by, d_base, ds, med_w, rs_rot, 
         tried_deg[u] = len(anbs)
         s_sh0 = float(np.median([chosen[nb].scale * (ds[nb] / ds[u]) for nb, _ in anbs]))
         step = _step(span_by[u], s_sh0)
-        fast_scales = np.exp(np.linspace(-0.12, 0.12, int(math.ceil(0.24 / step)) | 1))
+        fast_scales = np.exp(np.linspace(-0.18, 0.18, int(math.ceil(0.36 / step)) | 1))
         da_f = max(math.degrees(step), 3.0)
         fast_angs = (-da_f, 0.0, da_f)
+        nb_angs = [math.degrees(chosen[nb].angle_rad) for nb, _ in anbs]
         diffs = [_wrap_pi(chosen[sh].angle_rad - rs_rot[sh][1]) for sh in chosen if rs_rot and sh in rs_rot]
         if diffs and rs_rot and u in rs_rot:
             ang_pred = math.degrees(_wrap_pi(_circ_median(diffs) + rs_rot[u][1]))
         else:
-            ang_pred = float(np.median([math.degrees(chosen[nb].angle_rad) for nb, _ in anbs]))
+            ang_pred = float(np.median(nb_angs))
+        # Also search around each anchored neighbour's own angle (handles diagonal sheets like Market St
+        # and Step 1 turn-solver outliers)
+        ang_offsets = [-da_f, 0.0, da_f]
+        for a_nb in nb_angs:
+            d_ang = math.degrees(_wrap_pi(math.radians(a_nb - ang_pred)))
+            if all(abs(d_ang - o) > da_f for o in ang_offsets):
+                ang_offsets.extend((d_ang - da_f, d_ang, d_ang + da_f))
+        fast_angs = tuple(sorted(set(ang_offsets)))
 
         cfn, roi = _compat_and_roi(u, anbs, span_by[u], s_sh0 * float(fast_scales[-1]))
         cs = search_sheet(index, cr_by[u], c0_by[u], s_sh0, ang_pred, fast_scales, fast_angs,
@@ -594,7 +603,7 @@ def pair_prior(anchors: dict[str, SheetAnchor], a: str, b: str, d_a: int, d_b: i
         c_b_w = (np.linalg.inv(anc_b.M)[:2, :2] @ (anc_b.centre_ft - anc_b.M[:2, 2]) - (d_b - 1) / 2.0) / d_b
         c_a_w = (inv_a[:2, :2] @ (anc_b.centre_ft - anc_a.M[:2, 2]) - (d_a - 1) / 2.0) / d_a
         t_wpx = c_a_w - r_use * (match.rot(th_use) @ c_b_w)
-    rad_ft = min(max(d_block, 4.0 * max(anc_a.med_ft, anc_b.med_ft)), 2.0 * d_block)
+    rad_ft = min(max(0.5 * d_block, 3.0 * max(anc_a.med_ft, anc_b.med_ft)), 2.0 * d_block)
     return t_wpx, max(2.0 * float(peak_r), rad_ft / max(anc_a.scale * d_a, 1e-6))
 
 

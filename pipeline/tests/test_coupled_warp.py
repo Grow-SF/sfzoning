@@ -1,0 +1,211 @@
+"""Tests for the coupled crossing-TPS warp (`sfzmaps.place.join.warp`) and join prior guards."""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from sfzmaps.place.join import anchor, solve, warp as cw
+from sfzmaps.place.similarity import Similarity
+from sfzmaps.sheetwarp import apply
+from sfzmaps.transform import SheetTransform
+
+
+def _synth_city_grid(nx: int = 24, ny: int = 24, d_block: float = 220.0) -> np.ndarray:
+    """Slightly irregular 2-D street-crossing grid so periodic aliases don't have identical geometry."""
+    rng = np.random.default_rng(7)
+    gx, gy = np.meshgrid(np.arange(nx) * d_block, np.arange(ny) * d_block)
+    pts = np.c_[gx.ravel(), gy.ravel()].astype(np.float64)
+    pts += rng.normal(0.0, 12.0, size=pts.shape)
+    return pts + np.array([6_000_000.0, 2_100_000.0])
+
+
+def test_coupled_tps_recovers_anisotropic_stretch_bend_and_historic_outliers():
+    """Coupled warp removes 4% aspect stretch + smooth paper curl, locks seams, and ignores moved historic streets."""
+    city = _synth_city_grid(22, 22, d_block=220.0)
+    rng = np.random.default_rng(42)
+    shape = (2000, 2000)
+
+    # True mappings (page px -> EPSG:2227 world ft, y-down page -> y-up Northing):
+    # - Sheet A (left): 4% X stretch + smooth sinusoidal bend (up to 22 ft)
+    # - Sheet B (middle, overlaps A and C): rotated 20 deg + gentle bend
+    # - Sheet C (right, overlaps B): 60% of far-side crossings are moved historic streets
+    def true_A(p):
+        xn = (p[:, 0] - 1000.0) / 1000.0
+        yn = (p[:, 1] - 1000.0) / 1000.0
+        e = 6_000_200.0 + 1.15 * 0.96 * p[:, 0] + 18.0 * np.sin(math.pi * yn)
+        n = 2_103_400.0 - 1.15 * p[:, 1] + 15.0 * (xn ** 2 - 0.3)
+        return np.c_[e, n]
+
+    th = math.radians(20.0)
+    R_B = np.array([[math.cos(th), -math.sin(th)], [math.sin(th), math.cos(th)]])
+
+    def true_B(p):
+        xn = (p[:, 0] - 1000.0) / 1000.0
+        q = np.c_[p[:, 0] - 1000.0, -(p[:, 1] - 1000.0)]
+        w = 1.15 * (q @ R_B.T) + np.array([6_002_600.0, 2_102_250.0])
+        w[:, 1] += 14.0 * np.cos(math.pi * xn)
+        return w
+
+    def true_C(p):
+        e = 6_002_750.0 + 1.15 * p[:, 0]
+        n = 2_103_400.0 - 1.15 * p[:, 1]
+        return np.c_[e, n]
+
+    # Sample crossings on each sheet from city crossings that fall inside the sheet's page box
+    def sample_crossings(true_fn, inv_guess_fn, historic_frac=0.0):
+        p = inv_guess_fn(city)
+        for _ in range(5):
+            # Numerical refinement for exact preimage of city crossings
+            w_cur = true_fn(p)
+            J_approx = (true_fn(p + [1.0, 0.0]) - w_cur), (true_fn(p + [0.0, 1.0]) - w_cur)
+            det = J_approx[0][:, 0] * J_approx[1][:, 1] - J_approx[0][:, 1] * J_approx[1][:, 0]
+            dw = city - w_cur
+            dp_x = (J_approx[1][:, 1] * dw[:, 0] - J_approx[1][:, 0] * dw[:, 1]) / det
+            dp_y = (-J_approx[0][:, 1] * dw[:, 0] + J_approx[0][:, 0] * dw[:, 1]) / det
+            p = p + np.c_[dp_x, dp_y]
+        inside = (p[:, 0] >= 50) & (p[:, 0] <= 1950) & (p[:, 1] >= 50) & (p[:, 1] <= 1950)
+        p_in = p[inside] + rng.normal(0.0, 1.5, size=(int(inside.sum()), 2))
+        if historic_frac > 0.0:
+            # Shift right-side interior crossings (away from the B-C seam) to simulate moved historic streets
+            far = p_in[:, 0] > 1100.0
+            idx = np.flatnonzero(far)
+            n_bad = int(len(idx) * historic_frac)
+            if n_bad > 0:
+                p_in[idx[:n_bad]] += np.array([95.0, -70.0])
+        return p_in
+
+    px_A = sample_crossings(true_A, lambda w: np.c_[(w[:, 0] - 6_000_200.0) / 1.104, (2_103_400.0 - w[:, 1]) / 1.15])
+    def _inv_B(w):
+        q = ((w - np.array([6_002_600.0, 2_102_250.0])) / 1.15) @ R_B
+        return np.c_[q[:, 0] + 1000.0, 1000.0 - q[:, 1]]
+    px_B = sample_crossings(true_B, _inv_B)
+    px_C = sample_crossings(true_C, lambda w: np.c_[(w[:, 0] - 6_002_750.0) / 1.15, (2_103_400.0 - w[:, 1]) / 1.15],
+                            historic_frac=0.6)
+
+    # Deliberately degraded rigid similarity starts (wrong isotropic scale on A + 90 ft shift error)
+    def fit_sim_with_noise(px, true_fn, shift_err):
+        w = true_fn(px)
+        s, R, t = anchor.fit_similarity(px, np.c_[w[:, 0], -w[:, 1]])
+        # Convert y-down fit back to Similarity (y-up)
+        rot = -math.atan2(R[1, 0], R[0, 0])
+        return Similarity(s, rot, np.array([t[0], -t[1]]) + np.asarray(shift_err))
+
+    sim_by = {
+        "A": Similarity(1.15, 0.0, np.array([6_000_200.0 + 90.0, 2_103_400.0 - 45.0])),  # ignores 4% stretch + shifted!
+        "B": fit_sim_with_noise(px_B, true_B, (-35.0, 40.0)),
+        "C": fit_sim_with_noise(px_C, true_C, (50.0, -30.0)),
+    }
+
+    fit = cw.fit_coupled(
+        sheets=["A", "B", "C"],
+        edges=[("A", "B"), ("B", "C")],
+        px_by={"A": px_A, "B": px_B, "C": px_C},
+        sim_by=sim_by,
+        shapes={"A": shape, "B": shape, "C": shape},
+        city_xy=city,
+    )
+
+    # Evaluate on dense held-out test grid (not training crossings!)
+    gy, gx = np.mgrid[200:1800:150, 200:1800:150]
+    probe = np.c_[gx.ravel(), gy.ravel()].astype(np.float64)
+    for name, fn in (("A", true_A), ("B", true_B), ("C", true_C)):
+        err = np.hypot(*(fit.warps[name].to_world(probe) - fn(probe)).T)
+        assert float(np.median(err)) < 7.0, f"sheet {name} median error {np.median(err):.2f} ft"
+        assert float(np.percentile(err, 90)) < 12.0, f"sheet {name} p90 error {np.percentile(err, 90):.2f} ft"
+    assert fit.stats["seam_med_ft"] < 3.5
+
+
+def test_sheet_correction_roundtrip_pad_and_fold_guard():
+    """`sheet_correction` round-trips through `SheetTransform` + `Correction`, pads edge shifts, and rejects folds."""
+    shape = (1000, 1200)
+    affine = np.array([[2.0, 0.0], [0.0, -2.0], [6_000_000.0, 2_102_000.0]])
+    grid = cw.SheetGrid.for_page(shape, spacing=250.0)
+    # Smooth bend pushing right-edge paper slightly past x = 1199
+    xs = grid.origin[0] + np.arange(grid.nx) * grid.spacing
+    ys = grid.origin[1] + np.arange(grid.ny) * grid.spacing
+    gx, gy = np.meshgrid(xs, ys)
+    delta = np.c_[18.0 * (gx.ravel() / 1200.0) ** 2, 12.0 * np.sin(math.pi * gy.ravel() / 1000.0)]
+    w = cw.SheetWarp("s1", shape, affine, grid, delta)
+    keep = np.ones(shape, dtype=bool)
+
+    base, corr, pad, shifts = cw.sheet_correction(w, keep)
+    assert pad > 0 and shifts["right"] > 5.0
+    apply._require_covers(corr, shape, pad)
+
+    # Verify SheetTransform with Correction reproduces warp.to_world to sub-pixel (< 0.5 ft) accuracy
+    corrected = SheetTransform(base.gcps, base.smoothing, corr)
+    pts = np.array([[100.0, 100.0], [600.0, 500.0], [1100.0, 850.0], [300.0, 900.0]])
+    err = np.hypot(*(corrected.to_world(pts) - w.to_world(pts)).T)
+    assert float(err.max()) < 0.5, f"round-trip error {err.max():.3f} ft"
+
+    # Folded displacement (negative Jacobian determinant) must be refused
+    folded_delta = delta.copy()
+    folded_delta[:, 0] = -4.0 * gx.ravel()   # reverses x orientation -> det < 0
+    folded = cw.SheetWarp("s1", shape, affine, grid, folded_delta)
+    with pytest.raises(ValueError, match="folds over itself"):
+        cw.sheet_correction(folded, keep)
+
+
+def test_single_sheet_and_input_validation():
+    """A single sheet with no neighbour edges fits cleanly; empty inputs raise ValueError."""
+    city = _synth_city_grid(12, 12, d_block=220.0)
+    shape = (1000, 1000)
+    px = np.c_[(city[:40, 0] - 6_000_000.0) / 2.5, (2_102_500.0 - city[:40, 1]) / 2.5]
+    px = px[(px[:, 0] > 0) & (px[:, 0] < 1000) & (px[:, 1] > 0) & (px[:, 1] < 1000)]
+    sim = Similarity(2.5, 0.0, np.array([6_000_000.0 + 25.0, 2_102_500.0 - 20.0]))
+
+    fit = cw.fit_coupled(["only"], [], {"only": px}, {"only": sim}, {"only": shape}, city)
+    assert fit.stats["n_sheets"] == 1 and fit.stats["n_seam_ties"] == 0
+    want = np.c_[6_000_000.0 + px[:, 0] * 2.5, 2_102_500.0 - px[:, 1] * 2.5]
+    err = np.hypot(*(fit.warps["only"].to_world(px) - want).T)
+    assert float(np.median(err)) < 1.5
+
+    with pytest.raises(ValueError, match="at least one sheet"):
+        cw.fit_coupled([], [], {}, {}, {}, city)
+    with pytest.raises(ValueError, match="at least 10 reference"):
+        cw.fit_coupled(["only"], [], {"only": px}, {"only": sim}, {"only": shape}, city[:5])
+
+
+def test_join_prior_guards_blame_weaker_anchor_and_protect_windowed_sheets():
+    """Regression tests for 1948/1968/post-1980 join fixes: corner-sheet tie-break and consensus window guards."""
+    # 1) prune_contradicted_priors: corner sheet '4' (deg 2, high LLR=600) vs interior '5a' (deg 3, low LLR=200)
+    def _anc(llr):
+        return anchor.SheetAnchor(np.eye(3), 2.0, 0.0, np.zeros(2), 30.0, 0.6, 100, 15.0, llr, 5000.0)
+
+    anchors = {"3": _anc(800.0), "4": _anc(600.0), "5a": _anc(200.0), "6a": _anc(500.0), "14": _anc(400.0)}
+    priors = {
+        ("3", "4"): (np.zeros(2), 10.0),
+        ("4", "5a"): (np.zeros(2), 10.0),
+        ("5a", "6a"): (np.zeros(2), 10.0),
+        ("5a", "14"): (np.zeros(2), 10.0),
+    }
+    # Contradict only ('4', '5a'): unmistakable peak well outside even widened 2*rad=20 window
+    sc = np.zeros((61, 61), np.float32)
+    sc[30, 55] = 100.0  # offset (+25, 0) outside 2*rad=20
+    hp = np.ones((61, 61), bool)
+    res_l = {
+        ("4", "5a"): {
+            "ratio": 1.0, "turn": 0.0, "cb": np.zeros(2), "allowed_n": 61 * 61,
+            "peaks": [
+                {"sim": (1.0, 0.0, np.array([25.0, 0.0])), "score": 100.0, "agree": 0.9, "centre": np.zeros(2)},
+                {"sim": (1.0, 0.0, np.array([0.0, 0.0])), "score": 10.0, "agree": 0.2, "centre": np.zeros(2)},
+            ],
+            "map": {"score": sc, "hp": hp, "off": np.array([30, 30]), "o": np.zeros(2)},
+        }
+    }
+    kept = solve.prune_contradicted_priors(res_l, priors, anchors, {s: s for s in anchors}, peak_r=2)
+    assert ("3", "4") in kept and ("4", "5a") not in kept and ("5a", "6a") not in kept
+
+    # 2) _consensus_2d does not move a sheet whose incident edges carry `bg_full` (windowed by today.npz)
+    mp = {"score": np.ones((15, 15), np.float32), "hp": np.ones((15, 15), bool), "off": np.array([7, 7]), "o": np.zeros(2)}
+    res_w = {
+        ("a", "b"): {"peaks": [{"score": 10.0}], "map": mp, "bg_full": 1.0},
+        ("b", "c"): {"peaks": [{"score": 10.0}], "map": mp, "bg_full": 1.0},
+    }
+    world_in = {"a": (1.0, 0.0, np.zeros(2)), "b": (1.0, 0.0, np.array([10.0, 0.0])), "c": (1.0, 0.0, np.array([20.0, 0.0]))}
+    rs = {s: (1.0, 0.0) for s in ("a", "b", "c")}
+    world_out, moved = solve._consensus_2d(["a", "b", "c"], list(res_w), world_in, {("a", "b"): 1.0, ("b", "c"): 0.0},
+                                           res_w, {k: 1.0 for k in res_w}, rs, blur_sigma=2.0)
+    assert moved == [] and all(np.allclose(world_out[s][2], world_in[s][2]) for s in world_in)
