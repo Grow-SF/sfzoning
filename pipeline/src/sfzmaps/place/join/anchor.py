@@ -16,6 +16,7 @@ from scipy.spatial import cKDTree
 
 from sfzmaps import config
 from sfzmaps.place import placeref
+from sfzmaps.place.similarity import Similarity
 
 from . import match
 
@@ -557,3 +558,155 @@ def window_pair_res(res: dict, t_prior: np.ndarray, rad_wpx: float, peak_r: int 
     if ag_map is not None and pos_full.any():
         out["bg_agree"] = float(ag_map[pos_full].mean())
     return out
+
+
+# ---------------------------------------------------------------- Step 6: whole-group world placement
+
+def north_up_matrix(orig_shape: tuple[int, int], k: int) -> np.ndarray:
+    """3x3 matrix mapping original scan `(x, y)` on an `(h, w)` page to `north_up(arr, k)` coordinates."""
+    h, w = orig_shape
+    k %= 4
+    if k == 1:
+        return np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, float(w - 1)], [0.0, 0.0, 1.0]])
+    if k == 2:
+        return np.array([[-1.0, 0.0, float(w - 1)], [0.0, -1.0, float(h - 1)], [0.0, 0.0, 1.0]])
+    if k == 3:
+        return np.array([[0.0, -1.0, float(h - 1)], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    return np.eye(3, dtype=np.float64)
+
+
+def to_world_similarity(T_world_ydown: np.ndarray, M_s: np.ndarray, orig_shape: tuple[int, int], k: int) -> Similarity:
+    """Convert `(T_world_ydown @ M_s @ U_k)` (scan px -> y-down EPSG:2227 ft) into a `Similarity` (scan px -> y-up ft)."""
+    A = T_world_ydown @ M_s @ north_up_matrix(orig_shape, k)
+    scale = math.hypot(float(A[0, 0]), float(A[1, 0]))
+    rot_rad = -math.atan2(float(A[1, 0]), float(A[0, 0]))
+    shift_ft = np.array([float(A[0, 2]), -float(A[1, 2])], dtype=np.float64)
+    return Similarity(scale, rot_rad, shift_ft)
+
+
+def place_group(g: list[str], M: dict[str, np.ndarray], cr_by: dict[str, np.ndarray],
+                keep_by: dict[str, np.ndarray], k_by: dict[str, int],
+                anchors: dict[str, SheetAnchor], index: CityIndex) -> dict:
+    """Place one joined group `g` as a single rigid body onto `today.npz` (today's + retired crossings).
+    Returns world `Similarity` per sheet (original scan px -> EPSG:2227 ft) plus whole-city and per-sheet residuals."""
+    pts_s: dict[str, np.ndarray] = {}
+    for s in g:
+        xy = np.asarray(cr_by[s], dtype=np.float64).reshape(-1, 2)
+        if len(xy) and keep_by is not None and s in keep_by:
+            xy = xy[match._inside(keep_by[s], xy)]
+        if len(xy):
+            pts_s[s] = xy @ M[s][:2, :2].T + M[s][:2, 2]
+    if not pts_s:
+        raise ValueError("place_group: no crossings in group")
+    P_all = np.vstack(list(pts_s.values()))
+    if len(P_all) < 3:
+        raise ValueError("place_group: fewer than 3 crossings in group")
+
+    # Propose whole-city rigid transforms from each anchored sheet (no extra FFTs needed)
+    stride = max(1, len(P_all) // 2000)
+    P_sub = P_all[::stride]
+    scored = []
+    for s in g:
+        if s not in anchors:
+            continue
+        T_cand = anchors[s].M @ np.linalg.inv(M[s])
+        sc = math.hypot(float(T_cand[0, 0]), float(T_cand[1, 0]))
+        if sc <= 0.0:
+            continue
+        R = T_cand[:2, :2] / sc
+        t = T_cand[:2, 2].copy()
+        d_sub, _ = index.tree.query(P_sub @ (sc * R.T) + t)
+        llr_sub, *_ = _glrt_evidence(d_sub, index.r_in, index.p0, index.d_block)
+        scored.append((llr_sub, sc, R, t))
+    scored.sort(key=lambda x: x[0], reverse=True)
+
+    # Deduplicate initial proposals and polish the top 3 on the full citywide crossing cloud
+    c_all = P_all.mean(axis=0)
+    seeds = []
+    for _, sc, R, t in scored:
+        cen = c_all @ (sc * R.T) + t
+        if any(float(np.hypot(*(cen - c_prev))) < 2.0 * index.d_block for _, _, _, c_prev in seeds):
+            continue
+        seeds.append((sc, R, t, cen))
+        if len(seeds) == 3:
+            break
+    if not seeds:
+        # Fallback if no individual sheet anchored: locate the densest single sheet and lift via inv(M[sh])
+        sh = max(pts_s, key=lambda s: len(pts_s[s]))
+        cr_sh = np.asarray(cr_by[sh], dtype=np.float64).reshape(-1, 2)
+        if keep_by is not None and sh in keep_by:
+            cr_sh = cr_sh[match._inside(keep_by[sh], cr_sh)]
+        if len(cr_sh) < 3:
+            raise ValueError("place_group: densest sheet has fewer than 3 crossings")
+        d_nn = cKDTree(cr_sh).query(cr_sh, k=2)[0][:, 1]
+        pos_nn = d_nn[d_nn > 0.0]
+        if not len(pos_nn):
+            raise ValueError("place_group: degenerate coincident crossings")
+        s0 = float(np.clip(index.d_block / float(np.median(pos_nn)), 0.5, 12.0))
+        h_sh, w_sh = keep_by[sh].shape
+        c0_sh = np.array([w_sh / 2.0, h_sh / 2.0], dtype=np.float64)
+        span_sh = max(float(np.max(np.ptp(cr_sh, axis=0))), 0.5 * float(max(h_sh, w_sh)))
+        step = float(np.clip(2.0 * index.sigma_ft / max(0.5 * span_sh * s0, 1.0), 0.015, 0.08))
+        scs = np.exp(np.linspace(-0.35, 0.35, int(math.ceil(0.70 / step)) | 1))
+        da = max(math.degrees(step), 3.0)
+        cs = search_sheet(index, cr_sh, c0_sh, s0, 0.0, scs, (-da, 0.0, da), span_px=span_sh)
+        if not cs:
+            angs = tuple(np.linspace(-60.0, 60.0, int(math.ceil(120.0 / math.degrees(step))) | 1))
+            cs = search_sheet(index, cr_sh, c0_sh, s0, 0.0, scs, angs, span_px=span_sh)
+        if not cs:
+            raise ValueError("place_group: failed to locate joined group on today.npz")
+        T_fb = cs[0][1].M @ np.linalg.inv(M[sh])
+        sc_fb = math.hypot(float(T_fb[0, 0]), float(T_fb[1, 0]))
+        R_fb, t_fb = T_fb[:2, :2] / sc_fb, T_fb[:2, 2].copy()
+        seeds.append((sc_fb, R_fb, t_fb, c_all @ (sc_fb * R_fb.T) + t_fb))
+
+    best = None
+    for sc0, R0, t0, _ in seeds:
+        sc, R, t, med_ft, hit, n_in, in_med, llr = icp_refine(index, P_all, sc0, R0, t0)
+        # Polish to sub-foot convergence at 0.25 * d_block across the full city
+        cut = 0.25 * index.d_block
+        for _ in range(5):
+            d_cur, idx = index.tree.query(P_all @ (sc * R.T) + t)
+            m = d_cur < cut
+            if int(m.sum()) < 12:
+                break
+            sc_n, R_n, t_n = fit_similarity(P_all[m], index.t_xy[idx[m]])
+            if abs(math.log(sc_n / sc)) > 0.10:
+                break
+            step_ft = float(np.hypot(*((c_all @ (sc_n * R_n.T) + t_n) - (c_all @ (sc * R.T) + t))))
+            sc, R, t = sc_n, R_n, t_n
+            if step_ft < 0.25:
+                break
+        d_fin, _ = index.tree.query(P_all @ (sc * R.T) + t)
+        llr, hit, n_in, in_med = _glrt_evidence(d_fin, index.r_in, index.p0, index.d_block)
+        cand = (llr, sc, R, t, float(np.median(d_fin)), float(np.percentile(d_fin, 90)), hit, n_in, in_med)
+        if best is None or cand[0] > best[0]:
+            best = cand
+
+    llr, sc, R, t, med_ft, p90_ft, hit, n_in, in_med = best
+    T_world = np.eye(3, dtype=np.float64)
+    T_world[:2, :2], T_world[:2, 2] = sc * R, t
+
+    sims: dict[str, Similarity] = {}
+    per_sheet: dict[str, dict] = {}
+    for s in g:
+        k = int(k_by[s])
+        h_nu, w_nu = keep_by[s].shape
+        orig_shape = (w_nu, h_nu) if (k % 2) else (h_nu, w_nu)
+        sims[s] = to_world_similarity(T_world, M[s], orig_shape, k)
+        if s in pts_s:
+            d_s, _ = index.tree.query(pts_s[s] @ (sc * R.T) + t)
+            per_sheet[s] = {
+                "med_ft": float(np.median(d_s)),
+                "p90_ft": float(np.percentile(d_s, 90)),
+                "hit_in": float(np.mean(d_s < index.r_in)),
+                "n": int(len(d_s)),
+            }
+        else:
+            per_sheet[s] = {"med_ft": float("nan"), "p90_ft": float("nan"), "hit_in": 0.0, "n": 0}
+
+    return {
+        "T_world": T_world, "world": sims, "med_ft": med_ft, "p90_ft": p90_ft,
+        "inlier_med_ft": in_med, "hit_in": hit, "n_in": n_in, "n_total": int(len(P_all)),
+        "llr": float(llr), "per_sheet": per_sheet,
+    }

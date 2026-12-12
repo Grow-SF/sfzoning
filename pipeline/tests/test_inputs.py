@@ -46,3 +46,33 @@ def test_zoning_layer_reads_the_patched_sheet_number(tmp_path, monkeypatch):
     p.write_text(json.dumps({"sheet_number": "13SH"}))       # a height sheet, by its patch
     assert SERIES["1980-1990-zoning"].role == "use" and pj.exists()
     assert stitch.layer_sheets("1980-1990-zoning", ["a", "b"]) == ["b"]
+
+
+def test_page_kinds_map_type_and_layer_selection(monkeypatch):
+    import csv
+    from pathlib import Path
+    import pytest
+    from sfzmaps import stitch
+    from sfzmaps.place import streets as place_streets
+
+    monkeypatch.setattr(config, "INPUTS_DIR", Path(__file__).resolve().parents[1] / "inputs")
+    with open(config.INPUTS_DIR / "page_kinds.csv", newline="") as f:
+        rows = list(csv.DictReader(f))
+    for r in rows:
+        if r["kind"] == "map":
+            assert r["map_type"] in inputs.MAP_TYPES, f"{r['series']}/{r['sheet']} bad map_type={r['map_type']!r}"
+        else:
+            assert r["map_type"] == "", f"non-map {r['series']}/{r['sheet']} has map_type={r['map_type']!r}"
+
+    for s, want_h in (("1964", 2), ("1968", 5), ("1972", 13), ("1975", 13), ("1980", 13)):
+        z = place_streets.series_sheets(s, map_type="zoning")
+        h = place_streets.series_sheets(s, map_type="height")
+        assert len(z) == 13 and len(h) == want_h
+
+    # 1964 Sheet 14 (Garment Shops) is Special Use even though its printed sheet number is "14"
+    assert inputs.map_types("1964")["20180102105639444-p15"] == "su"
+    kept_1964 = stitch.layer_sheets("1964", place_streets.series_sheets("1964"))
+    assert "20180102105639444-p15" not in kept_1964 and len(kept_1964) == 13
+
+    with pytest.raises(ValueError, match="unknown map_type"):
+        place_streets.series_sheets("1980", map_type="bogus")

@@ -550,3 +550,65 @@ def test_run_helpers_group_split_and_empty_guards(tmp_path):
     assert rows["b"]["status"] == "joined" and float(rows["b"]["rotation_deg_ccw"]) == pytest.approx(0.0)
     assert float(rows["b"]["size"]) == pytest.approx(1.0) and float(rows["c"]["x_page_px"]) == pytest.approx(160.0, abs=1.0)
     assert "1,2-3,E/W,used" in (tmp_path / "pairs-syn.csv").read_text()
+
+
+def test_place_group_world_similarity_and_roundtrip(tmp_path):
+    """`place_group` fits one citywide `Similarity` (including rotated scans) and round-trips `placement-<S>.json`."""
+    rng = np.random.default_rng(303)
+    idx = anchor.CityIndex.from_points(_synthetic_city_crossings(rng))
+
+    # Verify `north_up_matrix` matches `points_north_up` across all 4 quarter turns
+    pts_test = np.array([[23.0, 11.0], [5.0, 38.0]])
+    for k in range(4):
+        U = anchor.north_up_matrix((40, 60), k)
+        got = pts_test @ U[:2, :2].T + U[:2, 2]
+        assert np.allclose(got, run.points_north_up(pts_test, (40, 60), k))
+
+    # Cut two sheets in north-up coords; pretend sheet "2" was scanned rotated k=1 (90 deg CCW to reach north-up)
+    shp_nu = (3600, 3000)
+    cr1, M1_ft = _cut_sheet_from_city(idx.t_xy, (5985000.0, 5995000.0, -2118000.0, -2105000.0), 3.60, -2.0, shp_nu, rng)
+    cr2, M2_ft = _cut_sheet_from_city(idx.t_xy, (5993000.0, 6002000.0, -2118000.0, -2105000.0), 3.60, -2.0, shp_nu, rng)
+    M_join = {"1": np.eye(3), "2": np.linalg.inv(M1_ft) @ M2_ft}
+    keep_by = {"1": np.ones(shp_nu, bool), "2": np.ones(shp_nu, bool)}
+    k_by = {"1": 0, "2": 1}
+
+    # Perturb sheet "1" anchor slightly and poison sheet "2" anchor to confirm whole-city selection + ICP polishing
+    M1_noisy = M1_ft.copy()
+    M1_noisy[:2, 2] += np.array([65.0, -50.0])
+    M2_bad = M2_ft.copy()
+    M2_bad[:2, 2] += np.array([4000.0, 4000.0])
+    ancs = {
+        "1": anchor.SheetAnchor(M=M1_noisy, scale=3.60, angle_rad=math.radians(-2.0), centre_ft=np.zeros(2), med_ft=25.0, hit80=0.9, n_in=300),
+        "2": anchor.SheetAnchor(M=M2_bad, scale=3.60, angle_rad=math.radians(-2.0), centre_ft=np.zeros(2), med_ft=25.0, hit80=0.9, n_in=300),
+    }
+
+    wg = anchor.place_group(["1", "2"], M_join, {"1": cr1, "2": cr2}, keep_by, k_by, ancs, idx)
+    assert wg["med_ft"] < 20.0 and wg["hit_in"] > 0.90
+
+    # Check original scan pixels -> y-up EPSG:2227 ft for both k=0 and k=1 sheets
+    orig2 = (shp_nu[1], shp_nu[0])  # (3000, 3600) before np.rot90(..., 1)
+    inv_u2 = np.linalg.inv(anchor.north_up_matrix(orig2, 1))
+    cr2_scan = cr2 @ inv_u2[:2, :2].T + inv_u2[:2, 2]
+    pred1 = wg["world"]["1"].to_world(cr1)
+    pred2 = wg["world"]["2"].to_world(cr2_scan)
+    true1_up = (cr1 @ M1_ft[:2, :2].T + M1_ft[:2, 2]) * np.array([1.0, -1.0])
+    true2_up = (cr2 @ M2_ft[:2, :2].T + M2_ft[:2, 2]) * np.array([1.0, -1.0])
+    assert float(np.median(np.hypot(*(pred1 - true1_up).T))) < 20.0
+    assert float(np.median(np.hypot(*(pred2 - true2_up).T))) < 20.0
+
+    # Verify placement-<series>.json round-trip via load_placement
+    grp = {"sheets": ["1", "2"], "edges": [], "M": M_join, "world": wg, "stats": {}}
+    S_w = {"series": "synw", "M": M_join, "world": wg["world"], "groups": [grp], "not_joined": {},
+           "failed_pairs": {}, "labels": {"1": "1", "2": "2"}, "edges": [], "way_up_quarters": k_by, "evidence": "lines"}
+    run._write_reports(tmp_path, {"rs": {"1": (1.0, 0.0), "2": (1.0, 0.0)}}, S_w)
+    loaded = run.load_placement("synw", out=tmp_path)
+    for s in ("1", "2"):
+        assert loaded[s].scale_ft_per_px == pytest.approx(wg["world"][s].scale_ft_per_px, rel=1e-6)
+        assert loaded[s].rotation_rad == pytest.approx(wg["world"][s].rotation_rad, abs=1e-6)
+        assert np.allclose(loaded[s].shift_ft, wg["world"][s].shift_ft, atol=1e-4)
+
+    # Empty-anchors fallback + a 0-crossing sheet still recovers the whole group cleanly
+    M_join3 = dict(M_join, **{"3": np.eye(3)})
+    wg_fb = anchor.place_group(["1", "2", "3"], M_join3, {"1": cr1, "2": cr2, "3": np.zeros((0, 2))},
+                               dict(keep_by, **{"3": np.ones(shp_nu, bool)}), dict(k_by, **{"3": 0}), {}, idx)
+    assert wg_fb["med_ft"] < 20.0 and wg_fb["per_sheet"]["3"]["n"] == 0 and "3" in wg_fb["world"]
