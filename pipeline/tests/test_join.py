@@ -592,8 +592,23 @@ def test_place_group_world_similarity_and_roundtrip(tmp_path):
         assert loaded[s].rotation_rad == pytest.approx(wg["world"][s].rotation_rad, abs=1e-6)
         assert np.allclose(loaded[s].shift_ft, wg["world"][s].shift_ft, atol=1e-4)
 
-    # Empty-anchors fallback + a 0-crossing sheet still recovers the whole group cleanly
-    M_join3 = dict(M_join, **{"3": np.eye(3)})
-    wg_fb = anchor.place_group(["1", "2", "3"], M_join3, {"1": cr1, "2": cr2, "3": np.zeros((0, 2))},
-                               dict(keep_by, **{"3": np.ones(shp_nu, bool)}), dict(k_by, **{"3": 0}), {}, idx)
-    assert wg_fb["med_ft"] < 20.0 and wg_fb["per_sheet"]["3"]["n"] == 0 and "3" in wg_fb["world"]
+    # Empty-anchors fallback on a 47.25-deg rotated sheet + a 0-crossing sheet recovers the whole group
+    cr_rot, M_rot = _cut_sheet_from_city(idx.t_xy, (5993000.0, 6002000.0, -2108000.0, -2097000.0), 3.60, 47.25, shp_nu, rng)
+    wg_fb = anchor.place_group(
+        ["r", "empty"], {"r": np.eye(3), "empty": np.eye(3)},
+        {"r": cr_rot, "empty": np.zeros((0, 2))},
+        {"r": np.ones(shp_nu, bool), "empty": np.ones(shp_nu, bool)},
+        {"r": 0, "empty": 0}, {}, idx,
+    )
+    assert wg_fb["med_ft"] < 20.0 and wg_fb["per_sheet"]["empty"]["n"] == 0 and "empty" in wg_fb["world"]
+
+    # `write_placement` handles NaN per-sheet med_ft (0 crossings) + non-empty not_joined/failed_pairs with allow_nan=False
+    import json
+    grp_fb = {"sheets": ["r", "empty"], "edges": [], "M": {"r": np.eye(3), "empty": np.eye(3)}, "world": wg_fb, "stats": {}}
+    S_fb = {"series": "synfb", "M": grp_fb["M"], "world": wg_fb["world"], "groups": [grp_fb],
+            "not_joined": {"x": "no neighbour"}, "failed_pairs": {("r", "x"): "empty"},
+            "labels": {"r": "R", "empty": "E", "x": "X"}, "evidence": "hybrid"}
+    p_fb = run.write_placement(tmp_path, S_fb)
+    doc_fb = json.loads(p_fb.read_text())
+    assert doc_fb["sheets"]["empty"]["med_ft"] is None and doc_fb["not_joined"] == {"x": "no neighbour"}
+    assert doc_fb["failed_pairs"] == {"r/x": "empty"}

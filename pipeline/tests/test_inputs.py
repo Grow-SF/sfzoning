@@ -76,3 +76,23 @@ def test_page_kinds_map_type_and_layer_selection(monkeypatch):
 
     with pytest.raises(ValueError, match="unknown map_type"):
         place_streets.series_sheets("1980", map_type="bogus")
+
+
+def test_map_types_fallback_and_height_role_filtering(tmp_path, monkeypatch):
+    from sfzmaps import stitch
+
+    # Missing page_kinds.csv -> empty dict
+    monkeypatch.setattr(config, "INPUTS_DIR", tmp_path)
+    assert inputs.map_types("1980-1990-height") == {}
+
+    # Legacy page_kinds.csv without map_type column -> empty dict
+    (tmp_path / "page_kinds.csv").write_text("series,sheet,kind\n1980-1990-height,p01,map\n")
+    assert inputs.map_types("1980-1990-height") == {}
+
+    # Height edition filters out non-height map_type rows while keeping height and unlisted sheets
+    (tmp_path / "page_kinds.csv").write_text(
+        "series,sheet,kind,map_type\n"
+        "1980-1990-height,p01,map,height\n"
+        "1980-1990-height,p02,map,su\n"
+    )
+    assert stitch.layer_sheets("1980-1990-height", ["p01", "p02", "p03"]) == ["p01", "p03"]

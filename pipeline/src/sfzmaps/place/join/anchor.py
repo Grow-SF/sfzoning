@@ -592,7 +592,7 @@ def place_group(g: list[str], M: dict[str, np.ndarray], cr_by: dict[str, np.ndar
     pts_s: dict[str, np.ndarray] = {}
     for s in g:
         xy = np.asarray(cr_by[s], dtype=np.float64).reshape(-1, 2)
-        if len(xy) and keep_by is not None and s in keep_by:
+        if len(xy):
             xy = xy[match._inside(keep_by[s], xy)]
         if len(xy):
             pts_s[s] = xy @ M[s][:2, :2].T + M[s][:2, 2]
@@ -617,7 +617,8 @@ def place_group(g: list[str], M: dict[str, np.ndarray], cr_by: dict[str, np.ndar
         t = T_cand[:2, 2].copy()
         d_sub, _ = index.tree.query(P_sub @ (sc * R.T) + t)
         llr_sub, *_ = _glrt_evidence(d_sub, index.r_in, index.p0, index.d_block)
-        scored.append((llr_sub, sc, R, t))
+        if llr_sub > 0.0:
+            scored.append((llr_sub, sc, R, t))
     scored.sort(key=lambda x: x[0], reverse=True)
 
     # Deduplicate initial proposals and polish the top 3 on the full citywide crossing cloud
@@ -634,8 +635,7 @@ def place_group(g: list[str], M: dict[str, np.ndarray], cr_by: dict[str, np.ndar
         # Fallback if no individual sheet anchored: locate the densest single sheet and lift via inv(M[sh])
         sh = max(pts_s, key=lambda s: len(pts_s[s]))
         cr_sh = np.asarray(cr_by[sh], dtype=np.float64).reshape(-1, 2)
-        if keep_by is not None and sh in keep_by:
-            cr_sh = cr_sh[match._inside(keep_by[sh], cr_sh)]
+        cr_sh = cr_sh[match._inside(keep_by[sh], cr_sh)]
         if len(cr_sh) < 3:
             raise ValueError("place_group: densest sheet has fewer than 3 crossings")
         d_nn = cKDTree(cr_sh).query(cr_sh, k=2)[0][:, 1]
@@ -649,11 +649,25 @@ def place_group(g: list[str], M: dict[str, np.ndarray], cr_by: dict[str, np.ndar
         step = float(np.clip(2.0 * index.sigma_ft / max(0.5 * span_sh * s0, 1.0), 0.015, 0.08))
         scs = np.exp(np.linspace(-0.35, 0.35, int(math.ceil(0.70 / step)) | 1))
         da = max(math.degrees(step), 3.0)
+
+        def _ok_fb(anc: SheetAnchor, n_hyp: int) -> bool:
+            return (
+                anc.n_in >= min(12, len(cr_sh))
+                and anc.llr >= math.log(max(index.ny * index.nx * max(n_hyp, 1), 2))
+                and anc.med_ft <= 0.50 * index.d_block
+                and anc.inlier_med_ft < 0.50 * index.r_in
+            )
+
         cs = search_sheet(index, cr_sh, c0_sh, s0, 0.0, scs, (-da, 0.0, da), span_px=span_sh)
-        if not cs:
+        cs_ok = [c for c in cs if _ok_fb(c[1], len(scs) * 3)]
+        if not cs_ok:
             angs = tuple(np.linspace(-60.0, 60.0, int(math.ceil(120.0 / math.degrees(step))) | 1))
-            cs = search_sheet(index, cr_sh, c0_sh, s0, 0.0, scs, angs, span_px=span_sh)
-        if not cs:
+            cs2 = search_sheet(index, cr_sh, c0_sh, s0, 0.0, scs, angs, span_px=span_sh)
+            cs_ok = [c for c in cs2 if _ok_fb(c[1], len(scs) * len(angs))]
+            cs = cs_ok or cs2 or cs
+        else:
+            cs = cs_ok
+        if not cs or cs[0][0] <= 0.0:
             raise ValueError("place_group: failed to locate joined group on today.npz")
         T_fb = cs[0][1].M @ np.linalg.inv(M[sh])
         sc_fb = math.hypot(float(T_fb[0, 0]), float(T_fb[1, 0]))

@@ -1,4 +1,4 @@
-"""End-to-end sheet joiner: loads a series, runs Steps 1-5, writes outputs, and renders preview mosaics."""
+"""End-to-end sheet joiner: loads a series, runs Steps 1-6, writes `placement-<series>.json`, and renders previews."""
 from __future__ import annotations
 
 import csv
@@ -453,7 +453,7 @@ def write_placement(out: Path, S: dict) -> Path:
         "failed_pairs": {f"{a}/{b}": v for (a, b), v in sorted((S.get("failed_pairs") or {}).items())},
     }
     path = out / f"placement-{series}.json"
-    path.write_text(json.dumps(doc, sort_keys=True, indent=2) + "\n")
+    path.write_text(json.dumps(doc, sort_keys=True, indent=2, allow_nan=False) + "\n")
     return path
 
 
@@ -600,13 +600,18 @@ def render_previews(series: str, out: Path, gs, M: dict, lab: dict, sheet_data: 
                 proj = (A_full @ np.array([[0, sz[0], 0, sz[0]], [0, 0, sz[1], sz[1]], [1, 1, 1, 1]], float))[:2].T
                 rx0, ry0 = max(0, int(math.floor(proj[:, 0].min())) - 1), max(0, int(math.floor(proj[:, 1].min())) - 1)
                 rx1, ry1 = min(Ww, int(math.ceil(proj[:, 0].max())) + 2), min(Hw, int(math.ceil(proj[:, 1].max())) + 2)
-                rw, rh = max(rx1 - rx0, 1), max(ry1 - ry0, 1)
+                if rx1 <= rx0 or ry1 <= ry0:
+                    return None
+                rw, rh = rx1 - rx0, ry1 - ry0
                 T_roi = np.array([[1.0, 0.0, -rx0], [0.0, 1.0, -ry0], [0.0, 0.0, 1.0]])
                 warped = cv2.warpAffine(small, (T_roi @ A_full)[:2], (rw, rh), flags=cv2.INTER_LINEAR, borderValue=0)
                 return rx0, ry0, rw, rh, warped
 
             placed_sheets = [s for s in sheets if s in world]
-            for rx0, ry0, rw, rh, g_img in ex.map(_warp_world_street, placed_sheets):
+            for item in ex.map(_warp_world_street, placed_sheets):
+                if item is None:
+                    continue
+                rx0, ry0, rw, rh, g_img = item
                 for c in (0, 2):
                     sl = wimg[ry0:ry0 + rh, rx0:rx0 + rw, c]
                     np.maximum(sl, g_img, out=sl)
