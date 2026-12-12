@@ -536,21 +536,6 @@ def test_run_helpers_group_split_and_empty_guards(tmp_path):
     M_out = solve.solve_held(["a", "b"], {}, "a", M_in, {"a": (1.0, 0.0), "b": (1.0, 0.0)}, 0.02, 0.02, 4.0, radii={})
     assert np.allclose(M_out["b"], M_in["b"])
 
-    # 6. `_write_reports` writes pickle + CSVs cleanly
-    S_syn = {
-        "series": "syn", "M": grp["M"], "groups": [grp], "not_joined": {"a": "every pair failed"},
-        "failed_pairs": {("a", "b"): "no match"}, "labels": {"a": "1", "b": "2", "c": "3"},
-        "edges": P_split["edges"], "d": 4, "ds": P_split["ds"], "median_width": 5.0, "phi": {"b": 0.0, "c": 0.0},
-        "way_up_quarters": {"b": 0, "c": 0}, "pair_results": {}, "T": {}, "evidence": "lines",
-    }
-    run._write_reports(tmp_path, P_split, S_syn)
-    assert (tmp_path / "solve.pkl").is_file()
-    with open(tmp_path / "sheets-syn.csv", newline="") as f:
-        rows = {r["page"]: r for r in csv.DictReader(f)}
-    assert rows["b"]["status"] == "joined" and float(rows["b"]["rotation_deg_ccw"]) == pytest.approx(0.0)
-    assert float(rows["b"]["size"]) == pytest.approx(1.0) and float(rows["c"]["x_page_px"]) == pytest.approx(160.0, abs=1.0)
-    assert "1,2-3,E/W,used" in (tmp_path / "pairs-syn.csv").read_text()
-
 
 def test_place_group_world_similarity_and_roundtrip(tmp_path):
     """`place_group` fits one citywide `Similarity` (including rotated scans) and round-trips `placement-<S>.json`."""
@@ -599,8 +584,8 @@ def test_place_group_world_similarity_and_roundtrip(tmp_path):
     # Verify placement-<series>.json round-trip via load_placement
     grp = {"sheets": ["1", "2"], "edges": [], "M": M_join, "world": wg, "stats": {}}
     S_w = {"series": "synw", "M": M_join, "world": wg["world"], "groups": [grp], "not_joined": {},
-           "failed_pairs": {}, "labels": {"1": "1", "2": "2"}, "edges": [], "way_up_quarters": k_by, "evidence": "lines"}
-    run._write_reports(tmp_path, {"rs": {"1": (1.0, 0.0), "2": (1.0, 0.0)}}, S_w)
+           "failed_pairs": {}, "labels": {"1": "1", "2": "2"}, "evidence": "lines"}
+    run.write_placement(tmp_path, S_w)
     loaded = run.load_placement("synw", out=tmp_path)
     for s in ("1", "2"):
         assert loaded[s].scale_ft_per_px == pytest.approx(wg["world"][s].scale_ft_per_px, rel=1e-6)

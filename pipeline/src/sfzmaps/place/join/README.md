@@ -6,7 +6,7 @@ Stitches the individual scanned sheets of a historic zoning-map series into a si
 uv run --project pipeline python -m sfzmaps.place.join 1980
 ```
 
-Outputs are written to `pipeline/data/place/join/<series>/`: `solve.pkl` (internal + world transforms), `placement-<series>.json` (per-sheet `Similarity` from original scan pixels to EPSG:2227 ft, read via `load_placement`), `sheets-<series>.csv`, `pairs-<series>.csv`, `mosaic-<series>.jpg` (blended scans), `seams-<series>.jpg` (two-color street overlap check), and `world-<series>.jpg` (joined streets over modern SF streets).
+Outputs are written to `pipeline/data/place/join/<series>/`: `placement-<series>.json` (per-sheet `Similarity` from original scan pixels to EPSG:2227 ft, read via `load_placement`), `mosaic-<series>.jpg` (blended scans), and `world-<series>.jpg` (joined streets over modern SF streets).
 
 ## How It Works
 
@@ -35,7 +35,7 @@ To handle all 22 series cleanly without hand-picking control points or distortin
 
 ## Code Layout
 
-- **[run.py](run.py)** — Start here. Linear top-to-bottom orchestration (`join_series`), input loading, CSV/JSON/pickle outputs (`load_placement`), and preview rendering.
+- **[run.py](run.py)** — Start here. Linear top-to-bottom orchestration (`join_series`), input loading, `placement-<series>.json` I/O (`load_placement`), and preview rendering.
 - **[anchor.py](anchor.py)** — Steps 2 & 6: `CityIndex` over `today.npz`, batched FFT + ICP search, neighbour propagation, prior windows, and whole-group world placement (`place_group`).
 - **[match.py](match.py)** — Pairwise matching: 2-D similarity helpers, rotation spectra (`sheet_turn`), `lines` and `frontier` match maps (`pair_at`), and crossing matching (`match_crossings`).
 - **[solve.py](solve.py)** — Global graph solvers: rotation EM (`solve_turns`), evidence selection & contradiction pruning, translation mixture + consensus (`solve_mixture`), and crossing refinement (`solve_held`).
