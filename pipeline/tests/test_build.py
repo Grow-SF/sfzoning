@@ -731,19 +731,16 @@ def test_with_nothing_switched_the_stage_table_is_todays(monkeypatch):          
     assert not any(st.alone for st in t.values())
 
 
-def test_every_other_switched_warp_reads_the_crossings_frame_cuts_and_pages_of_the_series_that_sets_the_resolution():
-    # place.switch.WHOLE_FT_SERIES: its rough starts give every other switched series' whole its resolution
-    t, ref = build.stages(), switch.WHOLE_FT_SERIES
-    own = t[f"warp-{ref}"]
-    assert own.upstream[1:] == ("refdata", "frame", f"streets-{ref}", "place-reference")
-    assert own.reads.count(f"data/streets/{ref}") == 1
-    for s in sorted(switch.SWITCHED - {ref}):
+def test_every_switched_warp_reads_only_its_own_series_and_sheet_neighbours():
+    # coupled crossing-TPS warps each sheet at its own native resolution: no cross-series WHOLE_FT_SERIES dep
+    t = build.stages()
+    for s in sorted(switch.SWITCHED):
         st = t[f"warp-{s}"]
-        assert st.upstream[1:] == ("refdata", "frame", f"streets-{s}", "place-reference", f"streets-{ref}",
-                                   own.upstream[0])
-        assert {f"data/streets/{ref}", f"data/frame/{ref}", f"data/work/{ref}",
-                f"inputs/{ref}/duplicate_scans.csv"} <= set(st.reads)  # its pages: each frame cut is checked by them
-        assert f"data/streets/{ref}" in build.stage_deps(st)
+        assert st.upstream[1:] == ("frame", f"streets-{s}", "place-reference")
+        assert {f"data/streets/{s}", f"data/frame/{s}", f"data/work/{s}", "data/placeref",
+                "inputs/page_kinds.csv", "inputs/sheet_neighbours.csv", "../pixi.lock"} <= set(st.reads)
+        for other in sorted(switch.SWITCHED - {s}):
+            assert f"data/streets/{other}" not in st.reads
 
 
 def test_switching_1921_adds_the_new_stages_and_changes_only_warp_1921(monkeypatch):
@@ -847,10 +844,9 @@ def test_the_placement_stages_read_and_write_what_their_commands_do():
     assert ref.upstream == ("refdata", "streets-2000-digital-zoning", "warp-2000-digital-zoning", "period-2000-digital")
     assert build.stage_outs(ref) == ["data/placeref"]
     w = t["warp-1921"]
-    assert w.upstream == ("edition-1921", "refdata", "frame", "streets-1921", "place-reference")
-    for r in ("data/streets/1921", "data/frame/1921", "data/work/1921", "data/placeref", "inputs/districts.csv",
-              "inputs/print_turns.csv", "inputs/sheet_anchors.csv",
-              "inputs/1921/duplicate_scans.csv", "../pixi.lock"):
+    assert w.upstream == ("edition-1921", "frame", "streets-1921", "place-reference")
+    for r in ("data/streets/1921", "data/frame/1921", "data/work/1921", "data/placeref", "inputs/page_kinds.csv",
+              "inputs/sheet_neighbours.csv", "inputs/1921/duplicate_scans.csv", "../pixi.lock"):
         assert r in w.reads, r
     assert not any(r.startswith("inputs/1921/") and r != "inputs/1921/duplicate_scans.csv" for r in w.reads)
     assert build.stage_outs(w) == ["data/warp/1921", "data/stitch/1921"]
@@ -908,9 +904,9 @@ def test_streets_and_reference_do_not_depend_on_the_stitch_or_the_warp():
     for n in ("streets-1921", "streets-2000-digital-zoning"):
         deps = build.stage_deps(t[n])
         assert "src/sfzmaps/place/streets.py" in deps and "src/sfzmaps/place/crossings.py" in deps
-        assert not any(p.endswith(("place/stitch.py", "place/whole.py", "sheetwarp/probabilistic.py")) for p in deps)
+        assert not any(p.endswith(("place/join/warp.py", "place/join/solve.py", "sheetwarp/probabilistic.py")) for p in deps)
     deps = build.stage_deps(t["place-reference"])
-    assert not any(p.endswith(("place/stitch.py", "place/whole.py", "place/stage.py", "place/streets.py"))
+    assert not any(p.endswith(("place/join/warp.py", "place/stage.py", "place/streets.py"))
                    for p in deps)
     # the tile layer and the district readers never run in a placement stage (build.PLACEMENT_NOT_RUN)
     for n in ("streets-1921", "streets-2000-digital-zoning", "place-reference", "warp-1921"):

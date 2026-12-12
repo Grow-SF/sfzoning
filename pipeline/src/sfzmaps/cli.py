@@ -1159,31 +1159,30 @@ def place_series(
     out: Path = typer.Option(None, "--out", help="Write warp/<series>/ and stitch/<series>/ under this folder "
                                                  "(default: the data folder, data/warp and data/stitch)."),
 ) -> None:
-    """Stage warp-<series> for a series placed by the stitch: its sheets' rough starts, ties, joint stitch and the one
-    warp of the stitched whole (one exclusive GPU turn), then each sheet's files in today's per-sheet format
-    (warp/<series>/<sheet>/) and the record (stitch/<series>/). One line per sheet; exit status 1, writing nothing, on
-    a refusal (named: a sheet whose crossings are missing or made from another frame cut, a missing district or
-    reference, a fit that cannot be used).  $0."""
+    """Stage warp-<series>: join a series' sheets and warp them together with coupled crossing-TPS
+    into warp/<series>/<sheet>/ and stitch/<series>/ (CPU, $0)."""
     import logging
 
-    from sfzmaps.place import stage, switch
+    from sfzmaps.place import stage
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    kwargs = {"out_root": out} if out is not None else {}                                  # else the stage's own
-    kwargs["whole_from"] = switch.WHOLE_FT_SERIES          # the series whose whole's resolution every whole has
+    kwargs = {"out_root": out} if out is not None else {}
     try:
         got = stage.place_series(series, **kwargs)
     except ValueError as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from None
+    def _ft(v) -> str:
+        return f"{v} ft" if v is not None else "n/a"
+
     for sid, s in got["sheets"].items():
-        typer.echo(f"{sid}: pick {s['pick']} of {s['candidates']}; {s['ties']} ties"
-                   f"{' (untied: its rough start)' if s['untied'] else ''}; pad {s['pad_px']} px; grid "
-                   f"{s['grid_spacing_px']:.2f} px ({s['error_px']:.3f} px off at most); {s['seconds']:.0f} s")
-    stages = ", ".join(f"{r['steps']}" for r in got["whole_stages"])
-    typer.echo(f"{got['ties']} ties; untied: {', '.join(got['untied']) or 'none'}; the whole's warp settled in every "
-               f"stage (steps {stages})")
-    typer.echo("seconds: " + ", ".join(f"{k} {v:.0f}" for k, v in got["seconds"].items())
-               + f"; total {sum(got['seconds'].values()):.0f}")
+        typer.echo(f"{sid}: pad {s['pad_px']} px; world med {_ft(s['world_med_ft'])} ({s['n_world_ties']} ties); "
+                   f"{s['seconds']:.1f} s")
+    st = got["stats"]
+    typer.echo(f"coupled warp ({st['n_sheets']} sheets): seam med {_ft(st['seam_med_ft'])} "
+               f"(p90 {_ft(st['seam_p90_ft'])}, {st['n_seam_ties']} ties); "
+               f"world med {_ft(st['world_med_ft'])} (p90 {_ft(st['world_p90_ft'])}, {st['n_world_ties']} ties)")
+    typer.echo("seconds: " + ", ".join(f"{k} {v:.1f}" for k, v in got["seconds"].items())
+               + f"; total {sum(got['seconds'].values()):.1f}")
     typer.echo(f"-> {got['warp']}, {got['record']}")
 
 
@@ -1209,7 +1208,7 @@ def place_look(
     warped paper on today's map with today's block outlines bright red and bold on top, under a title saying RESULT
     and what to look at.  With --before (and --after): at each --place, the published layer as the site serves it,
     today's beside the new placement's on the same ground and zoom, outlines a quarter of the root's measured street
-    (stitch/<series>/whole/fit.json), an orange ring where the two differ most visibly (<place>.jpg; <place>-today.jpg
+    (stitch/<series>/warp.json), an orange ring where the two differ most visibly (<place>.jpg; <place>-today.jpg
     without --after).  Without --out, each series' pictures go to their own folder
     (data/place/stitch-pipeline/look/<label>/<series>/, or .../look/published-<layer>/<series>/ with --before).
     Prints each picture's path.  $0."""
@@ -1226,11 +1225,7 @@ def place_look(
             if any("=" not in p for p in place):
                 raise ValueError(f"--place takes NAME=GROUND, not {next(p for p in place if '=' not in p)!r}")
             places = [(n.strip(), look.ground_box(g.strip())) for n, g in (p.split("=", 1) for p in place)]
-            fit = root / "stitch" / series / "whole" / "fit.json"
-            if not fit.is_file():
-                raise ValueError(f"{fit}: no measured street for the outlines' width (run warp-{series}, or give "
-                                 "--root a placement folder)")
-            street_ft = float(json.loads(fit.read_text())["street_ft"])
+            street_ft = look.measured_street_ft(root, series)
             out = Path(out) if out is not None else (config.DATA_DIR / "place" / "stitch-pipeline" / "look"
                                                      / f"published-{look.tile_layer(before)}" / series)
             written = look.published_pictures(series, before, after, places, street_ft, out)

@@ -7,8 +7,6 @@ import cv2
 import numpy as np
 from scipy.special import expit
 
-from sfzmaps.place import fingerprint
-
 from . import anchor, match
 
 SIGMA2_FLOOR = 1.0  # Minimum translation variance (working px^2)
@@ -30,7 +28,7 @@ def solve_turns(g, meas: dict, lab: dict):
     keys = [e for e in meas if e[0] in g and e[1] in g]
     notes = []
     if not free or not keys:
-        return out, math.radians(fingerprint.D_THETA), {}, notes
+        return out, math.radians(match.D_THETA), {}, notes
 
     col = {s: i for i, s in enumerate(free)}
     A = np.zeros((len(keys), len(free)))
@@ -43,7 +41,7 @@ def solve_turns(g, meas: dict, lab: dict):
             A[i, col[a]] = -1.0
         bt[i], hv[i] = meas[(a, b)][:2]
 
-    dth = fingerprint.D_THETA
+    dth = match.D_THETA
     span_rad = math.radians(2.0 * match.TURN_MAX_DEG)
     floor2 = math.radians(dth / 2.0) ** 2
     rows = {e: np.asarray(meas[e][2], float) for e in keys} if has_rows else {}
@@ -226,11 +224,7 @@ def prune_contradicted_priors(res_l: dict, priors: dict, anchors: dict, lab: dic
     if not bad_edges:
         return dict(priors)
 
-    n_tot: dict[str, int] = {}
-    for a, b in priors:
-        n_tot[a], n_tot[b] = n_tot.get(a, 0) + 1, n_tot.get(b, 0) + 1
-
-    # Greedy hitting set: drop the sheet explaining the most contradictions (tie-break by share, then lower GLRT LLR)
+    # Greedy hitting set: drop the sheet explaining the most contradictions (tie-break by lower GLRT LLR)
     rem, dropped = set(bad_edges), set()
     while rem:
         n_rem: dict[str, int] = {}
@@ -240,7 +234,7 @@ def prune_contradicted_priors(res_l: dict, priors: dict, anchors: dict, lab: dic
         def _key(u: str):
             anc = anchors.get(u)
             conf = float(anc.llr) if (anc is not None and anc.llr > 0.0) else ((anc.n_in / max(anc.med_ft, 1.0)) if anc else 0.0)
-            return (n_rem[u], n_rem[u] / max(n_tot.get(u, 1), 1), -conf, u)
+            return (n_rem[u], -conf, u)
 
         victim = max(n_rem, key=_key)
         dropped.add(victim)
@@ -472,6 +466,11 @@ def _consensus_cuts(sheets, keys, world, w, res, mean_s, rs, blur_sigma: float):
             repaired.append(k)
     if len(repaired) <= max(sup_old, 1):
         return world, [], []
+    # Do not accept a cut shift that breaks more `today.npz`-windowed edges than it repairs
+    win_old = sum(1 for k in cut_edges if w[k] >= 0.5 and res[k].get("windowed"))
+    win_new = sum(1 for k in repaired if res[k].get("windowed"))
+    if win_new < win_old:
+        return world, [], []
     for s in small:
         world[s] = (world[s][0], world[s][1], np.asarray(world[s][2], float) + dt)
     t_root = np.asarray(world[root][2], float)
@@ -504,7 +503,12 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma: float):
                     stack.append(nb)
         comps.append(comp)
     core = max(comps, key=lambda c: (len(c), root in c))
-    conflicted = [s for s in sheets if (s not in core and inc[s]) or any(w[k] < 0.5 for _, k in inc[s])]
+    # Do not let coarse 2-D consensus move sheets whose incident edges already carry `today.npz` prior windows
+    conflicted = [
+        s for s in sheets
+        if ((s not in core and inc[s]) or any(w[k] < 0.5 for _, k in inc[s]))
+        and not any(res[k].get("windowed") for _, k in inc[s])
+    ]
     if not conflicted:
         return world, []
     anchored = {s for s in core if inlier_n[s] > 0 and s not in conflicted}

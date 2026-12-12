@@ -16,8 +16,7 @@ import numpy as np
 from PIL import Image
 
 from sfzmaps import config
-from sfzmaps.place import crossings, fingerprint, placeref, rough
-from sfzmaps.place import inputs as place_inputs
+from sfzmaps.place import crossings, inputs as place_inputs, placeref
 from sfzmaps.place.similarity import Similarity
 from sfzmaps.place.streets import series_sheets
 
@@ -81,7 +80,7 @@ def labels(series: str, sheets: list[str]) -> dict[str, str]:
 
 def quarter(sid: str) -> int:
     """Counter-clockwise quarter turns (`np.rot90`) that orient a scan north-up."""
-    return int(round(rough.way_up(sid) / (math.pi / 2)))
+    return int(round(place_inputs.way_up(sid) / (math.pi / 2)))
 
 
 def north_up(arr: np.ndarray, k: int) -> np.ndarray:
@@ -232,7 +231,7 @@ def _join_group(g: list[str], P: dict, sheet_data: dict, ex, T: dict) -> dict:
                     if r_m > 0 and r_h > 0:
                         dls.append(abs(math.log(r_m / r_h)))
                 if dls:
-                    s_size_g = max(1.4826 * float(np.median(dls)), fingerprint.D_RHO)
+                    s_size_g = max(1.4826 * float(np.median(dls)), match.D_RHO)
         if rnd == ROUNDS:
             break
         # Check connectivity before running the global crossing solve
@@ -314,7 +313,7 @@ def join_series(series: str, out: Path | None = None, previews: bool = True) -> 
             s_rots.append(sr_g)
             for n in notes:
                 print("  " + n, flush=True)
-        s_rot = float(np.median(s_rots)) if s_rots else math.radians(fingerprint.D_THETA)
+        s_rot = float(np.median(s_rots)) if s_rots else math.radians(match.D_THETA)
         T["rotations"] = time.perf_counter() - t0
 
         # Step 2: coarse global prior against today.npz
@@ -373,7 +372,7 @@ def join_series(series: str, out: Path | None = None, previews: bool = True) -> 
             if s not in in_group:
                 not_joined[s] = "every pair failed"
         P = {"edges": edges, "ds": ds, "pics": pics, "results": results,
-             "rs": rs, "s_rot": s_rot, "s_size": fingerprint.D_RHO}
+             "rs": rs, "s_rot": s_rot, "s_size": match.D_RHO}
         G = [_join_group(g, P, sheet_data, ex, T) for g in gs]
         M = {s: m for r in G for s, m in r["M"].items()}
 
@@ -469,7 +468,7 @@ def render_previews(series: str, out: Path, gs, M: dict, lab: dict, sheet_data: 
 
     def _outline(s):
         keep = sheet_data[s][0]
-        poly = rough.kept_outline(keep)
+        poly = place_inputs.kept_outline(keep)
         if poly.geom_type != "Polygon":
             poly = max(poly.geoms, key=lambda g: g.area)
         return s, keep.shape, np.asarray(poly.exterior.coords), np.asarray(poly.centroid.coords[0])

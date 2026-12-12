@@ -21,7 +21,7 @@ from PIL import Image
 from sfzmaps import config
 from sfzmaps.place import crossings, placeref, reference
 from sfzmaps.place.crossings import Crossings
-from sfzmaps.place.fingerprint import apply
+from sfzmaps.place.reference import apply
 from sfzmaps.place.placeref import Allowances, City
 from sfzmaps.transform import GCP, Correction, SheetTransform
 

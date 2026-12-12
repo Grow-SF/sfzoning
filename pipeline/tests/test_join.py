@@ -13,7 +13,6 @@ import numpy as np
 import pytest
 
 from sfzmaps import config
-from sfzmaps.place import fingerprint
 from sfzmaps.place import streets as place_streets
 from sfzmaps.place.join import anchor, match, run, solve
 
@@ -36,7 +35,7 @@ def _rotate_image(img: np.ndarray, deg_ccw: float) -> tuple[np.ndarray, np.ndarr
 
 
 def _curve_with_peaks(peaks: list[tuple[float, float]], bg: float = 0.05, width_deg: float = 1.5) -> np.ndarray:
-    dth = fingerprint.D_THETA
+    dth = match.D_THETA
     nt = int(round(180.0 / dth))
     angs = (np.arange(nt) * dth + 90.0) % 180.0 - 90.0
     row = np.full(nt, bg, dtype=np.float64)
@@ -593,7 +592,7 @@ def test_place_group_world_similarity_and_roundtrip(tmp_path):
         assert np.allclose(loaded[s].shift_ft, wg["world"][s].shift_ft, atol=1e-4)
 
     # Empty-anchors fallback on a 47.25-deg rotated sheet + a 0-crossing sheet recovers the whole group
-    cr_rot, M_rot = _cut_sheet_from_city(idx.t_xy, (5993000.0, 6002000.0, -2108000.0, -2097000.0), 3.60, 47.25, shp_nu, rng)
+    cr_rot, M_rot = _cut_sheet_from_city(idx.t_xy, (5985000.0, 5994000.0, -2117000.0, -2106000.0), 3.60, 47.25, shp_nu, rng)
     wg_fb = anchor.place_group(
         ["r", "empty"], {"r": np.eye(3), "empty": np.eye(3)},
         {"r": cr_rot, "empty": np.zeros((0, 2))},

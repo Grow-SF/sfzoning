@@ -321,7 +321,7 @@ def _placement_stages(owner: dict[str, str]) -> dict[str, Stage]:
     placed_series()`: the switched ones and the training series), each placed series' finder reads and street
     crossings (`streets-<S>`), the reference measured on the training series (`place-reference`), and each switched
     series' placement (`warp-<S>`, in place of its per-sheet warp stage: its downstream keeps the name).  The three
-    that take an exclusive GPU turn in their command (`frame`, `streets-<S>`, `warp-<S>`) run `alone`, so a build runs
+    that take an exclusive GPU turn or all CPU cores (`frame`, `streets-<S>`, `warp-<S>`) run `alone`, so a build runs
     no two of them at once, and a switched series' `warp-<S>` has every core for its composites (one worker per core,
     `place.stage.place_series`).  Each stage's code is its entry module's import closure (the file formats,
     `place.crossings` and `place.placeref`, hold no measuring code, so the finder's reads never depend on the stitch or
@@ -357,28 +357,14 @@ def _placement_stages(owner: dict[str, str]) -> dict[str, Stage]:
         reads=("data/ref", f"data/streets/{train}", f"data/frame/{train}", f"data/work/{train}", f"data/warp/{train}",
                *_present(f"inputs/{train}/duplicate_scans.csv")),
         writes=("data/placeref",), code=("sfzmaps.place.reference",), cut=PLACEMENT_NOT_RUN)
-    ref = switch.WHOLE_FT_SERIES
-    if ref not in switch.SWITCHED:
-        raise ValueError(f"{ref} sets every switched series' whole's resolution (place.switch.WHOLE_FT_SERIES) but "
-                         "is not switched (place.switch.SWITCHED)")
     for s in sorted(switch.SWITCHED):
-        # every other series' whole is warped at the resolution of ref's (`place.stage.whole_resolution`): ref's
-        # crossings and frame cuts (its rough starts), and its pages' size (the frame cut is checked against it)
-        by_ref = s != ref
         out[f"warp-{s}"] = Stage(
-            f"warp-{s}", (), (), (owner[s], "refdata", "frame", f"streets-{s}", "place-reference",
-                                  *((f"streets-{ref}", owner[ref]) if by_ref else ())),
+            f"warp-{s}", (), (), (owner[s], "frame", f"streets-{s}", "place-reference"),
             command=("place", "series", s),
-            # of the series' inputs folder, what the placement reads: its duplicate scans and its page patches
-            # (`reading.load_page`, the warp of each sheet's scan); the pinned tools, as the per-sheet warp's stage
-            # (each sheet's scan is warped by the pixi environment's gdalwarp)
-            reads=(f"data/streets/{s}", f"data/frame/{s}", f"data/work/{s}", "data/ref", "data/placeref",
-                   "inputs/page_kinds.csv", "inputs/districts.csv", "inputs/print_turns.csv",
-                   "inputs/sheet_anchors.csv",  # only the spread round the rough starts (`place.rough.start_spread`)
+            reads=(f"data/streets/{s}", f"data/frame/{s}", f"data/work/{s}", "data/placeref",
+                   "inputs/page_kinds.csv", "inputs/sheet_neighbours.csv",
                    *_present(f"inputs/{s}/duplicate_scans.csv", f"inputs/{s}/pages"),
-                   *((f"data/streets/{ref}", f"data/frame/{ref}", f"data/work/{ref}",
-                      *_present(f"inputs/{ref}/duplicate_scans.csv"))
-                     if by_ref else ()), "../pixi.toml", "../pixi.lock"),
+                   "../pixi.toml", "../pixi.lock"),
             writes=(f"data/warp/{s}", f"data/stitch/{s}"), code=("sfzmaps.place.stage",), cut=PLACEMENT_NOT_RUN,
             alone=True)
         out[f"publish-{s}"] = publish_tiles_stage(s, owner)

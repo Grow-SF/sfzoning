@@ -12,9 +12,9 @@ import numpy as np
 from scipy import fft as sfft, ndimage
 from scipy.spatial import cKDTree
 
-from sfzmaps.place import fingerprint
-
 WORKERS = 1          # One FFT thread per pair (pairs run across a thread pool)
+D_THETA = 0.5        # Angle step in log-polar rotation spectra (degrees)
+D_RHO = 0.005        # Log-frequency step in log-polar spectra (~0.5%)
 FADE = 0.5           # Taper rotation weights to zero halfway across each sheet
 TURN_MAX_DEG = 60.0  # North-up pairs stay inside +-60 deg (keeps ~48 deg diagonals, rejects +-90 aliases)
 LOW_CELLS = 4.0      # Lowest spatial frequency compared in log-polar rotation spectra
@@ -154,24 +154,47 @@ def _faded_power(pic: np.ndarray, mask: np.ndarray, phi_cw: float, side: str):
     return np.abs(np.fft.fftshift(np.fft.fft2(a, s=(sz, sz)))) ** 2, sz
 
 
+def _log_polar(P: np.ndarray, n: int, rho: np.ndarray, theta: np.ndarray) -> np.ndarray:
+    """Resample `sqrt(P)` on `(rho, theta)` and normalize each frequency ring by its angular median."""
+    f = np.exp(rho)[:, None] * n
+    rows, cols = n / 2 + f * np.sin(theta)[None], n / 2 + f * np.cos(theta)[None]
+    A = np.sqrt(ndimage.map_coordinates(P, [rows, cols], order=1, mode="constant"))
+    A = A / np.maximum(np.median(A, 1, keepdims=True), 1e-12) - 1.0
+    return np.clip(A, 0.0, None)
+
+
+def _log_polar_surface(LPs: np.ndarray, LPm: np.ndarray) -> np.ndarray:
+    """Normalized 2-D FFT correlation between two equal-grid log-polar spectra."""
+    n_s, n_m, n_t = len(LPs), len(LPm), LPs.shape[1]
+    Fs2 = np.fft.fft(np.conj(np.fft.rfft(LPs, axis=1)), axis=0)
+    A = np.zeros((n_s, n_t // 2 + 1), complex)
+    A[:n_m] = np.fft.rfft(LPm, axis=1)
+    G = np.fft.ifft(np.conj(np.fft.fft(np.conj(A), axis=0)) * Fs2, axis=0)[:n_s - n_m + 1]
+    C = np.fft.irfft(G, n_t, axis=1)
+    e_s = np.concatenate([[0.0], np.cumsum((LPs ** 2).sum(1))])
+    e_m = float((LPm ** 2).sum())
+    k = np.arange(n_s - n_m + 1)
+    return C / np.sqrt(np.maximum(e_m * (e_s[k + n_m] - e_s[k]), 1e-30))[:, None]
+
+
 def sheet_turn(a, ma, pha, b, mb, phb, side_a, side_b):
     """Measure B's relative rotation on A via log-polar FFT magnitude correlation.
     Returns `(th_rad, {"C": surface, "height": peak_height})`."""
     Pa, na = _faded_power(a, ma, pha, side_a)
     Pb, nb = _faded_power(b, mb, phb, side_b)
-    theta = fingerprint.grids(1)[0]
-    rho = np.arange(math.log(LOW_CELLS / max(na, nb)), math.log(0.5), fingerprint.D_RHO)
+    theta = np.radians(np.arange(0, 180, D_THETA))
+    rho = np.arange(math.log(LOW_CELLS / max(na, nb)), math.log(0.5), D_RHO)
     if len(rho) == 0:
         return 0.0, {"C": np.zeros((1, len(theta)), dtype=np.float32), "height": 0.0}
-    LA = fingerprint.log_polar(Pa, na, 1.0, rho, theta)
-    LB = fingerprint.log_polar(Pb, nb, 1.0, rho, theta)
-    C = fingerprint.surface(LA, LB)
+    LA = _log_polar(Pa, na, rho, theta)
+    LB = _log_polar(Pb, nb, rho, theta)
+    C = _log_polar_surface(LA, LB)
     row = C[0]
     nt = len(row)
-    angs = (np.arange(nt) * fingerprint.D_THETA + 90.0) % 180.0 - 90.0
+    angs = (np.arange(nt) * D_THETA + 90.0) % 180.0 - 90.0
     t = int(np.argmax(np.where(np.abs(angs) <= TURN_MAX_DEG, row, -np.inf)))
     ft = t + parabola(row[(t - 1) % nt], row[t], row[(t + 1) % nt])
-    deg = (ft * fingerprint.D_THETA + 90.0) % 180.0 - 90.0
+    deg = (ft * D_THETA + 90.0) % 180.0 - 90.0
     return -math.radians(deg), {"C": C, "height": float(row[t])}
 
 

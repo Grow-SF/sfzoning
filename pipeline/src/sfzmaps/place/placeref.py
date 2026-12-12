@@ -1,6 +1,6 @@
-"""What the rough start and the stitch read about today's map and the training sheets: today's crossings (`City`), the
+"""What the placement reads about today's map and the training sheets: today's crossings (`City`), the
 allowances measured on the training sheets (`Allowances`) and the warp's stretch spread, and the `data/placeref/`
-files that hold them (design §6). The formats only: what measures them is `place.reference` (stage
+files that hold them. The formats only: what measures them is `place.reference` (stage
 `place-reference`), so a stage that reads these files does not import the finder or the warp.
 
   today.npz        `xy` (n, 2) ft, today's and retired crossings; `status` (n,) fixed-width unicode, "today" or
@@ -17,7 +17,6 @@ Both JSON files are written with sorted keys and nothing time-dependent, so the 
 """
 import json
 import math
-from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -26,7 +25,6 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from sfzmaps import config
-from sfzmaps.place import fingerprint
 from sfzmaps.place.crossings import save_npz
 
 ROOT = config.DATA_DIR / "placeref"
@@ -57,21 +55,11 @@ class Allowances:
     training: tuple[str, ...]
 
     @cached_property
-    def cvec(self) -> Callable:
-        """(core, broad, broad_share) at distances r, from the table's last band (`fingerprint.cells_vec`)."""
-        return fingerprint.cells_vec(self.table)
-
-    @cached_property
     def tol(self) -> float:
         """The vote's key tolerance, ft: 3 x sqrt 2 x the smallest core of the table's last band (the spread of a
         difference of two points, with the inherited factor 3: audit rows 7, 8)."""
         core = min(c["core"] for c in self.table["bands"][-1]["cells"] if "core" in c)
         return 3 * math.sqrt(2) * core                  # inherited: the factor 3 (audit rows 7, 8)
-
-    @cached_property
-    def keep_share(self) -> float:
-        """The share of a sheet's crossings the trimmed crossing fit keeps: 1 - extra (audit row 9)."""
-        return 1 - self.extra
 
 
 def _write_json(path: Path, doc: dict) -> None:

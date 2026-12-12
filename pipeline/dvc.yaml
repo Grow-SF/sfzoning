@@ -1997,13 +1997,8 @@ stages:
     deps:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
-      - src/sfzmaps/districts/__init__.py
-      - src/sfzmaps/districts/lots.py
-      - src/sfzmaps/districts/read.py
-      - src/sfzmaps/districts/series.py
       - src/sfzmaps/place/__init__.py
       - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/fingerprint.py
       - src/sfzmaps/place/inputs.py
       - src/sfzmaps/place/placeref.py
       - src/sfzmaps/place/reference.py
@@ -2053,28 +2048,22 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/compose.py
-      - src/sfzmaps/place/composeworker.py
       - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/finefit.py
-      - src/sfzmaps/place/fingerprint.py
       - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/pairs.py
+      - src/sfzmaps/place/join/__init__.py
+      - src/sfzmaps/place/join/anchor.py
+      - src/sfzmaps/place/join/match.py
+      - src/sfzmaps/place/join/run.py
+      - src/sfzmaps/place/join/solve.py
+      - src/sfzmaps/place/join/warp.py
       - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/rough.py
-      - src/sfzmaps/place/seam.py
       - src/sfzmaps/place/similarity.py
       - src/sfzmaps/place/stage.py
-      - src/sfzmaps/place/stitch.py
-      - src/sfzmaps/place/stitched.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warpkind.py
-      - src/sfzmaps/place/whole.py
       - src/sfzmaps/reading.py
       - src/sfzmaps/sheetwarp/__init__.py
       - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/device.py
-      - src/sfzmaps/sheetwarp/probabilistic.py
       - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/sheetwarp/targets.py
       - src/sfzmaps/solver/__init__.py
@@ -2095,12 +2084,9 @@ stages:
       - data/streets/1921
       - data/frame/1921
       - data/work/1921
-      - data/ref
       - data/placeref
       - inputs/page_kinds.csv
-      - inputs/districts.csv
-      - inputs/print_turns.csv
-      - inputs/sheet_anchors.csv
+      - inputs/sheet_neighbours.csv
       - inputs/1921/duplicate_scans.csv
       - ../pixi.toml
       - ../pixi.lock
@@ -2215,28 +2201,22 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/compose.py
-      - src/sfzmaps/place/composeworker.py
       - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/finefit.py
-      - src/sfzmaps/place/fingerprint.py
       - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/pairs.py
+      - src/sfzmaps/place/join/__init__.py
+      - src/sfzmaps/place/join/anchor.py
+      - src/sfzmaps/place/join/match.py
+      - src/sfzmaps/place/join/run.py
+      - src/sfzmaps/place/join/solve.py
+      - src/sfzmaps/place/join/warp.py
       - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/rough.py
-      - src/sfzmaps/place/seam.py
       - src/sfzmaps/place/similarity.py
       - src/sfzmaps/place/stage.py
-      - src/sfzmaps/place/stitch.py
-      - src/sfzmaps/place/stitched.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warpkind.py
-      - src/sfzmaps/place/whole.py
       - src/sfzmaps/reading.py
       - src/sfzmaps/sheetwarp/__init__.py
       - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/device.py
-      - src/sfzmaps/sheetwarp/probabilistic.py
       - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/sheetwarp/targets.py
       - src/sfzmaps/solver/__init__.py
@@ -2257,17 +2237,10 @@ stages:
       - data/streets/1929
       - data/frame/1929
       - data/work/1929
-      - data/ref
       - data/placeref
       - inputs/page_kinds.csv
-      - inputs/districts.csv
-      - inputs/print_turns.csv
-      - inputs/sheet_anchors.csv
+      - inputs/sheet_neighbours.csv
       - inputs/1929/duplicate_scans.csv
-      - data/streets/1921
-      - data/frame/1921
-      - data/work/1921
-      - inputs/1921/duplicate_scans.csv
       - ../pixi.toml
       - ../pixi.lock
     outs:
@@ -2381,28 +2354,22 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/compose.py
-      - src/sfzmaps/place/composeworker.py
       - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/finefit.py
-      - src/sfzmaps/place/fingerprint.py
       - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/pairs.py
+      - src/sfzmaps/place/join/__init__.py
+      - src/sfzmaps/place/join/anchor.py
+      - src/sfzmaps/place/join/match.py
+      - src/sfzmaps/place/join/run.py
+      - src/sfzmaps/place/join/solve.py
+      - src/sfzmaps/place/join/warp.py
       - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/rough.py
-      - src/sfzmaps/place/seam.py
       - src/sfzmaps/place/similarity.py
       - src/sfzmaps/place/stage.py
-      - src/sfzmaps/place/stitch.py
-      - src/sfzmaps/place/stitched.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warpkind.py
-      - src/sfzmaps/place/whole.py
       - src/sfzmaps/reading.py
       - src/sfzmaps/sheetwarp/__init__.py
       - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/device.py
-      - src/sfzmaps/sheetwarp/probabilistic.py
       - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/sheetwarp/targets.py
       - src/sfzmaps/solver/__init__.py
@@ -2423,17 +2390,10 @@ stages:
       - data/streets/1935
       - data/frame/1935
       - data/work/1935
-      - data/ref
       - data/placeref
       - inputs/page_kinds.csv
-      - inputs/districts.csv
-      - inputs/print_turns.csv
-      - inputs/sheet_anchors.csv
+      - inputs/sheet_neighbours.csv
       - inputs/1935/duplicate_scans.csv
-      - data/streets/1921
-      - data/frame/1921
-      - data/work/1921
-      - inputs/1921/duplicate_scans.csv
       - ../pixi.toml
       - ../pixi.lock
     outs:
@@ -2547,28 +2507,22 @@ stages:
       - src/sfzmaps/llm.py
       - src/sfzmaps/pages.py
       - src/sfzmaps/place/__init__.py
-      - src/sfzmaps/place/compose.py
-      - src/sfzmaps/place/composeworker.py
       - src/sfzmaps/place/crossings.py
-      - src/sfzmaps/place/finefit.py
-      - src/sfzmaps/place/fingerprint.py
       - src/sfzmaps/place/inputs.py
-      - src/sfzmaps/place/pairs.py
+      - src/sfzmaps/place/join/__init__.py
+      - src/sfzmaps/place/join/anchor.py
+      - src/sfzmaps/place/join/match.py
+      - src/sfzmaps/place/join/run.py
+      - src/sfzmaps/place/join/solve.py
+      - src/sfzmaps/place/join/warp.py
       - src/sfzmaps/place/placeref.py
-      - src/sfzmaps/place/rough.py
-      - src/sfzmaps/place/seam.py
       - src/sfzmaps/place/similarity.py
       - src/sfzmaps/place/stage.py
-      - src/sfzmaps/place/stitch.py
-      - src/sfzmaps/place/stitched.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warpkind.py
-      - src/sfzmaps/place/whole.py
       - src/sfzmaps/reading.py
       - src/sfzmaps/sheetwarp/__init__.py
       - src/sfzmaps/sheetwarp/apply.py
-      - src/sfzmaps/sheetwarp/device.py
-      - src/sfzmaps/sheetwarp/probabilistic.py
       - src/sfzmaps/sheetwarp/sheet.py
       - src/sfzmaps/sheetwarp/targets.py
       - src/sfzmaps/solver/__init__.py
@@ -2589,16 +2543,9 @@ stages:
       - data/streets/1948
       - data/frame/1948
       - data/work/1948
-      - data/ref
       - data/placeref
       - inputs/page_kinds.csv
-      - inputs/districts.csv
-      - inputs/print_turns.csv
-      - inputs/sheet_anchors.csv
-      - data/streets/1921
-      - data/frame/1921
-      - data/work/1921
-      - inputs/1921/duplicate_scans.csv
+      - inputs/sheet_neighbours.csv
       - ../pixi.toml
       - ../pixi.lock
     outs:

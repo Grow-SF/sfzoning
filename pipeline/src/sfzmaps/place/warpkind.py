@@ -2,7 +2,7 @@
 no reading of pages or placements beyond that one key).
 
 A series placed by the stitch (`place.stage`, stage `warp-<series>` of a switched series) writes `"placement":
-STITCHED` into each sheet's `transform.json` (`place.compose.KIND`, kept equal by a test); its `correction.npz` is a
+STITCHED` into each sheet's `transform.json` (`place.join.warp.KIND`); its `correction.npz` is a
 dense grid of the composite placement, not the warp's own fit of that sheet. Measurements that read today's per-sheet
 warp as the truth or as the warp's own behaviour (the reference's allowances and stretch) must not read such a
 folder: `refuse_stitched` says so by name.

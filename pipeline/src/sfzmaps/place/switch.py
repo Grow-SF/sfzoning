@@ -18,13 +18,6 @@ from sfzmaps import config
 # engineering: the switch itself (design §2): the series placed by the stitch; 1921 first, then the owner's next
 # series up through 1948 (2026-12-01), each shown on the map for his approval
 SWITCHED: frozenset[str] = frozenset({"1921", "1929", "1935", "1948"})
-# decision (the coordinator's, 2026-12-01, so the build can run: at its own resolution 1929's whole needs about 97 GB,
-# more than this machine's 64 GB): every switched series' stitched whole is warped at ONE ground resolution, the one
-# this series' whole has by its own rule (`whole.frame_ft` over its sheets' rough starts, computed at run time by
-# `place.stage.whole_resolution`); this series' own whole is placed as before.  `sfzmaps place series` hands it to
-# the stage (the stage's code does not import this module); `build._placement_stages` declares its crossings and
-# frame cuts as every other switched series' `warp-<S>` inputs.  It must be in SWITCHED (a test keeps it there).
-WHOLE_FT_SERIES = "1921"
 # measure-definition: the map the reference's allowances and stretch are measured on, with data/warp as truth (design
 # call 7); the same series as `place.reference.TRAINING_SERIES` (a test keeps them equal)
 TRAINING_SERIES = "2000-digital-zoning"
