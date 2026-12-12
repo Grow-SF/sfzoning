@@ -24,7 +24,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 from sfzmaps import config
-from sfzmaps.place import crossings, placeref, rough
+from sfzmaps.place import crossings, inputs as place_inputs, placeref
 from sfzmaps.place.join import run as join_run, warp as coupled_warp
 from sfzmaps.place.streets import frame_cut_path, series_sheets, sha256
 
@@ -71,7 +71,7 @@ def _checked_sheets(series: str) -> list[str]:
         raise ValueError(f"{series}: no map sheet in inputs/page_kinds.csv (less its duplicate scans); nothing placed")
     require_inputs(series, sheets)
     for sid in (f"{series}/{s}" for s in sheets):
-        rough.way_up(sid)                                           # MissingWayUp names page_kinds.csv `way_up`
+        place_inputs.way_up(sid)                                    # MissingWayUp names page_kinds.csv `way_up`
     return sheets
 
 

@@ -37,9 +37,27 @@ from skimage.filters import threshold_otsu
 from sfzmaps import config
 from sfzmaps.place import crossings, inputs, placeref, warpkind
 from sfzmaps.place.crossings import Crossings
-from sfzmaps.place.fingerprint import apply, similarity
 from sfzmaps.place.placeref import Allowances, City
 from sfzmaps.transform import Correction, SheetTransform
+
+
+def similarity(P: np.ndarray, W: np.ndarray, w: np.ndarray | None = None) -> tuple[float, float, np.ndarray]:
+    """Least-squares s, theta, t with W ~ s R(theta) P + t (no reflection), points weighted by w."""
+    w = np.ones(len(P)) if w is None else np.asarray(w, float)
+    w = w / w.sum()
+    mp, mw = (P * w[:, None]).sum(0), (W * w[:, None]).sum(0)
+    p, q = P - mp, W - mw
+    a = (w * (p * q).sum(1)).sum()
+    b = (w * (p[:, 0] * q[:, 1] - p[:, 1] * q[:, 0])).sum()
+    th = math.atan2(b, a)
+    s = math.hypot(a, b) / (w * (p * p).sum(1)).sum()
+    R = np.array([[math.cos(th), -math.sin(th)], [math.sin(th), math.cos(th)]])
+    return s, th, mw - s * (R @ mp)
+
+
+def apply(s: float, th: float, t: np.ndarray, P: np.ndarray) -> np.ndarray:
+    R = np.array([[math.cos(th), -math.sin(th)], [math.sin(th), math.cos(th)]])
+    return s * (np.asarray(P, float) @ R.T) + t
 
 log = logging.getLogger(__name__)
 
@@ -401,7 +419,7 @@ def measure_allowances(city: City | None = None, streets_root: Path | None = Non
     the record `placeref.save_allowances` writes beside them (`truth` relative to `config.DATA_DIR`, `found`,
     `real`, `fd`; how the EM fits stopped, `fd_stop` and `em_stops` per cell; and `band_edges_ft`, every code size
     `bands_for` gives). The table measures and holds only the last of those bands, the one every reader takes
-    (`fingerprint.cells_vec`, `Allowances.tol`), from its own rng seeded TABLE_SEED."""
+    (`placeref.cells_vec`, `Allowances.tol`), from its own rng seeded TABLE_SEED."""
     if len(ALLOWANCE_SHEETS) != 1:
         raise ValueError(f"measure_allowances measures one sheet; ALLOWANCE_SHEETS holds {len(ALLOWANCE_SHEETS)} "
                          "(pooling several sheets is Phase 4's fit, design §13 rows 33, 34)")

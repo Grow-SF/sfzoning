@@ -1208,7 +1208,7 @@ def place_look(
     warped paper on today's map with today's block outlines bright red and bold on top, under a title saying RESULT
     and what to look at.  With --before (and --after): at each --place, the published layer as the site serves it,
     today's beside the new placement's on the same ground and zoom, outlines a quarter of the root's measured street
-    (stitch/<series>/whole/fit.json), an orange ring where the two differ most visibly (<place>.jpg; <place>-today.jpg
+    (stitch/<series>/warp.json), an orange ring where the two differ most visibly (<place>.jpg; <place>-today.jpg
     without --after).  Without --out, each series' pictures go to their own folder
     (data/place/stitch-pipeline/look/<label>/<series>/, or .../look/published-<layer>/<series>/ with --before).
     Prints each picture's path.  $0."""

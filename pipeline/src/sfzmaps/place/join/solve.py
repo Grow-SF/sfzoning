@@ -7,8 +7,6 @@ import cv2
 import numpy as np
 from scipy.special import expit
 
-from sfzmaps.place import fingerprint
-
 from . import anchor, match
 
 SIGMA2_FLOOR = 1.0  # Minimum translation variance (working px^2)
@@ -30,7 +28,7 @@ def solve_turns(g, meas: dict, lab: dict):
     keys = [e for e in meas if e[0] in g and e[1] in g]
     notes = []
     if not free or not keys:
-        return out, math.radians(fingerprint.D_THETA), {}, notes
+        return out, math.radians(match.D_THETA), {}, notes
 
     col = {s: i for i, s in enumerate(free)}
     A = np.zeros((len(keys), len(free)))
@@ -43,7 +41,7 @@ def solve_turns(g, meas: dict, lab: dict):
             A[i, col[a]] = -1.0
         bt[i], hv[i] = meas[(a, b)][:2]
 
-    dth = fingerprint.D_THETA
+    dth = match.D_THETA
     span_rad = math.radians(2.0 * match.TURN_MAX_DEG)
     floor2 = math.radians(dth / 2.0) ** 2
     rows = {e: np.asarray(meas[e][2], float) for e in keys} if has_rows else {}

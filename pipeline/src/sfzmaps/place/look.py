@@ -322,8 +322,8 @@ def district_box_ft(name: str) -> tuple[float, float, float, float]:
     """an inputs/districts.csv box in EPSG:2227 ft (x0, y0, x1, y1)"""
     from pyproj import Transformer
 
-    from sfzmaps.place import rough
-    w, s, e, n = rough.names()[name]
+    from sfzmaps.place import inputs as place_inputs
+    w, s, e, n = place_inputs.names()[name]
     xs, ys = Transformer.from_crs("EPSG:4326", "EPSG:2227", always_xy=True).transform([w, w, e, e], [s, n, s, n])
     return min(xs), min(ys), max(xs), max(ys)
 
@@ -333,8 +333,8 @@ def sheet_name(series: str, sheet: str, seen: shapely.Geometry | None = None) ->
     (inputs/districts.csv's `covers`, up to the first comma), the last six figures of its id in brackets.  With `seen`
     (the part of the sheet a picture shows, world ft), the two whose district boxes cover most of it; else, or when
     none falls in it, the row's first two."""
-    from sfzmaps.place import rough
-    ann = rough.annotations().get(f"{series}/{sheet}", [])
+    from sfzmaps.place import inputs as place_inputs
+    ann = place_inputs.annotations().get(f"{series}/{sheet}", [])
     with open(config.INPUTS_DIR / "districts.csv", newline="") as f:
         covers = {r["district"]: r["covers"].split(",")[0].strip() for r in csv.DictReader(f)}
     names = [n for n in ann if n in covers]
@@ -630,8 +630,8 @@ def ground_box(where: str) -> tuple[float, float, float, float]:
             return tuple(float(v) for v in parts)
         except ValueError:
             pass
-    from sfzmaps.place import rough
-    known = rough.names()
+    from sfzmaps.place import inputs as place_inputs
+    known = place_inputs.names()
     names = [n.strip() for n in where.split("+")]
     missing = [n for n in names if n not in known]
     if missing:

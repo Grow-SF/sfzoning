@@ -904,9 +904,9 @@ def test_streets_and_reference_do_not_depend_on_the_stitch_or_the_warp():
     for n in ("streets-1921", "streets-2000-digital-zoning"):
         deps = build.stage_deps(t[n])
         assert "src/sfzmaps/place/streets.py" in deps and "src/sfzmaps/place/crossings.py" in deps
-        assert not any(p.endswith(("place/stitch.py", "place/whole.py", "sheetwarp/probabilistic.py")) for p in deps)
+        assert not any(p.endswith(("place/join/warp.py", "place/join/solve.py", "sheetwarp/probabilistic.py")) for p in deps)
     deps = build.stage_deps(t["place-reference"])
-    assert not any(p.endswith(("place/stitch.py", "place/whole.py", "place/stage.py", "place/streets.py"))
+    assert not any(p.endswith(("place/join/warp.py", "place/stage.py", "place/streets.py"))
                    for p in deps)
     # the tile layer and the district readers never run in a placement stage (build.PLACEMENT_NOT_RUN)
     for n in ("streets-1921", "streets-2000-digital-zoning", "place-reference", "warp-1921"):

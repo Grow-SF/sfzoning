@@ -45,8 +45,8 @@ def path(root: Path, series: str, sheet: str) -> Path:
 
 
 def save_npz(f: Path, *, compressed: bool = False, **arrays) -> None:
-    """an .npz whose members are dated NPZ_DATE: the same arrays give the same bytes (also the stitch's files,
-    `place.stitched.save`, and a composite sheet's correction, `place.compose`).  Uncompressed by default; with
+    """an .npz whose members are dated NPZ_DATE: the same arrays give the same bytes (also a sheet's
+    correction, `place.join.warp`).  Uncompressed by default; with
     `compressed`, each member deflated at NPZ_LEVEL (np.load reads either alike)."""
     with zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED if compressed else zipfile.ZIP_STORED) as z:
         for name, a in arrays.items():
