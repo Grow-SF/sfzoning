@@ -1171,13 +1171,16 @@ def place_series(
     except ValueError as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from None
+    def _ft(v) -> str:
+        return f"{v} ft" if v is not None else "n/a"
+
     for sid, s in got["sheets"].items():
-        typer.echo(f"{sid}: pad {s['pad_px']} px; world med {s['world_med_ft']} ft ({s['n_world_ties']} ties); "
+        typer.echo(f"{sid}: pad {s['pad_px']} px; world med {_ft(s['world_med_ft'])} ({s['n_world_ties']} ties); "
                    f"{s['seconds']:.1f} s")
     st = got["stats"]
-    typer.echo(f"coupled warp ({st['n_sheets']} sheets): seam med {st['seam_med_ft']} ft (p90 {st['seam_p90_ft']}, "
-               f"{st['n_seam_ties']} ties); world med {st['world_med_ft']} ft (p90 {st['world_p90_ft']}, "
-               f"{st['n_world_ties']} ties)")
+    typer.echo(f"coupled warp ({st['n_sheets']} sheets): seam med {_ft(st['seam_med_ft'])} "
+               f"(p90 {_ft(st['seam_p90_ft'])}, {st['n_seam_ties']} ties); "
+               f"world med {_ft(st['world_med_ft'])} (p90 {_ft(st['world_p90_ft'])}, {st['n_world_ties']} ties)")
     typer.echo("seconds: " + ", ".join(f"{k} {v:.1f}" for k, v in got["seconds"].items())
                + f"; total {sum(got['seconds'].values()):.1f}")
     typer.echo(f"-> {got['warp']}, {got['record']}")
@@ -1222,11 +1225,7 @@ def place_look(
             if any("=" not in p for p in place):
                 raise ValueError(f"--place takes NAME=GROUND, not {next(p for p in place if '=' not in p)!r}")
             places = [(n.strip(), look.ground_box(g.strip())) for n, g in (p.split("=", 1) for p in place)]
-            fit = root / "stitch" / series / "whole" / "fit.json"
-            if not fit.is_file():
-                raise ValueError(f"{fit}: no measured street for the outlines' width (run warp-{series}, or give "
-                                 "--root a placement folder)")
-            street_ft = float(json.loads(fit.read_text())["street_ft"])
+            street_ft = look.measured_street_ft(root, series)
             out = Path(out) if out is not None else (config.DATA_DIR / "place" / "stitch-pipeline" / "look"
                                                      / f"published-{look.tile_layer(before)}" / series)
             written = look.published_pictures(series, before, after, places, street_ft, out)

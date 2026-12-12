@@ -364,11 +364,24 @@ def _paper(root: Path, series: str) -> dict[str, Path]:
     return {d.name: d / "warped_paper.tif" for d in sorted(folder.iterdir()) if (d / "warped_paper.tif").is_file()}
 
 
+def measured_street_ft(root: Path, series: str) -> float:
+    """Measured street width (ft) from `stitch/<series>/warp.json` (falling back to legacy `whole/fit.json`)."""
+    root = Path(root)
+    candidates = (root / "stitch" / series / "warp.json", root / "stitch" / series / "whole" / "fit.json")
+    for p in candidates:
+        if p.is_file():
+            doc = json.loads(p.read_text())
+            if doc.get("street_ft") is not None:
+                return float(doc["street_ft"])
+    raise ValueError(f"{candidates[0]}: no measured street for the outlines' width (run warp-{series}, or give "
+                     "--root a placement folder)")
+
+
 def series_pictures(series: str, root: Path, out: Path, label: str | None = None, ext: str = "jpg") -> list[Path]:
     """`out/overview.<ext>`, the whole series, and `out/<sheet>.<ext>`, each sheet alone over its own ground: each
     sheet's `root/warp/<S>/<sheet>/warped_paper.tif` (the scan's paper as the tiles are built from it) at the finest
     sheet's own scale there (coarsened only to stay under LIMIT_PX), today's block outlines on top where a sheet
-    covers the ground, bright red and `outline_px` of the stage's measured street (`stitch/<S>/whole/fit.json`)."""
+    covers the ground, bright red and `outline_px` of the stage's measured street (`stitch/<S>/warp.json`)."""
     import rasterio
 
     root, out = Path(root), Path(out)
@@ -376,7 +389,7 @@ def series_pictures(series: str, root: Path, out: Path, label: str | None = None
     paper = _paper(root, series)
     if not paper:
         raise ValueError(f"{root / 'warp' / series}: no placed sheet (no warped_paper.tif)")
-    street_ft = float(json.loads((root / "stitch" / series / "whole" / "fit.json").read_text())["street_ft"])
+    street_ft = measured_street_ft(root, series)
     bounds, res = {}, {}
     for sheet, p in paper.items():
         with rasterio.open(p) as src:

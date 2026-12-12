@@ -14,7 +14,7 @@ from place_synthetic import plus_mask
 from sfzmaps import config
 from sfzmaps.find import read, wholesheet
 from sfzmaps.frame import data as frame_data
-from sfzmaps.place import crossings, placeref, stage, streets
+from sfzmaps.place import crossings, look, placeref, stage, streets
 from sfzmaps.place.join import run as join_run, warp as coupled_warp
 from sfzmaps.place.similarity import Similarity
 
@@ -182,6 +182,44 @@ def test_missing_neighbours_is_refused_before_anything_is_written(tmp_path, monk
     with pytest.raises(ValueError, match=r"sheet_neighbours\.csv"):
         stage.place_series(SERIES, out_root=out, workers=1)
     assert _nothing_written(out)
+
+
+def test_unjoined_sheet_is_refused_before_anything_is_written(tmp_path, monkeypatch):
+    data = _world(tmp_path, monkeypatch)
+    for s in ("s1", "s2", "s3"):
+        _write_crossings(data, s)
+    _write_reference(data)
+    sims = {s: Similarity(FT_PER_PX, 0.0, np.array([6_000_000.0 + k * 1500.0, 2_102_000.0]))
+            for k, s in enumerate(("s1", "s2"))}
+    monkeypatch.setattr(join_run, "join_series", lambda series, out=None, previews=True: {
+        "series": series, "world": sims, "not_joined": {"s3": "all neighbour pairs failed", "extra_su": "no neighbour"},
+    })
+    out = tmp_path / "out"
+    with pytest.raises(ValueError) as e:
+        stage.place_series(SERIES, out_root=out, workers=1)
+    assert "1921/s3: not joined (all neighbour pairs failed)" in str(e.value)
+    assert "extra_su" not in str(e.value) and str(e.value).endswith("\nnothing placed")
+    assert not (out / "warp").exists()
+    assert not (out / "stitch").exists() or not any((out / "stitch").iterdir())
+
+
+def test_stage_runs_real_fit_series_with_only_today_npz_and_writes_street_ft_for_look(tmp_path, monkeypatch):
+    data = _world(tmp_path, monkeypatch, sheets=("s1", "s2"))
+    for s in ("s1", "s2"):
+        _write_crossings(data, s)
+    _write_reference(data)  # writes today.npz only (no allowances.json or stretch.json)
+    sims = {
+        "s1": Similarity(FT_PER_PX, 0.0, np.array([6_000_000.0, 2_101_000.0])),
+        "s2": Similarity(FT_PER_PX, 0.0, np.array([6_000_600.0, 2_101_000.0])),
+    }
+    monkeypatch.setattr(join_run, "join_series", lambda series, out=None, previews=True: {
+        "series": series, "world": sims, "not_joined": {},
+    })
+    monkeypatch.setattr(coupled_warp, "write_sheet", _stub_write_sheet)
+    out = tmp_path / "out"
+    got = stage.place_series(SERIES, out_root=out, workers=1)
+    assert got["stats"]["street_ft"] > 0
+    assert look.measured_street_ft(out, SERIES) == got["stats"]["street_ft"]
 
 
 # ------------------------------------------------------------------------- atomic ownership, determinism, rollback

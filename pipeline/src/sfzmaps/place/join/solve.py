@@ -226,11 +226,7 @@ def prune_contradicted_priors(res_l: dict, priors: dict, anchors: dict, lab: dic
     if not bad_edges:
         return dict(priors)
 
-    n_tot: dict[str, int] = {}
-    for a, b in priors:
-        n_tot[a], n_tot[b] = n_tot.get(a, 0) + 1, n_tot.get(b, 0) + 1
-
-    # Greedy hitting set: drop the sheet explaining the most contradictions (tie-break by share, then lower GLRT LLR)
+    # Greedy hitting set: drop the sheet explaining the most contradictions (tie-break by lower GLRT LLR)
     rem, dropped = set(bad_edges), set()
     while rem:
         n_rem: dict[str, int] = {}
@@ -473,8 +469,8 @@ def _consensus_cuts(sheets, keys, world, w, res, mean_s, rs, blur_sigma: float):
     if len(repaired) <= max(sup_old, 1):
         return world, [], []
     # Do not accept a cut shift that breaks more `today.npz`-windowed edges than it repairs
-    win_old = sum(1 for k in cut_edges if w[k] >= 0.5 and "bg_full" in res[k])
-    win_new = sum(1 for k in repaired if "bg_full" in res[k])
+    win_old = sum(1 for k in cut_edges if w[k] >= 0.5 and res[k].get("windowed"))
+    win_new = sum(1 for k in repaired if res[k].get("windowed"))
     if win_new < win_old:
         return world, [], []
     for s in small:
@@ -513,7 +509,7 @@ def _consensus_2d(sheets, keys, world, w, res, mean_s, rs, blur_sigma: float):
     conflicted = [
         s for s in sheets
         if ((s not in core and inc[s]) or any(w[k] < 0.5 for _, k in inc[s]))
-        and not any("bg_full" in res[k] for _, k in inc[s])
+        and not any(res[k].get("windowed") for _, k in inc[s])
     ]
     if not conflicted:
         return world, []

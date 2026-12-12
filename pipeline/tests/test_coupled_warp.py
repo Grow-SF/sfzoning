@@ -147,6 +147,33 @@ def test_sheet_correction_roundtrip_pad_and_fold_guard():
     with pytest.raises(ValueError, match="folds over itself"):
         cw.sheet_correction(folded, keep)
 
+    # Bowtie cell: center Jacobian is +1.0 > 0, but top-edge corners fold (J_x < 0) -> must still be refused
+    bow_grid = cw.SheetGrid(origin=np.array([0.0, 0.0]), spacing=100.0, ny=2, nx=2)
+    bow_affine = np.array([[1.0, 0.0], [0.0, -1.0], [6_000_000.0, 2_100_000.0]])
+    bow_delta = np.array([[250.0, 0.0], [0.0, 0.0], [0.0, 0.0], [250.0, 0.0]])
+    bow = cw.SheetWarp("s1", (100, 100), bow_affine, bow_grid, bow_delta)
+    with pytest.raises(ValueError, match="folds over itself"):
+        cw.sheet_correction(bow, np.ones((100, 100), dtype=bool))
+
+
+def test_to_page_newton_converges_on_steep_nonfolding_warps():
+    """Damped Newton `to_page` converges accurately on both 0.4x compression and 2.2x stretch (fixed-point diverges)."""
+    shape = (400, 400)
+    affine = np.array([[2.0, 0.0], [0.0, -2.0], [6_000_000.0, 2_101_000.0]])
+    grid = cw.SheetGrid.for_page(shape, spacing=200.0)
+    xs = grid.origin[0] + np.arange(grid.nx) * grid.spacing
+    ys = grid.origin[1] + np.arange(grid.ny) * grid.spacing
+    gx, gy = np.meshgrid(xs, ys)
+    probe = np.array([[50.0, 60.0], [200.0, 200.0], [340.0, 310.0], [120.0, 350.0]])
+
+    for scale_factor in (0.4, 2.2):
+        # Total x-slope = scale_factor * 2.0 (strictly positive Jacobian everywhere)
+        delta = np.c_[(scale_factor - 1.0) * 2.0 * gx.ravel(), np.zeros(grid.n_nodes)]
+        w = cw.SheetWarp("s1", shape, affine, grid, delta)
+        back = w.to_page(w.to_world(probe))
+        err_px = float(np.hypot(*(back - probe).T).max())
+        assert err_px < 1e-3, f"scale {scale_factor}x failed to invert cleanly (err {err_px:.4f} px)"
+
 
 def test_single_sheet_and_input_validation():
     """A single sheet with no neighbour edges fits cleanly; empty inputs raise ValueError."""
@@ -161,6 +188,16 @@ def test_single_sheet_and_input_validation():
     want = np.c_[6_000_000.0 + px[:, 0] * 2.5, 2_102_500.0 - px[:, 1] * 2.5]
     err = np.hypot(*(fit.warps["only"].to_world(px) - want).T)
     assert float(np.median(err)) < 1.5
+
+    # Empty crossing array on one sheet must not crash or corrupt the other sheet
+    fit_empty = cw.fit_coupled(
+        ["only", "blank"], [("only", "blank")],
+        {"only": px, "blank": np.empty((0, 2), dtype=np.float64)},
+        {"only": sim, "blank": sim},
+        {"only": shape, "blank": shape},
+        city,
+    )
+    assert float(np.hypot(*(fit_empty.warps["only"].to_world(px) - want).T).mean()) < 2.0
 
     with pytest.raises(ValueError, match="at least one sheet"):
         cw.fit_coupled([], [], {}, {}, {}, city)
@@ -198,14 +235,36 @@ def test_join_prior_guards_blame_weaker_anchor_and_protect_windowed_sheets():
     kept = solve.prune_contradicted_priors(res_l, priors, anchors, {s: s for s in anchors}, peak_r=2)
     assert ("3", "4") in kept and ("4", "5a") not in kept and ("5a", "6a") not in kept
 
-    # 2) _consensus_2d does not move a sheet whose incident edges carry `bg_full` (windowed by today.npz)
-    mp = {"score": np.ones((15, 15), np.float32), "hp": np.ones((15, 15), bool), "off": np.array([7, 7]), "o": np.zeros(2)}
-    res_w = {
-        ("a", "b"): {"peaks": [{"score": 10.0}], "map": mp, "bg_full": 1.0},
-        ("b", "c"): {"peaks": [{"score": 10.0}], "map": mp, "bg_full": 1.0},
+    # 2) select_anchored_evidence -> _consensus_2d: un-windowed sheets ARE rescued (even though bg_full is set),
+    # while sheets carrying today.npz prior windows (`windowed=True`) are protected from coarse 2-D moves.
+    sc = np.full((25, 25), 0.1, np.float32)
+    sc[12, 22] = 50.0  # true shift (+10, 0)
+    hp = np.ones((25, 25), bool)
+    base_res = {
+        "ratio": 1.0, "turn": 0.0, "cb": np.zeros(2), "allowed_n": 25 * 25,
+        "sim": (1.0, 0.0, np.array([10.0, 0.0])),
+        "peaks": [{"sim": (1.0, 0.0, np.array([10.0, 0.0])), "score": 50.0, "agree": 0.9, "centre": np.zeros(2)}],
+        "map": {"score": sc.copy(), "hp": hp.copy(), "off": np.array([12, 12]), "o": np.zeros(2)},
     }
-    world_in = {"a": (1.0, 0.0, np.zeros(2)), "b": (1.0, 0.0, np.array([10.0, 0.0])), "c": (1.0, 0.0, np.array([20.0, 0.0]))}
+    res_l_full = {("a", "b"): base_res, ("b", "c"): base_res}
+    world_bad = {"a": (1.0, 0.0, np.zeros(2)), "b": (1.0, 0.0, np.array([10.0, 0.0])), "c": (1.0, 0.0, np.array([12.0, 0.0]))}
     rs = {s: (1.0, 0.0) for s in ("a", "b", "c")}
-    world_out, moved = solve._consensus_2d(["a", "b", "c"], list(res_w), world_in, {("a", "b"): 1.0, ("b", "c"): 0.0},
-                                           res_w, {k: 1.0 for k in res_w}, rs, blur_sigma=2.0)
-    assert moved == [] and all(np.allclose(world_out[s][2], world_in[s][2]) for s in world_in)
+
+    # Un-windowed (priors={}): select_anchored_evidence sets bg_full, NOT windowed -> _consensus_2d rescues sheet 'c'
+    _, picked_unwin, _ = solve.select_anchored_evidence(res_l_full, {}, {}, {}, priors={}, peak_r=2)
+    assert all("bg_full" in r and not r.get("windowed") for r in picked_unwin.values())
+    w_unwin, moved_unwin = solve._consensus_2d(
+        ["a", "b", "c"], list(picked_unwin), dict(world_bad),
+        {("a", "b"): 1.0, ("b", "c"): 0.0}, picked_unwin, {k: 1.0 for k in picked_unwin}, rs, blur_sigma=1.5,
+    )
+    assert "c" in moved_unwin and abs(w_unwin["c"][2][0] - 20.0) < 1.5
+
+    # Windowed (priors on both edges): select_anchored_evidence marks windowed=True -> _consensus_2d leaves 'c' alone
+    priors_win = {("a", "b"): (np.array([10.0, 0.0]), 5.0), ("b", "c"): (np.array([10.0, 0.0]), 5.0)}
+    _, picked_win, _ = solve.select_anchored_evidence(res_l_full, {}, {}, {}, priors=priors_win, peak_r=2)
+    assert all(r.get("windowed") for r in picked_win.values())
+    w_win, moved_win = solve._consensus_2d(
+        ["a", "b", "c"], list(picked_win), dict(world_bad),
+        {("a", "b"): 1.0, ("b", "c"): 0.0}, picked_win, {k: 1.0 for k in picked_win}, rs, blur_sigma=1.5,
+    )
+    assert moved_win == [] and all(np.allclose(w_win[s][2], world_bad[s][2]) for s in world_bad)

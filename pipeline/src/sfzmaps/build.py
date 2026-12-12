@@ -321,7 +321,7 @@ def _placement_stages(owner: dict[str, str]) -> dict[str, Stage]:
     placed_series()`: the switched ones and the training series), each placed series' finder reads and street
     crossings (`streets-<S>`), the reference measured on the training series (`place-reference`), and each switched
     series' placement (`warp-<S>`, in place of its per-sheet warp stage: its downstream keeps the name).  The three
-    that take an exclusive GPU turn in their command (`frame`, `streets-<S>`, `warp-<S>`) run `alone`, so a build runs
+    that take an exclusive GPU turn or all CPU cores (`frame`, `streets-<S>`, `warp-<S>`) run `alone`, so a build runs
     no two of them at once, and a switched series' `warp-<S>` has every core for its composites (one worker per core,
     `place.stage.place_series`).  Each stage's code is its entry module's import closure (the file formats,
     `place.crossings` and `place.placeref`, hold no measuring code, so the finder's reads never depend on the stitch or

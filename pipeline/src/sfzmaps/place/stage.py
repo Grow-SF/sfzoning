@@ -205,9 +205,16 @@ def place_series(series: str, out_root: Path = config.DATA_DIR, workers: int | N
             joined = join_run.join_series(series, out=rec_new / "join", previews=False)
         except join_run.Stop as e:
             raise ValueError(f"{e}; nothing placed") from None
-        placed = joined["world"]
-        if not placed:
-            raise ValueError(f"{series}: join placed no sheets; nothing placed")
+        expected = {s for a, b, _, _ in edges for s in (a, b)}
+        not_joined = {s: r for s, r in (joined.get("not_joined") or {}).items() if s in expected}
+        if not_joined:
+            lines = [f"{series}/{s}: not joined ({reason})" for s, reason in sorted(not_joined.items())]
+            raise ValueError("\n".join(lines) + "\nnothing placed")
+        placed = {s: joined["world"][s] for s in sorted(expected, key=join_run.nat) if s in joined["world"]}
+        missing = [s for s in expected if s not in placed]
+        if missing:
+            lines = [f"{series}/{s}: not placed by join" for s in sorted(missing)]
+            raise ValueError("\n".join(lines) + "\nnothing placed")
         lap("join")
 
         fit, keeps = coupled_warp.fit_series(series, placed=placed)

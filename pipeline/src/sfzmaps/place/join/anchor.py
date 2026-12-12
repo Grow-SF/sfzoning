@@ -492,7 +492,6 @@ def _anchor_group(g, g_edges, cr_by, c0_by, span_by, d_base, ds, med_w, rs_rot, 
         step = _step(span_by[u], s_sh0)
         fast_scales = np.exp(np.linspace(-0.18, 0.18, int(math.ceil(0.36 / step)) | 1))
         da_f = max(math.degrees(step), 3.0)
-        fast_angs = (-da_f, 0.0, da_f)
         nb_angs = [math.degrees(chosen[nb].angle_rad) for nb, _ in anbs]
         diffs = [_wrap_pi(chosen[sh].angle_rad - rs_rot[sh][1]) for sh in chosen if rs_rot and sh in rs_rot]
         if diffs and rs_rot and u in rs_rot:
@@ -633,7 +632,7 @@ def window_pair_res(res: dict, t_prior: np.ndarray, rad_wpx: float, peak_r: int 
             })
 
     out = dict(res, sim=plist[0]["sim"] if plist else None, peaks=plist,
-               allowed_n=max(int(hp_w.sum()), 1), bg_full=bg_full, sd_full=sd_full,
+               allowed_n=max(int(hp_w.sum()), 1), bg_full=bg_full, sd_full=sd_full, windowed=True,
                map={k: v for k, v in mp.items() if k != "agree"} | {"score": sc_w, "hp": hp_w})
     if ag_map is not None and pos_full.any():
         out["bg_agree"] = float(ag_map[pos_full].mean())

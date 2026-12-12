@@ -58,6 +58,12 @@ class SheetGrid:
     ny: int
     nx: int
 
+    def __post_init__(self) -> None:
+        if self.nx < 2 or self.ny < 2:
+            raise ValueError(f"SheetGrid requires nx >= 2 and ny >= 2 (got {self.nx}x{self.ny})")
+        if self.spacing <= 0.0 or not math.isfinite(self.spacing):
+            raise ValueError(f"SheetGrid requires finite positive spacing (got {self.spacing})")
+
     @property
     def n_nodes(self) -> int:
         return self.ny * self.nx
@@ -66,8 +72,8 @@ class SheetGrid:
     def for_page(cls, shape: tuple[int, int], spacing: float, pad: float | None = None) -> "SheetGrid":
         h, w = shape
         p = spacing if pad is None else float(pad)
-        ny = int(math.ceil((h - 1 + 2.0 * p) / spacing)) + 1
-        nx = int(math.ceil((w - 1 + 2.0 * p) / spacing)) + 1
+        ny = max(2, int(math.ceil((h - 1 + 2.0 * p) / spacing)) + 1)
+        nx = max(2, int(math.ceil((w - 1 + 2.0 * p) / spacing)) + 1)
         return cls(origin=np.array([-p, -p], dtype=np.float64), spacing=float(spacing), ny=ny, nx=nx)
 
     def interp_matrix(self, px: np.ndarray, col_offset: int, total_cols: int) -> sparse.csr_matrix:
@@ -75,6 +81,8 @@ class SheetGrid:
         n = len(px)
         if n == 0:
             return sparse.csr_matrix((0, total_cols), dtype=np.float64)
+        if not np.isfinite(px).all():
+            raise ValueError("non-finite page pixel coordinates")
         fx = np.clip((px[:, 0] - self.origin[0]) / self.spacing, 0.0, self.nx - 1.0 - 1e-6)
         fy = np.clip((px[:, 1] - self.origin[1]) / self.spacing, 0.0, self.ny - 1.0 - 1e-6)
         ix, iy = np.floor(fx).astype(np.intp), np.floor(fy).astype(np.intp)
@@ -84,6 +92,29 @@ class SheetGrid:
         cols = np.column_stack([c00, c00 + 1, c00 + self.nx, c00 + self.nx + 1]).ravel()
         vals = np.column_stack([(1.0 - tx) * (1.0 - ty), tx * (1.0 - ty), (1.0 - tx) * ty, tx * ty]).ravel()
         return sparse.csr_matrix((vals, (rows, cols)), shape=(n, total_cols))
+
+    def eval_and_grad(self, px: np.ndarray, delta: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Evaluate bilinear `delta(px)` and its exact piecewise derivatives `(d_dx, d_dy)` at `px`."""
+        if not np.isfinite(px).all():
+            raise ValueError("non-finite page pixel coordinates")
+        d_grid = delta.reshape(self.ny, self.nx, 2)
+        fx_raw = (px[:, 0] - self.origin[0]) / self.spacing
+        fy_raw = (px[:, 1] - self.origin[1]) / self.spacing
+        in_x = (fx_raw >= 0.0) & (fx_raw <= self.nx - 1.0)
+        in_y = (fy_raw >= 0.0) & (fy_raw <= self.ny - 1.0)
+        fx = np.clip(fx_raw, 0.0, self.nx - 1.0 - 1e-6)
+        fy = np.clip(fy_raw, 0.0, self.ny - 1.0 - 1e-6)
+        ix, iy = np.floor(fx).astype(np.intp), np.floor(fy).astype(np.intp)
+        tx = (fx - ix)[:, None]
+        ty = (fy - iy)[:, None]
+        d00 = d_grid[iy, ix]
+        d10 = d_grid[iy, ix + 1]
+        d01 = d_grid[iy + 1, ix]
+        d11 = d_grid[iy + 1, ix + 1]
+        val = (1.0 - tx) * (1.0 - ty) * d00 + tx * (1.0 - ty) * d10 + (1.0 - tx) * ty * d01 + tx * ty * d11
+        d_dx = np.where(in_x[:, None], ((1.0 - ty) * (d10 - d00) + ty * (d11 - d01)) / self.spacing, 0.0)
+        d_dy = np.where(in_y[:, None], ((1.0 - tx) * (d01 - d00) + tx * (d11 - d10)) / self.spacing, 0.0)
+        return val, d_dx, d_dy
 
     def bending_matrix(self, col_offset: int, total_cols: int) -> sparse.csr_matrix:
         """Discrete thin-plate spline second-difference operator `[Dxx; Dyy; sqrt(2)*Dxy]`."""
@@ -143,15 +174,43 @@ class SheetWarp:
         P = self.grid.interp_matrix(p, 0, self.grid.n_nodes)
         return p @ self.affine[:2, :] + self.affine[2, :] + P @ self.delta
 
-    def to_page(self, world: np.ndarray, iters: int = 6) -> np.ndarray:
-        """Invert `to_world` via fixed-point steps seeded from the affine inverse."""
+    def to_page(self, world: np.ndarray, iters: int = 25, tol_px: float = 1e-4) -> np.ndarray:
+        """Invert `to_world` via damped Newton steps seeded from the affine inverse."""
         w = np.asarray(world, dtype=np.float64).reshape(-1, 2)
         if len(w) == 0:
             return np.empty((0, 2), dtype=np.float64)
-        A_inv = np.linalg.inv(self.affine[:2, :])
+        A_lin = self.affine[:2, :]
+        A_inv = np.linalg.inv(A_lin)
         p = (w - self.affine[2, :]) @ A_inv
+        active = np.arange(len(w), dtype=np.intp)
         for _ in range(iters):
-            p = p + (w - self.to_world(p)) @ A_inv
+            if len(active) == 0:
+                break
+            pa, wa = p[active], w[active]
+            val, d_dx, d_dy = self.grid.eval_and_grad(pa, self.delta)
+            res = wa - (pa @ A_lin + self.affine[2, :] + val)
+            r_norm = np.hypot(res[:, 0], res[:, 1])
+            jx = A_lin[0] + d_dx
+            jy = A_lin[1] + d_dy
+            det = jx[:, 0] * jy[:, 1] - jx[:, 1] * jy[:, 0]
+            ok = np.abs(det) > 1e-12
+            dp = res @ A_inv
+            if ok.any():
+                dp[ok, 0] = (res[ok, 0] * jy[ok, 1] - res[ok, 1] * jy[ok, 0]) / det[ok]
+                dp[ok, 1] = (-res[ok, 0] * jx[ok, 1] + res[ok, 1] * jx[ok, 0]) / det[ok]
+            # Backtrack per point if a full Newton step overshoots across a grid cell boundary
+            step = np.ones(len(active), dtype=np.float64)
+            p_try = pa + dp
+            for _ in range(4):
+                w_try = p_try @ A_lin + self.affine[2, :] + self.grid.eval_and_grad(p_try, self.delta)[0]
+                worse = np.hypot(*(wa - w_try).T) > r_norm + 1e-9
+                if not worse.any():
+                    break
+                step[worse] *= 0.5
+                p_try[worse] = pa[worse] + dp[worse] * step[worse, None]
+            p[active] = p_try
+            moved = np.hypot(*(p_try - pa).T)
+            active = active[moved > tol_px]
         return p
 
 
@@ -225,7 +284,9 @@ def _unstretch_sheet(
 
     max_shift = 2.5 * d_block
     bin_ft = d_block / 8.5
-    lo, hi = w0.min(axis=0) - max_shift - d_block, w0.max(axis=0) + max_shift + d_block
+    span = w0.max(axis=0) - w0.min(axis=0)
+    pad_xy = 0.06 * span + max_shift + d_block
+    lo, hi = w0.min(axis=0) - pad_xy, w0.max(axis=0) + pad_xy
     in_b = ((city_xy[:, 0] >= lo[0]) & (city_xy[:, 0] <= hi[0])
             & (city_xy[:, 1] >= lo[1]) & (city_xy[:, 1] <= hi[1]))
     cl = city_xy[in_b]
@@ -234,14 +295,15 @@ def _unstretch_sheet(
 
     nx = int(math.ceil((hi[0] - lo[0]) / bin_ft)) + 1
     ny = int(math.ceil((hi[1] - lo[1]) / bin_ft)) + 1
+    rmax = int(math.ceil(max_shift / bin_ft))
     grid = np.zeros((ny, nx), dtype=np.float32)
     grid[np.clip(((cl[:, 1] - lo[1]) / bin_ft).astype(int), 0, ny - 1),
          np.clip(((cl[:, 0] - lo[0]) / bin_ft).astype(int), 0, nx - 1)] = 1.0
     chamf = gaussian_filter(grid, sigma=1.2)
-    fny, fnx = sfft.next_fast_len(ny), sfft.next_fast_len(nx)
+    # Zero-pad by rmax so circular FFT shifts in [-rmax, +rmax] never wrap onto the opposite side
+    fny, fnx = sfft.next_fast_len(ny + rmax), sfft.next_fast_len(nx + rmax)
     Fc = sfft.rfft2(chamf, (fny, fnx))
 
-    rmax = int(math.ceil(max_shift / bin_ft))
     sy, sx = np.arange(-rmax, rmax + 1), np.arange(-rmax, rmax + 1)
     yy, xx = np.meshgrid(sy, sx, indexing="ij")
     r2_ft = (xx * bin_ft) ** 2 + (yy * bin_ft) ** 2
@@ -271,7 +333,9 @@ def _unstretch_sheet(
                 best_val, best_w = val, ws + dt
 
     if best_val >= 1.35 * max(base_val, 1e-6):
-        return np.linalg.lstsq(np.c_[px, np.ones(len(px))], best_w, rcond=None)[0], True
+        A_new = np.linalg.lstsq(np.c_[px, np.ones(len(px))], best_w, rcond=None)[0]
+        if abs(float(A_new[0, 0] * A_new[1, 1] - A_new[0, 1] * A_new[1, 0])) > 1e-12:
+            return A_new, True
     return A_sim, False
 
 
@@ -513,24 +577,22 @@ def affine_base_transform(affine: np.ndarray, shape: tuple[int, int]) -> SheetTr
 
 
 def _kept_samples(keep: np.ndarray, step: int = 8) -> np.ndarray:
-    """Sample kept pixels (strided interior + outer bounding rows/cols) for edge-shift measurement."""
-    ys, xs = np.nonzero(keep[::step, ::step])
-    if len(xs) == 0:
-        ys, xs = np.nonzero(keep)
-        return np.c_[xs.astype(np.float64), ys.astype(np.float64)]
-    pts = np.c_[xs * float(step), ys * float(step)]
-    # Include the four extreme kept pixels via cheap row/col reductions (no full-image nonzero scan)
-    rows_any = np.flatnonzero(keep.any(axis=1))
-    cols_any = np.flatnonzero(keep.any(axis=0))
-    r0, r1 = int(rows_any[0]), int(rows_any[-1])
-    c0, c1 = int(cols_any[0]), int(cols_any[-1])
-    ext = np.array([
-        [int(np.flatnonzero(keep[r0])[0]), r0],
-        [int(np.flatnonzero(keep[r1])[-1]), r1],
-        [c0, int(np.flatnonzero(keep[:, c0])[0])],
-        [c1, int(np.flatnonzero(keep[:, c1])[-1])],
-    ], dtype=np.float64)
-    return np.vstack([pts, ext])
+    """Sample kept pixels (strided interior + full kept boundary) for exact edge-shift measurement."""
+    keep_b = np.asarray(keep, dtype=bool)
+    if not keep_b.any():
+        return np.empty((0, 2), dtype=np.float64)
+    ys, xs = np.nonzero(keep_b[::step, ::step])
+    parts = [np.c_[xs * float(step), ys * float(step)]] if len(xs) else []
+    # Exact 4-neighbour boundary captures every outer corner and diagonal cut to 1-px precision
+    pad_k = np.pad(keep_b, 1, constant_values=False)
+    eroded = pad_k[:-2, 1:-1] & pad_k[2:, 1:-1] & pad_k[1:-1, :-2] & pad_k[1:-1, 2:]
+    by, bx = np.nonzero(keep_b & ~eroded)
+    if len(bx) > 200_000:
+        stride = max(1, len(bx) // 200_000)
+        bx, by = bx[::stride], by[::stride]
+    if len(bx):
+        parts.append(np.c_[bx.astype(np.float64), by.astype(np.float64)])
+    return np.vstack(parts) if parts else np.empty((0, 2), dtype=np.float64)
 
 
 def sheet_correction(
@@ -562,46 +624,53 @@ def sheet_correction(
     }
     pad = int(math.ceil(max(shifts.values()))) + 2 if max(shifts.values()) > 0.0 else 0
 
-    # Verify positive Jacobian orientation on the forward TPS grid AND on the inverse Correction grid
+    # Verify positive Jacobian orientation at all 4 corners of every forward TPS cell (bilinear det min is at a corner)
     d_grid = warp.delta.reshape(warp.grid.ny, warp.grid.nx, 2)
     sp_g = warp.grid.spacing
     A_lin = warp.affine[:2, :]
     base_det = float(A_lin[0, 0] * A_lin[1, 1] - A_lin[0, 1] * A_lin[1, 0])
     if abs(base_det) < 1e-12:
         raise ValueError(f"{warp.sheet}: degenerate affine (det {base_det:.3g})")
-    if warp.grid.ny >= 2 and warp.grid.nx >= 2:
-        dx_d = (d_grid[:, 1:, :] - d_grid[:, :-1, :]) / sp_g
-        dy_d = (d_grid[1:, :, :] - d_grid[:-1, :, :]) / sp_g
-        fx_e = A_lin[0, 0] + 0.5 * (dx_d[1:, :, 0] + dx_d[:-1, :, 0])
-        fx_n = A_lin[0, 1] + 0.5 * (dx_d[1:, :, 1] + dx_d[:-1, :, 1])
-        fy_e = A_lin[1, 0] + 0.5 * (dy_d[:, 1:, 0] + dy_d[:, :-1, 0])
-        fy_n = A_lin[1, 1] + 0.5 * (dy_d[:, 1:, 1] + dy_d[:, :-1, 1])
-        fwd_ratio = (fx_e * fy_n - fx_n * fy_e) / base_det
-        if float(fwd_ratio.min()) <= 0.0:
-            raise ValueError(f"{warp.sheet}: forward TPS grid folds over itself (min Jacobian ratio {fwd_ratio.min():.3f})")
+    dx_d = (d_grid[:, 1:, :] - d_grid[:, :-1, :]) / sp_g
+    dy_d = (d_grid[1:, :, :] - d_grid[:-1, :, :]) / sp_g
+    min_fwd = min(
+        float((((A_lin[0, 0] + dx_r[..., 0]) * (A_lin[1, 1] + dy_c[..., 1])
+                - (A_lin[0, 1] + dx_r[..., 1]) * (A_lin[1, 0] + dy_c[..., 0])) / base_det).min())
+        for dx_r in (dx_d[:-1], dx_d[1:])
+        for dy_c in (dy_d[:, :-1], dy_d[:, 1:])
+    )
+    if min_fwd <= 0.0:
+        raise ValueError(f"{warp.sheet}: forward TPS grid folds over itself (min Jacobian ratio {min_fwd:.3f})")
 
     origin = np.array([float(-pad), float(-pad)], dtype=np.float64)
-    ny = int(math.ceil((h - 1 + 2 * pad) / spacing)) + 1
-    nx = int(math.ceil((w - 1 + 2 * pad) / spacing)) + 1
+    ny = max(2, int(math.ceil((h - 1 + 2 * pad) / spacing)) + 1)
+    nx = max(2, int(math.ceil((w - 1 + 2 * pad) / spacing)) + 1)
     xs = origin[0] + np.arange(nx, dtype=np.float64) * spacing
     ys = origin[1] + np.arange(ny, dtype=np.float64) * spacing
     gx, gy = np.meshgrid(xs, ys)
     p0_grid = np.c_[gx.ravel(), gy.ravel()]
 
     w_grid = p0_grid @ warp.affine[:2, :] + warp.affine[2, :]
-    u = warp.to_page(w_grid) - p0_grid
+    p_inv = warp.to_page(w_grid)
+    u = p_inv - p0_grid
     if not np.isfinite(u).all():
         raise ValueError(f"{warp.sheet}: correction grid has non-finite values")
+    ft_per_px = 0.5 * (math.hypot(A_lin[0, 0], A_lin[0, 1]) + math.hypot(A_lin[1, 0], A_lin[1, 1]))
+    inv_err = float(np.hypot(*(warp.to_world(p_inv) - w_grid).T).max())
+    if inv_err > max(1.0, 0.25 * ft_per_px):
+        raise ValueError(f"{warp.sheet}: correction inversion did not converge (max error {inv_err:.2f} ft)")
 
-    # Verify positive Jacobian determinant everywhere inside the grid (no scan foldover)
+    # Verify positive Jacobian determinant at all 4 corners of every inverse Correction cell (no scan foldover)
     grid = np.stack([u[:, 0].reshape(ny, nx), u[:, 1].reshape(ny, nx)], axis=0).astype(np.float32)
     ux_x = (grid[0, :, 1:] - grid[0, :, :-1]) / spacing
     uy_x = (grid[1, :, 1:] - grid[1, :, :-1]) / spacing
     ux_y = (grid[0, 1:, :] - grid[0, :-1, :]) / spacing
     uy_y = (grid[1, 1:, :] - grid[1, :-1, :]) / spacing
-    ax, ay = 0.5 * (ux_x[1:, :] + ux_x[:-1, :]), 0.5 * (uy_x[1:, :] + uy_x[:-1, :])
-    bx, by = 0.5 * (ux_y[:, 1:] + ux_y[:, :-1]), 0.5 * (uy_y[:, 1:] + uy_y[:, :-1])
-    min_jdet = float(((1.0 + ax) * (1.0 + by) - bx * ay).min())
+    min_jdet = min(
+        float(((1.0 + ax) * (1.0 + by) - bx * ay).min())
+        for ax, ay in ((ux_x[:-1], uy_x[:-1]), (ux_x[1:], uy_x[1:]))
+        for bx, by in ((ux_y[:, :-1], uy_y[:, :-1]), (ux_y[:, 1:], uy_y[:, 1:]))
+    )
     if min_jdet <= 0.0:
         raise ValueError(f"{warp.sheet}: correction grid folds over itself (min Jacobian det {min_jdet:.3f})")
 
@@ -668,11 +737,24 @@ def fit_series(series: str, placed: dict[str, Similarity] | None = None) -> tupl
     sheets = sorted(sim_by, key=join_run.nat)
     edges_raw = join_run.neighbour_edges(series, sheets)
     edges = [(a, b) for a, b, _, _ in edges_raw if a in sim_by and b in sim_by]
-    px_by, keeps, shapes = {}, {}, {}
+    px_by, width_by, keeps, shapes = {}, {}, {}, {}
     for s in sheets:
-        px_by[s] = np.asarray(crossings.load(crossings.path(config.DATA_DIR / "streets", series, s)).xy, dtype=np.float64)
+        cr = crossings.load(crossings.path(config.DATA_DIR / "streets", series, s))
+        px_by[s] = np.asarray(cr.xy, dtype=np.float64)
+        width_by[s] = np.asarray(cr.width_px, dtype=np.float64)
         kp = place_inputs.frame_cut(series, s)
         keeps[s] = kp
         shapes[s] = (int(kp.shape[0]), int(kp.shape[1]))
-    city, _, _ = placeref.load(config.DATA_DIR / "placeref")
-    return fit_coupled(sheets, edges, px_by, sim_by, shapes, np.asarray(city.xy, dtype=np.float64)), keeps
+    city = placeref.load_city(config.DATA_DIR / "placeref")
+    fit = fit_coupled(sheets, edges, px_by, sim_by, shapes, np.asarray(city.xy, dtype=np.float64))
+    widths_ft = []
+    for s in sheets:
+        A = fit.warps[s].affine[:2, :]
+        ft_per_px = 0.5 * (math.hypot(A[0, 0], A[0, 1]) + math.hypot(A[1, 0], A[1, 1]))
+        wp = width_by[s]
+        pos = wp[np.isfinite(wp) & (wp > 0)]
+        if len(pos):
+            widths_ft.append(pos * ft_per_px)
+    if widths_ft:
+        fit.stats["street_ft"] = round(float(np.median(np.concatenate(widths_ft))), 2)
+    return fit, keeps
