@@ -46,7 +46,7 @@ Every task's requirements include these (spec "Owner decisions", "Anti-goals", r
   scipy, opencv or torch, no whole-suite run per task.
 - Commit messages end with:
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and
-  `Claude-Session: https://claude.ai/code/session_01UjTgrjaAFkrJzzkBAuCpH3`.
+  `Claude-Session: <the session's link>`.
 - Module docstrings in the package's style: what the module decides, from what, and the owner rule behind it.
 
 ## Measured values the tests draw from

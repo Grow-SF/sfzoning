@@ -47,7 +47,7 @@ never saw, in a few minutes per training run, built by one `solver-text` stage.
   - Tests run on CPU (`cd pipeline && uv run pytest -q`; the conftest guard keeps tests off a busy GPU).
   - Never run `sfzmaps warp/build/solver text*` outside the task that says to.
   - Commits end with a `Co-Authored-By:` line naming the model you are, then
-    `Claude-Session: https://claude.ai/code/session_01UjTgrnx2j4PhzZErrad25Q`.
+    `Claude-Session: <the session's link>`.
   - Stage only your own files.
 
 ## Review Focus

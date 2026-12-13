@@ -106,7 +106,7 @@ The special-use maps are out of scope: none of their sheets were ever read.
   - 1960 lots (`answers-1960-lots`: 75 random and 225 where the maps disagree);
   - 1960 low-confidence labels (`answers-1960-lowconf`);
   - 1921 lots (`answers-1921`).
-- **The review page of every year's differences:** https://claude.ai/artifact/Hw94SYjGWcFkfd1CmcFbeY
+- **The review page of every year's differences,** published.
 
 ## Left to the builder
 

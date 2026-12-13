@@ -73,7 +73,7 @@ downstream for the owner, who decides adoption.
   `dvc gc`.
 - **Git:** `git add <paths>` and `git commit` as separate plain commands. Every commit message ends with:
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and
-  `Claude-Session: https://claude.ai/code/session_01UjTgrnx2j4PhzZErrad25Q`.
+  `Claude-Session: <the session's link>`.
 
 ## Review Focus
 

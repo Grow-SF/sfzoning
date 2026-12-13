@@ -63,7 +63,7 @@ ce828df: the generalised hold-outs `SheetData.held` and the `solver-text-reader`
   - Commit locally only, never push. Stage only your own files. Never commit `pipeline/data/`.
   - The controller runs `sfzmaps build`.
   - Commit messages end with `Co-Authored-By: <your model> <noreply@anthropic.com>` and
-    `Claude-Session: https://claude.ai/code/session_01UjTgrnx2j4PhzZErrad25Q`.
+    `Claude-Session: <the session's link>`.
 
 ## Review Focus
 

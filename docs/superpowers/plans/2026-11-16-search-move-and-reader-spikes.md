@@ -20,7 +20,7 @@ The reader's rebuild (a CTC recogniser, below) comes after, as its own spec revi
 **Sources:**
 - the overnight investigation's search report and its adversarial check (working records, summarised in the note
   below);
-- the morning report https://claude.ai/artifact/Xo8GukkZH1ZsnCe9847S4y and
+- the morning report and
   `docs/research/joint-solver/notes/2026-11-16-big-incidents.md`;
 - the red team and the library survey of 2026-11-16 (verbatim task records, removed from the tree on 2026-12-01; in
   git history at 02f89d0 as `docs/research/joint-solver/notes/2026-11-18-text-reader-records/2026-11-16-labels-from-the-scan/redteam.md` and `survey.md`);

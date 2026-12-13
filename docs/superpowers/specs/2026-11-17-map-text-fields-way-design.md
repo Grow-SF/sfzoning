@@ -2,7 +2,7 @@
 
 ## Why
 
-The comparison report (`https://claude.ai/artifact/BAGwr4yy8Bfsf1pqWVvVhC`; notes
+The comparison report (notes
 `docs/research/joint-solver/notes/2026-11-17-{our-text-pipeline-trace,text-detectors-traced,map-text-approaches-traced}.md`)
 found:
 - **We build words from connected ink.** Every strong published method forms them from shrunk word cores, box votes or
@@ -27,7 +27,7 @@ The owner asked for an approach that implements and tests all eight items in the
   - The 2000 zoning table's code at a lot is never in the pack for the 2000 map: that is the answer key.
   - San Francisco first; the general part is tested on maps the model never trained on.
 - **How the owner wants to judge it:** the text reader's output on one full sheet, the one along Mission Street, as
-  one page. Agreed against a mockup, `https://claude.ai/artifact/2ytdcmDwbya7t72JMTxg5F`.
+  one page. Agreed against a mockup.
   - **Red:** the ink px the detector calls text. The owner confirmed red means "text", not "ink". Grey is other ink.
   - **Our boxes:** every detected box, with its reading direction and the metadata found for it.
   - **Readings against Terra:**

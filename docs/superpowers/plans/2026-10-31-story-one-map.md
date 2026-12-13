@@ -18,7 +18,7 @@
 - Reduced-motion readers get no fades or eased moves, as today.
 - Explorer year changes stay instant with no scan hold.
 - Don't print or commit secrets. Don't commit `pipeline/data/`. The worktree has no data folder: local e2e needs the tile server, so use published tiles (below).
-- Commits end with: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and `Claude-Session: https://claude.ai/code/session_01UjTgrnx2j4PhzZErrad25Q`.
+- Commits end with: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and `Claude-Session: <the session's link>`.
 
 E2E command, from `site/`: `NEXT_PUBLIC_TILES_BASE_URL=https://zwgxwpoxqzfauqfg.public.blob.vercel-storage.com npm run test:e2e`. Stop any dev server on port 3100 first.
 

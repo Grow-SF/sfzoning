@@ -39,7 +39,7 @@ check"; it is the authority).
   Reported for the reader, for each existing reader (Terra, Sol, the red-circle reads, the third read and re-check,
   the turned pass) and for J7's trust, on the same labels.
 - **Process:** tests on CPU (`cd pipeline && uv run pytest -q`). Commits end with a `Co-Authored-By:` line naming
-  the model you are, then `Claude-Session: https://claude.ai/code/session_01UjTgrnx2j4PhzZErrad25Q`. Stage only your
+  the model you are, then `Claude-Session: <the session's link>`. Stage only your
   own files.
 - **Recon to reuse (read-only):** the `codereader/` folder in a scratch folder outside the repository.
   It has the join of the answers to prints (`join.py`, `cases.pkl`), every reader's accuracy (`score.py`), the
