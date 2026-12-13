@@ -80,7 +80,7 @@ def load_1921_answers(inputs_dir: Path | None = None) -> pd.DataFrame:
                 "blklot": str(case["blklot"]),
                 "blklots": blklots,
                 "block": str(case["block"]),
-                "truth": codes.canon(truth),
+                "truth": codes.canon_for_series(truth, "1921"),
             })
     out = pd.DataFrame(rows, columns=["page", "case", "stratum", "blklot", "blklots", "block", "truth"])
     out.attrs["dropped"] = dropped
@@ -229,9 +229,14 @@ def _score_table_truth(truth: dict[str, str], preds: dict[str, str]) -> dict:
 
 
 def benchmark_series(series: str, run: str = runs.FINAL_RUN, *, include_published: bool = True) -> dict:
-    """Run the standard ground-truth benchmark for `series` (`1921`, `1960`, `1996-2000-zoning`, `2000-digital-zoning`)."""
-    preds = load_run_predictions(series, run)
-    result: dict = {"series": series, "run": run, "zonereader": {}}
+    """Run the standard ground-truth benchmark for `series` (`1921`, `1960`, `1996-2000-zoning`, `2000-digital-zoning`).
+
+    If the series' zone-reader run has not been built yet, `result["zonereader"]` is `None` while `published` (if
+    present) is still scored."""
+    base = paths.zonereader_dir(series)
+    has_run = (base / "lots" / "table.parquet").is_file() and (base / "solve" / "runs" / f"{run}.npz").is_file()
+    preds = load_run_predictions(series, run) if has_run else None
+    result: dict = {"series": series, "run": run, "zonereader": {} if preds is not None else None}
     pub = load_published_predictions(series) if include_published and (config.OUT_DIR / series / "districts" / "parcels.fgb").is_file() else None
 
     if series == "1921":
@@ -243,7 +248,8 @@ def benchmark_series(series: str, run: str = runs.FINAL_RUN, *, include_publishe
             ("lowconf", ans[ans["page"] == "1921-lowconf"]),
         ]
         for label, df in subsets:
-            result["zonereader"][label] = score_answers(df, preds, series="1921")
+            if preds is not None:
+                result["zonereader"][label] = score_answers(df, preds, series="1921")
             if pub is not None:
                 result.setdefault("published", {})[label] = score_answers(df, pub, series="1921")
         return result
@@ -252,7 +258,8 @@ def benchmark_series(series: str, run: str = runs.FINAL_RUN, *, include_publishe
         ans = load_1960_answers()
         for label, weighted in (("random", False), ("disagree", True)):
             df = ans[ans["stratum"] == label]
-            result["zonereader"][label] = score_answers(df, preds, weighted=weighted, series="1960")
+            if preds is not None:
+                result["zonereader"][label] = score_answers(df, preds, weighted=weighted, series="1960")
             if pub is not None:
                 result.setdefault("published", {})[label] = score_answers(df, pub, weighted=weighted, series="1960")
         return result
@@ -267,7 +274,8 @@ def benchmark_series(series: str, run: str = runs.FINAL_RUN, *, include_publishe
             for b, c, ok in zip(t2000["blklot"].astype(str), corrected, scored)
             if ok and str(c)
         }
-        result["zonereader"]["april2000_table"] = _score_table_truth(truth, preds)
+        if preds is not None:
+            result["zonereader"]["april2000_table"] = _score_table_truth(truth, preds)
         if pub is not None:
             result.setdefault("published", {})["april2000_table"] = _score_table_truth(truth, pub)
         return result

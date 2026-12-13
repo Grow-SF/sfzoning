@@ -4220,6 +4220,7 @@ stages:
       - data/zonereader/1980-1990-zoning/walls
       - data/zonereader/models-2000
       - data/work/1980-1990-zoning/districts_raw.parquet
+      - ../docs/research/zoning-districts.csv
     outs:
       - data/zonereader/1980-1990-zoning/solve:
           persist: true
@@ -4447,6 +4448,7 @@ stages:
       - data/zonereader/1990-1996-zoning/walls
       - data/zonereader/models-2000
       - data/work/1990-1996-zoning/districts_raw.parquet
+      - ../docs/research/zoning-districts.csv
     outs:
       - data/zonereader/1990-1996-zoning/solve:
           persist: true
@@ -4674,6 +4676,7 @@ stages:
       - data/zonereader/1996-2000-zoning/walls
       - data/zonereader/models-2000
       - data/work/1996-2000-zoning/districts_raw.parquet
+      - ../docs/research/zoning-districts.csv
     outs:
       - data/zonereader/1996-2000-zoning/solve:
           persist: true

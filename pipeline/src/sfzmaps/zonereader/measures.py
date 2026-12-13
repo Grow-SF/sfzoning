@@ -34,8 +34,8 @@ HOLE_FT = 100.0
 def scoring_labels() -> list[tuple[int, str]]:
     """(lot under the text, top reading's code) of each label the score counts, in order: the labels of the fixed
     scoring set (`labels.scoring_source`: today's saved-reads chain), by the quarter of the lot under them, whichever
-    labels the solve itself reads.  The one place the score's labels are chosen: `Table`, the per-block split of
-    scripts/incidents/criteria_check.py and the calibration all take them from here."""
+    labels the solve itself reads.  The one place the score's labels are chosen: `Table`, `differences.per_block`,
+    and the calibration all take them from here."""
     C = city()
     source = scoring_source()
     return [(lot, code) for k, q in enumerate(QUARTERS) for _, lot, code in top_readings(q, source)
@@ -44,7 +44,7 @@ def scoring_labels() -> list[tuple[int, str]]:
 
 def check_block_split(split, blocks, codes, exclude, measured, name="run"):
     """Check a per-block split (`split`: incidents, zoning labels, labels right and wrong lots per block, as
-    scripts/incidents/criteria_check.per_block makes it from its own working) against the measures it must add up
+    `differences.per_block` makes it) against the measures it must add up
     to (`measured`: report.six_measures' dict), and its labels against `score`'s own per-label answer: each block's
     count is recounted from the lots, zoning flags and right flags that `score` gives for `codes` (leaving out the
     lots of `exclude`), the block of the lot under each label by `blocks`.  So labels regrouped between blocks with

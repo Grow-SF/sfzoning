@@ -441,3 +441,9 @@ def test_solve_of_and_ship_dir_ignore_active_series_env(tmp_path, monkeypatch):
     assert s2000.lots_dir == tmp_path / "zonereader" / S / "lots"
     assert differences.ship_dir(S) == tmp_path / "zonereader" / S / "experiments" / "ship"
     assert differences.ship_dir("1996-2000-zoning") == tmp_path / "zonereader" / "1996-2000-zoning" / "experiments" / "ship"
+    with differences._as_2000_table():
+        assert paths.SERIES == S
+        assert paths.PAGE_DIR == tmp_path / "zonereader" / S / "page"
+        assert paths.LOTS_DIR == tmp_path / "zonereader" / S / "lots"
+    assert paths.SERIES == "1996-2000-zoning"
+    assert paths.LOTS_DIR == tmp_path / "zonereader" / "1996-2000-zoning" / "lots"

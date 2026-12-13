@@ -445,6 +445,26 @@ def test_the_solve_and_the_placement_run_in_a_process_pinned_to_one_thread(synth
         assert runner.invoke(cli.app, ["zonereader", *args]).exit_code != 0, args
     assert len(reruns) == 3 and len(solved) == 2 and len(placed) == 1
 
+
+def test_leader_moves_canonicalises_codes_without_name_error(tmp_path, monkeypatch):
+    from sfzmaps import config
+    from sfzmaps.transform import GCP, SheetTransform
+
+    sheet = "s01"
+    warp = tmp_path / "warp" / paths.SERIES / sheet
+    warp.mkdir(parents=True)
+    tr = SheetTransform([GCP(x, y, 6000000 + 4 * x, 2100000 - 4 * y, "manual")
+                         for x, y in ((0, 0), (100, 0), (0, 100), (100, 100))], 1.0)
+    (warp / "transform.json").write_text(json.dumps(tr.to_json()))
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    fixes = tmp_path / "label_fixes.csv"
+    fixes.write_text("sheet,x,y,code,fix_x,fix_y\ns01,10,20,RH-1D,30,40\ns01,10,20,P,,\n")
+
+    moves = placement.leader_moves(fixes)
+    assert list(moves) == [sheet] and len(moves[sheet]) == 1
+    p0, p1, radius, code = moves[sheet][0]
+    assert code == "RH-1(D)" and radius > 0 and not np.allclose(p0, p1)
+
 FAKE_QUARTER = '''
 import os, sys
 import numpy as np

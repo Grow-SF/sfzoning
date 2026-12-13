@@ -128,6 +128,8 @@ def test_canon_for_series_normalises_across_all_zoning_eras_while_preserving_nam
     assert codes.canon_for_series("R-1(D)", "1980") == "R-1-D"
     assert codes.canon_for_series("C 1", "1980-1990-zoning") == "C-1"
     assert codes.canon_for_series("C3O(SD)", "2000-digital-zoning") == "C-3-O(SD)"
+    assert codes.canon_for_series("M-2 (MB)", "2000-digital-zoning") == "M-2 (MB)"
+    assert codes.canon_for_series("RM-1(S)", "1990-1996-zoning") == "RM-1(S)"
     assert codes.canon_for_series("HAIGHT ST NCD & ALCOHOL RES.", "2000-digital-zoning") == "HAIGHT"
     assert codes.canon_for_series("UPR MARKET", "1996-2000-zoning") == "UPPER MARKET"
     assert codes.canon_for_series("40-X", "2000-digital-height") == "40-X"

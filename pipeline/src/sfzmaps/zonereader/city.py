@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from sfzmaps.zonereader import grid, lots, page, paths, runs, table
-from sfzmaps.zonereader.codes import canon
+from sfzmaps.zonereader.codes import canon_for_series
 
 UNREAD_ODDS = 10.0          # the wall odds of a pair the wall reader gave none: a line
 
@@ -116,7 +116,7 @@ def run_file(run: str, part: str = "", folder: Path | None = None) -> Path:
 def load_run(run: str, folder: Path | None = None) -> np.ndarray:
     """A run's code per lot (its join), in the one spelling."""
     R = np.load(run_file(run, folder=folder), allow_pickle=True)
-    return np.array([canon(x) for x in np.asarray(R["names"]).astype(str)])[R["pred"]]
+    return np.array([canon_for_series(x, paths.SERIES) for x in np.asarray(R["names"]).astype(str)])[R["pred"]]
 
 
 def save_run(path: Path, codes) -> None:

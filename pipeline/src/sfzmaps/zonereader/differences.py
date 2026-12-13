@@ -2,8 +2,6 @@
 owner's eye.  $0: no model is asked, and nothing under data/out is written.
 
     uv run sfzmaps zonereader publish --series S --page DIR      (after the publish, its new map from out/<S>/districts)
-    uv run python scripts/incidents/ship_differences.py --series S   (the new map published the stage's way into the
-                                                                      experiments folder, never data/out)
 
 1. The new map: out/<series>/districts as the publish stage wrote it (`new_dir`), or the series published the stage's
    way into `ship_dir`/new-map/ (`new_map`).  Either way, the solve's codes on the read's lots before the overrides
@@ -74,25 +72,29 @@ def ship_dir(series: str) -> Path:
 
 @contextmanager
 def _as_2000_table():
-    """Temporarily bind `city()` / `table` / `measures` to `2000-digital-zoning` when `paths.SERIES` is another
-    series (e.g., `sfzmaps zonereader --series 1996-2000-zoning publish --page ...`)."""
+    """Temporarily bind `city()` / `table` / `measures` / `borders` to `2000-digital-zoning` when `paths.SERIES` is
+    another series (e.g., `sfzmaps zonereader --series 1996-2000-zoning publish --page ...`)."""
+    from sfzmaps.zonereader.borders import border_paths
     from sfzmaps.zonereader.city import city
 
     if paths.is_2000():
         yield
         return
     d2000 = paths.zonereader_dir(paths.SERIES_2000)
-    saved = (paths.SERIES, paths.LOTS_DIR, runs.SCORING_PRINTS_FILE, runs.SCORING_LABELS_DIR)
+    saved = (paths.SERIES, paths.PAGE_DIR, paths.LOTS_DIR, runs.SCORING_PRINTS_FILE, runs.SCORING_LABELS_DIR)
     paths.SERIES = paths.SERIES_2000
+    paths.PAGE_DIR = d2000 / "page"
     paths.LOTS_DIR = d2000 / "lots"
     runs.SCORING_PRINTS_FILE = d2000 / "prints" / "prints.parquet"
     runs.SCORING_LABELS_DIR = d2000 / "labels"
     city.cache_clear()
+    border_paths.cache_clear()
     try:
         yield
     finally:
-        paths.SERIES, paths.LOTS_DIR, runs.SCORING_PRINTS_FILE, runs.SCORING_LABELS_DIR = saved
+        paths.SERIES, paths.PAGE_DIR, paths.LOTS_DIR, runs.SCORING_PRINTS_FILE, runs.SCORING_LABELS_DIR = saved
         city.cache_clear()
+        border_paths.cache_clear()
 
 
 def _same_table_lots(solve, C) -> bool:

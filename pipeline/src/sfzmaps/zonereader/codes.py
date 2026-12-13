@@ -26,16 +26,17 @@ def canon(code):
 def canon_for_series(code: str, series: str) -> str:
     """Canonical code spelling for `series`: first apply `canon` (stripping overlays and ' NCD' suffixes, and
     resolving named-NCD aliases), then for zoning series normalise era spellings ('C 1' -> 'C-1', 'R1' -> 'R-1',
-    'RH-1D' -> 'RH-1(D)', 'C3O(SD)' -> 'C-3-O(SD)') via `districts.rules.normalise_code` (named NCDs return None from
-    `normalise_code` and keep their `canon` spelling)."""
-    from sfzmaps.districts.rules import normalise_code
+    'RH-1D' -> 'RH-1(D)', 'C3O(SD)' -> 'C-3-O(SD)') via `districts.rules.normalise_code` whenever the normalised form
+    is a known zoning-districts code (preserving named NCDs and table quirks like 'M-2 (MB)' or 'RM-1(S)')."""
+    from sfzmaps.districts.rules import is_known_code, normalise_code
     from sfzmaps.districts.series import SERIES
 
     c = canon(code)
     info = SERIES.get(series)
     if info is None or info.role == "height":
         return c
-    return normalise_code(c, info.year) or c
+    norm = normalise_code(c, info.year)
+    return norm if (norm is not None and is_known_code(norm)) else c
 
 
 def is_overlay(name):

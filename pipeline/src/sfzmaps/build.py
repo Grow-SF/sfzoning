@@ -354,10 +354,9 @@ def _transfer_stages(owner: dict[str, str]) -> dict[str, Stage]:
               "sfzmaps.zonereader.transfer", ("--workers", str(ALL_YEARS_WALL_WORKERS)))
         stage("solve", (f"zonereader-walls-{s}", owner[s]),
               (f"{root}/lots", f"{root}/page/ink.png", f"{root}/prints/prints.parquet", f"{root}/labels",
-               f"{root}/walls", models, f"data/work/{s}/districts_raw.parquet"), "sfzmaps.zonereader.solve", ())
-        st = out[f"zonereader-solve-{s}"]
-        out[st.name] = Stage(st.name, (), (), st.upstream, command=("zonereader", "--series", s, "solve", "final"),
-                             reads=st.reads, writes=st.writes, code=st.code)
+               f"{root}/walls", models, f"data/work/{s}/districts_raw.parquet",
+               "../docs/research/zoning-districts.csv"),
+              "sfzmaps.zonereader.solve", ("final",))
     return out
 
 

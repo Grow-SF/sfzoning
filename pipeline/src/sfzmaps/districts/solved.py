@@ -45,7 +45,7 @@ import pandas as pd
 from sfzmaps.zonereader import paths, runs
 from sfzmaps.zonereader.codes import canon
 
-SERIES = "2000-digital-zoning"     # the first series published from a solve, and `solver publish`'s default
+SERIES = "2000-digital-zoning"     # the first series published from a solve, and `zonereader publish`'s default
 # The zoning series published from a solve.  Each has a publish stage (`stage_name`) and its edition or period stage
 # hands its zoning publish over to it (build.stages).  Add a series once its solver's stages write its root
 # (`default_root`), then `sfzmaps build --write-dvc-yaml`; the build's tests check the wiring.

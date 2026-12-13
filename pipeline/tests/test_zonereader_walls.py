@@ -807,5 +807,5 @@ def test_the_stages_walls_read_terra_boxes_and_t1s_walls_none(tmp_path, monkeypa
     monkeypatch.setattr(walls, "terra_text", lambda shape: reads.append(shape) or np.zeros(shape, bool))
     got = walls.load_inputs([list(walls.DEFAULT_CANDIDATES)])
     assert len(reads) == 1 and got.letter is not None and got.text is chance and sources == [None]
-    got = walls.load_inputs([["text_weighted", "street_crossing", "context"]], "held-out")
-    assert len(reads) == 1 and got.letter is None and got.text is chance and sources == [None, "held-out"]
+    got = walls.load_inputs([["text_weighted", "street_crossing", "context"]], "all-sheets")
+    assert len(reads) == 1 and got.letter is None and got.text is chance and sources == [None, "all-sheets"]

@@ -1000,8 +1000,8 @@ def zonereader_fetch_table() -> None:
 
 @zonereader_app.command("page")
 def zonereader_page() -> None:
-    """Merge the warped 2000 sheets into one page on the solver's grid: data/zonereader/page/ink.png, sheets.png,
-    frames.json and crops/<sheet>.png."""
+    """Merge the warped sheets into one page on the zone reader's grid: data/zonereader/<series>/page/ink.png,
+    sheets.png and frames.json."""
     import logging
 
     from sfzmaps.zonereader import page
@@ -1012,7 +1012,7 @@ def zonereader_page() -> None:
 
 @zonereader_app.command("lots")
 def zonereader_lots() -> None:
-    """Paint the April 2000 lots on the solver's grid: data/zonereader/lots/lots.npz and table.parquet."""
+    """Paint the April 2000 lots on the zone reader's grid: data/zonereader/<series>/lots/lots.npz and table.parquet."""
     from sfzmaps.zonereader import lots
     s = lots.build_lots()
     typer.echo(f"{s['lots']:,} lots, {s['scored']:,} scored, {s['pairs']:,} neighbour pairs, median centroid of the "
@@ -1021,8 +1021,8 @@ def zonereader_lots() -> None:
 
 @zonereader_app.command("prints")
 def zonereader_prints() -> None:
-    """Find every printed zoning code on the 2000 sheets with its saved reads (no model is asked):
-    data/zonereader/prints/prints.parquet, terra_boxes.json and summary.json."""
+    """Find every printed zoning code on the series' sheets with its saved reads (no model is asked):
+    data/zonereader/<series>/prints/prints.parquet, terra_boxes.json and summary.json."""
     from sfzmaps.zonereader import prints
     s = prints.build_prints()
     kinds = s["by_kind"]
@@ -1035,9 +1035,9 @@ def zonereader_prints() -> None:
 
 @zonereader_app.command("labels")
 def zonereader_labels() -> None:
-    """Fit what the solver knows about the printed labels (no model is asked): data/zonereader/labels/readings_<q>.npz,
-    trust.json, streetside_<q>.npz, lotsize.npz and strokes.npz.  On a series other than 2000, from the 2000 map's
-    models (`transfer`)."""
+    """Fit what the zone reader knows about the printed labels (no model is asked):
+    data/zonereader/<series>/labels/readings_<q>.npz, trust.json, streetside_<q>.npz, lotsize.npz and strokes.npz.
+    On a series other than 2000, from the 2000 map's models (`transfer`)."""
     from sfzmaps.zonereader import labels_stage, paths
     if not paths.is_2000():
         from sfzmaps.zonereader import transfer
@@ -1119,21 +1119,19 @@ def zonereader_walls(
     workers: int = typer.Option(None, "--workers", help="Processes for the closing paths (default half the CPUs)."),
     candidates: str = typer.Option(None, "--candidates",
                                    help="Fit with these candidate features (comma-separated, walls.CANDIDATES; 'none' "
-                                        "for none) as an experiment, into data/zonereader/experiments/walls-<names>/ "
+                                        "for none) as an experiment, into data/zonereader/<series>/experiments/walls-<names>/ "
                                         "(for `solve RUN --walls`), never over the stage's walls."),
     evaluate: list[str] = typer.Option(None, "--evaluate",
                                        help="Only score a configuration (comma-separated candidates; 'none' for the "
                                             "default set) and print its held-out log loss; repeat for several, all "
                                             "fitted on inputs read once. Writes nothing."),
     chance: str = typer.Option(None, "--chance",
-                               help="The text chance the candidates read: 'all-sheets' (the default, the stage's: "
-                                    "zonereader-text's detector) or 'held-out' (zonereader-text-reader's four held-out "
-                                    "detectors). A fit on 'held-out' is an experiment, into "
-                                    "data/zonereader/experiments/walls-<names>-held-out/."),
+                               help="The text chance the candidates read: 'all-sheets' (the default, from "
+                                    "`zonereader-text-chance-<series>`)."),
 ) -> None:
     """Fit the wall odds, held out by quarter, from the raw page's strokes: the stage's walls, with
-    walls.DEFAULT_CANDIDATES (data/zonereader/walls/walls_<q>.npz and evaluation.json), or with --candidates or
-    --chance held-out an experiment's."""
+    walls.DEFAULT_CANDIDATES (data/zonereader/<series>/walls/walls_<q>.npz and evaluation.json), or with --candidates
+    an experiment's."""
     import logging
 
     from sfzmaps.zonereader import textgrid, walls
@@ -1165,7 +1163,7 @@ def zonereader_walls(
                    + (f"; written to {s['folder']}" if "folder" in s else ""))
 
 
-_WALLS_OPTION = typer.Option(None, "--walls", help="The folder of walls_<q>.npz (default data/zonereader/walls).")
+_WALLS_OPTION = typer.Option(None, "--walls", help="The folder of walls_<q>.npz (default data/zonereader/<series>/walls).")
 _COMPOUND_FUSION_OPTION = typer.Option(
     True, "--compound-fusion/--no-compound-fusion",
     help="The compound fusion move in the search (search.compound_fusion_moves; on by default; 'final' needs it on).")
@@ -1180,11 +1178,11 @@ def _not_the_stage_run(run: str) -> None:
 
 @zonereader_app.command("placement")
 def zonereader_placement(
-    run: str = typer.Argument(..., help="The experiment's name (data/zonereader/experiments/RUN/); not 'final'."),
+    run: str = typer.Argument(..., help="The experiment's name (data/zonereader/<series>/experiments/RUN/); not 'final'."),
     walls: Path = _WALLS_OPTION,
 ) -> None:
     """Fit where each printed label belongs, held out by quarter (learning from the hand leader moves of
-    inputs/hand-labels-2000/label_fixes.csv and the table): data/zonereader/experiments/RUN/placement.npz."""
+    inputs/hand-labels-2000/label_fixes.csv and the table): data/zonereader/<series>/experiments/RUN/placement.npz."""
     from sfzmaps.zonereader import placement, runs
     _not_the_stage_run(run)
     try:
@@ -1197,8 +1195,8 @@ def zonereader_placement(
 
 @zonereader_app.command("solve")
 def zonereader_solve(
-    run: str = typer.Argument(..., help="A name for the run: 'final' is the zonereader-solve stage's (data/zonereader/solve/), "
-                                        "any other an experiment (data/zonereader/experiments/RUN/)."),
+    run: str = typer.Argument(..., help="A name for the run: 'final' is the zonereader-solve stage's (data/zonereader/<series>/solve/), "
+                                        "any other an experiment (data/zonereader/<series>/experiments/RUN/)."),
     walls: Path = _WALLS_OPTION,
     true_borders: bool = typer.Option(False, "--true-borders",
                                       help="The ceiling check: the table's own borders as walls (not for 'final')."),

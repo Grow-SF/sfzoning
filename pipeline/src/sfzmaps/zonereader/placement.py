@@ -72,7 +72,9 @@ def leader_moves(label_fixes: Path | None = None) -> dict:
             x, y = float(fx["x"]), float(fx["y"])
             p0, p1, pd = transforms[sheet].to_world(np.array([[x, y], [float(fx["fix_x"]), float(fx["fix_y"])],
                                                               [x + MATCH_PX, y]]))
-            moves.setdefault(sheet, []).append((p0, p1, float(np.hypot(*(pd - p0))), canon(fx["code"])))
+            moves.setdefault(sheet, []).append(
+                (p0, p1, float(np.hypot(*(pd - p0))), canon_for_series(fx["code"], paths.SERIES))
+            )
     return moves
 
 

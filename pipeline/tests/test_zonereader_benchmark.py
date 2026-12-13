@@ -120,3 +120,30 @@ def test_benchmark_table_scored_series_applies_corrections_scored_mask_and_score
     res = benchmark.benchmark_series(s)
     assert res["zonereader"]["april2000_table"] == {"wrong": 0, "n": 2, "unmatched": 0, "accuracy": 1.0}
     assert res["published"]["april2000_table"] == {"wrong": 1, "n": 2, "unmatched": 0, "accuracy": 0.5}
+
+
+def test_benchmark_series_handles_unbuilt_zonereader_while_scoring_published(tmp_path, monkeypatch):
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from sfzmaps.zonereader import paths
+
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path / "zonereader")
+    monkeypatch.setattr(config, "INPUTS_DIR", tmp_path / "inputs")
+    monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
+
+    d = config.INPUTS_DIR / "code-check-1921"
+    (d / "answers").mkdir(parents=True)
+    (d / "cases.json").write_text(json.dumps({"cases": [
+        {"id": "c1", "stratum": "random", "code": "1 R", "blklot": "0001001", "block": "0001"},
+    ]}))
+    (d / "answers" / "c1.json").write_text(json.dumps({"case": "c1", "answer": "ok"}))
+    pub_dir = config.OUT_DIR / "1921" / "districts"
+    pub_dir.mkdir(parents=True)
+    gpd.GeoDataFrame({"blklot": ["0001001"], "code": ["1R"]}, geometry=[box(0, 0, 1, 1)], crs="EPSG:2227").to_file(
+        pub_dir / "parcels.fgb", driver="FlatGeobuf"
+    )
+
+    res = benchmark.benchmark_series("1921")
+    assert res["zonereader"] is None
+    assert res["published"]["random"]["right"] == 1 and res["published"]["random"]["n"] == 1

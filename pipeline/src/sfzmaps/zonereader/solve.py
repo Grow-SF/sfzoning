@@ -26,7 +26,7 @@ from sfzmaps.zonereader import energy as E
 from sfzmaps import threads
 from sfzmaps.zonereader import paths, runs, search
 from sfzmaps.zonereader.city import city, load_run, run_file, save_run, wall_odds
-from sfzmaps.zonereader.codes import canon, table_vocabulary
+from sfzmaps.zonereader.codes import canon_for_series, table_vocabulary
 from sfzmaps.zonereader.labels import readings
 from sfzmaps.zonereader.placement import load_options
 
@@ -132,7 +132,8 @@ def solve_quarter(run: str, q: str, walls_dir: Path | None = None, true_borders:
     index = {}
     for i, n in enumerate(rd.names):
         index.setdefault(n, i)
-    table_codes = (np.array([index.get(canon(c), -1) if k else -1 for c, k in zip(C.table, C.known)])
+    table_codes = (np.array([index.get(canon_for_series(c, paths.SERIES), -1) if k else -1
+                             for c, k in zip(C.table, C.known)])
                    if paths.is_2000() else None)          # only the 2000 map's log prices the table's answer
     log(f"readings {len(rd.lot):,} on {len(np.unique(rd.lot)):,} lots")
     options = load_options(q, folder, walls_dir)
@@ -246,7 +247,7 @@ def solve_and_report(run: str, walls_dir: Path | None = None, true_borders: bool
     folder = runs.fresh_folder(target)
     if not paths.is_2000():
         # Another series: the 2000 map's placement models, the solve, and no report (its holes, data errors and the
-        # comparison with J7 are the 2000 table's); it is scored by `scripts/all_years/score_series.py`.
+        # Non-2000 series have no April 2000 table to score against here; evaluate via `sfzmaps zonereader benchmark`.
         import json
 
         from sfzmaps.zonereader import transfer

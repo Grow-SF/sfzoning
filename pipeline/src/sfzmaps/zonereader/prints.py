@@ -102,9 +102,9 @@ def terra_boxes(sheet: str, records: list[dict] | None = None) -> list[dict]:
 
 
 def _code(text: str) -> str:
-    """A read in the one spelling: upper case, single spaces, `codes.canon` ("" stays "")."""
+    """A read in the series' canonical spelling (`codes.canon_for_series`; "" stays "")."""
     t = " ".join(str(text).upper().split())
-    return codes.canon(t) if t else ""
+    return codes.canon_for_series(t, paths.SERIES) if t else ""
 
 
 def _confidence(label: dict) -> float:
@@ -150,9 +150,10 @@ def match_prints(boxes: list[dict], labels: list[dict]) -> list[dict]:
             used[inside] = True
             sol, confidence = use[j]["code"].upper().strip(), _confidence(use[j])
         rows.append(_row(cx, cy, 0 if sol else 1, box=(bx0, by0, bx1, by1), terra_code=_code(b["text"]),
-                         sol_code=codes.canon(sol) if sol else "", sol_confidence=confidence))
+                         sol_code=codes.canon_for_series(sol, paths.SERIES) if sol else "", sol_confidence=confidence))
     for j in np.flatnonzero(~used):
-        rows.append(_row(pts[j, 0], pts[j, 1], 2, sol_code=codes.canon(use[j]["code"].upper().strip()),
+        rows.append(_row(pts[j, 0], pts[j, 1], 2,
+                         sol_code=codes.canon_for_series(use[j]["code"].upper().strip(), paths.SERIES),
                          sol_confidence=_confidence(use[j])))
     return rows
 
