@@ -480,16 +480,16 @@ def test_reader_stage_deps():
     # the prints, the lots and the owner's answers, for the answered blocks
     rest = [d for d in deps if not d.startswith("src/")]
     for s in paths.TEXT_TRAIN_SERIES:
+        assert f"data/warp/{s}" in rest, s
         for sheet in paths.TEXT_SHEETS[s]:
-            for f in (f"data/work/{s}/{sheet}/page.png", f"data/work/{s}/{sheet}/district_labels.json",
-                      f"data/warp/{s}/{sheet}/transform.json", f"data/warp/{s}/{sheet}/correction.npz"):
+            for f in (f"data/work/{s}/{sheet}/page.png", f"data/work/{s}/{sheet}/district_labels.json"):
                 assert f in rest, f
     for f in ("saved-reads/answers/text-on-every-sheet.jsonl.gz", "saved-reads/answers/experiments-2000/text-positions",
               "data/solver/prints/prints.parquet", "data/solver/prints/terra_boxes.json", "data/solver/lots/lots.npz",
               "data/solver/lots/table.parquet", f"inputs/{labels.CODE_CHECK}/{labels.CASES_FILE}",
               f"inputs/{labels.CODE_CHECK}/{labels.ANSWERS_FILE}", "pyproject.toml", "uv.lock"):
         assert f in rest, f
-    assert len(rest) == 2 + 4 * sum(len(paths.TEXT_SHEETS[s]) for s in paths.TEXT_TRAIN_SERIES) + 8
+    assert len(rest) == 2 + 2 * sum(len(paths.TEXT_SHEETS[s]) for s in paths.TEXT_TRAIN_SERIES) + len(paths.TEXT_TRAIN_SERIES) + 8
     # nothing of the walls' detector: the reader's detectors are their own
     assert not any(d.startswith("data/solver/text/") or d == "data/solver/text" for d in rest)
 
