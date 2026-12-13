@@ -17,6 +17,7 @@ from sfzmaps.districts.labels import DistrictLabel
 @pytest.fixture(autouse=True)
 def tmp_dirs(tmp_path, monkeypatch):
     monkeypatch.setattr(llm, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
     monkeypatch.setattr(reading.config, "VISION_CONCURRENCY", 1)
     monkeypatch.setattr(regionread, "ENABLED", True)

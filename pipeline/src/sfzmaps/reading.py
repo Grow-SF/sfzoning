@@ -10,7 +10,6 @@ import numpy as np
 from pydantic import BaseModel
 
 from sfzmaps import config, llm
-from sfzmaps.pages import neatline_mask
 
 INK_MIN = 0.005
 INK_LEVEL = 170  # gray < this counts as ink (area-averaged lettering is lighter than 1-bit black)
@@ -158,13 +157,22 @@ def classify_page(png_path: Path, *, client: llm.LLMClient | None = None) -> Pag
     return info.model_copy(update={"mask_boxes": boxes})
 
 
-def exclusion_mask(img: np.ndarray, info: PageInfo | None = None) -> np.ndarray:
-    """True where tiles should NOT be sent: outside the neatline or inside a mask box."""
-    skip = ~neatline_mask(img)
-    h, w = skip.shape
-    for b in (info.mask_boxes if info else []):
-        skip[max(0, b.y0):min(h, b.y1), max(0, b.x0):min(w, b.x1)] = True
-    return skip
+def frame_outside(series: str, sheet: str, shape: tuple[int, int] | None = None, *,
+                  missing_ok: bool = False) -> np.ndarray | None:
+    """Bool mask (True = excluded) from the frame finder (`data/frame/<series>/<sheet>/outside.png > 0`).
+
+    When `missing_ok` is True and the sheet has no `outside.png` (e.g. a cover/text page or
+    duplicate scan), returns an all-False mask of `shape` (or None when `shape` is None).
+    """
+    f = config.DATA_DIR / "frame" / series / sheet / "outside.png"
+    out = cv2.imread(str(f), cv2.IMREAD_GRAYSCALE)
+    if out is None:
+        if missing_ok:
+            return None if shape is None else np.zeros(tuple(shape), bool)
+        raise FileNotFoundError(f"can't read {f}: run `sfzmaps build frame`")
+    if shape is not None and out.shape != tuple(shape):
+        raise ValueError(f"{f} is {out.shape}, expected {tuple(shape)}")
+    return out > 0
 
 
 def select_tiles(img: np.ndarray, *, scale: float, tile: int = config.VISION_TILE, overlap: int = config.VISION_OVERLAP,
@@ -241,11 +249,10 @@ def _recall(ref: list[Label], got: list[Label]) -> float:
     return hit / len(ref)
 
 
-def calibrate_scale(png_path: Path, scales=SCALES, *, client: llm.LLMClient | None = None,
+def calibrate_scale(png_path: Path, scales=SCALES, *, skip: np.ndarray | None = None,
+                    client: llm.LLMClient | None = None,
                     report: dict[float, float] | None = None) -> float:
     """Smallest scale whose recall is >= 95% of the scale-1.0 result (stops at the first failing scale)."""
-    img = _read_gray(png_path)
-    skip = ~neatline_mask(img)
     ref = read_labels(png_path, scale=1.0, skip=skip, client=client)
     best = 1.0
     for s in sorted(scales, reverse=True):
@@ -270,10 +277,7 @@ def _main() -> int:
         if a.classify:
             out["page"] = classify_page(a.png).model_dump()
         if a.labels:
-            img = _read_gray(a.png)
-            info = PageInfo.model_validate(out["page"]) if "page" in out else None
-            out["labels"] = [l.model_dump() for l in
-                             read_labels(a.png, scale=a.scale, skip=exclusion_mask(img, info))]
+            out["labels"] = [l.model_dump() for l in read_labels(a.png, scale=a.scale)]
     except (llm.LLMAuthError, llm.LLMRefusal, RuntimeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

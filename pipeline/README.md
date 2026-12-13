@@ -343,15 +343,16 @@ merged page, the lots and the walls all sit on it. The grid module also holds wh
 is ink below 128 (`INK_BELOW`), and the city's four quarters, which the fits hold out in turn, split at
 `QUARTER_SPLIT` (`quarter_of`: nw 0, ne 1, sw 2, se 3).
 
-**The merged page** (`sfzmaps solver page`, stage `solver-page`, after `warp-2000-digital-zoning`) lays every warped
-2000 zoning sheet onto the grid as one picture of the printed ink. Each sheet's crop is its printed frame, found on
-`page.png` as four straight, slightly tilted lines and taken 4 px inside them, so the legend box's slightly bowed top
-line stays out (`solver/frame.py`; its search windows are fixed page px), minus the cut boxes in `inputs/merged-page/` (notes and the north arrow printed inside the
-frame). The sheet's corrected placement (`data/warp/2000-digital-zoning/<sheet>/transform.json`) is evaluated every
-8 grid px, read bilinearly between, and each grid px takes the nearest page px: the only resampling, so the 1-bit
-scans stay 1-bit. A grid px is ink where any sheet shows ink (page < 128) inside its crop. It writes
-`data/solver/page/ink.png` (0 = ink, 255 = paper), `sheets.png` (how many sheets' crops cover each px; 0 = not
-mapped) and `frames.json` (each sheet's crop quad, page px). The same inputs give the same bytes.
+**The merged page** (`sfzmaps solver page`, stage `solver-page`, after `frame` and `warp-2000-digital-zoning`) lays every warped
+2000 zoning sheet onto the grid as one picture of the printed ink. Each sheet's crop is the frame finder's cut
+(`data/frame/<series>/<sheet>/outside.png == 0`), minus any checked-in cut boxes in `inputs/merged-page/` (floating
+bay notes on 2000 that the frame finder keeps). The sheet's corrected placement
+(`data/warp/2000-digital-zoning/<sheet>/transform.json`) is evaluated every 8 grid px, read bilinearly between, and
+each grid px takes the nearest page px: the only resampling, so the 1-bit scans stay 1-bit. A grid px is ink where
+any sheet shows ink (page < 128) inside its crop. It writes `data/solver/page/ink.png` (0 = ink, 255 = paper),
+`sheets.png` (how many sheets' crops cover each px; 0 = not mapped), `frames.json` (each sheet's crop bounding quad,
+page px), and `crops/<sheet>.png` (the pixel-exact crop read by walls, textgrid and linegate). The same inputs give
+the same bytes.
 
 **The lots** (`sfzmaps solver lots`, stage `solver-lots`, after `solver-page`) paint the table's lots on the same
 grid. Each polygon's exterior is filled with `cv2.fillPoly`, largest lot first, with its corners at `to_grid - 0.5`
@@ -708,7 +709,7 @@ lot sizes and the strokes (`solver/labels_stage.py`). Nothing asks a model, and 
 **The walls** (`sfzmaps solver walls [--workers N] [--candidates A,B] [--evaluate A,B ...] [--chance
 all-sheets|held-out]`, stage `solver-walls`, after `solver-labels` and `solver-text`; `solver/wallevidence.py` and
 `solver/walls.py`) give every pair of neighbouring lots (each row of `lots.npz` `pairs`) the log odds that a printed
-district line runs between them. The stage reads what they read: the merged page (with `frames.json`), the cut boxes,
+district line runs between them. The stage reads what they read: the merged page (with `frames.json` and `crops/`),
 the lots, `strokes.npz`, `terra_boxes.json` and the warp's placements, and for the text discount the detector's
 `chance/` and the sheets' pages (`data/work/2000-digital-zoning`) it is read on.
 Nothing in them decides: every measure is a feature, and one fit weighs them all. The ink is read through the raw
@@ -720,7 +721,7 @@ functions over 0 / 6 / 14 / 26 / 42 / 64 ft. The 208 border features, in `wallev
   median width (0–40 ft), and its distance × its letter share, log length, steadiness (width spread over median
   width, capped at 3) and spur tag. The letter share is the share of the stroke's points inside Terra's text boxes
   (`prints/terra_boxes.json`, every kind, each the word's rectangle turned to its reading angle), kept when the box's
-  centre is inside the sheet's crop (`page/frames.json`) and in no cut box (`inputs/merged-page/`), and put on the
+  centre is inside the sheet's saved crop (`page/crops/<sheet>.png`), and put on the
   grid through the sheet's corrected placement (a fit with `text_weighted`, below, reads the detector's chance there
   instead, and no Terra boxes);
 - **whole line** (30): the nearest stroke's whole line (strokes joined at each node, the straightest pairing first):

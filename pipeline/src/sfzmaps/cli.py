@@ -145,8 +145,11 @@ def calibrate(
         raise typer.BadParameter(f"no page {year}/{sheet}")
     rep: dict[float, float] = {}
     try:
-        best = reading.calibrate_scale(_page_png(match[0]), report=rep)
-    except (llm.LLMAuthError, llm.LLMRefusal, RuntimeError) as e:
+        png_path = _page_png(match[0])
+        png = cv2.imread(str(png_path), cv2.IMREAD_GRAYSCALE)
+        shape = None if png is None else png.shape[:2]
+        best = reading.calibrate_scale(png_path, skip=reading.frame_outside(year, sheet, shape), report=rep)
+    except (llm.LLMAuthError, llm.LLMRefusal, RuntimeError, FileNotFoundError) as e:
         typer.echo(f"error: {e}", err=True)
         raise typer.Exit(1)
     for s, r in rep.items():
@@ -166,7 +169,7 @@ def estimate(
     if not (year or all_):
         raise typer.BadParameter("pass --year Y or --all")
     in_price, out_price, out_tokens = config.PRICE_IN_PER_M / 1e6, config.PRICE_OUT_PER_M / 1e6, config.EST_OUT_TOKENS
-    calls = tokens = hits = npages = fallback = 0
+    calls = tokens = hits = npages = 0
     for page in pages.discover():
         if year and page.series != year:
             continue
@@ -175,13 +178,7 @@ def estimate(
         png = cv2.imread(str(png_path), cv2.IMREAD_UNCHANGED)
         thumb, _ = reading.thumbnail(png)
         jobs = [thumb]
-        # Use mask boxes when the classification is already cached (no call); else neatline only.
-        info = None
-        if llm.is_cached(thumb, reading.classify_prompt(thumb), reading.PageInfo):
-            info = reading.classify_page(png_path)
-        else:
-            fallback += 1
-        skip = reading.exclusion_mask(png, info)
+        skip = reading.frame_outside(page.series, page.sheet_id, png.shape[:2], missing_ok=True)
         _, tiles = reading.select_tiles(png, scale=config.label_scale(page.series), skip=skip)
         jobs += [t for _, _, t in tiles]
         for i, img in enumerate(jobs):
@@ -199,9 +196,6 @@ def estimate(
     typer.echo(f"image tokens: {tokens:,.0f}")
     typer.echo(f"prompt text tokens: {text_tokens:,.0f} ({config.EST_TEXT_TOKENS_PER_CALL}/call)")
     typer.echo(f"projected cost (estimate): ${usd:,.2f}  (${config.PRICE_IN_PER_M:g}/M in, ${config.PRICE_OUT_PER_M:g}/M out, {out_tokens} output tokens/call)")
-    if fallback:
-        typer.echo(f"note: {fallback} of {npages} pages have no cached classification, so mask boxes "
-                   "are unknown and their tiles are excluded by neatline only (upper bound).")
 
 
 @app.command()
@@ -1005,8 +999,8 @@ def solver_fetch_table() -> None:
 
 @solver_app.command("page")
 def solver_page() -> None:
-    """Merge the warped 2000 sheets into one page on the solver's grid: data/solver/page/ink.png, sheets.png and
-    frames.json."""
+    """Merge the warped 2000 sheets into one page on the solver's grid: data/solver/page/ink.png, sheets.png,
+    frames.json and crops/<sheet>.png."""
     import logging
 
     from sfzmaps.solver import page

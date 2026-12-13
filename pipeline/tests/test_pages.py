@@ -91,21 +91,6 @@ def test_sheet_ids_unique(tmp_path):
     assert len(keys) == len(set(keys))
 
 
-def test_neatline_mask_synthetic():
-    img = np.full((1000, 800), 255, np.uint8)
-    img[100:900, 100:700] = 0
-    img[120:880, 120:680] = 255
-    m = pages.neatline_mask(img)
-    assert m.shape == img.shape and m.dtype == bool
-    assert m[130:870, 130:670].all()
-    assert not m[:90].any() and not m[910:].any()
-    assert not m[:, :90].any() and not m[:, 710:].any()
-
-
-def test_neatline_mask_none_found():
-    assert pages.neatline_mask(np.full((200, 200), 255, np.uint8)).all()
-
-
 def test_render_jpg_skips_when_fresh(tmp_path):
     import cv2
     src = tmp_path / "a.jpg"
@@ -185,10 +170,10 @@ def _spread(tmp_path):
     return a
 
 
-def test_neatline_frames_two_pages(tmp_path):
+def test_spread_frames_two_pages(tmp_path):
     import cv2
     a = _spread(tmp_path)
-    fr = pages.neatline_frames(cv2.imread(str(a / "2-and-3.jpg"), cv2.IMREAD_GRAYSCALE))
+    fr = pages._spread_frames(cv2.imread(str(a / "2-and-3.jpg"), cv2.IMREAD_GRAYSCALE))
     assert len(fr) == 2
     (l0, t0, r0, b0), (l1, t1, r1, b1) = fr
     assert abs(l0 - 66) <= 6 and abs(r0 - 754) <= 6 and abs(t0 - 46) <= 6 and abs(b0 - 934) <= 6

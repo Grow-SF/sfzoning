@@ -273,7 +273,7 @@ def test_a_sheet_failing_in_a_worker_is_named_and_nothing_is_written(tmp_path, m
         _write_crossings(data, s)
     _write_reference(data)
     _stub_join_and_fit(monkeypatch)
-    (data / "work" / SERIES / "s2" / "page.json").unlink()
+    (data / "work" / SERIES / "s2" / "page.png").write_bytes(b"not a png")
     out = tmp_path / "out"
     (out / "warp" / SERIES / "s1").mkdir(parents=True)
     (out / "warp" / SERIES / "s1" / "warped.tif").write_text("old")

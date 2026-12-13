@@ -715,7 +715,7 @@ def write_sheet(
         ) if k in series_stats},
     }
     (out_dir / "scores.json").write_text(json.dumps(scores, indent=1, sort_keys=True, allow_nan=False) + "\n")
-    raster_warp.warp_with_correction(scan, corr, out_dir, base=base, pad=pad)
+    raster_warp.warp_with_correction(scan, corr, out_dir, ~keep, base=base, pad=pad)
     (out_dir / "transform.json").write_text(json.dumps(
         {**base.to_json(), "correction": {"file": "correction.npz"}, "placement": KIND},
         allow_nan=False,

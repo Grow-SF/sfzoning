@@ -1,6 +1,5 @@
 import json
 import math
-import shutil
 from pathlib import Path
 
 import cv2
@@ -8,14 +7,13 @@ import numpy as np
 import pytest
 import rasterio
 import shapely
-from scipy.ndimage import map_coordinates
 
-from sfzmaps import config, reading, warp
+from sfzmaps import config, warp
 from sfzmaps import warp as apply
-from sfzmaps.warp import Sheet
 from sfzmaps.transform import GCP, Correction, SheetTransform
+from sfzmaps.warp import Sheet
 from synthetic import make_sheet
-from test_warp import (MASK_BOX, PUSH_PX, PX_PER_FT, _blocks, _frozen_warp_sheet, alpha_at,
+from test_warp import (PUSH_PX, PX_PER_FT, _blocks, _outside_with_corner, alpha_at,
                        cut_through_the_last_blocks, push_correction)
 
 # How far a sheet's placement in data/work can be from the one a base carries: the stitch moves Bayview 325427's
@@ -24,9 +22,7 @@ WRONG_BY_FT = 221.0
 
 
 def _place(tmp_path, monkeypatch, cut=False):
-    """A placed sheet "s"/"a" whose transform.json is WRONG_BY_FT east of where the page truly lies: (the sheet, the
-    right placement, and with `cut` the page cut through its last column of blocks (cut_through_the_last_blocks):
-    its last column and that column's ink rows)."""
+    """A placed sheet "s"/"a" whose transform.json is WRONG_BY_FT east of where the page truly lies."""
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
     sheet = make_sheet(_blocks(), px_per_ft=PX_PER_FT, rotation_deg=3.0, distortion=lambda p: p, style="filled",
                        seed=1)
@@ -41,26 +37,21 @@ def _place(tmp_path, monkeypatch, cut=False):
     folder = config.WORK_DIR / "s" / "a"
     folder.mkdir(parents=True)
     cv2.imwrite(str(folder / "page.png"), img)
-    (folder / "page.json").write_text(json.dumps({"kind": "map", "mask_boxes": [MASK_BOX.model_dump()]}))
     (folder / "transform.json").write_text(json.dumps(wrong.to_json()))
     return Sheet("s", "a"), right, x_last, rows
 
 
 @pytest.fixture
 def placed(tmp_path, monkeypatch):
-    """the sheet and its right placement (_place)"""
     return _place(tmp_path, monkeypatch)[:2]
 
 
 @pytest.fixture
 def placed_cut(tmp_path, monkeypatch):
-    """_place with the page cut through its last column of blocks"""
     return _place(tmp_path, monkeypatch, cut=True)
 
 
 def _stretch(shape):
-    """a correction stretching the page outward, by up to PUSH_PX px at the far end of its longer side and in
-    proportion everywhere else (one cell, its nodes at page px 0 and the longer side's last px)"""
     grid = np.zeros((2, 2, 2))
     grid[0, :, 1] = -PUSH_PX
     grid[1, 1, :] = -PUSH_PX
@@ -83,10 +74,11 @@ def _footprint_bounds_ft(path):
 
 def test_a_given_base_is_the_placement_the_correction_is_laid_over(placed, tmp_path):
     sheet, right = placed
+    outside = _outside_with_corner(sheet.page.shape)
     zero = _zero(sheet.page.shape)
-    apply.warp_with_correction(sheet, zero, tmp_path / "based", base=right)
-    apply.warp_with_correction(sheet, zero, tmp_path / "not based")
-    want = warp.warp_sheet(sheet.folder / "page.png", right, [MASK_BOX], tmp_path / "right.tif")
+    apply.warp_with_correction(sheet, zero, tmp_path / "based", outside, base=right)
+    apply.warp_with_correction(sheet, zero, tmp_path / "not based", outside)
+    want = warp.warp_sheet(sheet.folder / "page.png", right, outside, tmp_path / "right.tif")
     res = float(np.diff(_bounds_ft(want)[[0, 2]])[0]) / sheet.page.shape[1]
     assert np.array_equal(_bounds_ft(tmp_path / "based" / "warped.tif"), _bounds_ft(want))
     assert np.allclose(_footprint_bounds_ft(tmp_path / "based" / "warped.footprint.geojson"),
@@ -96,27 +88,8 @@ def test_a_given_base_is_the_placement_the_correction_is_laid_over(placed, tmp_p
     assert np.allclose(off[[0, 2]], WRONG_BY_FT, atol=2 * res) and np.allclose(off[[1, 3]], 0.0, atol=2 * res)
 
 
-def test_no_base_and_no_pad_is_todays_warp_with_correction_byte_for_byte(placed, tmp_path):
-    sheet, _ = placed
-    correction = _stretch(sheet.page.shape)
-    apply.warp_with_correction(sheet, correction, tmp_path / "now")
-    _frozen_warp_with_correction(sheet, correction, tmp_path / "before")
-    for f in apply.WARP_FILES:
-        assert (tmp_path / "now" / f).read_bytes() == (tmp_path / "before" / f).read_bytes(), f
-
-
-@pytest.mark.parametrize("interpolation", [cv2.INTER_LINEAR, cv2.INTER_CUBIC])
-def test_no_pad_resamples_as_today(interpolation):
-    page = np.random.default_rng(0).integers(0, 256, (200, 300, 4), dtype=np.uint8)
-    correction = _stretch(page.shape[:2])
-    now = apply._resampled_by(correction, interpolation)(page)
-    assert np.array_equal(now, _frozen_resampled_by(correction, interpolation)(page))
-
-
 @pytest.mark.parametrize("interpolation", [cv2.INTER_LINEAR, cv2.INTER_CUBIC])
 def test_on_a_padded_canvas_each_pixel_takes_the_scan_where_the_correction_at_its_page_px_points(interpolation):
-    # a correction of whole px at every page px from -pad to past the page: canvas px c = page px c - pad takes the
-    # canvas at c + u(c - pad), exactly (no interpolation between whole px)
     h, w, pad = 20, 30, 5
     rng = np.random.default_rng(1)
     grid = rng.integers(-2, 3, (2, h + 2 * pad, w + 2 * pad)).astype(float)
@@ -131,21 +104,14 @@ def test_on_a_padded_canvas_each_pixel_takes_the_scan_where_the_correction_at_it
     assert np.array_equal(got, want)
 
 
-def test_a_base_or_a_pad_without_a_correction_is_refused(placed, tmp_path):
-    sheet, right = placed
-    with pytest.raises(ValueError, match="correction"):
-        apply.warp_with_correction(sheet, None, tmp_path / "a", base=right)
-    with pytest.raises(ValueError, match="correction"):
-        apply.warp_with_correction(sheet, None, tmp_path / "b", pad=3)
-
-
 def test_a_pad_keeps_the_paper_a_correction_pushes_past_the_page_edge_in_the_sheet_warp(placed_cut, tmp_path):
     sheet, right, x_last, rows = placed_cut
     pad = math.ceil(PUSH_PX)
     correction = push_correction(sheet.page.shape, pad)
+    outside = _outside_with_corner(sheet.page.shape)
     pushed = right.to_world(np.c_[np.full(len(rows), x_last + PUSH_PX), rows])      # where the push puts them
-    apply.warp_with_correction(sheet, correction, tmp_path / "padded", base=right, pad=pad)
-    apply.warp_with_correction(sheet, correction, tmp_path / "not padded", base=right)
+    apply.warp_with_correction(sheet, correction, tmp_path / "padded", outside, base=right, pad=pad)
+    apply.warp_with_correction(sheet, correction, tmp_path / "not padded", outside, base=right)
     for f in ("warped.tif", "warped_paper.tif"):
         kept = alpha_at(tmp_path / "padded" / f, pushed)
         assert (kept > 0).all() and np.median(kept) == 255, f      # the last ink column, pushed past the edge, kept
@@ -159,20 +125,22 @@ def test_a_pad_with_a_correction_that_stops_short_of_the_canvas_is_refused(place
     reaching = push_correction(sheet.page.shape, pad)
     apply._require_covers(reaching, sheet.page.shape, pad)               # reaching every side of the canvas: taken
     origin, grid = reaching.origin.copy(), reaching.grid
-    if short in ("left", "top"):          # one px in from the canvas's first column or row
+    if short in ("left", "top"):
         origin[0 if short == "left" else 1] += 1
-    else:                                 # one column or row of nodes short of its last px
+    else:
         grid = grid[:, :, :1] if short == "right" else grid[:, :1, :]
     stopping = Correction(grid=grid, spacing=reaching.spacing, origin=origin)
     with pytest.raises(ValueError, match="pad of 42 px needs"):
-        apply.warp_with_correction(sheet, stopping, tmp_path / "out", base=right, pad=pad)
+        apply.warp_with_correction(sheet, stopping, tmp_path / "out", np.zeros(sheet.page.shape, bool),
+                                   base=right, pad=pad)
     assert not (tmp_path / "out").exists()
 
 
 def test_a_negative_pad_is_refused(placed, tmp_path):
     sheet, right = placed
     with pytest.raises(ValueError, match="negative pad"):
-        apply.warp_with_correction(sheet, _zero(sheet.page.shape), tmp_path / "out", base=right, pad=-1)
+        apply.warp_with_correction(sheet, _zero(sheet.page.shape), tmp_path / "out",
+                                   np.zeros(sheet.page.shape, bool), base=right, pad=-1)
     assert not (tmp_path / "out").exists()
 
 
@@ -180,62 +148,14 @@ def test_a_base_carrying_its_own_correction_is_refused(placed, tmp_path):
     sheet, right = placed
     corrected = SheetTransform(right.gcps, right.smoothing, _stretch(sheet.page.shape))
     with pytest.raises(ValueError, match="correction of its own"):
-        apply.warp_with_correction(sheet, _zero(sheet.page.shape), tmp_path / "out", base=corrected)
+        apply.warp_with_correction(sheet, _zero(sheet.page.shape), tmp_path / "out",
+                                   np.zeros(sheet.page.shape, bool), base=corrected)
     assert not (tmp_path / "out").exists()
 
 
-# Verbatim copies of `sfzmaps.sheetwarp.apply`'s `_PlacementForTheWarp`, `_resampled_by` and `warp_with_correction` as
-# committed at 1f27533 (before the base and pad arguments), only renamed (the warp they call is test_warp's frozen
-# copy of `warp.warp_sheet`): today's warp with a correction is compared with the code as it was, not with itself.
-# Do not edit.
-class _FrozenPlacementForTheWarp:
-    """Today's placement for the control-point grid and the output resolution (so the warp is exactly today's), and
-    the corrected placement for the footprint."""
-
-    def __init__(self, today: SheetTransform, corrected: SheetTransform):
-        self.today, self.corrected = today, corrected
-
-    def dense_grid(self, shape, step=150):
-        return self.today.dense_grid(shape, step)
-
-    def median_scale_ft_per_px(self, shape, step=150):
-        return self.today.median_scale_ft_per_px(shape, step)
-
-    def to_world(self, px):
-        return self.corrected.to_world(px)
-
-
-def _frozen_resampled_by(correction: Correction, interpolation: int):
-    """The corrected placement sends map point w to page pixel p0 + u(p0), p0 = today's to_pixel(w).  So pixel p
-    takes the scan at p + u(p): the scan resampled by the correction alone, then warped as today.  Where u is 0 this
-    is an exact copy."""
-    G, sp, o = correction.grid, float(correction.spacing), np.asarray(correction.origin, float)
-
-    def resample(rgba: np.ndarray) -> np.ndarray:
-        h, w = rgba.shape[:2]
-        ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
-        coords = [(ys - o[1]) / sp, (xs - o[0]) / sp]
-        ux, uy = (map_coordinates(G[k], coords, order=1, mode="constant", cval=0.0).astype(np.float32) for k in (0, 1))
-        return cv2.remap(rgba, xs + ux, ys + uy, interpolation, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-    return resample
-
-
-def _frozen_warp_with_correction(sheet: Sheet, correction: Correction | None, out_dir: Path) -> None:
-    """Write warped.tif and warped_paper.tif, with their footprints, into `out_dir`: the scan resampled by the
-    correction (linear for the plain warp, cubic for paper) and warped as today, the footprint taken to the map
-    with the corrected placement.  Without a correction, the sheet's four warp files are copied as they are
-    (today's placement, already warped)."""
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    if correction is None:
-        for f in apply.WARP_FILES:
-            shutil.copyfile(sheet.folder / f, out_dir / f)
-        return
-    today = sheet.transform
-    corrected = SheetTransform(today.gcps, today.smoothing, correction)
-    placement = _FrozenPlacementForTheWarp(today, corrected)
-    boxes = reading.load_page(sheet.folder / "page.json").mask_boxes
-    for paper in (False, True):
-        _frozen_warp_sheet(sheet.folder / "page.png", placement, boxes,
-                           out_dir / ("warped_paper.tif" if paper else "warped.tif"), paper=paper,
-                           resample=_frozen_resampled_by(correction, cv2.INTER_CUBIC if paper else cv2.INTER_LINEAR))
+def test_wrong_outside_mask_shape_is_refused(placed, tmp_path):
+    sheet, right = placed
+    with pytest.raises(ValueError, match="outside mask shape"):
+        apply.warp_with_correction(sheet, _zero(sheet.page.shape), tmp_path / "out",
+                                   np.zeros((10, 10), bool), base=right)
+    assert not (tmp_path / "out").exists()

@@ -1,19 +1,18 @@
 """Warp a scanned sheet into a transparent-paper RGBA GeoTIFF in EPSG:2227.
 
-Pipeline: PNG -> RGBA (alpha 0 for paper, margins and mask boxes) -> intermediate GeoTIFF
-carrying a dense GCP grid sampled from our SheetTransform -> gdalwarp -tps.  Because the
-GCPs are a dense sampling (every 150 px) of the *smooth* transform, GDAL's thin-plate
-spline only interpolates our field; it never re-fits raw, noisy matches.
+Pipeline: PNG -> RGBA (alpha 0 for paper and the frame finder's outside mask) -> intermediate
+GeoTIFF carrying a dense GCP grid sampled from our SheetTransform -> gdalwarp -tps.  Because the
+GCPs are a dense sampling (every 150 px) of the *smooth* transform, GDAL's thin-plate spline
+only interpolates our field; it never re-fits raw, noisy matches.
 
 Pixel convention: SheetTransform pixels are pixel-centre indices (cv2 style, (0, 0) is the
-centre of the top-left pixel); GDAL GCPs are measured from the top-left corner of the
-raster, so every GCP pixel coordinate is shifted by +0.5.
+centre of the top-left pixel); GDAL GCPs are measured from the top-left corner of the raster,
+so every GCP pixel coordinate is shifted by +0.5.
 
-Output resolution: the median local scale of the transform in ft/px, taken from the
-world distance between adjacent dense-grid points divided by their pixel distance.  It is
-passed to gdalwarp with -tr (otherwise GDAL picks its own, usually coarser, size) so
-source detail is preserved, no more, no less.  (1948 pages: about 1.9-2.45 ft/px, measured from
-score.json ft_per_px.)
+Output resolution: the median local scale of the transform in ft/px, taken from the world
+distance between adjacent dense-grid points divided by their pixel distance.  It is passed to
+gdalwarp with -tr (otherwise GDAL picks its own, usually coarser, size) so source detail is
+preserved, no more, no less.
 
 Output format: tiled, DEFLATE-compressed 8-bit RGBA (grayscale scans replicate gray into
 R, G, B; RGBA is the simplest form every downstream tiler accepts).
@@ -23,26 +22,23 @@ Paper transparency (alpha):
     gray <= PAPER_GRAY - RAMP_GRAY (150).  1-bit pages are just 0/255; anti-aliased scans get
     soft edges.
   * colour pages (1948 photos of a bound atlas): paper = luminance above the Otsu threshold
-    (computed inside the neatline, so blue cloth and gutter do not skew it) AND HSV
+    (computed inside the kept map region, so blue cloth and gutter do not skew it) AND HSV
     saturation < 0.15.  alpha = max(darkness ramp below Otsu over RAMP_COLOR levels, colour
     ramp from saturation 0.15 to 0.25) so coloured ink stays opaque.
-  * Margins outside the neatline and reading.PageInfo mask boxes are alpha 0 (shared with
-    reading.exclusion_mask).
-  * Neatline stroke: the detected neatline mask (pages.neatline_mask) includes the border
-    stroke itself, which would show as a black frame in the stitched layer.  The interior is
-    therefore eroded by NEATLINE_INSET_PX (Euclidean distance from the mask edge) before the
-    alpha is built.  Measured on 1948/1 and 1960/3, /11 (300 dpi, 5-6k px wide): the stroke
-    band lies 5-45 px inside the mask edge (double rules and the downscaled-contour jitter
-    included), so 60 px (about 0.5 in, about 25-40 ft on the ground) clears it.  A page with no
-    single neatline falls back to pages.neatline_frames_mask (union of several framed maps,
-    e.g. the 1948 "2-and-3" two-page photo); one with no frame at all (1948/7) is not eroded.
+  * Frame cut (`outside`, from `data/frame/<series>/<sheet>/outside.png > 0`):
+    - ink layer (`paper=False`): every `outside` pixel is alpha 0 (erases margins, printed
+      frame bars, binding shadows, legends, title strips and floating compass roses).
+    - paper layer (`paper=True`): 4-connected components of `outside` touching the page edge
+      (`border`) are alpha 0; floating interior components (`interior`, e.g. compass roses or
+      title boxes over water) are filled with plain paper (`alpha = 255`) and excluded from
+      the inked content footprint so they never punch holes through water or parks.
   * Footprint: warp_sheet also writes `<out stem>.footprint.geojson`, the sheet's content
-    (ink closed and hole-filled, inside the neatline interior and outside mask boxes) as
-    EPSG:2227 polygons.  stitch uses it for per-sheet cutlines.
-  * Halo: GDAL's bilinear resampling weights samples by the source alpha, and in addition
-    RGB of every partially transparent pixel is pre-multiplied towards black
-    (rgb * alpha / 255), and fully transparent pixels are black.  So white paper can
-    never bleed into the edge of an inked line; edges darken instead of whitening.
+    (ink closed and hole-filled, inside `~outside`) as EPSG:2227 polygons.  stitch uses it
+    for per-sheet cutlines.
+  * Halo: in ink mode, RGB of partially transparent pixels is pre-multiplied towards black
+    (rgb * alpha / 255) so white paper never bleeds into inked lines.  In paper mode, `outside`
+    pixels carry `paper_rgb` so cubic resampling across the cut edge never rings black frame
+    ink into the cream paper.
 """
 from __future__ import annotations
 
@@ -63,11 +59,9 @@ import numpy as np
 import rasterio
 from rasterio.control import GroundControlPoint
 from rasterio.enums import ColorInterp
-from scipy.ndimage import distance_transform_edt, map_coordinates
+from scipy.ndimage import map_coordinates
 
-from sfzmaps import config, reading
-from sfzmaps.pages import neatline_frames_mask, neatline_mask
-from sfzmaps.reading import Box
+from sfzmaps import config
 from sfzmaps.transform import Correction, SheetTransform
 
 log = logging.getLogger(__name__)
@@ -82,19 +76,7 @@ GRID_STEP = 150
 # (median of the light pixels of 1948/1, /4, /10), so every era sits on the same paper.
 # Ink stays black: each pixel is gray/255 x PAPER_TINT, a multiply, nothing else changes.
 PAPER_TINT = (245, 240, 229)
-# Paper mode keeps the map up to the neatline (only this many px are trimmed, against edge
-# jitter) and instead erases the printed border rule inside the NEATLINE_INSET_PX band: long
-# straight ink segments near the page axes (erase_border_rules), i.e. the rule, never the
-# streets that cross it, so abutting sheets meet without a blank strip.
-PAPER_EDGE_INSET_PX = 4
-PAPER_RULE_LEN_PX = 401
-PAPER_RULE_MAX_TILT_DEG = 10
-PAPER_RULE_DEEP_BAND_PX = 130       # a double frame's inner line, up to this far in
-PAPER_RULE_DEEP_MIN_FRAC = 0.4      # ... only taken when it spans this share of the page side
-PAPER_EDGE_BAND_PX = 150         # heavy edge lines (rules, binding shadows) lie within this of the page edge
-PAPER_EDGE_RULE_MIN_WIDTH_PX = 10   # heavier than any street line
 
-NEATLINE_INSET_PX = 60
 FOOTPRINT_CLOSE_PX = 41   # closing kernel for the content footprint (about 0.7 in on a 6000 px scan)
 FOOTPRINT_MAX_PX = 1000   # footprint contours are traced on a copy at most this many px wide
 
@@ -108,6 +90,8 @@ def paper_alpha(img: np.ndarray, region: np.ndarray | None = None) -> np.ndarray
 
     `region` (bool, True = inside the map) restricts the colour Otsu statistics.
     """
+    if img.ndim == 3 and img.shape[2] == 4:
+        img = img[..., :3]
     if img.dtype != np.uint8:
         img = cv2.normalize(img, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
     lum = _lum(img).astype(np.float32)
@@ -118,28 +102,88 @@ def paper_alpha(img: np.ndarray, region: np.ndarray | None = None) -> np.ndarray
     if region is not None and region.any():
         sample = sample[region]
     otsu, _ = cv2.threshold(sample.reshape(-1, 1), 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    if otsu <= float(sample.min()) and sample.max() > sample.min():
+        # OpenCV Otsu returns 0.0 on bimodal {0, 255} BGR scans; fall back to PAPER_GRAY
+        otsu = float(PAPER_GRAY)
     sat = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)[..., 1].astype(np.float32) / 255.0
     dark = np.clip((otsu - lum) / RAMP_COLOR, 0, 1)
     colour = np.clip((sat - SAT_PAPER) / SAT_RAMP, 0, 1)
     return np.round(np.maximum(dark, colour) * 255).astype(np.uint8)
 
 
-def inset_exclusion(img: np.ndarray, mask_boxes: list[Box], inset: int | None = None) -> np.ndarray:
-    """True where the sheet must be transparent: outside the neatline interior (the border
-    stroke is inside the detected mask, so the interior is eroded by `inset` px), or in a
-    mask box."""
-    inset = NEATLINE_INSET_PX if inset is None else inset
-    nl = neatline_mask(img)
-    if nl.all():   # no single frame: maybe a spread with several framed maps
-        nl = neatline_frames_mask(img)
-    excl = ~nl
-    for b in mask_boxes:
-        excl[max(0, b.y0):min(excl.shape[0], b.y1), max(0, b.x0):min(excl.shape[1], b.x1)] = True
-    if inset > 0 and not nl.all():
-        padded = np.pad(nl, 1, constant_values=True)   # the page edge is not a border
-        interior = distance_transform_edt(padded)[1:-1, 1:-1] > inset
-        excl = excl | ~interior
-    return excl
+def split_frame_outside(outside: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Split the frame finder's outside mask into (border, interior) bool masks.
+
+    4-connected components touching the page edge are margins, printed frame bars, binding
+    shadows and edge-attached title strips (`border`, transparent on both ink and paper layers).
+    Components strictly inside the page are floating legends, seals and compass roses
+    (`interior`, transparent on the ink layer and painted with plain paper on the paper layer
+    so they never punch holes through water or parks).
+    """
+    out = np.asarray(outside, dtype=bool)
+    if not out.any():
+        return np.zeros_like(out), np.zeros_like(out)
+    n, labels = cv2.connectedComponents(np.ascontiguousarray(out, dtype=np.uint8), connectivity=4)
+    is_edge = np.zeros(n, bool)
+    is_edge[labels[0, :]] = True
+    is_edge[labels[-1, :]] = True
+    is_edge[labels[:, 0]] = True
+    is_edge[labels[:, -1]] = True
+    is_edge[0] = False
+    border = is_edge[labels]
+    return border, out & ~border
+
+
+def peel_border_slivers(img: np.ndarray, outside: np.ndarray) -> np.ndarray:
+    """Expand the page-edge `border` part of `outside` to include long, thin slivers of printed
+    frame bars that `outside.png` split mid-stroke along its cut boundary.
+
+    Only considers 8-connected dark ink components inside `keep = ~outside` that:
+      * touch the outer `border` cut (`min_d <= 2 px`, never floating interior cutouts),
+      * stay entirely within a thin ribbon along that cut (`max_d <= band_px`), and
+      * span at least `4 * band_px` along the page (~60-75 px on full scans), so printed letters
+        and short clipped hatch dashes near the cut are never touched.
+    """
+    out = np.asarray(outside, dtype=bool)
+    if not out.any() or out.all():
+        return out
+    border, _ = split_frame_outside(out)
+    if not border.any():
+        return out
+    h, w = out.shape
+    keep = ~out
+    # Distance from outer `border` into the page; pad with 1 so physical page edges are not cuts.
+    inside_border = np.ascontiguousarray(~border, dtype=np.uint8)
+    dist = cv2.distanceTransform(np.pad(inside_border, 1, constant_values=1), cv2.DIST_L2, 5)[1:-1, 1:-1]
+    band_px = float(max(12, round(max(h, w) / 350)))
+    min_span = int(round(4 * band_px))
+    if img.ndim == 3 and img.shape[2] == 4:
+        img = img[..., :3]
+    lum = _lum(img)
+    if img.ndim == 2:
+        thr = PAPER_GRAY - RAMP_GRAY // 2
+    else:
+        sample = lum[keep] if keep.any() else lum
+        thr, _ = cv2.threshold(sample.reshape(-1, 1), 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+        if thr <= float(sample.min()) and sample.max() > sample.min():
+            thr = float(PAPER_GRAY)
+    dark = (lum < thr) & keep
+    if not dark.any():
+        return out
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(np.ascontiguousarray(dark, dtype=np.uint8), connectivity=8)
+    d_dark, l_dark = dist[dark], labels[dark]
+    max_d = np.zeros(n, np.float32)
+    min_d = np.full(n, np.inf, np.float32)
+    np.maximum.at(max_d, l_dark, d_dark)
+    np.minimum.at(min_d, l_dark, d_dark)
+    span = np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT])
+    is_sliver = (min_d <= 2.0) & (max_d <= band_px) & (span >= min_span)
+    is_sliver[0] = False
+    if not is_sliver.any():
+        return out
+    sliver = is_sliver[labels]
+    sliver = (cv2.dilate(sliver.view(np.uint8), np.ones((5, 5), np.uint8)) > 0) & keep & (dist <= band_px)
+    return out | sliver
 
 
 def content_mask(excl: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, float]:
@@ -167,7 +211,7 @@ def content_mask(excl: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, float
 def footprint_polygons(excl: np.ndarray, alpha: np.ndarray, t: SheetTransform):
     """Shapely geometry (EPSG:2227) of the sheet's content: the ink (alpha > 0), closed with a
     FOOTPRINT_CLOSE_PX kernel (at FOOTPRINT_MAX_PX width) and with enclosed holes filled, inside
-    the non-excluded area.  Not simply the neatline interior: a framed page often has blank
+    the non-excluded area.  Not simply the full kept frame: a framed page often has blank
     corners beyond the drawn map, and a cutline there would hide a neighbour's real content."""
     from shapely.geometry import Polygon
 
@@ -188,8 +232,8 @@ def footprint_polygons(excl: np.ndarray, alpha: np.ndarray, t: SheetTransform):
     try:
         return _combine_rings(rings)
     except Exception as e:  # GEOSException etc: never fail the sheet over its cutline
-        log.warning("footprint union failed (%s); falling back to neatline footprint", e)
-        return _neatline_footprint(excl, t)
+        log.warning("footprint union failed (%s); falling back to bbox footprint", e)
+        return _bbox_footprint(excl, t)
 
 
 def _valid_poly(g):
@@ -214,8 +258,8 @@ def _combine_rings(rings):
     return unary_union([_valid_poly(geom)])
 
 
-def _neatline_footprint(excl: np.ndarray, t: SheetTransform):
-    """Plain footprint: bounding box of the non-excluded (inside-neatline) pixels."""
+def _bbox_footprint(excl: np.ndarray, t: SheetTransform):
+    """Plain footprint: bounding box of the non-excluded (kept) pixels."""
     from shapely.geometry import Polygon
 
     ys, xs = np.nonzero(~excl)
@@ -226,123 +270,68 @@ def _neatline_footprint(excl: np.ndarray, t: SheetTransform):
     return _valid_poly(Polygon(t.to_world(px)))
 
 
-def make_rgba(img: np.ndarray, mask_boxes: list[Box], excl: np.ndarray | None = None,
-              paper: bool = False) -> np.ndarray:
-    """(h, w, 4) uint8 RGBA, alpha 0 for paper, outside the neatline (stroke included) and
-    in mask boxes.  With `paper`, the page is kept as scanned: opaque everywhere inside the
-    neatline interior (outside mask boxes); colour pages untouched, gray pages multiplied
-    onto PAPER_TINT (white -> cream, black stays black)."""
-    if excl is None:
-        excl = inset_exclusion(img, [] if paper else mask_boxes)
-    rgb = img[..., ::-1] if img.ndim == 3 else np.repeat(img[..., None], 3, axis=2)
+def make_rgba(img: np.ndarray, outside: np.ndarray, paper: bool = False) -> np.ndarray:
+    """(h, w, 4) uint8 RGBA built from the scan `img` and the frame finder's `outside` mask
+    (bool, True = cut out).
+
+    Ink mode (`paper=False`): alpha 0 for paper and every `outside` pixel; RGB pre-multiplied
+    towards black as alpha falls so white paper never halos inked lines.
+    Paper mode (`paper=True`): opaque over the kept map and floating interior cutouts (filled
+    with plain paper), transparent on page-edge `outside` components; gray pages multiplied
+    onto PAPER_TINT (white -> cream, black stays black).
+    """
+    if img.ndim == 3 and img.shape[2] == 4:
+        img = img[..., :3]
+    outside = np.asarray(outside, dtype=bool)
+    if outside.shape != img.shape[:2]:
+        raise ValueError(f"outside mask shape {outside.shape} != image shape {img.shape[:2]}")
     if paper:
-        return _paper_rgba(img, rgb, mask_boxes, excl)
-    alpha = paper_alpha(img, ~excl if (~excl).any() else None)
-    alpha[excl] = 0
+        return _paper_rgba(img, outside)
+    rgb = img[..., ::-1] if img.ndim == 3 else np.repeat(img[..., None], 3, axis=2)
+    keep = ~outside
+    alpha = paper_alpha(img, keep if keep.any() else None)
+    alpha[outside] = 0
     rgb = np.ascontiguousarray(rgb).astype(np.float32)
     rgb *= (alpha.astype(np.float32) / 255.0)[..., None]  # towards black as alpha falls
     return np.dstack([np.round(rgb).astype(np.uint8), alpha])
 
 
-def _paper_rgba(img: np.ndarray, rgb: np.ndarray, mask_boxes: list[Box], excl: np.ndarray) -> np.ndarray:
-    """Paper mode: opaque over the whole neatline interior (blank map is real map: parks,
-    water), mask boxes (legends, titles) filled with plain paper, gray pages multiplied onto
-    PAPER_TINT.  Where this blank paper would cover a neighbour's ink, stitch draws every
-    sheet's inked content (paper_content) again on top."""
-    region = ~excl
-    paper_rgb = np.asarray(paper_colour(img, region), np.uint8)
+def _paper_rgba(img: np.ndarray, outside: np.ndarray,
+                paper_rgb: tuple[int, int, int] | None = None) -> np.ndarray:
+    """Paper mode: opaque over the kept map and floating interior cutouts (filled with plain
+    paper so legends/compass roses never punch holes through water or parks), transparent
+    outside the page-edge frame cut.  Setting `rgb[outside] = paper_rgb` also prevents cubic
+    resampling from ringing erased black frame bars into the cream paper edge.  Where blank
+    paper would cover a neighbour's ink, stitch draws every sheet's inked content
+    (paper_content) again on top."""
+    border, _ = split_frame_outside(outside)
+    keep = ~outside
+    if paper_rgb is None:
+        paper_rgb = paper_colour(img, keep if keep.any() else None)
+    paper_arr = np.asarray(paper_rgb, np.uint8)
     if img.ndim == 2:
         tint = np.asarray(PAPER_TINT, np.float32) / 255.0
         rgb = np.round(img[..., None].astype(np.float32) * tint).astype(np.uint8)
-    rgb = np.ascontiguousarray(rgb).copy()
-    rgb[_box_mask(excl.shape, mask_boxes) & region] = paper_rgb
-    return np.dstack([rgb, np.where(region, 255, 0).astype(np.uint8)])
+    else:
+        rgb = np.ascontiguousarray(img[..., ::-1]).copy()
+    rgb[outside] = paper_arr
+    return np.dstack([rgb, np.where(~border, 255, 0).astype(np.uint8)])
 
 
-def _box_mask(shape: tuple[int, int], mask_boxes: list[Box]) -> np.ndarray:
-    boxes = np.zeros(shape, bool)
-    for b in mask_boxes:
-        boxes[max(0, b.y0):b.y1, max(0, b.x0):b.x1] = True
-    return boxes
-
-
-def paper_content(img: np.ndarray, mask_boxes: list[Box], excl: np.ndarray) -> np.ndarray:
+def paper_content(img: np.ndarray, outside: np.ndarray) -> np.ndarray:
     """uint8 0/255 full-resolution mask of the sheet's inked content (content_mask of the ink
-    inside `excl`, mask boxes' own ink ignored): the part of a paper warp that stitch draws
-    over every other sheet's blank paper."""
-    region = ~excl
-    ink = paper_alpha(img, region if region.any() else None)
-    ink[_box_mask(excl.shape, mask_boxes)] = 0
+    inside `~outside`): the part of a paper warp that stitch draws over every other sheet's
+    blank paper."""
+    excl = np.asarray(outside, dtype=bool)
+    if excl.shape != img.shape[:2]:
+        raise ValueError(f"outside mask shape {excl.shape} != image shape {img.shape[:2]}")
+    keep = ~excl
+    ink = paper_alpha(img, keep if keep.any() else None)
+    ink[excl] = 0
     small, _ = content_mask(excl, ink)
     h, w = excl.shape
     full = cv2.resize(small.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR) > 0.5
-    return np.where(full & region, 255, 0).astype(np.uint8)
-
-
-def erase_border_rules(img: np.ndarray) -> np.ndarray:
-    """Copy of `img` with printed border rules and photographed page-edge shadows painted as
-    paper.  Two passes, each erasing dark pixels within 15 px of a straight segment at least
-    PAPER_RULE_LEN_PX long and within PAPER_RULE_MAX_TILT_DEG of the page axes (plus a 3 px
-    halo):
-      * the band NEATLINE_INSET_PX in from the detected neatline (the printed rule), any width,
-        and up to PAPER_RULE_DEEP_BAND_PX in for a line spanning PAPER_RULE_DEEP_MIN_FRAC of
-        the page side (a double frame's inner line);
-      * the band PAPER_EDGE_BAND_PX in from the page edge, only segments at least
-        PAPER_EDGE_RULE_MIN_WIDTH_PX thick (an edge rule on a page with no detected neatline,
-        or the binding shadow on the 1948 atlas photos), so a thin street line there survives."""
-    nl = neatline_mask(img)
-    if nl.all():
-        nl = neatline_frames_mask(img)
-    dark = (_lum(img) < 128).astype(np.uint8)
-    h, w = dark.shape
-    rule = np.zeros((h, w), bool)
-    if not nl.all():
-        dist = distance_transform_edt(np.pad(nl, 1, constant_values=True))[1:-1, 1:-1]  # page edge is not a border
-        rule |= _rule_pixels(dark, nl & (dist <= NEATLINE_INSET_PX), None)
-        # the inner line of a double frame sits deeper (1935: 65-110 px in); only a line
-        # spanning a large share of the page side is taken there, never a street
-        deep = nl & (dist > NEATLINE_INSET_PX) & (dist <= PAPER_RULE_DEEP_BAND_PX)
-        rule |= _rule_pixels(dark, deep, None, round(PAPER_RULE_DEEP_MIN_FRAC * min(h, w)))
-    edge = np.ones((h, w), bool)
-    e = PAPER_EDGE_BAND_PX
-    edge[e:h - e, e:w - e] = False
-    rule |= _rule_pixels(dark, edge, PAPER_EDGE_RULE_MIN_WIDTH_PX)
-    if not rule.any():
-        return img
-    out = img.copy()
-    if img.ndim == 2:
-        out[rule] = 255
-    else:
-        out[rule] = paper_colour(img, None if nl.all() else nl)[::-1]   # BGR
-    return out
-
-
-def _rule_pixels(dark: np.ndarray, band: np.ndarray, min_width: float | None,
-                 min_len: int = PAPER_RULE_LEN_PX) -> np.ndarray:
-    """Dark pixels of `band` near long straight near-axis segments (see erase_border_rules);
-    with `min_width`, only segments whose ink is at least that thick (median along it)."""
-    segs = cv2.HoughLinesP((dark & band).astype(np.uint8) * 255, 1, np.pi / 720, 200,
-                           minLineLength=min_len, maxLineGap=15)
-    thick = cv2.distanceTransform(dark, cv2.DIST_L2, 3) if min_width is not None else None
-    near = np.zeros(dark.shape, np.uint8)
-    for x1, y1, x2, y2 in (segs.reshape(-1, 4) if segs is not None else []):
-        ang = abs(np.degrees(np.arctan2(y2 - y1, x2 - x1))) % 90
-        if min(ang, 90 - ang) > PAPER_RULE_MAX_TILT_DEG:
-            continue
-        reach = 31   # px across the segment: a rule's own width (and double rules)
-        if thick is not None:
-            n = max(2, int(np.hypot(x2 - x1, y2 - y1) // 4))
-            xs = np.linspace(x1, x2, n).round().astype(int)
-            ys = np.linspace(y1, y2, n).round().astype(int)
-            win = [thick[max(0, y - 40):y + 41, max(0, x - 40):x + 41].max() for x, y in zip(xs, ys)]
-            width = 2 * float(np.median(win))
-            if width < min_width:
-                continue
-            reach = int(width) + 12   # a binding shadow can be far wider than a printed rule
-        cv2.line(near, (int(x1), int(y1)), (int(x2), int(y2)), 1, reach)
-    if not near.any():
-        return np.zeros(dark.shape, bool)
-    return cv2.dilate(near & dark, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))).astype(bool) & band
+    return np.where(full & keep, 255, 0).astype(np.uint8)
 
 
 def paper_colour(img: np.ndarray, region: np.ndarray | None = None) -> tuple[int, int, int]:
@@ -375,21 +364,23 @@ def _write_footprint(path: Path, geom, properties: dict | None = None) -> None:
     tmp.replace(path)
 
 
-def warp_sheet(png: Path, t: SheetTransform, mask_boxes: list[Box], out: Path,
+def warp_sheet(png: Path, t: SheetTransform, outside: np.ndarray, out: Path,
                paper: bool = False, resample: Callable[[np.ndarray], np.ndarray] | None = None,
-               pad: int = 0) -> Path:
-    """Write the transparent-paper RGBA GeoTIFF for `png` to `out` (atomically).  With
-    `paper`, the scan as it looks on paper instead (make_rgba), resampled cubic so 1-bit
-    linework is smoothed rather than stair-stepped; mask boxes are filled with paper rather
-    than cut out, and the footprint (`<out stem>.footprint.geojson`) is the inked content
-    (paper_content), which stitch draws on top of every sheet's blank paper.  `resample`, when given, takes
-    the RGBA from make_rgba and returns the RGBA to warp (the sheet warp resamples the scan by its correction); the
-    footprint is still traced on the page as it is, which is the frame the placement's to_world expects.
+               pad: int = 0, correction: Correction | None = None) -> Path:
+    """Write the RGBA GeoTIFF for `png` to `out` (atomically), masked by the frame finder's
+    `outside` bool mask (True = cut out).  With `paper`, the scan as it looks on paper instead
+    (`make_rgba`), resampled cubic so 1-bit linework is smoothed rather than stair-stepped;
+    floating interior cutouts are filled with paper rather than cut out, and the footprint
+    (`<out stem>.footprint.geojson`) is the inked content (`paper_content`), which stitch draws
+    on top of every sheet's blank paper.  `correction` or `resample`, when given, resamples the
+    RGBA before warping; the footprint is still traced on the page as it is, which is the frame
+    the placement's to_world expects.
 
-    `pad`: the warped canvas is the page grown by `pad` px on every side, the RGBA padded transparent before
-    `resample` (so a resampling that moves paper past the page edge keeps it) and the control points laid over the
-    canvas (`t.dense_grid` with the pad: page px from -pad, at canvas px page px + pad).  The resolution and the
-    footprint are the page's, as with no pad; 0 is the page alone."""
+    `pad`: the warped canvas is the page grown by `pad` px on every side, padded transparent
+    (with `paper_rgb` in paper mode so cubic resampling never rings black into a bleed edge)
+    before resampling, and the control points laid over the canvas (`t.dense_grid` with the pad:
+    page px from -pad, at canvas px page px + pad).  The resolution and the footprint are the
+    page's, as with no pad; 0 is the page alone."""
     png, out = Path(png), Path(out)
     if shutil.which("gdalwarp") is None:
         raise RuntimeError("gdalwarp not found on PATH; run inside `pixi shell` (pixi.toml pins GDAL)")
@@ -401,16 +392,24 @@ def warp_sheet(png: Path, t: SheetTransform, mask_boxes: list[Box], out: Path,
     if img.dtype != np.uint8:  # e.g. 16-bit PNG
         img = cv2.normalize(img, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
     h, w = img.shape[:2]
+    excl = np.asarray(outside, dtype=bool)
+    if excl.shape != (h, w):
+        raise ValueError(f"outside mask shape {excl.shape} != page shape {(h, w)}")
+    excl = peel_border_slivers(img, excl)
     res = median_scale_ft_per_px(t, (h, w))
-    if paper:   # the neatline is found on the page as printed, before its rule is erased
-        excl = inset_exclusion(img, [], inset=PAPER_EDGE_INSET_PX)
-        img = erase_border_rules(img)
-    else:
-        excl = inset_exclusion(img, mask_boxes)
-    rgba = make_rgba(img, mask_boxes, excl, paper=paper)
+    keep = ~excl
+    paper_rgb = paper_colour(img, keep if keep.any() else None) if paper else None
+    rgba = _paper_rgba(img, excl, paper_rgb) if paper else make_rgba(img, excl, paper=False)
     content_alpha = rgba[..., 3]       # the footprint is traced on the page's own frame, whatever is warped
     if pad:
-        rgba = np.pad(rgba, ((pad, pad), (pad, pad), (0, 0)))     # transparent
+        canvas = np.zeros((h + 2 * pad, w + 2 * pad, 4), np.uint8)
+        if paper:
+            canvas[..., :3] = np.asarray(paper_rgb, np.uint8)
+        canvas[pad:pad + h, pad:pad + w] = rgba
+        rgba = canvas
+    if correction is not None:
+        border_val: int | tuple[int, int, int, int] = (*map(int, paper_rgb), 0) if paper else 0
+        rgba = _resampled_by(correction, cv2.INTER_CUBIC if paper else cv2.INTER_LINEAR, pad, border_val)(rgba)
     if resample is not None:
         rgba = resample(rgba)
     gcps = [GroundControlPoint(row=g.py + pad + 0.5, col=g.px + pad + 0.5, x=g.wx, y=g.wy)
@@ -437,9 +436,9 @@ def warp_sheet(png: Path, t: SheetTransform, mask_boxes: list[Box], out: Path,
                  "-wo", "NUM_THREADS=ALL_CPUS", "-co", "COMPRESS=DEFLATE", "-co", "TILED=YES",
                  "-co", "BIGTIFF=IF_SAFER", "-q", str(src), tmp_name],
                 check=True, capture_output=True, text=True)
-            content = paper_content(img, mask_boxes, excl) if paper else content_alpha
+            content = paper_content(img, excl) if paper else content_alpha
             _write_footprint(out.with_name(out.stem + ".footprint.geojson"), footprint_polygons(excl, content, t),
-                             {"paper_rgb": list(paper_colour(img, ~excl)), "res_ft": res} if paper else None)
+                             {"paper_rgb": list(paper_rgb), "res_ft": res} if paper else None)
             os.replace(tmp_name, out)
         except subprocess.CalledProcessError as e:
             raise RuntimeError(f"gdalwarp failed: {e.stderr}") from e
@@ -450,8 +449,6 @@ def warp_sheet(png: Path, t: SheetTransform, mask_boxes: list[Box], out: Path,
 
 
 # ---------------------------------------------------------------- corrected-sheet warp
-
-WARP_FILES = ("warped.tif", "warped.footprint.geojson", "warped_paper.tif", "warped_paper.footprint.geojson")
 
 
 @dataclass
@@ -490,7 +487,8 @@ class _PlacementForTheWarp:
         return self.corrected.to_world(px)
 
 
-def _resampled_by(correction: Correction, interpolation: int, pad: int = 0):
+def _resampled_by(correction: Correction, interpolation: int, pad: int = 0,
+                  border_value: int | tuple[int, int, int, int] = 0):
     """The corrected placement sends map point w to page pixel p0 + u(p0), p0 = the base's to_pixel(w).  So pixel p
     takes the scan at p + u(p): the scan resampled by the correction alone, then warped as the base.  Where u is 0
     this is an exact copy.  On a canvas grown by `pad` px on every side (`warp_sheet`'s), canvas px c is page px
@@ -502,7 +500,8 @@ def _resampled_by(correction: Correction, interpolation: int, pad: int = 0):
         ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
         coords = [(ys - pad - o[1]) / sp, (xs - pad - o[0]) / sp]
         ux, uy = (map_coordinates(G[k], coords, order=1, mode="constant", cval=0.0).astype(np.float32) for k in (0, 1))
-        return cv2.remap(rgba, xs + ux, ys + uy, interpolation, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        return cv2.remap(rgba, xs + ux, ys + uy, interpolation,
+                         borderMode=cv2.BORDER_CONSTANT, borderValue=border_value)
     return resample
 
 
@@ -520,39 +519,31 @@ def _require_covers(correction: Correction, shape: tuple[int, int], pad: int) ->
                          f"correction is 0, so the pad would keep nothing)")
 
 
-def warp_with_correction(sheet: Sheet, correction: Correction | None, out_dir: Path,
+def warp_with_correction(sheet: Sheet, correction: Correction, out_dir: Path, outside: np.ndarray,
                          base: SheetTransform | None = None, pad: int = 0) -> None:
-    """Write warped.tif and warped_paper.tif, with their footprints, into `out_dir`: the scan resampled by the
-    correction (linear for the plain warp, cubic for paper) and warped as the base placement, the footprint taken to
-    the map with the base corrected.  The base is `base` where given, else the sheet's placement in data/work
-    (today's).  `pad`: the warped canvas is the page grown by that many px on every side (`warp_sheet`), so paper
-    the correction moves past the page edge is kept; a correction whose nodes don't reach over the canvas is refused.
-    A base that carries a correction of its own is refused (only its control points would be used).  Without a
-    correction, the sheet's four warp files are copied as they are (today's placement, already warped), so a base or
-    a pad is refused there.  A negative pad is refused."""
+    """Write warped.tif and warped_paper.tif, with their footprints, into `out_dir`: the scan
+    masked by `outside` (`outside.png > 0`), resampled by `correction` (linear for ink, cubic
+    for paper) and warped as `base` (or `sheet.transform`), with the footprint taken to the map
+    by the corrected placement.  `pad` grows the canvas on every side so paper moved past the
+    page edge is kept; a correction whose nodes don't reach over the padded canvas, a negative
+    pad, or a base carrying its own correction is refused."""
     if pad < 0:
         raise ValueError(f"a negative pad ({pad} px): the canvas can only grow past the page")
-    out_dir = Path(out_dir)
-    if correction is None:
-        if base is not None or pad:
-            raise ValueError("a base placement or a pad needs a correction: without one the sheet's own warp files "
-                             "(today's placement) are copied")
-        out_dir.mkdir(parents=True, exist_ok=True)
-        for f in WARP_FILES:
-            shutil.copyfile(sheet.folder / f, out_dir / f)
-        return
     if base is not None and base.correction is not None:
         raise ValueError("the base placement carries a correction of its own: the warp lays `correction` over the "
                          "base's control points alone, so the base's own correction would be dropped")
+    shape = sheet.page.shape[:2]
+    outside = np.asarray(outside, dtype=bool)
+    if outside.shape != shape:
+        raise ValueError(f"outside mask shape {outside.shape} != page shape {shape}")
     if pad:
-        _require_covers(correction, sheet.page.shape[:2], pad)
+        _require_covers(correction, shape, pad)
+    out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     today = sheet.transform if base is None else base
     corrected = SheetTransform(today.gcps, today.smoothing, correction)
     placement = _PlacementForTheWarp(today, corrected)
-    boxes = reading.load_page(sheet.folder / "page.json").mask_boxes
     for paper in (False, True):
-        warp_sheet(sheet.folder / "page.png", placement, boxes,
+        warp_sheet(sheet.folder / "page.png", placement, outside,
                    out_dir / ("warped_paper.tif" if paper else "warped.tif"), paper=paper,
-                   resample=_resampled_by(correction, cv2.INTER_CUBIC if paper else cv2.INTER_LINEAR, pad),
-                   pad=pad)
+                   correction=correction, pad=pad)
