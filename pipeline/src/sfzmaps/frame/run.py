@@ -34,7 +34,7 @@ from sfzmaps.frame import blocks as blk
 from sfzmaps.frame import calibrate, corners, data, decide, layout, learned, scores, shape, sumrect
 from sfzmaps.frame.data import OUT, SheetId
 from sfzmaps.frame.geometry import CORNERS, SIDES
-from sfzmaps.solver import threads
+from sfzmaps import threads
 
 log = logging.getLogger(__name__)
 

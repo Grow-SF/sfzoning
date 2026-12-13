@@ -1,5 +1,5 @@
 {
- "source": "pipeline/scripts/incidents/search_synthetic_measure.py --fixture, from data/solver/experiments/incidents-search-synthetic/measured.json and costs.npz",
+ "source": "pipeline/scripts/incidents/search_synthetic_measure.py --fixture, from data/zonereader/experiments/incidents-search-synthetic/measured.json and costs.npz",
  "chain": {
   "1": {
    "quarter": "sw",

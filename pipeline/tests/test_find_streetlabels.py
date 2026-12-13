@@ -7,7 +7,7 @@ import pandas as pd
 import shapely
 
 from sfzmaps.find import streetlabels
-from sfzmaps.solver import grid
+from sfzmaps.zonereader import grid
 
 
 def gap_blocks(width: int, *spans) -> np.ndarray:

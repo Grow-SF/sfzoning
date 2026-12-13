@@ -13,7 +13,7 @@ def test_every_series_is_in_exactly_one_stage():
     table = build.stages()
     owned = [s for st in table.values() for s in st.series]
     assert sorted(owned) == sorted(SERIES) and len(owned) == len(set(owned))
-    # shared comes last and needs the old stages, every solver-publish* stage, and every publish-<S> stage
+    # shared comes last and needs the old stages, every zonereader-publish* stage, and every publish-<S> stage
     from sfzmaps.districts import solved
     assert list(table)[-1] == "shared" and set(table["shared"].upstream) == {
         n for n in table if n not in ("shared", "saved-reads", *build.RECORDED) and not n.startswith("warp-")
@@ -71,10 +71,13 @@ def test_plan_adds_downstream_and_limits_to_targets():
     assert build.plan_run({su, su2}, [su], t) == [su]
     assert build.plan_run(set(), [su], t) == []
     assert build.plan_run(set(), [su], t, force=True) == [su]
-    # a series' warp reruns its solver and its publish stage
-    assert build.plan_run({"warp-1948"}, None, t) == [
-        "warp-1948", *(f"solver-{p}-1948" for p in ("page", "lots", "prints", "labels", "walls", "solve")),
-        "publish-1948"]
+    # an unpublished series' warp feeds only its publish stage; a published series' warp reruns its zone reader too
+    assert build.plan_run({"warp-1948"}, None, t) == ["warp-1948", "publish-1948"]
+    assert build.plan_run({"warp-1990-1996-zoning"}, None, t) == [
+        "warp-1990-1996-zoning",
+        *(f"zonereader-{p}-1990-1996-zoning" for p in ("page", "lots", "prints", "text-chance", "labels", "walls",
+                                                       "solve", "publish")),
+        "publish-1990-1996-zoning"]
     with pytest.raises(ValueError):
         build.plan_run(set(), ["edition-1999"], t)
 
@@ -178,15 +181,15 @@ def test_the_second_status_asks_dvc_about_that_stage_alone():
 
     def dvc(*args, check=True):
         calls.append(args)
-        return {"solver-lots": _Done(0, "{}"),
-                "solver-prints": _Done(0, json.dumps({"dvc.yaml:solver-prints": [
-                    {"changed deps": {"data/solver/lots": "modified"}}]})),
-                "solver-labels": _Done(1, "")}[args[-1]]
+        return {"zonereader-lots": _Done(0, "{}"),
+                "zonereader-prints": _Done(0, json.dumps({"dvc.yaml:zonereader-prints": [
+                    {"changed deps": {"data/zonereader/lots": "modified"}}]})),
+                "zonereader-labels": _Done(1, "")}[args[-1]]
 
-    assert build.still_stale("solver-lots", dvc) == (False, [])
-    assert build.still_stale("solver-prints", dvc) == (True, ["data/solver/lots"])
-    assert build.still_stale("solver-labels", dvc) == (True, [])       # a status that fails: run it
-    assert calls == [("status", "--json", n) for n in ("solver-lots", "solver-prints", "solver-labels")]
+    assert build.still_stale("zonereader-lots", dvc) == (False, [])
+    assert build.still_stale("zonereader-prints", dvc) == (True, ["data/zonereader/lots"])
+    assert build.still_stale("zonereader-labels", dvc) == (True, [])       # a status that fails: run it
+    assert calls == [("status", "--json", n) for n in ("zonereader-lots", "zonereader-prints", "zonereader-labels")]
 
 
 def test_a_build_asks_dvc_again_about_the_stages_after_a_stale_one(monkeypatch, tmp_path, capsys):
@@ -376,34 +379,34 @@ def test_a_build_prepares_only_for_the_old_stages():
 
 
 def _command_stage():
-    return build.Stage("x", (), (), command=("solver", "page"), reads=("data/warp/2000-digital-zoning",),
-                       writes=("data/solver/page",), code=("sfzmaps.solver.paths",))
+    return build.Stage("x", (), (), command=("zonereader", "page"), reads=("data/warp/2000-digital-zoning",),
+                       writes=("data/zonereader/page",), code=("sfzmaps.zonereader.paths",))
 
 
 def test_a_command_stage_depends_on_its_import_closure_and_reads(monkeypatch):
     st = _command_stage()
     deps = build.stage_deps(st)
-    for d in ("src/sfzmaps/solver/paths.py", "src/sfzmaps/config.py", "pyproject.toml", "uv.lock",
+    for d in ("src/sfzmaps/zonereader/paths.py", "src/sfzmaps/config.py", "pyproject.toml", "uv.lock",
               "data/warp/2000-digital-zoning"):
         assert d in deps
     assert not any(d.startswith("src/sfzmaps/districts") or d.endswith("place/warp.py")
                    for d in deps)
     assert not any(d.endswith("build.py") for d in deps)
-    assert build.stage_outs(st) == ["data/solver/page"]
+    assert build.stage_outs(st) == ["data/zonereader/page"]
     monkeypatch.setattr(build, "stages", lambda: {"x": st})
-    assert build.stage_commands("x") == [["solver", "page"]]
+    assert build.stage_commands("x") == [["zonereader", "page"]]
 
 
 def test_the_gpus_turns_are_in_no_command_stages_code_deps():
     from sfzmaps import fresh
     # the detector's stage imports sfzmaps.gpu (its training takes a turn on the GPU) ...
-    assert any(p.name == "gpu.py" for p in fresh.code_files(["sfzmaps.solver.textnet.stage"]))
+    assert any(p.name == "gpu.py" for p in fresh.code_files(["sfzmaps.zonereader.textnet.stage"]))
     # ... but the turns decide when it computes, never what: an edit to gpu.py reruns no stage
     for name, st in build.stages().items():
         if st.command:
             assert "sfzmaps.gpu" in st.cut and "src/sfzmaps/gpu.py" not in build.stage_deps(st), name
     # a stage that cuts nothing has it
-    st = build.Stage("x", (), (), command=("solver", "text"), code=("sfzmaps.solver.textnet.stage",), cut=())
+    st = build.Stage("x", (), (), command=("zonereader", "text"), code=("sfzmaps.zonereader.textnet.stage",), cut=())
     assert "src/sfzmaps/gpu.py" in build.stage_deps(st)
 
 
@@ -411,196 +414,96 @@ def test_the_solver_packages_hold_no_module_list():
     # every solver stage imports both packages: an edit to their docstrings would rerun all of them (the detector's
     # training too), so they are one line each and the module list is in the README
     from sfzmaps import config
-    for init in ("solver/__init__.py", "solver/textnet/__init__.py"):
+    for init in ("zonereader/__init__.py", "zonereader/textnet/__init__.py"):
         text = (config.PIPELINE_DIR / "src" / "sfzmaps" / init).read_text()
         assert len(text.splitlines()) == 1 and text.startswith('"""'), init
 
 
 def test_the_page_and_the_lots_read_only_the_inputs_file_they_use():
-    from sfzmaps.solver import paths, table
+    from sfzmaps.zonereader import paths, table
     t = build.stages()
-    for name, used in (("solver-page", f"{paths.CUTS_FILE.parent.name}/{paths.CUTS_FILE.name}"),
-                       ("solver-lots", f"{paths.TABLE_DIR.name}/{table.TABLE_FILE}")):
-        inputs = [d for d in build.stage_deps(t[name]) if d.startswith("inputs/")]
-        # a README, PROVENANCE.md or the table's by-eye corrections (read only in scoring) rerun nothing
-        assert inputs == [f"inputs/{used}"], name
-    # solver-page and solver-page-<S> both depend on the frame cut, never legacy frame.py / sheetcrop.py / inputs/<S>
-    assert set(t["solver-page"].upstream) == {"frame", "warp-2000-digital-zoning"}
-    deps_2000 = build.stage_deps(t["solver-page"])
-    assert "data/frame/2000-digital-zoning" in deps_2000
-    assert not any(d.endswith(("solver/frame.py", "solver/sheetcrop.py")) for d in deps_2000)
-    assert set(t["solver-page-1960"].upstream) == {"frame", "warp-1960"}
-    deps_1960 = build.stage_deps(t["solver-page-1960"])
-    assert "data/frame/1960" in deps_1960
-    assert not any(d.startswith("inputs/") or d.endswith(("solver/frame.py", "solver/sheetcrop.py")) for d in deps_1960)
-    assert not any(d.startswith("inputs/") for d in build.stage_deps(t["solver-walls-1960"]))
+    s2000 = paths.SERIES_2000
+    assert [d for d in build.stage_deps(t[f"zonereader-page-{s2000}"]) if d.startswith("inputs/")] == []
+    assert [d for d in build.stage_deps(t[f"zonereader-lots-{s2000}"]) if d.startswith("inputs/")] == [
+        f"inputs/{paths.TABLE_DIR.name}/{table.TABLE_FILE}"]
+    for s in paths.PUBLISHED_SERIES:
+        assert set(t[f"zonereader-page-{s}"].upstream) == {"frame", f"warp-{s}"}
+        deps = build.stage_deps(t[f"zonereader-page-{s}"])
+        assert f"data/frame/{s}" in deps
+        assert not any(d.startswith("inputs/") or d.endswith(("zonereader/frame.py", "zonereader/sheetcrop.py"))
+                       for d in deps)
 
 
 def test_the_walls_read_what_build_walls_reads_and_follow_the_one_detector():
+    from sfzmaps.zonereader import paths
     t = build.stages()
-    st = t["solver-walls"]
-    assert build.stage_commands("solver-walls") == [["solver", "walls"]]
-    assert set(st.upstream) == {"solver-labels", "solver-text"}
+    s2000 = paths.SERIES_2000
+    r2000 = f"data/zonereader/{s2000}"
+    st = t[f"zonereader-walls-{s2000}"]
+    assert build.stage_commands(f"zonereader-walls-{s2000}") == [["zonereader", "--series", s2000, "walls"]]
+    assert set(st.upstream) == {f"zonereader-labels-{s2000}", f"zonereader-text-chance-{s2000}", "frame"}
     deps = build.stage_deps(st)
-    for d in ("data/solver/page", "data/solver/lots", "data/solver/labels/strokes.npz",
-              "data/solver/prints/terra_boxes.json", "data/solver/text/chance",
-              "data/work/2000-digital-zoning",                  # the sheets' pages, where the text chance is read
-              "data/warp/2000-digital-zoning", "src/sfzmaps/solver/walls.py", "src/sfzmaps/solver/wallevidence.py",
-              "src/sfzmaps/solver/textgrid.py"):
+    for d in (f"{r2000}/page", f"data/frame/{s2000}", f"{r2000}/lots", f"{r2000}/labels/strokes.npz",
+              f"{r2000}/prints/terra_boxes.json", f"{r2000}/text/chance",
+              f"data/work/{s2000}", f"data/warp/{s2000}",
+              "src/sfzmaps/zonereader/walls.py", "src/sfzmaps/zonereader/wallevidence.py",
+              "src/sfzmaps/zonereader/textgrid.py"):
         assert d in deps, d
     assert [d for d in deps if d.startswith("inputs/")] == []
-    # the held-out detectors' chance is an experiment's (`walls --chance held-out`), never the stage's
-    assert "solver-text-reader" not in st.upstream and not any("text-reader" in d for d in deps)
-    # not the prints' table, the detector's weights or scores, the rest of the labels, or the solve's code; of the
-    # detector's code only what reads its chance (no training, no scoring)
-    assert [d for d in deps if d.startswith("data/solver/text")] == ["data/solver/text/chance"]
+    assert [d for d in deps if d.startswith(f"{r2000}/text")] == [f"{r2000}/text/chance"]
     assert not any(d.endswith(("textnet/stage.py", "textnet/train.py", "textnet/predict.py", "textnet/model.py",
-                               "textnet/scores.py", "textnet/score_stage.py", "textnet/trial.py",
-                               "textnet/data.py", "textnet/model.py")) for d in deps)
-    assert [d for d in deps if "/textnet/" in d] == ["src/sfzmaps/solver/textnet/boxes.py"]
-    assert not any(d in ("data/solver/prints", "data/solver/prints/prints.parquet", "data/solver/labels")
-                   or d.endswith(("solver/solve.py", "solver/placement.py", "solver/search.py")) for d in deps)
-    assert build.stage_outs(st) == ["data/solver/walls"]
-
-
-def test_reader_stage_deps():
-    from sfzmaps import fresh
-    from sfzmaps.solver import paths
-    from sfzmaps.solver.codereader import labels
-    t = build.stages()
-    st = t["solver-text-reader"]
-    assert build.stage_commands("solver-text-reader") == [["solver", "text-reader"]]
-    assert build.stage_outs(st) == ["data/solver/text-reader"]
-    # after the lots, the prints and the training maps' warps
-    assert set(st.upstream) == {"solver-lots", "solver-prints", *(f"warp-{s}" for s in paths.TEXT_TRAIN_SERIES)}
-    names = list(t)
-    assert all(names.index(u) < names.index("solver-text-reader") for u in st.upstream)
-    deps = build.stage_deps(st)
-    # its code deps are its import closure, without the GPU's turns and the folder swap
-    code = [d for d in deps if d.startswith("src/")]
-    closure = fresh.code_files(["sfzmaps.solver.textnet.reader_stage"], cut=frozenset(st.cut))
-    assert code == sorted(p.relative_to(config.PIPELINE_DIR).as_posix() for p in closure)
-    for f in ("textnet/reader_stage.py", "textnet/data.py", "textnet/train.py", "textnet/predict.py",
-              "textnet/model.py", "textnet/stage.py", "codereader/labels.py", "grid.py", "paths.py"):
-        assert f"src/sfzmaps/solver/{f}" in code, f
-    assert "src/sfzmaps/transform.py" in code                   # it reads the placements
-    assert not any(d.endswith(("/gpu.py", "solver/runs.py", "textnet/trial.py", "textnet/score_stage.py"))
-                   for d in code)
-    # of each training sheet its page, Sol's points and its placement (the warp); Terra's boxes and the other passes;
-    # the prints, the lots and the owner's answers, for the answered blocks
-    rest = [d for d in deps if not d.startswith("src/")]
-    for s in paths.TEXT_TRAIN_SERIES:
-        assert f"data/warp/{s}" in rest, s
-        for sheet in paths.TEXT_SHEETS[s]:
-            for f in (f"data/work/{s}/{sheet}/page.png", f"data/work/{s}/{sheet}/district_labels.json"):
-                assert f in rest, f
-    for f in ("saved-reads/answers/text-on-every-sheet.jsonl.gz", "saved-reads/answers/experiments-2000/text-positions",
-              "data/solver/prints/prints.parquet", "data/solver/prints/terra_boxes.json", "data/solver/lots/lots.npz",
-              "data/solver/lots/table.parquet", f"inputs/{labels.CODE_CHECK}/{labels.CASES_FILE}",
-              f"inputs/{labels.CODE_CHECK}/{labels.ANSWERS_FILE}", "pyproject.toml", "uv.lock"):
-        assert f in rest, f
-    assert len(rest) == 2 + 2 * sum(len(paths.TEXT_SHEETS[s]) for s in paths.TEXT_TRAIN_SERIES) + len(paths.TEXT_TRAIN_SERIES) + 8
-    # nothing of the walls' detector: the reader's detectors are their own
-    assert not any(d.startswith("data/solver/text/") or d == "data/solver/text" for d in rest)
-
-
-def test_text_reader_stages_deps():
-    from sfzmaps import fresh
-    from sfzmaps.solver import paths
-    t = build.stages()
-    names = list(t)
-    maps = ("2000-digital-zoning", "1980-1990-zoning", "1990-1996-zoning")
-    crops, train, read = t["solver-text-crops"], t["solver-text-train"], t["solver-text-read"]
-    assert build.stage_commands("solver-text-crops") == [["solver", "text-crops"]]
-    assert build.stage_commands("solver-text-train") == [["solver", "text-train"]]
-    assert build.stage_commands("solver-text-read") == [["solver", "text-read"]]
-    assert set(crops.upstream) == {"solver-lots", "solver-prints", "solver-text-reader", *(f"warp-{s}" for s in maps)}
-    assert train.upstream == ("solver-text-crops",)
-    assert set(read.upstream) == {"solver-text-crops", "solver-text-train", "solver-boxes"}
-    for st in (crops, train, read):
-        assert all(names.index(u) < names.index(st.name) for u in st.upstream)
-        code = [d for d in build.stage_deps(st) if d.startswith("src/")]
-        closure = fresh.code_files(list(st.code), cut=frozenset(st.cut))
-        assert code == sorted(p.relative_to(config.PIPELINE_DIR).as_posix() for p in closure)
-        assert not any(d.endswith(("/gpu.py", "solver/runs.py")) for d in code)
-    # the training reads its crops alone, and only the text reader's training code can retrain it (GPU hours): not
-    # the reading maths (ctc.py), which the reading stage alone imports
-    assert [d for d in build.stage_deps(train) if not d.startswith("src/")] == ["pyproject.toml", "uv.lock",
-                                                                                "data/solver/text-crops"]
-    assert [d for d in build.stage_deps(train) if d.startswith("src/sfzmaps/solver/")] == [
-        "src/sfzmaps/solver/__init__.py", "src/sfzmaps/solver/paths.py", "src/sfzmaps/solver/textread/__init__.py",
-        "src/sfzmaps/solver/textread/model.py", "src/sfzmaps/solver/textread/store.py",
-        "src/sfzmaps/solver/textread/train.py"]
-    assert "src/sfzmaps/solver/textread/ctc.py" in build.stage_deps(read)
-    # the inputs: each scan's pages, Sol's points and placements, Terra's boxes and the other passes, the prints, the
-    # lots, the owner's answers and the code reader's detectors' held-out blocks and radius
-    rest = [d for d in build.stage_deps(crops) if not d.startswith("src/")]
-    for s in maps:
-        for sheet in paths.TEXT_SHEETS[s]:
-            for f in (f"data/work/{s}/{sheet}/page.png", f"data/work/{s}/{sheet}/district_labels.json",
-                      f"data/warp/{s}/{sheet}/transform.json", f"data/warp/{s}/{sheet}/correction.npz"):
-                assert f in rest, f
-    for f in ("data/solver/text-reader/held.json", "data/solver/prints/prints.parquet", "data/solver/lots/lots.npz"):
-        assert f in rest, f
-    assert not any(d.startswith("data/solver/text/") for d in rest)
-    # the reading: the crops' scoring files, the networks, the boxes and the 2000 pages
-    rest = [d for d in build.stage_deps(read) if not d.startswith("src/")]
-    assert "data/solver/text-train" in rest and "data/solver/boxes/boxes.parquet" in rest
-    assert all(f"data/work/{paths.SERIES}/{sheet}/page.png" in rest for sheet in paths.SHEETS)
-    assert not any(d.startswith("data/solver/text-crops/synth") for d in rest)
-    assert [build.stage_outs(st) for st in (crops, train, read)] == [["data/solver/text-crops"],
-                                                                     ["data/solver/text-train"],
-                                                                     ["data/solver/text-read"]]
+                               "textnet/scores.py", "textnet/score_stage.py", "textnet/data.py")) for d in deps)
+    assert [d for d in deps if "/textnet/" in d] == ["src/sfzmaps/zonereader/textnet/boxes.py"]
+    assert not any(d in (f"{r2000}/prints", f"{r2000}/prints/prints.parquet", f"{r2000}/labels")
+                   or d.endswith(("zonereader/solve.py", "zonereader/placement.py", "zonereader/search.py")) for d in deps)
+    assert build.stage_outs(st) == [f"{r2000}/walls"]
 
 
 def test_the_solve_reads_what_the_solve_and_its_report_read():
+    from sfzmaps.zonereader import paths
     t = build.stages()
-    st = t["solver-solve"]
-    assert build.stage_commands("solver-solve") == [["solver", "solve", "final"]]
-    assert "solver-walls" in st.upstream
+    s2000 = paths.SERIES_2000
+    r2000 = f"data/zonereader/{s2000}"
+    st = t[f"zonereader-solve-{s2000}"]
+    assert build.stage_commands(f"zonereader-solve-{s2000}") == [["zonereader", "--series", s2000, "solve", "final"]]
+    assert f"zonereader-walls-{s2000}" in st.upstream
     deps = build.stage_deps(st)
-    for d in ("data/solver/lots", "data/solver/page/ink.png", "data/solver/prints/prints.parquet",
-              "data/solver/labels", "data/solver/walls", "data/warp/2000-digital-zoning",
-              "src/sfzmaps/solver/solve.py", "src/sfzmaps/solver/placement.py", "src/sfzmaps/solver/holes.py",
-              "src/sfzmaps/solver/measures.py", "src/sfzmaps/solver/report.py"):
+    for d in (f"{r2000}/lots", f"{r2000}/page/ink.png", f"{r2000}/prints/prints.parquet",
+              f"{r2000}/labels", f"{r2000}/walls", f"data/warp/{s2000}",
+              "src/sfzmaps/zonereader/solve.py", "src/sfzmaps/zonereader/placement.py", "src/sfzmaps/zonereader/holes.py",
+              "src/sfzmaps/zonereader/measures.py", "src/sfzmaps/zonereader/report.py"):
         assert d in deps, d
-    # the hand leader moves and the by-eye corrections the score counts against; not the table file (the lots'
-    # table.parquet carries it) or a README
     assert [d for d in deps if d.startswith("inputs/")] == ["inputs/hand-labels-2000/label_fixes.csv",
                                                             "inputs/zoning-2000/table-corrections.csv"]
-    # the walls' and the detector's code reach the solve only through the walls they wrote
-    assert not any(d.endswith(("solver/walls.py", "solver/wallevidence.py", "solver/textgrid.py"))
-                   or "/textnet/" in d or d.startswith(("data/solver/text-", "data/work/")) for d in deps)
-    assert build.stage_outs(st) == ["data/solver/solve"]
+    assert not any(d.endswith(("zonereader/walls.py", "zonereader/wallevidence.py", "zonereader/textgrid.py"))
+                   or "/textnet/" in d or d.startswith(("data/zonereader/text-", "data/work/")) for d in deps)
+    assert build.stage_outs(st) == [f"{r2000}/solve"]
 
 
 def test_the_2000_map_is_published_after_the_solve_by_its_own_stage():
     from sfzmaps.districts import solved
     t = build.stages()
-    st = t["solver-publish"]
-    assert build.stage_commands("solver-publish") == [["solver", "publish"]]
-    assert {"solver-solve", "period-2000-digital"} <= set(st.upstream)
+    s = solved.SERIES
+    st = t[f"zonereader-publish-{s}"]
+    assert build.stage_commands(f"zonereader-publish-{s}") == [["zonereader", "publish", "--series", s]]
+    assert {f"zonereader-solve-{s}", "period-2000-digital"} <= set(st.upstream)
     deps = build.stage_deps(st)
-    # the solver's files a publish reads, as the stage names them
     assert [p.relative_to(config.PIPELINE_DIR).as_posix() for p in solved.inputs()] == [
-        d for d in deps if d.startswith("data/solver/")]
+        d for d in deps if d.startswith("data/zonereader/")]
     for d in ("data/work/2000-digital-zoning/districts_raw.parquet",
               "data/out/2000-digital-zoning/districts/height.parquet", "inputs/2000-digital-zoning/overrides.csv",
-              "src/sfzmaps/districts/solved.py", "src/sfzmaps/districts/assemble.py", "src/sfzmaps/solver/codes.py"):
+              "src/sfzmaps/districts/solved.py", "src/sfzmaps/districts/assemble.py", "src/sfzmaps/zonereader/codes.py"):
         assert d in deps, d
     assert build.stage_outs(st) == [f"data/out/2000-digital-zoning/districts/{n}" for n in solved.PUBLISHED]
-    # the period's stage keeps its sheets and heights; solver-publish owns districts/ and publish-* owns tiles
     period = build.stage_outs(t["period-2000-digital"])
     assert "data/work/2000-digital-zoning" in period and "data/out/2000-digital-zoning" not in period
     assert "data/out/2000-digital-zoning/districts/height.parquet" in period
     assert "data/work/2000-digital-height" in period and "data/out/2000-digital-height" not in period
     assert "data/work/2000-digital-su" in period and "data/out/2000-digital-su" not in period
     assert "data/out/2000-digital-zoning/districts" in build.stage_deps(t["shared"])
-    # publish-2000-digital-zoning waits for both warp-2000-digital-zoning and solver-publish
     pub = t["publish-2000-digital-zoning"]
-    assert pub.upstream == ("warp-2000-digital-zoning", "period-2000-digital", "solver-publish", "refdata")
+    assert pub.upstream == ("warp-2000-digital-zoning", "period-2000-digital", f"zonereader-publish-{s}", "refdata")
     assert "data/out/2000-digital-zoning/districts" in pub.reads
-    # non-use series (height, su) have no districts/ folder and don't read one
     assert "data/out/2000-digital-height/districts" not in t["publish-2000-digital-height"].reads
     assert "data/out/2000-digital-su/districts" not in t["publish-2000-digital-su"].reads
 
@@ -640,17 +543,17 @@ def _with_a_solve(series, monkeypatch):
     return build.stages()
 
 
-@pytest.mark.parametrize("series, owner, height", [("1960", "edition-1960", None),
+@pytest.mark.parametrize("series, owner, height", [("1980-1990-zoning", "period-1980-1990", "1980-1990-height"),
                                                    ("1990-1996-zoning", "period-1990-1996", "1990-1996-height")])
 def test_a_series_published_from_its_solve_gets_its_own_stage_and_its_edition_hands_over(series, owner, height,
                                                                                          monkeypatch):
     t = _with_a_solve(series, monkeypatch)
-    st = t[f"solver-publish-{series}"]
-    assert st.command == ("solver", "publish", "--series", series)
-    assert st.upstream == ("refdata", owner, f"solver-lots-{series}", f"solver-solve-{series}")
+    st = t[f"zonereader-publish-{series}"]
+    assert st.command == ("zonereader", "publish", "--series", series)
+    assert st.upstream == ("refdata", owner, f"zonereader-lots-{series}", f"zonereader-solve-{series}")
     deps = build.stage_deps(st)
-    root = f"data/solver/{series}"
-    assert [d for d in deps if d.startswith("data/solver/")] == [
+    root = f"data/zonereader/{series}"
+    assert [d for d in deps if d.startswith("data/zonereader/")] == [
         f"{root}/solve/runs/final.npz", f"{root}/solve/report.json", f"{root}/lots/table.parquet",
         f"{root}/lots/lots.npz"]
     for d in (f"data/work/{series}/districts_raw.parquet", f"inputs/{series}", "inputs/parks.csv",
@@ -673,10 +576,8 @@ def test_a_series_published_from_its_solve_gets_its_own_stage_and_its_edition_ha
 
 def test_a_series_in_solved_before_its_solver_has_stages_stops_the_stage_table(monkeypatch):
     from sfzmaps.districts import solved
-    from sfzmaps.solver import paths
     monkeypatch.setattr(solved, "SOLVED", solved.SOLVED | {"1960"})
-    monkeypatch.setattr(paths, "ALL_YEARS", tuple(s for s in paths.ALL_YEARS if s != "1960"))
-    with pytest.raises(ValueError, match="1960 is in districts.solved.SOLVED but no stage writes data/solver/1960/"):
+    with pytest.raises(ValueError, match="1960 is in districts.solved.SOLVED but no stage writes data/zonereader/1960/"):
         build.stages()
 
 
@@ -960,7 +861,7 @@ def test_period_hands_all_tiles_to_publish_and_solved_zoning_to_solver_publish()
     t = build.stages()
     s = "1990-1996-zoning"
     assert build.stage_outs(t[f"publish-{s}"]) == [f"data/out/{s}/{f.replace('1921', s)}" for f in TILE_FILES]
-    assert t[f"publish-{s}"].upstream == (f"warp-{s}", "period-1990-1996", f"solver-publish-{s}", "refdata")
+    assert t[f"publish-{s}"].upstream == (f"warp-{s}", "period-1990-1996", f"zonereader-publish-{s}", "refdata")
     outs = build.stage_outs(t["period-1990-1996"])
     assert f"data/out/{s}/districts/height.parquet" in outs and f"data/out/{s}" not in outs
     assert "data/work/1990-1996-height" in outs and "data/out/1990-1996-height" not in outs
@@ -975,9 +876,9 @@ def test_period_hands_all_tiles_to_publish_and_solved_zoning_to_solver_publish()
         assert pub.upstream == (f"warp-{non_use}", "period-1990-1996", "refdata")
         assert f"data/out/{non_use}/districts" not in pub.reads
         assert f"data/out/{non_use}/districts" not in outs
-    # 2000-digital-zoning special case: solver-publish (not solver-publish-2000-digital-zoning)
+    # 2000-digital-zoning uses the uniform zonereader-publish-<series> stage name
     assert t["publish-2000-digital-zoning"].upstream == (
-        "warp-2000-digital-zoning", "period-2000-digital", "solver-publish", "refdata")
+        "warp-2000-digital-zoning", "period-2000-digital", "zonereader-publish-2000-digital-zoning", "refdata")
     # today has no scans: no warp-today / publish-today, and keeps data/work/today + data/out/today
     assert "warp-today" not in t and "publish-today" not in t
     assert build.stage_outs(t["today"]) == ["data/work/today", "data/out/today"]

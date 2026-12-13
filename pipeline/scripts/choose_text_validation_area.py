@@ -1,4 +1,4 @@
-"""Re-derive the text detector's validation area (`sfzmaps.solver.textnet.data.VALIDATION_AREA`) from the data.
+"""Re-derive the text detector's validation area (`sfzmaps.zonereader.textnet.data.VALIDATION_AREA`) from the data.
 
     uv run python scripts/choose_text_validation_area.py
 
@@ -29,8 +29,8 @@ import numpy as np
 import shapely
 
 from sfzmaps import config
-from sfzmaps.solver import paths
-from sfzmaps.solver.textnet import boxes, data
+from sfzmaps.zonereader import paths
+from sfzmaps.zonereader.textnet import boxes, data
 from sfzmaps.transform import SheetTransform
 
 AREA_SHARE = 0.10        # the rectangle's share of the mapped area, and the share of each map's text it should hold

@@ -559,7 +559,7 @@ def test_the_old_reader_never_sees_the_solvers_hand_labels(monkeypatch):
 
     from sfzmaps import inputs
     from sfzmaps.districts.series import SERIES
-    from sfzmaps.solver import runs
+    from sfzmaps.zonereader import runs
     # the committed inputs themselves, read only (conftest points every test at an empty folder)
     monkeypatch.setattr(config, "INPUTS_DIR", config.PIPELINE_DIR / "inputs")
     assert runs.LABEL_FIXES.is_relative_to(config.INPUTS_DIR)

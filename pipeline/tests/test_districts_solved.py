@@ -1,5 +1,5 @@
-"""Maps published from their series' solve (districts/solved.py, the solver-publish stages), 2000's first, and the page
-of differences against the site's map (solver/differences.py)."""
+"""Maps published from their series' solve (districts/solved.py, the zonereader-publish stages), 2000's first, and the page
+of differences against the site's map (zonereader/differences.py)."""
 import json
 import shutil
 
@@ -12,7 +12,7 @@ from shapely.geometry import box as _box
 from sfzmaps import config, inputs
 from sfzmaps.districts import assemble, solved
 from sfzmaps.districts.categories import category_for
-from sfzmaps.solver import paths, runs
+from sfzmaps.zonereader import paths, runs
 
 X0, Y0 = 6006000, 2110000  # San Francisco, EPSG:2227
 S = "2000-digital-zoning"
@@ -81,8 +81,9 @@ PARCELS = {"1000001": (0, 0, 100, 100), "1000002": (100, 0, 200, 100), "1001001"
 
 def _solve(names, pred, table, scored=None, wrong=1):
     """The solver's files in their places: the table lots (blklot, box) and the solve's names and pred."""
-    paths.LOTS_DIR.mkdir(parents=True, exist_ok=True)
-    (runs.SOLVE_DIR / "runs").mkdir(parents=True, exist_ok=True)
+    s = solved.solve_of(S)
+    s.lots_dir.mkdir(parents=True, exist_ok=True)
+    (s.solve_dir / "runs").mkdir(parents=True, exist_ok=True)
     gpd.GeoDataFrame({"blklot": [b for b, _ in table], "zoning": [""] * len(table)},
                      geometry=[box(*g) for _, g in table], crs="EPSG:2227").to_parquet(solved.table_file())
     np.savez_compressed(solved.run_file(), names=np.array(names), pred=np.array(pred))
@@ -94,8 +95,10 @@ def _solve(names, pred, table, scored=None, wrong=1):
 def city(tmp_path, monkeypatch):
     for name in ("DATA_DIR", "OUT_DIR", "WORK_DIR", "REF_DIR"):
         monkeypatch.setattr(config, name, tmp_path / name.lower())
-    monkeypatch.setattr(runs, "SOLVE_DIR", tmp_path / "solver" / "solve")
-    monkeypatch.setattr(paths, "LOTS_DIR", tmp_path / "solver" / "lots")
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path / "zonereader")
+    monkeypatch.setattr(paths, "ZONEREADER_DIR", tmp_path / "zonereader" / S)
+    monkeypatch.setattr(runs, "SOLVE_DIR", tmp_path / "zonereader" / S / "solve")
+    monkeypatch.setattr(paths, "LOTS_DIR", tmp_path / "zonereader" / S / "lots")
     config.DATA_DIR.mkdir()
     parcels = gpd.GeoDataFrame({"blklot": list(PARCELS), "block_num": [b[:4] for b in PARCELS], "active": True},
                                geometry=[box(*g) for g in PARCELS.values()], crs="EPSG:2227")
@@ -163,7 +166,7 @@ def test_a_new_solve_publishes_again_and_an_unchanged_one_does_not(city):
 def test_a_solve_of_other_lots_than_the_tables_stops_the_publish(city):
     assemble.run_series(S)
     np.savez_compressed(solved.run_file(), names=np.array(["RH-1"]), pred=np.array([0, 0]))
-    with pytest.raises(ValueError, match="sfzmaps solver lots"):
+    with pytest.raises(ValueError, match="sfzmaps zonereader lots"):
         solved.publish(force=True)
 
 
@@ -173,13 +176,13 @@ def test_the_stage_command_publishes_and_fails_on_a_code_with_no_category(city):
     from sfzmaps import cli
 
     assemble.run_series(S)
-    res = CliRunner().invoke(cli.app, ["solver", "publish"])
+    res = CliRunner().invoke(cli.app, ["zonereader", "publish"])
     assert res.exit_code == 0, res.output
     assert "the read's lots 5, 0 of them with no code; codes with no category 0" in res.output
     _solve(["RH-1", "M-2 (MB)"], [0, 1, 1, 1, 1], [("1000001", (0, 0, 140, 100)), ("1000002", (140, 0, 400, 100)),
                                                  ("1001001", (0, 200, 50, 300)), ("1001001", (50, 200, 100, 300)),
                                                  ("9999001", (1000, 1000, 1100, 1100))])
-    res = CliRunner().invoke(cli.app, ["solver", "publish"])
+    res = CliRunner().invoke(cli.app, ["zonereader", "publish"])
     assert res.exit_code == 1 and "M-2 (MB)" in res.output
 
 
@@ -240,7 +243,8 @@ ERA_SOLVE = (["R-1", "C2", "M-1", "R-1-D", ""], [0, 1, 2, 2, 3, 4], [0.9, 0.6, 0
 def era(city, tmp_path, monkeypatch):
     """1960 read by the old reader (its own codes) and published from that read, and its solve at the default root of
     a series other than 2000."""
-    monkeypatch.setattr(paths, "SOLVER_DIR", tmp_path / "solver")
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path / "zonereader")
+    monkeypatch.setattr(paths, "ZONEREADER_DIR", tmp_path / "zonereader" / paths.SERIES)
     parcels = gpd.GeoDataFrame({"blklot": list(ERA_PARCELS), "block_num": [b[:4] for b in ERA_PARCELS],
                                 "active": True}, geometry=[box(*g) for g in ERA_PARCELS.values()], crs="EPSG:2227")
     monkeypatch.setattr(assemble, "load_parcels", lambda *a, **k: parcels.copy())
@@ -254,7 +258,7 @@ def era(city, tmp_path, monkeypatch):
 
 
 def test_another_series_is_published_from_its_solve_with_its_posterior(era):
-    assert era == paths.SOLVER_DIR / E
+    assert era == paths.zonereader_dir(E)
     d = solved.publish(E)
     g = gpd.read_file(d / "parcels.fgb").set_index("blklot")
     assert g["code"].fillna("").to_dict() == {"1000001": "R-1", "1000002": "C-2", "1001001": "M-1",
@@ -266,7 +270,7 @@ def test_another_series_is_published_from_its_solve_with_its_posterior(era):
     assert g.loc["1000002", "category"] == "commercial_light" and g.loc["1000001", "source_sheet"] == "s1"
     assert json.loads((d / "unknown_codes.json").read_text()) == {}
     codes = json.loads((d / "stats.json").read_text())["provenance"]["codes"]
-    assert codes["source"] == "the 1960 solver's run final" and codes["confidence_from"] == "posterior"
+    assert codes["source"] == "the 1960 zone reader's run final" and codes["confidence_from"] == "posterior"
     assert "confidence" not in codes
 
 
@@ -296,7 +300,7 @@ def test_a_series_in_solved_hands_its_publish_to_its_own_stage(era, monkeypatch)
     monkeypatch.setattr(solved, "SOLVED", solved.SOLVED | {E})
     for n in assemble.PUBLISHED:
         (assemble.out_dir(E) / n).unlink()
-    assemble.run_series(E, force=True)            # reads, and leaves the publish to solver-publish-1960
+    assemble.run_series(E, force=True)            # reads, and leaves the publish to zonereader-publish-1960
     assert not any((assemble.out_dir(E) / n).exists() for n in assemble.PUBLISHED)
     assemble.republish(E)                          # `districts --republish`: from the solve
     assert gpd.read_file(assemble.out_dir(E) / "parcels.fgb").set_index("blklot").loc["1000002", "code"] == "C-2"
@@ -307,12 +311,12 @@ def test_the_publish_command_takes_any_zoning_series(era):
 
     from sfzmaps import cli
 
-    res = CliRunner().invoke(cli.app, ["solver", "publish", "--series", E])
+    res = CliRunner().invoke(cli.app, ["zonereader", "publish", "--series", E])
     assert res.exit_code == 0, res.output
     # the Port lot has no code in 1960 and doesn't count against it
     assert "the read's lots 6, 0 of them with no code; codes with no category 0; confidence from the solve's " \
            "posterior" in res.output
-    assert CliRunner().invoke(cli.app, ["solver", "publish", "--series", "1960-height"]).exit_code == 2
+    assert CliRunner().invoke(cli.app, ["zonereader", "publish", "--series", "1960-height"]).exit_code == 2
 
 
 # --- the page of differences against the site's map -----------------------------------------
@@ -327,7 +331,7 @@ def _page_data(index):
 def test_the_site_map_is_read_from_its_archive_and_a_stacked_lot_takes_its_footprints_code(tmp_path, monkeypatch):
     import gzip
 
-    from sfzmaps.solver import differences
+    from sfzmaps.zonereader import differences
 
     monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
     (config.OUT_DIR / "shared").mkdir(parents=True)
@@ -348,9 +352,9 @@ def test_the_site_map_is_read_from_its_archive_and_a_stacked_lot_takes_its_footp
 def page(era, tmp_path, monkeypatch):
     """1960 as the site shows it (the old reader's map, with a reader's correction of 1000001 to R-1) kept aside, and
     the experiments' folder in the test's own data."""
-    from sfzmaps.solver import differences
+    from sfzmaps.zonereader import differences
 
-    monkeypatch.setattr(runs, "EXPERIMENTS_DIR", tmp_path / "solver" / "experiments")
+    monkeypatch.setattr(runs, "EXPERIMENTS_DIR", tmp_path / "zonereader" / "experiments")
     inputs.overrides_path(E).parent.mkdir(parents=True, exist_ok=True)
     inputs.overrides_path(E).write_text("blklot,block,code\n1000001,,R-1\n")
     inputs.label_fixes_path(E).write_text("sheet,x,y,code,fix_code,fix_x,fix_y,note\n9,10,10,R-2,R-1,,,a sheet with "
@@ -398,7 +402,7 @@ def test_publish_with_a_page_writes_the_map_and_its_page_in_one_command(page, tm
     from sfzmaps import cli
 
     _, site = page
-    res = CliRunner().invoke(cli.app, ["solver", "publish", "--series", E, "--page", str(tmp_path / "p"),
+    res = CliRunner().invoke(cli.app, ["zonereader", "publish", "--series", E, "--page", str(tmp_path / "p"),
                                        "--published", str(site)])
     assert res.exit_code == 0, res.output
     assert gpd.read_file(assemble.out_dir(E) / "parcels.fgb").set_index("blklot").loc["1001001", "code"] == "M-1"
@@ -411,7 +415,7 @@ def test_a_crop_shows_the_scan_with_the_areas_lots_tinted_and_a_scale_bar_below(
 
     from PIL import Image
 
-    from sfzmaps.solver import differences, grid
+    from sfzmaps.zonereader import differences, grid
 
     ink = np.zeros((400, 400), bool)
     ink[100, :] = True                                     # a printed line across the page, grid row 100
@@ -423,3 +427,17 @@ def test_a_crop_shows_the_scan_with_the_areas_lots_tinted_and_a_scale_bar_below(
     # the line (crop row m + 20) is tinted ink inside the lot and plain ink outside it; the lot's paper is tinted
     assert (im[m + 20, m + 20], im[m + 20, 5], im[m + 10, m + 20], im[5, 5]) == (3, 1, 2, 0)
     assert (im[:-differences.STRIP] != 6).all() and (im[-differences.STRIP:] == 5).any() and bar_ft == 100
+
+
+def test_solve_of_and_ship_dir_ignore_active_series_env(tmp_path, monkeypatch):
+    from sfzmaps.zonereader import differences
+
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path / "zonereader")
+    monkeypatch.setattr(paths, "SERIES", "1996-2000-zoning")
+    monkeypatch.setattr(paths, "LOTS_DIR", tmp_path / "zonereader" / "1996-2000-zoning" / "lots")
+    monkeypatch.setattr(runs, "SOLVE_DIR", tmp_path / "zonereader" / "1996-2000-zoning" / "solve")
+    s2000 = solved.solve_of(S)
+    assert s2000.solve_dir == tmp_path / "zonereader" / S / "solve"
+    assert s2000.lots_dir == tmp_path / "zonereader" / S / "lots"
+    assert differences.ship_dir(S) == tmp_path / "zonereader" / S / "experiments" / "ship"
+    assert differences.ship_dir("1996-2000-zoning") == tmp_path / "zonereader" / "1996-2000-zoning" / "experiments" / "ship"

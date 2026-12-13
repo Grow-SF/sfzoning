@@ -28,7 +28,7 @@ runs), and publishing is skipped when the outputs' fingerprint still matches pub
 changed for a series rewrites nothing, and an overrides edit republishes without reading again.
 
 A series of districts.solved.SOLVED (the 2000 map first) is published from its solver's solve, not its read
-(`published_read`), by its own stage after the solve (`sfzmaps solver publish --series S`): reading it leaves its
+(`published_read`), by its own stage after the solve (`sfzmaps zonereader publish --series S`): reading it leaves its
 published files alone.
 """
 from __future__ import annotations
@@ -162,8 +162,8 @@ PUBLISH_MODULES = ("sfzmaps.districts.assemble", "sfzmaps.districts.categories",
                    "sfzmaps.config", "sfzmaps.fresh", "sfzmaps.parks")
 PUBLISHED = ("parcels.fgb", "districts.fgb", "stats.json", "unknown_codes.json")
 # What else publishing a series from its solve runs (solved.is_solved): its codes come from the series' solve.
-SOLVED_MODULES = ("sfzmaps.districts.solved", "sfzmaps.districts.read", "sfzmaps.solver.codes",
-                  "sfzmaps.solver.paths", "sfzmaps.solver.runs")
+SOLVED_MODULES = ("sfzmaps.districts.solved", "sfzmaps.districts.read", "sfzmaps.zonereader.codes",
+                  "sfzmaps.zonereader.paths", "sfzmaps.zonereader.runs")
 
 
 def _rules_csv() -> Path:
@@ -720,9 +720,9 @@ def run_series(series: str, *, sheets: list[str] | None = None, client=None,
     if partial:
         return publish(series, pd.read_parquet(out), info.year, partial=True)
     if series in solved.SOLVED:
-        # published from its solver's solve by its own stage, after the solve (`sfzmaps solver publish --series S`,
+        # published from its solver's solve by its own stage, after the solve (`sfzmaps zonereader publish --series S`,
         # or `districts --republish`): the read's stage makes the sheets the solve reads
-        log.info("%s: read; published from the solve by `sfzmaps solver publish`", series)
+        log.info("%s: read; published from the solve by `sfzmaps zonereader publish`", series)
         return out_dir(series)
     return _publish_full(series, force=force)
 

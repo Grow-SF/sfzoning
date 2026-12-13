@@ -37,9 +37,9 @@ from sfzmaps.find import pagegrid, pages
 from sfzmaps.find.pages import SheetId
 from sfzmaps.find.streetlabels import STREET, UNKNOWN, Lines, lines_from, street_grid
 from sfzmaps.frame import data as frame_data
-from sfzmaps.solver.lots import lot_rasters
-from sfzmaps.solver.table import load_table
-from sfzmaps.solver.textread.store import save_npz
+from sfzmaps.zonereader.lots import lot_rasters
+from sfzmaps.zonereader.table import load_table
+from sfzmaps.find.store import save_npz
 from sfzmaps.transform import SheetTransform
 
 PLACEMENTS = {"warp": config.DATA_DIR / "warp", "work": config.WORK_DIR}
