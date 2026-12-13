@@ -96,3 +96,71 @@ def test_publish_reads_data_warp_and_writes_declared_outputs(tmp_tree, monkeypat
     assert sheets["a"]["bounds_wgs84"] == manifest.bounds_wgs84(tmp_tree / "warp" / "1921" / "a" / "warped.tif")
     assert sheets["a"]["bounds_wgs84"] != manifest.bounds_wgs84(work / "a" / "warped.tif")
     assert sheets["dup"]["bounds_wgs84"] is None
+
+
+def test_publish_writes_extra_stitched_layers_without_mixing_sheets(tmp_path, monkeypatch):
+    """A book with multiple map_types (e.g. 1972 zoning + height + su) publishes separate ink/paper
+    PMTiles for each layer and never mixes sheets across layers."""
+    from typer.testing import CliRunner
+
+    from sfzmaps import cli, stitch
+
+    data, inp = tmp_path / "data", tmp_path / "inputs"
+    monkeypatch.setattr(config, "DATA_DIR", data)
+    monkeypatch.setattr(config, "WORK_DIR", data / "work")
+    monkeypatch.setattr(config, "OUT_DIR", data / "out")
+    monkeypatch.setattr(config, "REF_DIR", data / "ref")
+    monkeypatch.setattr(config, "INPUTS_DIR", inp)
+    inp.mkdir(parents=True)
+    (inp / "page_kinds.csv").write_text(
+        "series,sheet,kind,checked,maps,district,district_checked,way_up,way_up_checked,map_type\n"
+        "1972,z1,map,,,,,,90,zoning\n"
+        "1972,h1,map,,,,,,90,height\n"
+        "1972,su1,map,,,,,,90,su\n"
+        "1972,su_two,map,,2,,,,90,su\n"
+        "1972,ssd1,map,,,,,,90,ssd\n"
+        "1996-2000-su,s1,map,,,,,,0,su\n"
+        "1996-2000-su,pd1,map,,,,,,0,pd\n"
+        "1996-2000-su,cz1,map,,,,,,0,cz\n"
+        "1996-2000-su,ssd2,map,,,,,,0,ssd\n"
+    )
+    for ser, sids in (("1972", ("z1", "h1", "su1", "ssd1")),
+                      ("1996-2000-su", ("s1", "pd1", "cz1", "ssd2"))):
+        for i, sid in enumerate(sids):
+            _score(data / "work" / ser / sid, True, 3.0)
+            _sheet(data / "warp" / ser / sid, X0 + 50 * i, 180, NEW_RGB, NEW_RES)
+
+    assert stitch.extra_layers("1972") == ["height", "su"]
+    assert stitch.extra_layers("1996-2000-su") == ["pd", "cz"]
+    listed = {}
+
+    def make_pmtiles(vrt, out, **k):
+        listed[out.name] = _listed(vrt)
+        out.write_bytes(b"tiles")
+        return tiles.TileReport(5, {11: 5})
+
+    monkeypatch.setattr(tiles, "make_pmtiles", make_pmtiles)
+    res = CliRunner().invoke(cli.app, ["tiles", "--year", "1972", "--with-paper"])
+    assert res.exit_code == 0, res.output
+    assert set(listed) == {
+        "1972.pmtiles", "1972-paper.pmtiles",
+        "1972-height.pmtiles", "1972-height-paper.pmtiles",
+        "1972-su.pmtiles", "1972-su-paper.pmtiles",
+    }
+    assert listed["1972.pmtiles"] == ["warp/1972/z1/warped.tif"]
+    assert listed["1972-height.pmtiles"] == ["warp/1972/h1/warped.tif"]
+    assert listed["1972-su.pmtiles"] == ["warp/1972/su1/warped.tif"]
+    for f in build.stage_outs(build.publish_tiles_stage("1972", {"1972": "edition-1972"})):
+        assert (data / f.removeprefix("data/")).is_file(), f
+
+    listed.clear()
+    res = CliRunner().invoke(cli.app, ["tiles", "--year", "1996-2000-su", "--with-paper"])
+    assert res.exit_code == 0, res.output
+    assert set(listed) == {
+        "1996-2000-su.pmtiles", "1996-2000-su-paper.pmtiles",
+        "1996-2000-pd.pmtiles", "1996-2000-pd-paper.pmtiles",
+        "1996-2000-cz.pmtiles", "1996-2000-cz-paper.pmtiles",
+    }
+    assert listed["1996-2000-su.pmtiles"] == ["warp/1996-2000-su/s1/warped.tif"]
+    assert listed["1996-2000-pd.pmtiles"] == ["warp/1996-2000-su/pd1/warped.tif"]
+    assert listed["1996-2000-cz.pmtiles"] == ["warp/1996-2000-su/cz1/warped.tif"]

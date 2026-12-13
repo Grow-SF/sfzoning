@@ -293,10 +293,13 @@ def _publish_spies(monkeypatch, calls, fail_paper=False, fail_review=False):
     report = tiles.TileReport(3, {11: 3})
     monkeypatch.setattr(stitch, "load_scores", lambda s: scores)
 
-    def layer(series, scores=None, *, paper=False, min_zoom=None, max_zoom=None, force=False):
+    def layer(series, scores=None, *, paper=False, min_zoom=None, max_zoom=None, force=False, map_type=None):
         if paper and fail_paper:
             raise RuntimeError(f"no warped sheets for series {series}")
-        calls.append(("layer", series, scores, paper, min_zoom, max_zoom))
+        if map_type is None:
+            calls.append(("layer", series, scores, paper, min_zoom, max_zoom))
+        else:
+            calls.append(("layer", series, scores, paper, min_zoom, max_zoom, map_type))
         return Path(f"{series}.pmtiles"), report, True
 
     def review(series):

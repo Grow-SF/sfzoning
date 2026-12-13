@@ -359,7 +359,7 @@ def publish_tiles_stage(s: str, owner: dict[str, str]) -> Stage:
     return Stage(
         f"publish-{s}", (), (), upstream, command=("tiles", "--year", s, "--with-paper"),
         reads=(f"data/warp/{s}", f"data/work/{s}", "inputs/page_kinds.csv",
-               *_present(f"inputs/{s}/reviews", f"inputs/{s}/pages"),
+               *_present(f"inputs/{s}/duplicate_scans.csv", f"inputs/{s}/reviews", f"inputs/{s}/pages"),
                *((f"data/out/{s}/districts",) if has_districts else ()),
                "data/ref/parcels.parquet", "src/sfzmaps/templates/review.html",
                "../pixi.toml", "../pixi.lock"),
@@ -478,9 +478,19 @@ def _height_district_files(series: str) -> tuple[str, ...]:
 
 def _tile_files(series: str) -> tuple[str, ...]:
     """What publishing a series writes in out/<series> (`cli._publish` and the paper layer): its ink and paper layers
-    with their stamps, the review page's overlay, the manifest and the review page."""
-    return (f"{series}.pmtiles", f"{series}.inputs.json", f"{series}-paper.pmtiles", f"{series}-paper.inputs.json",
-            "changes.wgs84.geojson", "manifest.json", "review.html")
+    with their stamps (plus any extra stitched `map_type` layers like 1964-1980 height/SU or 1996-2000 PD/CZ), the
+    review page's overlay, the manifest and the review page."""
+    from sfzmaps import stitch
+
+    layers = [series] + [
+        stitch.layer_series_name(series, mt)
+        for mt in stitch.extra_layers(series, inputs_dir=config.PIPELINE_DIR / "inputs")
+    ]
+    files: list[str] = []
+    for stem in layers:
+        files.extend((f"{stem}.pmtiles", f"{stem}.inputs.json", f"{stem}-paper.pmtiles", f"{stem}-paper.inputs.json"))
+    files.extend(("changes.wgs84.geojson", "manifest.json", "review.html"))
+    return tuple(files)
 
 
 def _review_page_of(series: str) -> str:

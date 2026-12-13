@@ -289,6 +289,13 @@ def _publish(series: str, min_zoom: int | None = None, max_zoom: int | None = No
         out, report, rebuilt = got.paper
         typer.echo(f"{series}: {out} ({report.bytes_total / 1e6:.1f} MB"
                    f"{'' if rebuilt else ', unchanged: not re-tiled'})")
+    for mt, e_ink, e_paper in got.extras:
+        for res in (e_ink, e_paper):
+            if res is None:
+                continue
+            out, report, rebuilt = res
+            typer.echo(f"{series} ({mt}): {out} ({report.bytes_total / 1e6:.1f} MB"
+                       f"{'' if rebuilt else ', unchanged: not re-tiled'})")
 
 
 def _published_by_its_stage(series: str) -> str | None:

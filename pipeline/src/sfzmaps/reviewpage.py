@@ -9,7 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from sfzmaps import config
@@ -126,12 +126,13 @@ def write(series: str) -> Path:
 @dataclass
 class Published:
     """What `publish_series` wrote: each layer's (pmtiles path, TileReport, re-tiled), the manifest, and the review
-    page or why it was skipped."""
+    page or why it was skipped, plus any extra stitched `map_type` layers (`extras`)."""
     ink: tuple
     manifest: Path
     review: Path | None
     review_skipped: str | None
     paper: tuple | None
+    extras: list[tuple[str, tuple, tuple | None]] = field(default_factory=list)
 
 
 def publish_series(series: str, *, paper: bool = False, min_zoom: int | None = None,
@@ -139,10 +140,11 @@ def publish_series(series: str, *, paper: bool = False, min_zoom: int | None = N
     """A series' published files, in this order: its ink layer (`stitch.publish_layer`), the manifest from the sheets'
     scores and the tile report (`manifest.write`), the review page and its changes overlay (`write`, which reads that
     manifest; it needs GDAL and the parcels, so by default a failure is reported, not raised), then with `paper` the
-    paper layer alone (`stitch.publish_layer(paper=True)`, never re-warping a sheet).  Zooms default to
-    `stitch.MIN_ZOOM` and `stitch.MAX_ZOOM`.  review_required: a failing review page raises (stage `publish-<S>`,
-    whose declared outs include review.html and changes.wgs84.geojson: a build must not record an old or half-written
-    page as fresh).
+    paper layer alone (`stitch.publish_layer(paper=True)`, never re-warping a sheet), plus any extra stitched
+    `map_type` layers present in `inputs/page_kinds.csv` (e.g. 1964-1980 `height`/`su`, 1996-2000 `pd`/`cz`).
+    Zooms default to `stitch.MIN_ZOOM` and `stitch.MAX_ZOOM`.  review_required: a failing review page raises (stage
+    `publish-<S>`, whose declared outs include review.html and changes.wgs84.geojson: a build must not record an old
+    or half-written page as fresh).
 
     The CLI's `run`, `tiles` and `crossref` publish through it (stage `publish-<S>` is `tiles --with-paper`).  It lives
     here, not in stitch.py, because this module is tracked by the stages that publish (every old-style stage's code;
@@ -163,7 +165,12 @@ def publish_series(series: str, *, paper: bool = False, min_zoom: int | None = N
             raise
         skipped = f"{type(e).__name__}: {e}"
     on_paper = stitch.publish_layer(series, paper=True, min_zoom=lo, max_zoom=hi) if paper else None
-    return Published(ink, path, review, skipped, on_paper)
+    extras: list[tuple[str, tuple, tuple | None]] = []
+    for mt in stitch.extra_layers(series):
+        e_ink = stitch.publish_layer(series, scores, map_type=mt, min_zoom=lo, max_zoom=hi)
+        e_paper = stitch.publish_layer(series, paper=True, map_type=mt, min_zoom=lo, max_zoom=hi) if paper else None
+        extras.append((mt, e_ink, e_paper))
+    return Published(ink, path, review, skipped, on_paper, extras)
 
 
 def is_stale(series: str) -> bool:

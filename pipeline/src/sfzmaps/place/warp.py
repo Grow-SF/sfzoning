@@ -934,7 +934,9 @@ def place_series(series: str, out_root: Path = config.DATA_DIR, workers: int | N
             joined = join.join_series(series, out=rec_new / "join", previews=False)
         except join.Stop as e:
             raise ValueError(f"{e}; nothing placed") from None
-        expected = {s for a, b, _, _ in edges for s in (a, b)}
+        in_table = {s for a, b, _, _ in edges for s in (a, b)}
+        singletons, _ = join.singleton_sheets(series, sheets, in_table)
+        expected = in_table | set(singletons)
         not_joined = {s: r for s, r in (joined.get("not_joined") or {}).items() if s in expected}
         if not_joined:
             lines = [f"{series}/{s}: not joined ({reason})" for s, reason in sorted(not_joined.items())]

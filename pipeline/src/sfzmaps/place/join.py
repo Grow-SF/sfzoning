@@ -2310,6 +2310,42 @@ def _join_group(g: list[str], P: dict, sheet_data: dict, ex, T: dict) -> dict:
             "mixture": {"w": w_mix, "sigma": sigma_mix, "rounds": rounds, "sim": cur_sim}, "skipped": skipped}
 
 
+SINGLETON_TYPES = frozenset({"zoning", "height", "su", "pd", "cz"})
+
+
+def singleton_sheets(series: str, sheets: list[str], in_table: set[str]) -> tuple[list[str], dict[str, str]]:
+    """Classify un-edged map sheets in `series` as placeable singletons vs excluded (`not_joined`).
+
+    A single-map sheet (`maps` blank or 1) whose `map_type` is in `SINGLETON_TYPES` (e.g. a 1-sheet SU
+    layer like 1964 Sheet 14 or 1968 2SU) is placed directly against `today.npz`. Multi-map pages
+    (`maps > 1`, e.g. side-by-side 1SU/1SUa) and `ssd` overview/collage sheets stay excluded.
+    """
+    info: dict[str, tuple[str, int]] = {}
+    pk = config.INPUTS_DIR / "page_kinds.csv"
+    if pk.is_file():
+        with open(pk, newline="") as f:
+            for r in csv.DictReader(f):
+                if r.get("series") == series:
+                    mt = (r.get("map_type") or "").strip()
+                    raw_m = (r.get("maps") or "").strip()
+                    info[r["sheet"]] = (mt, int(raw_m) if raw_m else 1)
+    singletons: list[str] = []
+    reasons: dict[str, str] = {}
+    for s in sorted(sheets, key=nat):
+        if s in in_table:
+            continue
+        mt, n_maps = info.get(s, ("", 1))
+        if n_maps > 1:
+            reasons[s] = f"multi-map page (maps={n_maps})"
+        elif mt in SINGLETON_TYPES:
+            singletons.append(s)
+        elif mt:
+            reasons[s] = f"non-grid map type ({mt})"
+        else:
+            reasons[s] = "no neighbour in the table"
+    return singletons, reasons
+
+
 def join_series(series: str, out: Path | None = None, previews: bool = True) -> dict:
     """Join a series' sheets into one citywide frame, place onto `today.npz`, and write outputs to `out`."""
     dest = Path(out) if out is not None else (config.DATA_DIR / "place" / "join" / series)
@@ -2320,14 +2356,15 @@ def join_series(series: str, out: Path | None = None, previews: bool = True) -> 
     edges = neighbour_edges(series, sheets)
     lab = labels(series, sheets)
     in_table = {x for e in edges for x in e[:2]}
-    not_joined = {s: "no neighbour in the table" for s in sheets if s not in in_table}
+    singletons, not_joined = singleton_sheets(series, sheets, in_table)
     joined = sorted([s for s in sheets if s in in_table], key=nat)
+    active = sorted(set(joined) | set(singletons), key=nat)
 
     with ThreadPoolExecutor(POOL) as ex:
         # Step 0: load sheets once and build working-resolution street pictures
         t0 = time.perf_counter()
-        sheet_data = load_series_data(series, joined, ex)
-        d, ds, med = working_scales(joined, sheet_data)
+        sheet_data = load_series_data(series, active, ex)
+        d, ds, med = working_scales(active, sheet_data)
         phi = {s: frame_angle(series, s) for s in joined}
 
         def _work_pic(s):
@@ -2365,17 +2402,18 @@ def join_series(series: str, out: Path | None = None, previews: bool = True) -> 
         s_rot = float(np.median(s_rots)) if s_rots else math.radians(D_THETA)
         T["rotations"] = time.perf_counter() - t0
 
-        # Step 2: coarse global prior against today.npz
+        # Step 2: coarse global prior against today.npz (multi-sheet groups + any singletons)
         t0 = time.perf_counter()
         city_idx = load_city_index()
         if city_idx is None:
             raise Stop(f"{series}: missing modern street reference (data/placeref/today.npz)")
-        pre = {s: (sheet_data[s][1], sheet_data[s][0].shape) for s in joined}
-        anchors = anchor_series(groups(joined, edges), edges, pre, d, ds, med, rs_rot=rs, index=city_idx)
+        pre = {s: (sheet_data[s][1], sheet_data[s][0].shape) for s in active}
+        anchor_groups = groups(joined, edges) + [[s] for s in singletons]
+        anchors = anchor_series(anchor_groups, edges, pre, d, ds, med, rs_rot=rs, index=city_idx)
         T["today prior"] = time.perf_counter() - t0
         pair_priors = {}
         if anchors:
-            print(f"today.npz prior: {len(anchors)}/{len(joined)} sheets "
+            print(f"today.npz prior: {len(anchors)}/{len(active)} sheets "
                   f"(median {float(np.median([a.med_ft for a in anchors.values()])):.1f} ft, {T['today prior']:.1f}s)", flush=True)
             rs_rot = dict(rs)
             for g in groups(joined, edges):
@@ -2412,9 +2450,9 @@ def join_series(series: str, out: Path | None = None, previews: bool = True) -> 
                 r["map"].pop("agree", None)
         T["pairs"] = time.perf_counter() - t0
 
-        # Steps 4 & 5: per-group global solve
+        # Steps 4 & 5: per-group global solve (plus single-sheet identity groups)
         gs = groups(joined, [e for e in edges if (e[0], e[1]) in results])
-        if not gs:
+        if not gs and not singletons:
             raise Stop(f"{series}: no pair produced a match; nothing joined")
         in_group = {s for g in gs for s in g}
         for s in joined:
@@ -2423,13 +2461,16 @@ def join_series(series: str, out: Path | None = None, previews: bool = True) -> 
         P = {"edges": edges, "ds": ds, "pics": pics, "results": results,
              "rs": rs, "s_rot": s_rot, "s_size": D_RHO}
         G = [_join_group(g, P, sheet_data, ex, T) for g in gs]
+        for s in singletons:
+            gs.append([s])
+            G.append({"sheets": [s], "M": {s: np.eye(3, dtype=np.float64)}, "steps": {}, "failed_pairs": {}, "skipped": None})
         M = {s: m for r in G for s, m in r["M"].items()}
 
         # Step 6: place each joined group once onto today.npz (today's + retired crossings) -> EPSG:2227 ft
         t0 = time.perf_counter()
-        cr_by = {s: sheet_data[s][1] for s in joined}
-        keep_by = {s: sheet_data[s][0] for s in joined}
-        k_by = {s: sheet_data[s][5] for s in joined}
+        cr_by = {s: sheet_data[s][1] for s in active}
+        keep_by = {s: sheet_data[s][0] for s in active}
+        k_by = {s: sheet_data[s][5] for s in active}
         W, W_groups = {}, []
         for grp in G:
             wg = place_group(grp["sheets"], grp["M"], cr_by, keep_by, k_by, anchors, city_idx)

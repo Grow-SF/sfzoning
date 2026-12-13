@@ -57,6 +57,55 @@ def test_su_series_gets_citywide_only(tmp_data_su):
     assert keys == {"1980-1990-su/citywide.cog"}
 
 
+def test_extra_stitched_layers_in_catalog_sheets_and_readme(tmp_path, monkeypatch):
+    """Multi-layer books emit separate citywide COGs, sheet lists, and map-type READMEs per layer."""
+    from sfzmaps.downloads import sheets as sheets_mod
+
+    inp = tmp_path / "inputs"
+    inp.mkdir(parents=True)
+    (inp / "page_kinds.csv").write_text(
+        "series,sheet,kind,maps,map_type\n"
+        "1972,z1,map,,zoning\n"
+        "1972,h1,map,,height\n"
+        "1972,su1,map,,su\n"
+        "1996-2000-su,s1,map,,su\n"
+        "1996-2000-su,p1,map,,pd\n"
+        "1996-2000-su,c1,map,,cz\n"
+    )
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
+    monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
+    monkeypatch.setattr(config, "INPUTS_DIR", inp)
+    for ser, sid in (("1972", "z1"), ("1972", "h1"), ("1972", "su1"),
+                     ("1996-2000-su", "s1"), ("1996-2000-su", "p1"), ("1996-2000-su", "c1")):
+        _touch(tmp_path / "warp" / ser / sid / "warped_paper.tif")
+
+    by = {i.key: i for i in downloads.catalog()}
+    for key, src_ser, mt, sheet in (
+        ("1972/citywide.cog", "1972", None, "z1"),
+        ("1972-height/citywide.cog", "1972", "height", "h1"),
+        ("1972-su/citywide.cog", "1972", "su", "su1"),
+        ("1996-2000-su/citywide.cog", "1996-2000-su", None, "s1"),
+        ("1996-2000-pd/citywide.cog", "1996-2000-su", "pd", "p1"),
+        ("1996-2000-cz/citywide.cog", "1996-2000-su", "cz", "c1"),
+    ):
+        assert key in by
+        assert by[key].source_series == src_ser and by[key].map_type == mt
+        assert [p.parent.name for p in by[key].sources if p.name == "warped_paper.tif"] == [sheet]
+        ds = key.split("/")[0]
+        entries = sheets_mod.sheet_entries(ds)
+        assert [e["sheet"] for e in entries] == [sheet]
+        if ds == src_ser:
+            assert "source_series" not in entries[0]
+        else:
+            assert entries[0]["source_series"] == src_ser
+
+    assert "height map" in readme("1972-height", "citywide", "2026-12-12", "abc", "cog")
+    assert "special-use map" in readme("1972-su", "citywide", "2026-12-12", "abc", "cog")
+    assert "preservation district map" in readme("1996-2000-pd", "citywide", "2026-12-12", "abc", "cog")
+    assert "coastal zone map" in readme("1996-2000-cz", "citywide", "2026-12-12", "abc", "cog")
+
+
 def test_fingerprint_changes_with_source_bytes_and_version(tmp_data):
     fpj = tmp_data / "warp/1948/1/warped_paper.footprint.geojson"
     cw = {i.key: i for i in downloads.catalog()}["1948/citywide.cog"]
@@ -294,7 +343,7 @@ def _make_sheets(work, series="1948"):
 
 
 def _fake_build_vrt(monkeypatch):
-    def build(series, scores=None, paper=False):
+    def build(series, scores=None, paper=False, map_type=None):
         assert paper
         tifs = sorted((config.DATA_DIR / "warp" / series).glob("*/warped_paper.tif"))
         out = config.OUT_DIR / series / f"{series}-paper.vrt"

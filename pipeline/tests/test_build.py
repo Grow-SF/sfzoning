@@ -909,7 +909,8 @@ def test_publish_1921_reads_the_placement_and_the_sheets_records_and_writes_what
     t = build.stages()
     p = t["publish-1921"]
     assert p.upstream == ("warp-1921", "edition-1921", "refdata") and not (p.frozen or p.alone or p.series)
-    assert p.reads == ("data/warp/1921", "data/work/1921", "inputs/page_kinds.csv", "inputs/1921/reviews",
+    assert p.reads == ("data/warp/1921", "data/work/1921", "inputs/page_kinds.csv",
+                       "inputs/1921/duplicate_scans.csv", "inputs/1921/reviews",
                        "data/out/1921/districts", "data/ref/parcels.parquet", "src/sfzmaps/templates/review.html",
                        "../pixi.toml", "../pixi.lock")
     assert "src/sfzmaps/reviewpage.py" in build.stage_deps(p) and "src/sfzmaps/stitch.py" in build.stage_deps(p)
@@ -970,4 +971,14 @@ def test_period_hands_all_tiles_to_publish_and_solved_zoning_to_solver_publish()
     # today has no scans: no warp-today / publish-today, and keeps data/work/today + data/out/today
     assert "warp-today" not in t and "publish-today" not in t
     assert build.stage_outs(t["today"]) == ["data/work/today", "data/out/today"]
+    # multi-layer books declare their extra stitched PMTiles & inputs.json in publish-<S>
+    outs_1972 = build.stage_outs(t["publish-1972"])
+    for layer in ("1972", "1972-height", "1972-su"):
+        for suffix in (".pmtiles", ".inputs.json", "-paper.pmtiles", "-paper.inputs.json"):
+            assert f"data/out/1972/{layer}{suffix}" in outs_1972
+    outs_96su = build.stage_outs(t["publish-1996-2000-su"])
+    for layer in ("1996-2000-su", "1996-2000-pd", "1996-2000-cz"):
+        for suffix in (".pmtiles", ".inputs.json", "-paper.pmtiles", "-paper.inputs.json"):
+            assert f"data/out/1996-2000-su/{layer}{suffix}" in outs_96su
+    assert "inputs/1980/duplicate_scans.csv" in t["publish-1980"].reads
     _assert_dvc_accepts(t)

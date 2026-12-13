@@ -22,7 +22,7 @@ def _copyright(series: str) -> str:
 
 def write_image(item: Item, out: Path) -> None:
     """Write the citywide COG at `out`. Same data in, same bytes out: no date or build in it."""
-    vrt = stitch.build_vrt(item.series, paper=True)
+    vrt = stitch.build_vrt(item.source_series or item.series, paper=True, map_type=item.map_type)
     part = out.with_name(out.name + ".part")
     try:
         run_tool("gdal_translate", "-q", "-of", "COG", "-co", "COMPRESS=DEFLATE",
