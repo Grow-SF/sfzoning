@@ -4,6 +4,8 @@ Design, 2026-11-15. It carries out the reproducible-rebuild plan's parts C to G
 (`docs/superpowers/plans/2026-11-13-reproducible-rebuild.md`), adjusted to what the owner decided after that plan was
 written. The owner asked for this to be designed and built autonomously ("use superpowers to autonomously brainstorm
 and implement with SDD the solver work"). Every decision below that the owner did not make is marked **(my call)**.
+The R&D scripts it ports from were one-off scripts on a branch that was not pushed, not kept; they are named here by
+what they do.
 
 ## Why
 
@@ -119,11 +121,12 @@ inputs/2000-digital-zoning/label_fixes.csv ─► solver-solve
     - the command.
   - Check, reported once: the fetched table equals the R&D download (`april2000.geojson`) row for row (blklot, zoning,
     geometry).
-- **The table corrections** (D1): `k8/judge2/final2.csv` checked in as `pipeline/inputs/zoning-2000/table-corrections.csv`.
+- **The table corrections** (D1): R&D's corrections file checked in as
+  `pipeline/inputs/zoning-2000/table-corrections.csv`.
   Its README note says what it is: helpers' verdicts on crops, verdict A means the map prints column A. It is used
   only in the score. **(my call: fits use the uncorrected table, since the corrections came from judging an old
   solve's disputes; J7 used them in three fits, which is listed as a definition change.)**
-- **The cut boxes** (A3): `pipeline/inputs/merged-page/2000-digital-zoning.json`. These are the 6 page-px boxes `zcuts.py`
+- **The cut boxes** (A3): `pipeline/inputs/merged-page/2000-digital-zoning.json`. These are the 6 page-px boxes an R&D script
   made from regions picked by eye:
   - p01: `[163,3830,713,3991]`, `[2898,3737,3146,3954]`, `[2228,526,3118,641]`;
   - p02: `[118,505,1008,631]`;
@@ -135,13 +138,13 @@ inputs/2000-digital-zoning/label_fixes.csv ─► solver-solve
 
 ### Merged page (plan C)
 
-- **What it is:** a port of `zmerge.py` (R&D, on a branch that was not pushed), reading the
+- **What it is:** a port of the R&D page merge, reading the
   warp's corrected sheets. It is a union of ink, as J7's `raw.png` was. The probabilistic merge in
   `sheet-merge-design.md` is not built. **(my call: the plan chose the union, and J7 ran on it.)**
 - **Grid:** EPSG:2227 feet, 4 ft/px, 11,900 × 9,825 px, top-left corner (5979300, 2124100), north up (row = (2124100 −
   y) / 4). The lots and walls use the same grid.
 - **Per sheet** (the 13 placed 2000-digital-zoning sheets):
-  - The crop is the frame quad minus the cut boxes. The frame is found on `page.png` by a port of `zframe2.py`
+  - The crop is the frame quad minus the cut boxes. The frame is found on `page.png` by a port of R&D's frame finder
     (measured, inset 4 px as J7's saved frames were, which keeps the legend box's top line out; its search windows
     stay as named constants).
   - The page is sampled through `SheetTransform.from_json(data/warp/.../transform.json, folder=...)`: `to_pixel`
@@ -159,7 +162,7 @@ inputs/2000-digital-zoning/label_fixes.csv ─► solver-solve
   - `zoning` is stripped and upper-cased, the geometry made valid. Row order is file order, and that order is the lot
     index everywhere.
   - Code spellings use `joint_solver/codes.py`.
-- **The lot grid** (a port of `truth.py`, on the page's grid):
+- **The lot grid** (a port of R&D's lot grid, on the page's grid):
   - `lot`: polygon exteriors filled largest first;
   - `grown`: every pixel takes its nearest lot;
   - `pairs`: 4-neighbour pairs of `grown`, a < b, with touching px (both pixels inside lots) and street px.
@@ -186,10 +189,10 @@ inputs/2000-digital-zoning/label_fixes.csv ─► solver-solve
   - the turned pass, `experiments-2000/text-positions/sideways-text`;
   - the third reads, `third-code-read` and `third-code-read-recheck`.
 - **Ports:**
-  - `labread2.py`, first half only (matching boxes to points; prints kept inside the sheet's warped footprint and the
+  - R&D's label placing, first half only (matching boxes to points; prints kept inside the sheet's warped footprint and the
     mapped area; the lot under the text; in a street or not);
   - `read3.py` and `read3r.py`;
-  - the print-joining half of `addprints.py`: turned boxes join a print by containing its point, or by IoU > 0.3 with
+  - the print-joining half of R&D's print trust: turned boxes join a print by containing its point, or by IoU > 0.3 with
     its Terra box (a named cutoff, kept). A turned box matching no print, with a known code, becomes a new print.
 - **Third reads by cache key.** The saved third reads carry no image or sheet. They are lined up by rebuilding each
   crop and prompt exactly as `read3.py`/`read3r.py` made them and computing the cache key.
@@ -244,7 +247,7 @@ inputs/2000-digital-zoning/label_fixes.csv ─► solver-solve
 
 ### Labels: trust, street sides, lot size, strokes (plan E4 second half, E5, E6)
 
-- **Trust:** a port of the fitting half of `addprints.py` in its `K3=pqf` mode.
+- **Trust:** a port of the fitting half of R&D's print trust in its `K3=pqf` mode.
   - It is a logistic regression on rows of (print, candidate code); the target is that the candidate equals the table
     code of the lot under the text.
   - Fitted by Newton with ridge 1e-3. The distance and in-a-street weights get ridge 1000 and the single-letter
@@ -252,13 +255,13 @@ inputs/2000-digital-zoning/label_fixes.csv ─► solver-solve
   - There is one fit per held-out quarter, trained on prints outside it.
   - The 6 place-answer features were all zero in J7 and are dropped.
   - Output per quarter: every reading (print, code, trust).
-- **Street sides:** a port of `labside.py` per held-out quarter.
+- **Street sides:** a port of R&D's street sides per held-out quarter.
   - Inputs: the nearest street centreline (`data/ref/streets.parquet`), the far-side lot and the four fitted rates.
   - The uncorrected table is used **(my call, as above)**.
-- **Lot size:** a port of `zlotchar2.py` per held-out quarter.
+- **Lot size:** a port of R&D's lot-size fit per held-out quarter.
   - Log-area bins `arange(5, 14.01, 0.25)`, each blended with half its neighbours, α = 36.
   - The uncorrected table is used.
-- **Strokes for leader lines** (E5): a port of `zstrokes.py` on the merged `ink.png` (raw, nothing erased), in place
+- **Strokes for leader lines** (E5): a port of R&D's stroke finder on the merged `ink.png` (raw, nothing erased), in place
   of the cleaned page.
 - **Outputs:** `readings_{q}.npz`, `streetside_{q}.npz`, `lotsize.npz`, `strokes.npz`, in the shapes the solver's
   `labels.py` and `placement.py` read today.

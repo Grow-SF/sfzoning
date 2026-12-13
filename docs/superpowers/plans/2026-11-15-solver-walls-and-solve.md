@@ -141,8 +141,8 @@ In addition:
 - Create: `pipeline/src/sfzmaps/solver/wallevidence.py` (stroke evidence per border, closings, enclosure levels,
   majority-region placement, profile) and `pipeline/src/sfzmaps/solver/walls.py` (hat bases, ridge logistic per
   held-out quarter, `build_walls()`).
-- Ports from the R&D folder `k8/` (on a branch that was not pushed): `zstrokeev.py`, `zclose.py`, `zenclose.py`,
-  `zplace.py`, `zprofile.py`, `zborderfit.py`, `zloop_odds.py` (the NOWALL path only).
+- Ports from R&D's one-off scripts (on a branch that was not pushed, not kept): stroke evidence, closings, enclosure,
+  lot placing, the profile, the border fit and the odds loop (the NOWALL path only).
 - Test: `pipeline/tests/test_solver_walls.py`.
 
 **Interfaces:**

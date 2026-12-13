@@ -1,5 +1,7 @@
 # One model for district lines (design for the owner to check, 2026-11-12)
 
+The checks in it were run with one-off scripts that were not kept.
+
 ## Goal
 - **One model, learned once** from the April 2000 table on the 2000-digital-zoning map. It gives every lot border the
   chance that it is a district line.
@@ -23,7 +25,7 @@
 
 **Prior, P(L | context), learned:**
 - Context:
-  - touching, or across a street of a given class. The class comes from the street-width mixture (zsizemix.py street:
+  - touching, or across a street of a given class. The class comes from the street-width mixture (streets:
     peaks at 35, 40, 50, 55, 60, 64, 66, 68.75, 70, 80, 82.5 and 100 ft; alleys around 20 ft; wide avenues spread above
     ~85 ft).
     - Boulevards are kept as their own class (owner, 2026-11-12), though they cover only a couple of streets: the
@@ -91,13 +93,13 @@
 
 ## Tests before any whole-city run (synthetic, numbers from the real map)
 - **A. A lot placed on the wrong side of its own district line** (geometry; the bug the gap pictures exposed).
-  - Numbers: zcaseA_measure.py.
+  - Numbers: measured on the real map.
   - Fix: each lot goes to the region holding most of its pixels.
 - **B. The learner recovers what made the data.**
   - Borders are generated from known priors and mixture shares, with values taken from a real-map fit.
   - The fit must return those values and give calibrated odds, including in the gap situation (solid line between
     similar lots).
-- **The earlier solver suite (zcases.py) still passes.**
+- **The earlier solver suite still passes.**
 
 ## Left to me (checked by held-out likelihood)
 - The simple distribution within each way (for example Beta for coverage, log-normal for width).
@@ -108,7 +110,7 @@
 - Era differences in district size beyond what the ink-density context carries.
 
 ## Measured 2026-11-12 (held out by quarter, log-loss on table borders; lower is better)
-- The enclosure fix alone (today's fit, zstrokeev4 -> zstrokeev5):
+- The enclosure fix alone (today's fit, stroke evidence version 4 -> 5):
   - NW .0519 -> .0456, NE .0810 -> .0705, SW .0409 -> .0361, SE .0514 -> .0462.
 - The generative one model as designed (prior x mixture of ways, 8 measurements, K=8; trained NE+SW, tested SE): .0956.
   - Found and fixed a double count: the prior's ink density included the border's own line. Fixed, it scores .0931 and
@@ -129,8 +131,8 @@
 - Held out, all quarters: .0456 vs today's .0494; missed 2,652 vs 2,690; false 2,189 vs 2,501.
 - Case B (revised): per situation, the held-out chance given dark ink / no ink matches the real rate within a few
   points.  Overall calibration is slightly over-sure at the low end (says 0.09%, real 0.21%).
-- Gap 1 traced (zgap1.py): printed text sits on the district line.  The nearest ink is an 8-ft stroke with letter share
+- Gap 1 traced: printed text sits on the district line.  The nearest ink is an 8-ft stroke with letter share
   0.63, and the two lots are tiny (2,071 / 3,054 sq ft), cut into pieces by text and line; separated at 3 of 16 levels.
   -> its own failure kind: needs a synthetic case (case C) before any fix.
 - Whole-city pass 1 on the fixed evidence: P1 (today's fit) and Q1 (the one model), judged with N1 by incidents and
-  lines (run_wholecity.sh).
+  lines.
