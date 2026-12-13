@@ -43,14 +43,15 @@ or Blob token.
   `sfzmaps build` refuses tools from elsewhere. Before changing a version there or running
   `pixi update`, check renders with `pixi run doctor-renders`: a render that differs means
   paid re-reads.
-- Before a branch that changed pipeline data merges, build, commit `dvc.lock`, and run
-  `uv run sfzmaps ship`; the `Cache shipped` check enforces it. Merge only branches that are up
-  to date with `main` (the shipped tree must be the merged tree). Never delete a cached answer
-  to force a re-read; change the prompt or context instead.
+- Before a branch that changed pipeline data merges, build with `uv run sfzmaps build` and
+  commit `pipeline/dvc.lock`. Do not ship DVC build caches to Vercel Blob (`sfzmaps ship` and the
+  old `Cache shipped` CI gate are retired — builds run locally at $0, and only final site tiles
+  and `/data` downloads upload on release). Never delete a cached answer to force a re-read;
+  change the prompt or context instead.
 - Keep DVC's cache type `reflink,copy`; `hardlink`/`symlink` corrupt the cache because the
   pipeline rewrites files in place. Never run a bare `dvc gc`.
-- The warp's corrected sheets live in `pipeline/data/warp/`, made by `uv run sfzmaps warp` (the `warp-<series>`
-  build stages); see "The sheet warp" in `pipeline/README.md`.
+- The warp's corrected sheets live in `pipeline/data/warp/`, made by `uv run sfzmaps place series <series>` (the `warp-<series>`
+  build stages); see "Coupled sheet placement and warp" in `pipeline/README.md`.
 - Never commit `pipeline/data/`. It's gigabytes, and it's shared through the
   processed bundle instead.
 - Published tiles are served from Vercel Blob. Don't overwrite a published

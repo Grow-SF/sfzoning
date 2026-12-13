@@ -23,9 +23,10 @@ describe("release text routes", () => {
     expect(lines.every((l) => /^[0-9a-f]{64} {2}\S+$/.test(l))).toBe(true);
   });
   it("latest redirects to the newest id keeping the query", () => {
+    const latest = allReleases().at(-1)!.id;
     const r = releaseTextResponse("urls", "latest", u("latest/urls.txt?format=shp"));
     expect(r.status).toBe(307);
-    expect(r.headers.get("location")).toMatch(/\/data\/releases\/2026-11-18\/urls\.txt\?format=shp$/);
+    expect(r.headers.get("location")).toBe(`/data/releases/${latest}/urls.txt?format=shp`);
     expect(r.headers.get("cache-control")).toBe("no-store");
   });
   it("a bad filter is 400", () => {

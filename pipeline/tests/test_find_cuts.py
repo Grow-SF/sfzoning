@@ -297,3 +297,35 @@ def test_px_on_a_cut_dropped_at_the_frame_cut_are_not_none(tmp_path, monkeypatch
         assert lab["weight"][top, x] > 0 and not lab["edge_none"][top, x]
     mid = 2 * 20 + 1                          # a page row mid-block
     assert lab["edge_none"][mid, 2 * WEST[1] - 12]               # on no cut, by the inked east side
+
+
+def test_spread_px_reads_coupled_warp_and_legacy_scores(tmp_path, monkeypatch):
+    import math
+    import types
+    monkeypatch.setattr(lotlabels, "PLACEMENTS", {"warp": tmp_path})
+    monkeypatch.setattr(lotlabels, "placement",
+                        lambda sid, which="warp": types.SimpleNamespace(median_scale_ft_per_px=lambda shape: FT_PER_PX))
+    monkeypatch.setattr(lotlabels, "page_shape", lambda sid: PAGE)
+    sid = ("1960", "1")
+    d = tmp_path / sid[0] / sid[1]
+    d.mkdir(parents=True)
+    # Coupled crossing-TPS scores.json (world_med_ft in feet -> miss in page px)
+    (d / "scores.json").write_text(json.dumps({"chosen": "coupled crossing tps", "sheet": {"world_med_ft": 6.0}}))
+    want = math.hypot((6.0 / FT_PER_PX) / cuts.MEDIAN_RADIUS, grid.FT_PER_PX / math.sqrt(12) / FT_PER_PX)
+    assert cuts.spread_px(sid) == pytest.approx(want)
+    # which="work" must never silently substitute coupled-warp world_med_ft
+    with pytest.raises(KeyError, match="control_miss_p50_today"):
+        cuts.spread_px(sid, which="work")
+    # Sheet with 0 world ties (world_med_ft=None) falls back to series coupled_warp.world_med_ft
+    (d / "scores.json").write_text(json.dumps({"chosen": "coupled crossing tps", "sheet": {"world_med_ft": None},
+                                               "coupled_warp": {"world_med_ft": 6.0}}))
+    assert cuts.spread_px(sid) == pytest.approx(want)
+    # Legacy per-sheet scores.json still works for both warp and work
+    (d / "scores.json").write_text(json.dumps({"chosen": "prob", "control_miss_p50_prob": 3.0,
+                                               "control_miss_p50_today": 3.0}))
+    assert cuts.spread_px(sid) == pytest.approx(want)
+    assert cuts.spread_px(sid, which="work") == pytest.approx(want)
+    # Missing both raises clearly
+    (d / "scores.json").write_text(json.dumps({"chosen": "coupled crossing tps", "sheet": {}}))
+    with pytest.raises(KeyError, match="world_med_ft"):
+        cuts.spread_px(sid)

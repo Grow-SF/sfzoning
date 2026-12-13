@@ -743,4 +743,31 @@ describe("sheet roots: work/ (as before) or warp/ (a series placed by the stitch
     expect(() => releaseOnlyLocals({ sheets: { "1921": { updated: "2026-11-18", readme: "", items } } })).toThrow(/unknown sheet root "wrap"/);
     expect(() => localPath({ root: "wrap", local: "1921/a/warped_paper.tif" })).toThrow(/unknown root "wrap"/);
   });
+
+  it("a layered download with source_series reads from its source series under data/warp", () => {
+    const layered = { sheet: "20180102113004574-p17", name: "1972-height-sheet-20180102113004574-p17.tif", md5: MD5, bytes: 5, sha256: SHA2, mtime_ns: 1, root: "warp", source_series: "1972" };
+    const r = run(idx({}, { "1972-height": [layered] }));
+    const name = versionedName({ series: "1972-height", layer: "sheet-p17", date: "2026-11-18", sha256: SHA2, ext: "tif" });
+    expect(r.uploads[0]).toEqual({
+      to: blobPath("1972-height", name),
+      local: "1972/20180102113004574-p17/warped_paper.tif",
+      root: "warp", bytes: 5, sha256: SHA2,
+    });
+    expect(localPath(r.uploads[0])).toBe(path.join(WARP, "1972/20180102113004574-p17/warped_paper.tif"));
+    expect(r.locals[name]).toEqual({ root: "warp", rel: "1972/20180102113004574-p17/warped_paper.tif" });
+    expect(r.sheets["1972-height"].items[0]).toMatchObject({ name, root: "warp", source_series: "1972" });
+    expect(releaseOnlyLocals({ sheets: r.sheets })).toEqual({
+      [name]: { root: "warp", rel: "1972/20180102113004574-p17/warped_paper.tif" },
+    });
+    const loc = plan(idx({}, { "1972-height": [layered] }), empty, hist, {}, new Map(), "2026-11-18", { local: true });
+    expect(loc.sheets["1972-height"].items[0].local).toBe("warp/1972/20180102113004574-p17/warped_paper.tif");
+    // release zip resolves to data/warp/1972/...
+    const release = { id: "2026-11-18", date: "2026-11-18", names: [name], extras: [] };
+    const history = { versions: [{ series: "1972-height", layer: "sheet-p17", fmt: "cog", name, date: "2026-11-18", bytes: 5, sha256: SHA2 }] };
+    const zips = (script.releaseZips as (r: unknown, h: unknown, o: unknown) => Record<string, { entries: { name: string; file?: string }[] }>)(
+      release, history,
+      { locals: r.locals, base: BASE, listing: new Map(), license: "L", exists: () => true, size: () => 5 },
+    );
+    expect(zips.all.entries.find((e) => e.name === name)!.file).toBe(path.join(WARP, "1972/20180102113004574-p17/warped_paper.tif"));
+  });
 });

@@ -33,11 +33,6 @@ def test_no_picture_exceeds_the_owners_limit():
     assert max(win.W, win.H) <= look.LIMIT_PX and look.titled(blank(win), "RESULT: x", []).shape[0] < 8000
 
 
-def test_outlines_are_a_quarter_street_and_two_to_five_px():
-    assert look.outline_px(66.0, 4.7378) == 3                  # the measured whole street (13.93 px at 4.7378)
-    assert look.outline_px(66.0, 1.0) == 5 and look.outline_px(66.0, 40.0) == 2
-
-
 def write_sheet(folder, x0: float, rgb: tuple, footprint: tuple, ink: tuple | None = None, w: int = 30, h: int = 20):
     """`folder/warped_paper.tif`: a sheet opaque all over, `w` x `h` px at 1 ft/px from (x0, h) ft (EPSG:2227) in
     colour `rgb`, black ink in the columns `ink` (x ft, x ft), and beside it the footprint `footprint` (x0, x1 ft, the

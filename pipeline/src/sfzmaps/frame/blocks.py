@@ -21,7 +21,6 @@ import math
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
@@ -32,9 +31,6 @@ from shapely.geometry import Point, Polygon
 from sfzmaps.frame import data
 from sfzmaps.frame.decide import cut_level
 from sfzmaps.frame.geometry import Canvas, Frame, pool
-
-if TYPE_CHECKING:
-    from sfzmaps.frame.shape import Params
 
 WIDEN = 1.5  # the labels' largest block, widened by half (the design's pattern for every bound)
 BLOCK_MIN_PX = 50  # px: smaller pieces of p2 > level are not candidates (noise specks; computational)
@@ -175,17 +171,6 @@ def block_crop(b: Block, y0: int, y1: int, x0: int, x1: int) -> np.ndarray:
         return (u >= u0) & (u < u1) & (v >= v0) & (v < v1)
     a, bb = b.p
     return (u / a) ** 2 + (v / bb) ** 2 <= 1.0
-
-
-def blocks_mask(bs: Iterable[Block], shape: tuple[int, int]) -> np.ndarray:
-    """Bool on the page: every block's px."""
-    h, w = shape
-    out = np.zeros((h, w), bool)
-    for b in bs:
-        y0, y1, x0, x1 = block_box(b, h, w)
-        if y1 > y0 and x1 > x0:
-            out[y0:y1, x0:x1] |= block_crop(b, y0, y1, x0, x1)
-    return out
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -363,8 +348,3 @@ def accept(bs: list[Block], D: np.ndarray, kept: np.ndarray, lam_block: float) -
             out.append(b)
     return removed, out
 
-
-def block_shapes(p: np.ndarray, D: np.ndarray, kept: np.ndarray, frame: Frame, bounds: BlockBounds,
-                 params: Params) -> list[Block]:
-    """The removed blocks: `candidates`, kept by `accept` at `params.lam_block`."""
-    return accept(candidates(p, D, kept, frame, bounds), np.asarray(D, np.float32), kept, params.lam_block)[1]

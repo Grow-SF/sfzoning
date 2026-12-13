@@ -6,10 +6,9 @@
   calling the network (or reading pipeline/.env).  Tests of the client itself opt out with
   ``@pytest.mark.real_openai_client`` (they build it with __new__ or a fake SDK);
 * where there is a GPU (`mps`), each test process holds a shared turn on it (`sfzmaps.gpu`) for the whole session,
-  taken without waiting.  When a detector's exclusive turn has it, the session never uses it: the warp's fits run
-  on the CPU (SFZMAPS_WARP_DEVICE=cpu) and the tests that need the GPU (marked ``mps``) are skipped.  Either way the
-  tests can't give a detector training beside them wrong numbers (two processes on `mps` at once do), and never
-  wait for one.
+  taken without waiting.  When a detector's exclusive turn has it, the session never uses it (tests that need the GPU,
+  marked ``mps``, are skipped).  Either way the tests can't give a detector training beside them wrong numbers (two
+  processes on `mps` at once do), and never wait for one.
 """
 import os
 
@@ -56,15 +55,7 @@ def _gpu_turn_for_the_session():
         finally:
             gpu.end_turn(turn)
         return
-    before = os.environ.get("SFZMAPS_WARP_DEVICE")
-    os.environ["SFZMAPS_WARP_DEVICE"] = "cpu"
-    try:
-        yield True
-    finally:
-        if before is None:
-            os.environ.pop("SFZMAPS_WARP_DEVICE", None)
-        else:
-            os.environ["SFZMAPS_WARP_DEVICE"] = before
+    yield True
 
 
 @pytest.fixture(autouse=True)
@@ -88,35 +79,3 @@ def _no_vision_api(request, monkeypatch, tmp_path):
     yield
     llm.reset_stop()
 
-
-@pytest.fixture
-def tiny_backbone():
-    """A stand-in for the frozen DINOv2 backbone with the output structure `frame.layout` relies on: called with
-    `pixel_values` and `output_hidden_states=True`, it returns `.hidden_states` (the embeddings, then one entry per
-    layer: 4 layers, 8 dims, patch 14), each (1, 1 + registers + patches, 8): a class token, 4 register tokens, the
-    patch tokens.  It has `.layernorm` and `.config.num_register_tokens`.  No weights are downloaded."""
-    import types
-
-    import torch
-
-    class Tiny(torch.nn.Module):
-        def __init__(self):
-            super().__init__()
-            torch.manual_seed(0)
-            self.config = types.SimpleNamespace(num_register_tokens=4, patch_size=14, hidden_size=8)
-            self.proj = torch.nn.Conv2d(3, 8, 14, stride=14)
-            self.layers = torch.nn.ModuleList([torch.nn.Linear(8, 8) for _ in range(4)])
-            self.cls = torch.nn.Parameter(torch.randn(1, 1, 8))
-            self.reg = torch.nn.Parameter(torch.randn(1, 4, 8))
-            self.layernorm = torch.nn.LayerNorm(8)
-
-        def forward(self, pixel_values, output_hidden_states=False):
-            p = self.proj(pixel_values).flatten(2).transpose(1, 2)
-            h = torch.cat([self.cls.expand(len(p), -1, -1), self.reg.expand(len(p), -1, -1), p], 1)
-            states = [h]
-            for lin in self.layers:
-                h = torch.tanh(lin(h))
-                states.append(h)
-            return types.SimpleNamespace(hidden_states=tuple(states), last_hidden_state=self.layernorm(h))
-
-    return Tiny().eval()

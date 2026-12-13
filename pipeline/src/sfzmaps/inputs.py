@@ -24,10 +24,13 @@ from that map on; with a `since` too, from the earlier of the two (assemble.park
 """
 from __future__ import annotations
 
+import csv
 import json
 from pathlib import Path
 
 from sfzmaps import config
+
+MAP_TYPES = ("zoning", "height", "su", "ssd", "pd", "cz")
 
 
 def series_dir(series: str) -> Path:
@@ -80,3 +83,18 @@ def page_dict(page_json: Path) -> dict:
     if patch.exists():
         d.update(json.loads(patch.read_text()))
     return d
+
+
+def map_types(series: str) -> dict[str, str]:
+    """`{sheet: map_type}` from `inputs/page_kinds.csv` for `series` (empty if file/column absent)."""
+    p = config.INPUTS_DIR / "page_kinds.csv"
+    if not p.is_file():
+        return {}
+    out: dict[str, str] = {}
+    with open(p, newline="") as f:
+        for r in csv.DictReader(f):
+            if r.get("series") == series:
+                mt = (r.get("map_type") or "").strip()
+                if mt:
+                    out[r["sheet"]] = mt
+    return out

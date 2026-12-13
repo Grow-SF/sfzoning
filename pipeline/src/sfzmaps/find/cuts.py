@@ -72,12 +72,22 @@ class Cuts:
 
 
 def spread_px(sid: SheetId, which: str = "warp") -> float:
-    """The sheet's placement spread in page px: the median control-point miss of the placement (`MISS`, from the
-    warp's scores.json) over `MEDIAN_RADIUS`, combined in quadrature with the solver grid's own 4 ft / sqrt(12) in the
-    sheet's page px (the placement's median feet per px)."""
+    """The sheet's placement spread in page px: the median placement miss (from `data/warp/<series>/<sheet>/scores.json`)
+    over `MEDIAN_RADIUS`, combined in quadrature with the solver grid's own 4 ft / sqrt(12) in the sheet's page px."""
     scores = json.loads((lotlabels.PLACEMENTS["warp"] / sid[0] / sid[1] / "scores.json").read_text())
-    miss = scores[f"control_miss_p50_{MISS[which] or scores['chosen']}"]
     ft_per_px = lotlabels.placement(sid, which).median_scale_ft_per_px(lotlabels.page_shape(sid))
+    key = f"control_miss_p50_{MISS[which] or scores.get('chosen', '')}"
+    if key in scores:
+        miss = float(scores[key])
+    elif which == "warp":
+        world_med_ft = (scores.get("sheet") or {}).get("world_med_ft")
+        if world_med_ft is None:
+            world_med_ft = (scores.get("coupled_warp") or {}).get("world_med_ft")
+        if world_med_ft is None:
+            raise KeyError(f"{sid[0]}/{sid[1]}: scores.json has neither {key!r} nor world_med_ft")
+        miss = float(world_med_ft) / ft_per_px
+    else:
+        raise KeyError(f"{sid[0]}/{sid[1]}: scores.json has no {key!r} for placement {which!r}")
     return float(np.hypot(miss / MEDIAN_RADIUS, grid.FT_PER_PX / math.sqrt(12) / ft_per_px))
 
 

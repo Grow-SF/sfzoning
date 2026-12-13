@@ -433,8 +433,7 @@ def test_read_code_inputs_are_the_readers_not_publishing_or_sheet_producers():
     names = _code_names("1960")
     assert {"districts/read.py", "districts/labels.py", "districts/regionread.py", "llm.py",
             "stitch.py", "transform.py"} <= names
-    assert not {"districts/assemble.py", "districts/categories.py", "warp.py", "refine.py",
-                "runner.py"} & names
+    assert not {"districts/assemble.py", "districts/categories.py", "warp.py", "runner.py"} & names
 
 
 def test_a_series_read_depends_on_its_own_reader_only():

@@ -24,6 +24,7 @@ def _score(passed, p50=3.0, p95=9.0, reason=None):
 
 @pytest.fixture
 def work(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
     monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
     return tmp_path
@@ -42,15 +43,16 @@ def _read(p):
 
 
 def test_manifest_marks_needs_review(work):
-    w = config.WORK_DIR / "1960"
-    _warp(w / "a")
-    _warp(w / "b")
-    (w / "c").mkdir()
+    w, p = config.WORK_DIR / "1960", config.DATA_DIR / "warp" / "1960"
+    _warp(p / "a")
+    _warp(p / "b")
+    (w / "b").mkdir(parents=True)
+    (w / "c").mkdir(parents=True)
     (w / "b" / "score.json").write_text(json.dumps({"answer_key_fallback": True}))
     scores = {"a": _score(True), "b": _score(False, float("nan"), float("nan"), "holdout_median"),
               "c": SheetScore.empty("skipped: index")}
     first = manifest.write("1960", scores).read_bytes()
-    os.utime(w / "a" / "warped.tif", ns=(1, 1))                   # same bytes, another file time
+    os.utime(p / "a" / "warped.tif", ns=(1, 1))                   # same bytes, another file time
     m = _read(manifest.write("1960", scores))
     assert (config.OUT_DIR / "1960" / "manifest.json").read_bytes() == first          # no clock or file time in it
     by = {s["sheet_id"]: s for s in m["sheets"]}
@@ -67,14 +69,21 @@ def test_manifest_marks_needs_review(work):
 
 
 def test_manifest_review_status_wins(work):
-    w = config.WORK_DIR / "1960"
+    p = config.DATA_DIR / "warp" / "1960"
     for sid, st in [("a", "edited"), ("b", "accepted"), ("c", "needs_work")]:
-        _warp(w / sid)
-        _mk(inputs.review_path(w.name, sid)).write_text(json.dumps({"status": st}))
+        _warp(p / sid)
+        _mk(inputs.review_path("1960", sid)).write_text(json.dumps({"status": st}))
     scores = {k: _score(False, reason="holdout_median") for k in "abc"}
     by = {s["sheet_id"]: s for s in _read(manifest.write("1960", scores))["sheets"]}
     assert (by["a"]["status"], by["b"]["status"], by["c"]["status"]) == ("edited", "accepted", "needs_review")
     assert by["a"]["reason"] == "holdout_median"
+    assert by["a"]["bounds_wgs84"] is not None
+
+
+def test_manifest_reads_demo_bounds_from_work_dir(work):
+    _warp(config.WORK_DIR / "demo" / "1")
+    m = _read(manifest.write("demo", {"1": _score(True)}))
+    assert m["sheets"][0]["bounds_wgs84"] is not None
 
 
 def test_manifest_1948_credit_and_tile_report(work):

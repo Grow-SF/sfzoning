@@ -1,12 +1,10 @@
 import json
-import math
 from pathlib import Path
 
 import cv2
 import typer
 
-from sfzmaps import config, inputs
-from sfzmaps.build import WARP_WORKERS
+from sfzmaps import config
 from sfzmaps.sources import drive
 
 app = typer.Typer(no_args_is_help=True, help="Georeference historic SF zoning maps.")
@@ -21,14 +19,11 @@ app.add_typer(place_app, name="place")
 find_app = typer.Typer(no_args_is_help=True, help="The street-and-block finder: one model that finds streets and "
                                                   "block edges on a scanned map.")
 app.add_typer(find_app, name="find")
-trial_app = typer.Typer(no_args_is_help=True, help="Trying the finder's blocks in placement, in separate data folders "
-                                                   "(data/find/trial/<trial>/<arm>/) that never touch today's.")
-find_app.add_typer(trial_app, name="trial")
 # Exit status of a command stopped by llm.FATAL (quota, spend cap, missing key): `sfzmaps build`
 # reports it as "needs a paid read". Not 2, which click uses for usage errors.
 PAID_READ_EXIT = 75
-# `sfzmaps build --system-tools` sets this for its stages, so a stage's command (`sfzmaps warp`) accepts the same
-# tools. Same value as build.SYSTEM_TOOLS_ENV (a test keeps them equal).
+# `sfzmaps build --system-tools` sets this for its stages, so a stage's command accepts the same tools.
+# Same value as build.SYSTEM_TOOLS_ENV (a test keeps them equal).
 SYSTEM_TOOLS_ENV = "SFZMAPS_SYSTEM_TOOLS"
 
 
@@ -215,17 +210,14 @@ def run(
     all_: bool = typer.Option(False, "--all", help="All series."),
     sheet: str = typer.Option(None, "--sheet", help="Only this sheet id."),
     until: str = typer.Option(None, "--until", help="Stop after this stage."),
-    force_auto: bool = typer.Option(False, "--force-auto", help="Ignore review.json for this run."),
-    force: bool = typer.Option(False, "--force", help="Rerun every stage (config changes do not trigger reruns)."),
+    force: bool = typer.Option(False, "--force", help="Rerun render and classify even when fresh."),
     no_publish: bool = typer.Option(False, "--no-publish", help="Leave the series' tiles, manifest and review page "
-                                    "as they are (a series placed by the stitch is published by `sfzmaps tiles "
-                                    "--with-paper`, stage publish-<series>)."),
+                                    "as they are (known series are published by stage publish-<series>)."),
 ) -> None:
-    """Run the pipeline per sheet (skips fresh stages; human reviews are kept)."""
+    """Render and classify each page of a series (`page.png`, `page.json`; skips fresh stages)."""
     import logging
 
     from sfzmaps import pages, runner
-    from sfzmaps.sources import datasf
 
     if not (year or all_):
         raise typer.BadParameter("pass --year Y or --all")
@@ -236,7 +228,6 @@ def run(
         raise typer.BadParameter(f"{_published_by_its_stage(year)}; pass --no-publish to run its sheets",
                                  param_hint="--year")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    ref = datasf.load_reference()
     allp = pages.discover()
     from sfzmaps import llm
 
@@ -244,8 +235,11 @@ def run(
     todo = sorted({p.series for p in allp if all_ or p.series == year})
     for k, s in enumerate(todo):
         try:
-            runner.run_series(s, sheet=sheet, until=until, force_auto=force_auto, force=force,
-                              ref=ref, pages_list=allp)
+            results = runner.run_series(s, sheet=sheet, until=until, force=force, pages_list=allp)
+            bad = [(sid, msg) for sid, msg in results.items() if isinstance(msg, str) and msg.startswith("error:")]
+            if bad:
+                failures.append((s, "; ".join(f"{sid}: {msg}" for sid, msg in bad[:5])))
+                continue
             if publish and _published_by_its_stage(s):
                 typer.echo(f"{s}: not published ({_published_by_its_stage(s)})")
             elif publish:
@@ -295,14 +289,21 @@ def _publish(series: str, min_zoom: int | None = None, max_zoom: int | None = No
         out, report, rebuilt = got.paper
         typer.echo(f"{series}: {out} ({report.bytes_total / 1e6:.1f} MB"
                    f"{'' if rebuilt else ', unchanged: not re-tiled'})")
+    for mt, e_ink, e_paper in got.extras:
+        for res in (e_ink, e_paper):
+            if res is None:
+                continue
+            out, report, rebuilt = res
+            typer.echo(f"{series} ({mt}): {out} ({report.bytes_total / 1e6:.1f} MB"
+                       f"{'' if rebuilt else ', unchanged: not re-tiled'})")
 
 
 def _published_by_its_stage(series: str) -> str | None:
-    """Why `series`' tiles are not published here: a series placed by the stitch (place.switch.SWITCHED) is published
-    by its stage, from data/warp; None for any other series."""
-    from sfzmaps.place import switch
+    """Why `series`' tiles are not published here: every series is placed by `sfzmaps place series`
+    and published by `publish-<series>` from `data/warp`; None for unknown/synthetic test series."""
+    from sfzmaps.districts.series import SERIES
 
-    if series not in switch.SWITCHED:
+    if series not in SERIES:
         return None
     return (f"{series} is placed by the stitch and published by its stage: run `sfzmaps build publish-{series}` "
             f"(`sfzmaps tiles --year {series} --with-paper`)")
@@ -324,55 +325,6 @@ def tiles(
     except Exception as e:  # noqa: BLE001 - gdal/pmtiles subprocess errors, missing tools, ...
         typer.echo(f"error: {type(e).__name__}: {e}", err=True)
         raise typer.Exit(1)
-
-
-@app.command()
-def paper(
-    year: str = typer.Option(None, "--year", help="Series, e.g. 1948."),
-    all_: bool = typer.Option(False, "--all", help="Every series with warped sheets."),
-    min_zoom: int = typer.Option(None, "--min-zoom", help="Default: stitch.MIN_ZOOM."),
-    max_zoom: int = typer.Option(None, "--max-zoom", help="Default: stitch.MAX_ZOOM."),
-    force: bool = typer.Option(False, "--force", help="Re-warp sheets even when fresh."),
-) -> None:
-    """Warp every placed sheet as it looks on paper (opaque, untouched RGB) and publish
-    out/<series>/<series>-paper.pmtiles, the layer the site shows as "the map as drawn".  A series placed by the
-    stitch (place.switch.SWITCHED) is refused by name and left out of --all: its paper sheets come from `sfzmaps
-    place series` and its layer from stage publish-<series>."""
-    from sfzmaps import fresh, reading, runner, stitch, tiles as tiles_mod, warp
-    from sfzmaps.transform import SheetTransform
-
-    if not year and not all_:
-        raise typer.BadParameter("pass --year or --all")
-    if year and not all_ and _published_by_its_stage(year):
-        raise typer.BadParameter(_published_by_its_stage(year), param_hint="--year")
-    min_zoom = stitch.MIN_ZOOM if min_zoom is None else min_zoom
-    max_zoom = stitch.MAX_ZOOM if max_zoom is None else max_zoom
-    series_list = sorted(p.name for p in config.WORK_DIR.iterdir() if p.is_dir()) if all_ else [year]
-    for series in series_list:
-        if _published_by_its_stage(series):
-            typer.echo(f"{series}: left out ({_published_by_its_stage(series)})")
-            continue
-        n = 0
-        for d in sorted(p for p in (config.WORK_DIR / series).iterdir() if p.is_dir()):
-            tj, png, pj = d / "transform.json", d / "page.png", d / "page.json"
-            if not (tj.exists() and png.exists() and pj.exists() and (d / "warped.tif").exists()):
-                continue
-            out = d / stitch.raster_name(True)
-            srcs = [tj, png, pj, Path(warp.__file__)]
-            if fresh.is_fresh(out, srcs, force):  # by content, never mtime
-                continue
-            runner._warp_checked(png, SheetTransform.from_json(json.loads(tj.read_text())),
-                                 reading.load_page(pj).mask_boxes, out, paper=True)
-            fresh.record(out, srcs)
-            n += 1
-        try:
-            out, report, rebuilt = stitch.publish_layer(series, paper=True, min_zoom=min_zoom,
-                                                        max_zoom=max_zoom, force=force)
-        except RuntimeError as e:
-            typer.echo(f"{series}: skipped ({e})", err=True)
-            continue
-        typer.echo(f"{series}: {n} sheets warped; {out} ({report.bytes_total / 1e6:.1f} MB"
-                   f"{'' if rebuilt else ', unchanged: not re-tiled'})")
 
 
 @app.command()
@@ -531,126 +483,6 @@ def districts(
 
 
 @app.command()
-def crossref(
-    year: str = typer.Option(None, "--year", help="Series, e.g. 1972."),
-    all_: bool = typer.Option(False, "--all", help="Every series with flagged sheets."),
-    sheet: str = typer.Option(None, "--sheet", help="Only this sheet id."),
-    max_refs: int = typer.Option(4, "--max-refs", help="Passing counterparts to try per sheet."),
-    publish: bool = typer.Option(True, "--publish/--no-publish", help="Republish improved series."),
-) -> None:
-    """Re-place flagged sheets by matching them to the same sheet in another edition that
-    passed (sfzmaps.crossref); keep a result only if it scores better. No API calls."""
-    import logging
-    import shutil
-
-    from sfzmaps import crossref as xr, manifest, pages, reading, runner, stitch
-    from sfzmaps.sources import datasf
-
-    if not (year or all_):
-        raise typer.BadParameter("pass --year Y or --all")
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    ref = datasf.load_reference()
-    allp = pages.discover()
-    by_key = {(p.series, p.sheet_id): p for p in allp}
-    numbers: dict[tuple[str, str], str | None] = {}
-    passed: set[tuple[str, str]] = set()
-    flagged: dict[str, list[str]] = {}
-    for d in sorted(config.WORK_DIR.glob("*/*/page.json")):
-        series, sid = d.parent.parent.name, d.parent.name
-        info = reading.load_page(d)
-        if info.kind != "map":
-            continue
-        numbers[(series, sid)] = info.sheet_number
-    for series in sorted({s for s, _ in numbers}):
-        for sid, sc in stitch.load_scores(series).items():
-            st = manifest.status_of(series, sid, sc)
-            if st != "needs_review":
-                if (config.WORK_DIR / series / sid / "transform.json").exists():
-                    passed.add((series, sid))
-            elif not str(sc.reason or "").startswith(("skipped", "error")) \
-                    and not inputs.review_path(series, sid).exists():
-                flagged.setdefault(series, []).append(sid)
-    todo = sorted(flagged) if all_ else [year]
-    summary: list[str] = []
-
-    def say(line: str) -> None:   # each sheet's outcome as soon as it's known
-        summary.append(line)
-        typer.echo(line)
-    for series in todo:
-        kept = 0
-        for sid in flagged.get(series, []):
-            if sheet and sid != sheet:
-                continue
-            d = config.WORK_DIR / series / sid
-            old = stitch.load_scores(series).get(sid)
-            cands = xr.candidates(series, numbers.get((series, sid)), passed, numbers)[:max_refs]
-            best = None
-            for rs, rid in cands:
-                m = xr.match(d, config.WORK_DIR / rs / rid)
-                if m and (best is None or m[1] > best[2]):
-                    best = (rs, rid, m[1], m[0])
-            if best is None:
-                say(f"{series}/{sid} #{numbers.get((series, sid))}: no matching edition "
-                               f"({len(cands)} tried)")
-                continue
-            rs, rid, n, H = best
-            t = xr.composed_transform(d, config.WORK_DIR / rs / rid, H)
-            if t is None:
-                say(f"{series}/{sid}: match with {rs}/{rid} left too little overlap")
-                continue
-            saved = xr.backup(d)
-            # The candidate is tried as the sheet's seed (the runner uses a seed over any
-            # rough.json), and stays pinned if kept; otherwise the old seed comes back.
-            seed_p = inputs.seed_path(series, sid)
-            old_seed = seed_p.read_bytes() if seed_p.exists() else None
-            runner._write_json(seed_p, {
-                "transform": runner._transform_json(t, "crossref"), "scale_hint_ft_per_px": None,
-                "crossref": {"series": rs, "sheet": rid, "inliers": n}})
-            # refine + score only; the sheet is warped only if the result is kept
-            new = runner.run_sheet(by_key[(series, sid)], ref, until="score")
-            was = "unplaced" if old is None or not math.isfinite(old.holdout_p50_ft) else \
-                f"{old.reason or 'pass'} {old.holdout_p50_ft:.1f} ft"
-            now = f"{'pass' if new.passed else new.reason} {new.holdout_p50_ft:.1f} ft"
-            if xr.better(old, new):
-                shutil.rmtree(saved, ignore_errors=True)
-                runner.run_sheet(by_key[(series, sid)], ref)   # warp (the rest is fresh)
-                kept += 1
-                say(f"{series}/{sid}: KEPT via {rs}/{rid} ({n} matches): {was} -> {now}; pinned as "
-                    f"{seed_p.relative_to(config.PIPELINE_DIR)} (commit it)")
-            else:
-                xr.restore(d, saved)
-                if old_seed is None:
-                    seed_p.unlink(missing_ok=True)
-                else:
-                    seed_p.write_bytes(old_seed)
-                say(f"{series}/{sid}: not better via {rs}/{rid} ({n} matches): "
-                               f"{was} vs {now}")
-        if kept and publish and not sheet and _published_by_its_stage(series):
-            say(f"{series}: not published ({_published_by_its_stage(series)})")
-        elif kept and publish and not sheet:
-            _publish(series)
-            paper(year=series, all_=False, min_zoom=None, max_zoom=None, force=False)
-    kept_n = sum(" KEPT " in x for x in summary)
-    typer.echo(f"done: {kept_n} kept of {len(summary)} flagged sheets tried" if summary else "nothing flagged")
-
-
-@app.command("eval")
-def eval_(
-    year: str = typer.Option(..., "--year", help="Series with an answer key: 1948 or 1960."),
-) -> None:
-    """Per-sheet score next to the distance from our transform to the owner's .points."""
-    from sfzmaps import evaluate, pages
-
-    if year not in ("1948", "1960"):
-        raise typer.BadParameter("--year must be 1948 or 1960 (the series with answer keys)")
-    rows = evaluate.evaluate_series(year, pages.discover())
-    if not rows:
-        typer.echo(f"no processed sheets for {year}; run `sfzmaps run --year {year}` first")
-        raise typer.Exit(1)
-    typer.echo(evaluate.format_eval_table(rows))
-
-
-@app.command()
 def bundle() -> None:
     """Bundle processed files into DATA_DIR/share/ for manual copying into Drive (no rclone needed)."""
     from sfzmaps import config as cfg, share
@@ -805,33 +637,6 @@ def release(
 
 
 @app.command()
-def edit(
-    year: str = typer.Option(None, "--year", help="Only this series in the review queue."),
-    sheet: str = typer.Option(None, "--sheet", help="Only this sheet id."),
-    port: int = typer.Option(8765, "--port", help="Port on 127.0.0.1."),
-    demo: bool = typer.Option(False, "--demo", help="Edit a generated, deliberately corrupted synthetic "
-                                                    "sheet in a temporary work dir (no data needed)."),
-) -> None:
-    """Start the control-point editor (127.0.0.1 only)."""
-    import tempfile
-
-    from sfzmaps.editor import server
-
-    if demo:
-        from sfzmaps.editor import demo as demo_mod
-
-        root = Path(tempfile.mkdtemp(prefix="sfzmaps-demo-"))
-        d = demo_mod.build_demo(root)
-        server.set_reference(d.ref)
-        server.register_page(d.page)
-        year, sheet = d.series, d.sheet_id
-        typer.echo(f"demo sheet {d.series}/{d.sheet_id} in {root}")
-    server.configure(year=year, sheet=sheet)
-    typer.echo(f"editor at http://{server.HOST}:{port}/  (queue: /api/queue)")
-    server.serve(port)
-
-
-@app.command()
 def review(
     year: str = typer.Option(..., "--year", help="Series, e.g. 1948."),
     port: int = typer.Option(8000, "--port"),
@@ -859,52 +664,6 @@ def review(
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
-
-
-@app.command()
-def warp(
-    series: list[str] = typer.Argument(None, help="Only these series (default: every series with placed sheets)."),
-    jobs: int = typer.Option(WARP_WORKERS, "--jobs", "-j", help="Sheets fitted at once."),
-    force: bool = typer.Option(False, "--force", help="Correct sheets again even when their inputs are unchanged."),
-    system_tools: bool = typer.Option(False, "--system-tools", envvar=SYSTEM_TOOLS_ENV,
-                                      help="Warp with tools that aren't from the pixi environment (not recommended)."),
-) -> None:
-    """Correct every placed sheet's placement and warp it, into data/warp/<series>/<sheet>/ (skips a sheet whose
-    inputs haven't changed). Run inside `pixi shell` so gdalwarp is the pinned one. On the Mac's GPU the fits take a
-    shared turn (`sfzmaps.gpu`): they wait while a text detector has the GPU. A series placed by the stitch
-    (`place.switch.SWITCHED`) is never warped here: left out of every series, and refused when named."""
-    import logging
-
-    from sfzmaps import build as build_mod
-    from sfzmaps import gpu
-    from sfzmaps.districts.series import SERIES
-    from sfzmaps.place import switch
-    from sfzmaps.sheetwarp import run as sheetwarp
-    from sfzmaps.sheetwarp.device import fit_device
-    from sfzmaps.sheetwarp.sheet import placed_sheets
-
-    unknown = [s for s in series or [] if s not in SERIES]
-    if unknown:
-        raise typer.BadParameter(f"unknown series {', '.join(unknown)}; known: {', '.join(SERIES)}")
-    switched = [s for s in series or [] if s in switch.SWITCHED]
-    if switched:
-        raise typer.BadParameter("; ".join(f"{s} is placed by `sfzmaps place series`; run `sfzmaps build warp-{s}`"
-                                           for s in switched))
-    build_mod.require_toolchain(system_tools)
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    if not series:
-        for s in sorted(switch.SWITCHED):
-            typer.echo(f"{s}: left out (placed by `sfzmaps place series`; `sfzmaps build warp-{s}`)")
-    failed = []
-    with gpu.gpu_turn(False, fit_device()):
-        for s in series or [s for s in SERIES if s not in switch.SWITCHED and placed_sheets(s)]:
-            try:
-                sheetwarp.correct_series(s, jobs, force)
-            except RuntimeError as e:
-                typer.echo(f"error: {e}", err=True)
-                failed.append(s)
-    if failed:
-        raise typer.Exit(1)
 
 
 @app.command()
@@ -1134,23 +893,19 @@ def place_streets(
 
 @place_app.command("reference")
 def place_reference() -> None:
-    """Stage place-reference: today's street crossings (data/ref), the crossing allowances (2000 p08's crossings,
-    data/streets, against its data/warp placement) and the warp's stretch spread (data/warp/2000-digital-zoning), into
-    data/placeref/. Prints the allowances' extra and the stretch spread; exit status 1 on a refusal.  $0."""
+    """Stage place-reference: build today's street crossings from data/ref/streets.parquet into data/placeref/today.npz.  $0."""
     import logging
 
-    from sfzmaps.place import placeref, reference
+    from sfzmaps.place import data as place_data, reference
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    root = placeref.ROOT                # the stage's output folder, as the module decides it
+    root = place_data.PLACEREF_ROOT     # the stage's output folder, as the module decides it
     try:
         reference.write_reference()
     except (ValueError, FileNotFoundError) as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from None
-    city, allow, stretch = placeref.load(root)
-    typer.echo(f"{len(city.xy)} crossings of today's map ({int((city.status == 'today').sum())} today); allowances "
-               f"from {', '.join(allow.training)}: extra {allow.extra:.4f}, vote tolerance {allow.tol:.2f} ft; "
-               f"stretch spread {stretch:.6f} -> {root}")
+    city = place_data.load_city(root)
+    typer.echo(f"{len(city.xy)} crossings of today's map ({int((city.status == 'today').sum())} today) -> {root}")
 
 
 @place_app.command("series")
@@ -1159,31 +914,30 @@ def place_series(
     out: Path = typer.Option(None, "--out", help="Write warp/<series>/ and stitch/<series>/ under this folder "
                                                  "(default: the data folder, data/warp and data/stitch)."),
 ) -> None:
-    """Stage warp-<series> for a series placed by the stitch: its sheets' rough starts, ties, joint stitch and the one
-    warp of the stitched whole (one exclusive GPU turn), then each sheet's files in today's per-sheet format
-    (warp/<series>/<sheet>/) and the record (stitch/<series>/). One line per sheet; exit status 1, writing nothing, on
-    a refusal (named: a sheet whose crossings are missing or made from another frame cut, a missing district or
-    reference, a fit that cannot be used).  $0."""
+    """Stage warp-<series>: join a series' sheets and warp them together with coupled crossing-TPS
+    into warp/<series>/<sheet>/ and stitch/<series>/ (CPU, $0)."""
     import logging
 
-    from sfzmaps.place import stage, switch
+    from sfzmaps.place import warp as place_warp
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    kwargs = {"out_root": out} if out is not None else {}                                  # else the stage's own
-    kwargs["whole_from"] = switch.WHOLE_FT_SERIES          # the series whose whole's resolution every whole has
+    kwargs = {"out_root": out} if out is not None else {}
     try:
-        got = stage.place_series(series, **kwargs)
+        got = place_warp.place_series(series, **kwargs)
     except ValueError as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from None
+    def _ft(v) -> str:
+        return f"{v} ft" if v is not None else "n/a"
+
     for sid, s in got["sheets"].items():
-        typer.echo(f"{sid}: pick {s['pick']} of {s['candidates']}; {s['ties']} ties"
-                   f"{' (untied: its rough start)' if s['untied'] else ''}; pad {s['pad_px']} px; grid "
-                   f"{s['grid_spacing_px']:.2f} px ({s['error_px']:.3f} px off at most); {s['seconds']:.0f} s")
-    stages = ", ".join(f"{r['steps']}" for r in got["whole_stages"])
-    typer.echo(f"{got['ties']} ties; untied: {', '.join(got['untied']) or 'none'}; the whole's warp settled in every "
-               f"stage (steps {stages})")
-    typer.echo("seconds: " + ", ".join(f"{k} {v:.0f}" for k, v in got["seconds"].items())
-               + f"; total {sum(got['seconds'].values()):.0f}")
+        typer.echo(f"{sid}: pad {s['pad_px']} px; world med {_ft(s['world_med_ft'])} ({s['n_world_ties']} ties); "
+                   f"{s['seconds']:.1f} s")
+    st = got["stats"]
+    typer.echo(f"coupled warp ({st['n_sheets']} sheets): seam med {_ft(st['seam_med_ft'])} "
+               f"(p90 {_ft(st['seam_p90_ft'])}, {st['n_seam_ties']} ties); "
+               f"world med {_ft(st['world_med_ft'])} (p90 {_ft(st['world_p90_ft'])}, {st['n_world_ties']} ties)")
+    typer.echo("seconds: " + ", ".join(f"{k} {v:.1f}" for k, v in got["seconds"].items())
+               + f"; total {sum(got['seconds'].values()):.1f}")
     typer.echo(f"-> {got['warp']}, {got['record']}")
 
 
@@ -1209,7 +963,7 @@ def place_look(
     warped paper on today's map with today's block outlines bright red and bold on top, under a title saying RESULT
     and what to look at.  With --before (and --after): at each --place, the published layer as the site serves it,
     today's beside the new placement's on the same ground and zoom, outlines a quarter of the root's measured street
-    (stitch/<series>/whole/fit.json), an orange ring where the two differ most visibly (<place>.jpg; <place>-today.jpg
+    (stitch/<series>/warp.json), an orange ring where the two differ most visibly (<place>.jpg; <place>-today.jpg
     without --after).  Without --out, each series' pictures go to their own folder
     (data/place/stitch-pipeline/look/<label>/<series>/, or .../look/published-<layer>/<series>/ with --before).
     Prints each picture's path.  $0."""
@@ -1226,11 +980,7 @@ def place_look(
             if any("=" not in p for p in place):
                 raise ValueError(f"--place takes NAME=GROUND, not {next(p for p in place if '=' not in p)!r}")
             places = [(n.strip(), look.ground_box(g.strip())) for n, g in (p.split("=", 1) for p in place)]
-            fit = root / "stitch" / series / "whole" / "fit.json"
-            if not fit.is_file():
-                raise ValueError(f"{fit}: no measured street for the outlines' width (run warp-{series}, or give "
-                                 "--root a placement folder)")
-            street_ft = float(json.loads(fit.read_text())["street_ft"])
+            street_ft = look.measured_street_ft(root, series)
             out = Path(out) if out is not None else (config.DATA_DIR / "place" / "stitch-pipeline" / "look"
                                                      / f"published-{look.tile_layer(before)}" / series)
             written = look.published_pictures(series, before, after, places, street_ft, out)
@@ -2239,474 +1989,6 @@ def find_ruled(sheet: str = typer.Option(..., "--sheet", help="The page, as <ser
                                  param_hint="--box")
     for f in pictures.write_ruled((series, name), lum[y0:y0 + h, x0:x0 + w], (x0, y0, w, h), zoom, tiles):
         typer.echo(str(f))
-
-
-OFFSET_MEANS = ("offset: how far the finder's area (ground it calls not street) reaches past today's traced block "
-                "outline, in px, measured at every px along the outline; positive = past the outline, towards the "
-                "street; negative = it stops short.  The area's edge is taken half a px beyond its outer px.  The "
-                "tracing step takes an outlined (mostly white) block's contour through the centres of its outer ink "
-                "px, half a px inside the line's outer edge, and moves it in by half the line width it measures, so "
-                "an area ending at the line's outer edge measures half the measured line width + 0.5, and one ending "
-                "on the traced outline 0.  For an odd line width the measured width is the line's own, so the traced "
-                "outline sits half a px inside the line's true centre.  A dark (solid or hatched) block is not moved "
-                "in: an area ending at its ink's edge measures +0.5.")
-
-
-@find_app.command("outline-offset")
-def find_outline_offset(run: str = typer.Option(..., "--run", help="The run whose stored whole-sheet reads are "
-                                                                  "measured (data/find/runs/<run>/sheets/)."),
-                        trial: str = typer.Option(..., "--trial", help="The trial's name: the result goes to "
-                                                                      "data/find/trial/<trial>/outline_offsets.json."),
-                        sheet: list[str] = typer.Option(..., "--sheet", help="A sheet whose tracing works, as "
-                                                                             "<series>/<sheet> (repeatable; one per "
-                                                                             "era).")) -> None:
-    """Measure where the edge of the finder's areas sits against today's traced block outlines, per era: on the
-    centre of the printed line, or on its outer edge.  For each sheet it reads the run's stored read of it, its frame
-    cut, its page and today's traced blocks (data/work/<series>/<sheet>/blocks_px.geojson, read only), and at every px
-    along each traced outline measures how far the finder's area reaches past the outline (positive: past it, towards
-    the street).  The answer is measured on the traced blocks that lie in a finder area holding no other traced block
-    (an offset on a block the finder joined to its neighbour means little); the figures for every traced block, and
-    for mostly white and mostly ink blocks apart (by the tracing step's own rule: more of its seed px inside the block
-    paper than ink), are written beside it, with the sheet's half line width (half `linework.stroke_width` of its ink).
-    A report only: nothing reads it to decide anything.  Prints one line per era and writes only
-    data/find/trial/<trial>/outline_offsets.json.  Exit status 1, writing nothing, when a sheet
-    has no stored read (naming the `sfzmaps find read` command), is a duplicate scan, has no page, frame cut, traced
-    blocks or era, or shares its era with another sheet given.  $0."""
-    import numpy as np
-    from shapely.geometry import shape
-
-    from sfzmaps import linework
-    from sfzmaps.find import areas, pages, placeblocks, read, trial as trials, wholesheet
-    from sfzmaps.frame import data as frame_data
-    for name, hint in ((run, "--run"), (trial, "--trial")):
-        if not name or name in (".", "..") or "/" in name or "\\" in name:
-            raise typer.BadParameter(f"{name!r}: one folder name (no path separator, no '..')", param_hint=hint)
-    sids = []
-    for s in sheet:
-        ser, _, name = s.partition("/")
-        if not ser or not name:
-            raise typer.BadParameter(f"{s}: expected <series>/<sheet>", param_hint="--sheet")
-        sids.append((ser, name))
-    folder = pages.OUT / "runs" / run
-    refused, eras = [], {}
-    for sid in sids:
-        label = f"{sid[0]}/{sid[1]}"
-        f_read = wholesheet.paths(folder, sid)[0]
-        if not f_read.is_file():
-            refused.append(f"{label}: no stored read ({f_read}); read it with "
-                           f"`sfzmaps find read --run {run} --sheet {label}`")
-        why = wholesheet.check(sid)
-        if why:
-            refused.append(why)
-        blocks = frame_data.WORK / sid[0] / sid[1] / "blocks_px.geojson"
-        if not blocks.is_file():
-            refused.append(f"{label}: no traced blocks ({blocks})")
-        try:
-            era = pages.source(sid[0]).era
-        except (KeyError, OSError) as e:
-            refused.append(f"{label}: no era: {e.args[0] if isinstance(e, KeyError) else e}")
-            continue
-        if era in eras:
-            refused.append(f"{label}: the same era ({era}) as {eras[era]}; give one sheet per era")
-        eras.setdefault(era, label)
-    if refused:
-        for why in refused:
-            typer.echo(why, err=True)
-        typer.echo("nothing measured", err=True)
-        raise typer.Exit(1)
-    out = {"run": run, "trial": trial, "offset_means": OFFSET_MEANS, "eras": {}}
-    for sid in sids:
-        label = f"{sid[0]}/{sid[1]}"
-        street = read.load(wholesheet.paths(folder, sid)[0])[0]
-        img = cv2.imread(str(frame_data.page_path(*sid, work=frame_data.WORK)), cv2.IMREAD_UNCHANGED)  # as runner
-        keep = pages.load_keep(sid, img.shape[:2])
-        if street.shape != keep.shape:
-            typer.echo(f"{label}: its read is {street.shape}, its page {keep.shape}; read it again", err=True)
-            raise typer.Exit(1)
-        with open(frame_data.WORK / sid[0] / sid[1] / "blocks_px.geojson") as f:
-            traced = [shape(ft["geometry"]) for ft in json.load(f)["features"]]
-        ink = linework.binarize(img)
-        half = linework.stroke_width(ink) / 2.0
-        one = np.asarray(placeblocks.one_to_one(areas.areas(street, keep), traced), bool)
-        seeds = placeblocks.anchors(ink, keep, photo=linework.is_photo(img), scale=placeblocks.tracing_scale(traced))
-        dark = np.asarray(placeblocks.mostly_ink(ink, traced, anchors=seeds), bool)
-
-        def offset(mask):
-            return placeblocks.outline_offset(street, keep, [p for p, m in zip(traced, mask) if m])
-
-        got = offset(one)
-        v = np.rint(placeblocks.offsets(street, keep, [p for p, m in zip(traced, one) if m])).astype(int)
-        era = pages.source(sid[0]).era
-        out["eras"][era] = {
-            "sheet": label, "offset": got,
-            "offset_measured_on": "traced blocks alone in their finder area (one to one)",
-            "traced_blocks": len(traced), "one_to_one_blocks": int(one.sum()),
-            "mostly_ink_blocks": int(dark.sum()),
-            "offset_all_blocks": offset(np.ones(len(traced), bool)),
-            "offset_one_to_one_mostly_white": offset(one & ~dark),
-            "offset_one_to_one_mostly_ink": offset(one & dark),
-            "offset_points_by_whole_px": {str(k): int(n) for k, n in zip(*np.unique(v, return_counts=True))},
-            "half_stroke_px": half}
-        typer.echo(f"{era}: {label}: {len(traced)} traced blocks, {int(one.sum())} alone in their finder area; "
-                   f"offset (past the traced outline, px) median {got['median_px']:.2f} "
-                   f"(p25 {got['p25_px']:.2f}, p75 {got['p75_px']:.2f}) over {got['points']} outline points; "
-                   f"half line width {half:.2f}")
-    f = trials.TRIAL / trial / "outline_offsets.json"
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(out, indent=1) + "\n")
-    typer.echo(str(f))
-
-
-@find_app.command("blocks")
-def find_blocks(run: str = typer.Option(..., "--run", help="The run whose stored whole-sheet reads make the blocks "
-                                                          "(data/find/runs/<run>/sheets/)."),
-                trial: str = typer.Option(..., "--trial", help="The trial's name: the blocks go into its finder arm, "
-                                                              "data/find/trial/<trial>/finder/."),
-                sheet: list[str] = typer.Option(..., "--sheet", help="A sheet, as <series>/<sheet> (repeatable).")
-                ) -> None:
-    """Make each sheet's blocks for placement from the finder's read of it, and write them into the trial's finder arm
-    in place of the traced blocks copied there (data/find/trial/<trial>/finder/work/<series>/<sheet>/
-    blocks_px.geojson); the file's freshness record is left as copied, so the placement steps run there take the
-    finder's blocks as current and do not trace the page again.  Today's data and the traced arm are only read.
-
-    A block is a piece of ground the finder calls not street (its street chance at most one half); pieces touching the
-    page's edge or the frame cut are cut, and each other piece is outlined by the tracing step's own outline code: an
-    outlined block's sides are moved in by half the sheet's measured line width, a solid one's are not, by the tracing
-    step's own rule.  Each block keeps figures of the read on and just outside its outline (see the README); the read's confidence is the per-pixel chance stored with the read.
-
-    For each sheet it writes the counts to data/find/trial/<trial>/blocks/<series>/<sheet>.json and two debugging
-    pictures at the page's own size, each with a reduced overview copy (.small.png), in
-    data/find/trial/<trial>/look/<series>/: <sheet>__outlines.png, today's traced blocks (from the traced arm) beside
-    the finder's, each block shaded with a bright outline; and <sheet>__areas.png, each area the finder calls not
-    street tinted by what became of it (alone, joined to other blocks, cut at the rim, dropped by the cleaning).  It
-    prints one line: today's traced blocks and good corners; the finder's areas, those cut at the rim, those cleaned
-    away, its blocks and good corners; how many of its areas hold two or more of the year's blocks (today's lots by
-    block, placed on the page by today's placement); how many of today's traced blocks lie alone in a finder area,
-    share one with other traced blocks, or lie on ground it calls street; and today's blocks inside the frame cut by
-    what became of the area they fall in.  Exit status
-    1, writing nothing, when a sheet has no finder arm root (naming `sfzmaps find trial root`), no stored read (naming
-    `sfzmaps find read`), no traced arm root, no frame cut or no placement today, or is a duplicate scan.  $0."""
-    import numpy as np
-    from shapely.geometry import shape
-
-    from sfzmaps.find import areas, look, pages, placeblocks, read, trial as trials, wholesheet
-    from sfzmaps.frame import data as frame_data
-    for name, hint in ((run, "--run"), (trial, "--trial")):
-        if not name or name in (".", "..") or "/" in name or "\\" in name:
-            raise typer.BadParameter(f"{name!r}: one folder name (no path separator, no '..')", param_hint=hint)
-    sids = []
-    for s in sheet:
-        ser, _, name = s.partition("/")
-        if not ser or not name:
-            raise typer.BadParameter(f"{s}: expected <series>/<sheet>", param_hint="--sheet")
-        sids.append((ser, name))
-    root, traced_root = trials.arm_root(trial, "finder"), trials.arm_root(trial, "traced")
-    folder = pages.OUT / "runs" / run
-    refused = []
-    for sid in sids:
-        label = f"{sid[0]}/{sid[1]}"
-        work = root / "work" / sid[0] / sid[1]
-        missing = [f for f in ("page.png", "blocks_px.geojson", "blocks_px.geojson.inputs.json")
-                   if not (work / f).is_file()]
-        if missing:
-            refused.append(f"{label}: the finder arm root has no {', '.join(missing)} ({work}); make it with "
-                           f"`sfzmaps find trial root --trial {trial} --arm finder --sheet {label}`")
-        f_read = wholesheet.paths(folder, sid)[0]
-        if not f_read.is_file():
-            refused.append(f"{label}: no stored read ({f_read}); read it with "
-                           f"`sfzmaps find read --run {run} --sheet {label}`")
-        why = wholesheet.check(sid)
-        if why:
-            refused.append(why)
-        f_traced = traced_root / "work" / sid[0] / sid[1] / "blocks_px.geojson"
-        if not f_traced.is_file():
-            refused.append(f"{label}: no traced arm root ({f_traced}); make it with "
-                           f"`sfzmaps find trial root --trial {trial} --arm traced --sheet {label}`")
-        placed = config.DATA_DIR / "warp" / sid[0] / sid[1] / "transform.json"
-        if not placed.is_file():
-            refused.append(f"{label}: no placement today ({placed}), to put the year's blocks on the page")
-    if refused:
-        for why in refused:
-            typer.echo(why, err=True)
-        typer.echo("no blocks written", err=True)
-        raise typer.Exit(1)
-    for sid in sids:
-        label = f"{sid[0]}/{sid[1]}"
-        work = root / "work" / sid[0] / sid[1]
-        f_traced = traced_root / "work" / sid[0] / sid[1] / "blocks_px.geojson"
-        lum = frame_data.load_luminance(work / "page.png")
-        points = placeblocks.lot_block_points(sid, lum.shape)
-        got = placeblocks.write_sheet(sid, folder, root, f_traced, points, run=run)
-        with open(work / "blocks_px.geojson") as f:
-            found = json.load(f)
-        with open(f_traced) as f:
-            traced = json.load(f)
-
-        def corners(d):
-            return np.array([[np.nan if v is None else v for v in c] for c in d.get("corners") or []],
-                            float).reshape(-1, 2)
-        pic = look.outlines_picture(
-            lum, [shape(ft["geometry"]) for ft in traced["features"]], corners(traced),
-            [shape(ft["geometry"]) for ft in found["features"]], corners(found),
-            f"RESULT (debugging picture): {sid[0]} / {sid[1]}: today's traced blocks (left) and the finder's blocks "
-            f"from run {run} (right)")
-        look_dir = trials.TRIAL / trial / "look" / sid[0]
-        look_dir.mkdir(parents=True, exist_ok=True)
-        f_pic, f_small = look_dir / f"{sid[1]}__outlines.png", look_dir / f"{sid[1]}__outlines.small.png"
-        cv2.imwrite(str(f_pic), pic)
-        cv2.imwrite(str(f_small), look.reduced(pic))
-        keep = pages.load_keep(sid, lum.shape)
-        lab = areas.areas(read.load(wholesheet.paths(folder, sid)[0])[0], keep)
-        kinds = placeblocks.area_kinds(lab, placeblocks.edge_cut(lab, keep),
-                                       [ft["properties"]["area"] for ft in found["features"]], points)
-        pic = look.areas_picture(lum, lab, kinds, f"RESULT (debugging picture): {sid[0]} / {sid[1]}: what became of "
-                                                  f"each area the finder calls not street (run {run})")
-        f_areas, f_areas_small = look_dir / f"{sid[1]}__areas.png", look_dir / f"{sid[1]}__areas.small.png"
-        cv2.imwrite(str(f_areas), pic)
-        cv2.imwrite(str(f_areas_small), look.reduced(pic))
-        f_counts = trials.TRIAL / trial / "blocks" / sid[0] / f"{sid[1]}.json"
-        f_counts.parent.mkdir(parents=True, exist_ok=True)
-        f_counts.write_text(json.dumps({"run": run, "trial": trial, "sheet": label, **got,
-                                        "blocks_file": str(work / "blocks_px.geojson"), "picture": str(f_pic),
-                                        "overview": str(f_small), "areas_picture": str(f_areas),
-                                        "areas_overview": str(f_areas_small)}, indent=1) + "\n")
-        typer.echo(f"{label}: today {got['traced_blocks']} traced blocks, {got['traced_good_corners']} good corners; "
-                   f"finder {got['areas']} areas, {got['edge_cut']} cut at the rim, {got['dropped_by_cleaning']} "
-                   f"cleaned away, {got['blocks']} blocks ({got['moved_in']} moved in by half the "
-                   f"{got['stroke_px']:g} px line), {got['good_corners']} good corners; "
-                   f"{got['areas_with_two_or_more']} areas hold two or more of the year's blocks "
-                   f"({got['blocks_in_them']} of the {got['lot_blocks_on_page']} on the page); today's traced blocks: "
-                   f"{got['traced_one_to_one']} alone in a finder area, {got['traced_sharing']} sharing "
-                   f"{got['traced_sharing_areas']} areas, {got['traced_on_street']} on street; today's blocks inside "
-                   f"the frame cut by what became of them: {got['lot_blocks_alone']} alone, {got['lot_blocks_joined']} "
-                   f"joined, {got['lot_blocks_cut_at_rim']} cut at the rim, {got['lot_blocks_dropped']} dropped by "
-                   f"cleaning, {got['lot_blocks_on_street']} on street")
-        typer.echo(f"  {f_counts}\n  {f_pic}\n  {f_small}\n  {f_areas}\n  {f_areas_small}")
-
-
-@trial_app.command("root")
-def find_trial_root(trial: str = typer.Option(..., "--trial", help="The trial's name: data/find/trial/<trial>/."),
-                    arm: str = typer.Option(..., "--arm", help="traced (today's blocks) or finder (the finder's)."),
-                    sheet: list[str] = typer.Option(..., "--sheet", help="A sheet, as <series>/<sheet> "
-                                                                         "(repeatable).")) -> None:
-    """Make one arm's data root, data/find/trial/<trial>/<arm>/: raw, ref and cache linked to today's, and each sheet's
-    work files up to and including its blocks (page.png, page.json, labels.json, blocks_px.geojson and the paper warp,
-    with their freshness records and saved answers) copied, never linked, into its work/<series>/<sheet>/.  Nothing
-    made after the blocks is copied, so the placement steps run there (SFZMAPS_DATA_DIR=<root>) make it again.
-    The root is made whole beside its place and renamed into it, so a failed copy leaves nothing.  Prints each file
-    copied.  Exit status 1, writing nothing, when the root is today's data root or lies in its work, warp or out
-    folder, already holds a link into today's data (other than raw, ref and cache) or anything else, a sheet is a duplicate scan, has a review or a seed (its placement does not start from its
-    blocks) or lacks one of those files, or the root was prepared before (delete its folder to redo it).  Reads
-    nothing else, $0."""
-    from sfzmaps.find import trial as trials
-    if arm not in trials.ARMS:
-        raise typer.BadParameter(f"{arm!r}: one of {', '.join(trials.ARMS)}", param_hint="--arm")
-    sids = []
-    for s in sheet:
-        ser, _, name = s.partition("/")
-        if not ser or not name:
-            raise typer.BadParameter(f"{s}: expected <series>/<sheet>", param_hint="--sheet")
-        sids.append((ser, name))
-    try:
-        root = trials.arm_root(trial, arm)
-        copied = trials.prepare(root, sids, source=config.DATA_DIR)
-    except (ValueError, FileExistsError) as e:
-        typer.echo(str(e), err=True)
-        raise typer.Exit(1) from None
-    for f in copied:
-        typer.echo(str(f))
-
-
-@trial_app.command("numbers")
-def find_trial_numbers(trial: str = typer.Option(..., "--trial", help="The trial's name: data/find/trial/<trial>/."),
-                       run: str = typer.Option(..., "--run", help="The finder run whose training ground is "
-                                                                     "measured (data/find/runs/<run>/).")
-                       ) -> None:
-    """For every sheet in the trial's arm roots, print one line per data root (today's data, then each arm that is
-    there): its blocks, good corners, control points, the placement check with its held-out errors, and the warp's
-    chosen correction with its share of block-side points within 1 px of a printed line, each read from that root's
-    own files.  Then whether the traced arm came out exactly as today, file by file, and the run's training ground on
-    the sheet (the share under its lot-labelled sheets, and its hand crops there).  Reads today's and the trial's
-    data; writes only data/find/trial/<trial>/numbers.json.  Exit status 1, writing nothing, when the data root in force lies inside
-    the trial (unset SFZMAPS_DATA_DIR).  $0."""
-    from sfzmaps.find import pages, trial as trials
-    if not run or run == "." or ".." in run or "/" in run or "\\" in run:
-        raise typer.BadParameter(f"{run!r}: a run's name is one folder name (no path separator, no '..')",
-                                 param_hint="--run")
-    try:
-        sids = trials.trial_sheets(trial)
-    except ValueError as e:
-        raise typer.BadParameter(str(e), param_hint="--trial") from None
-    if not sids:
-        typer.echo(f"{trials.TRIAL / trial}: no arm root with a sheet; make one with `sfzmaps find trial root`",
-                   err=True)
-        raise typer.Exit(1)
-    here = (trials.TRIAL / trial).resolve()
-    if config.DATA_DIR.resolve() == here or here in config.DATA_DIR.resolve().parents:
-        typer.echo(f"{config.DATA_DIR}: the data root in force lies inside the trial ({here}), so it is not today's "
-                   f"data; unset SFZMAPS_DATA_DIR and run again", err=True)
-        raise typer.Exit(1)
-    folder = pages.OUT / "runs" / run
-    if not (folder / "log.json").is_file():
-        typer.echo(f"{folder / 'log.json'}: no run log", err=True)
-        raise typer.Exit(1)
-    out = {"trial": trial, "run": run, "sheets": {}}
-    for sid in sids:
-        got = {"today": trials.numbers(config.DATA_DIR, sid)}
-        typer.echo(trials.row(sid, "today", got["today"]))
-        for arm in trials.ARMS:
-            root = trials.arm_root(trial, arm)
-            if (root / "work" / sid[0] / sid[1]).is_dir():
-                got[arm] = trials.numbers(root, sid)
-                typer.echo(trials.row(sid, arm, got[arm]))
-        if "traced" in got:
-            got["reproduced"] = trials.reproduced(trials.arm_root(trial, "traced"), config.DATA_DIR, sid)
-            typer.echo(f"{sid[0]}/{sid[1]} traced as today: " +
-                       ", ".join(f"{k} {'same' if v else 'DIFFERS'}" for k, v in got["reproduced"].items()))
-        try:
-            got["trained_ground"] = ground = trials.trained_ground(sid, folder, config.DATA_DIR)
-        except FileNotFoundError as e:
-            typer.echo(str(e), err=True)
-            raise typer.Exit(1) from None
-        parts = ", ".join(f"{k} {v:.3f}" for k, v in ground["by_sheet"].items())
-        typer.echo(f"{sid[0]}/{sid[1]} trained ground ({run}): {ground['lot_labelled_share']:.3f} of its ground under "
-                   f"lot-labelled training sheets" + (f" ({parts})" if parts else "") + "; hand crops on it: "
-                   + (", ".join(ground["hand_crops"]) or "none"))
-        out["sheets"][f"{sid[0]}/{sid[1]}"] = got
-    f = trials.TRIAL / trial / "numbers.json"
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(out, indent=1))
-    typer.echo(str(f))
-
-
-@trial_app.command("compare")
-def find_trial_compare(trial: str = typer.Option(..., "--trial", help="The trial's name: data/find/trial/<trial>/."),
-                       run: str = typer.Option(..., "--run", help="The finder run whose training ground is "
-                                                                     "measured (data/find/runs/<run>/).")
-                       ) -> None:
-    """Compare each trial sheet placed from today's traced blocks (the traced arm) with it placed from the finder's
-    blocks (the finder arm), beside today's placement.
-
-    First it checks every sheet's finder blocks file is the one `sfzmaps find blocks` wrote (not traced again or
-    changed since), and that today and both arms have the sheet placed (control points and a warped scan).  Then, per
-    sheet and for today, traced and finder: the numbers of `find trial numbers`; how far the sheet's block-side
-    points (every 2 ft along every side of the year's blocks, the points the warp scores) lie from the nearest
-    control point, in feet (median and 90th percentile); and the share of control points on ground the run was
-    trained on with lot labels.
-
-    It picks three places on each sheet, the same for both arms, from today's placement: the worst (the most
-    block-side points more than 1 px from the print, the warp's own measure), the busiest (the most block-side
-    points) and the centre (the sheet's middle), each 1,200 px of today's warped scan on a side.  For each it writes a
-    picture: the scan warped onto today's map, placed from today's traced blocks on the left and from the finder's
-    blocks on the right, at the warped scan's own resolution, today's block lines drawn on top in magenta, 3 px wide.
-    These numbers and pictures are reports: nothing here passes or fails a sheet.
-
-    Places that fall in the same box get one picture, named after the first of them, and the printed row says which
-    places share it.  When no block-side point is off the print today, the worst place is left out and the row says
-    so.
-
-    Writes only data/find/trial/<trial>/compare.json and data/find/trial/<trial>/look/<series>/<sheet>__<place>.png
-    (with a reduced .small.png copy when a picture is larger than 3,000 px; its own earlier place pictures are
-    removed first); today's data and both arms are only read.  Prints the table.  Exit status 1, writing nothing, when
-    the data root in force lies inside the trial (unset SFZMAPS_DATA_DIR), a finder blocks file was traced again or
-    changed, or a sheet is not yet placed in today's data or an arm (naming the step to run).  $0."""
-    import numpy as np
-
-    from sfzmaps.find import look, pages, trial as trials
-    if not run or run == "." or ".." in run or "/" in run or "\\" in run:
-        raise typer.BadParameter(f"{run!r}: a run's name is one folder name (no path separator, no '..')",
-                                 param_hint="--run")
-    try:
-        sids = trials.trial_sheets(trial)
-    except ValueError as e:
-        raise typer.BadParameter(str(e), param_hint="--trial") from None
-    if not sids:
-        typer.echo(f"{trials.TRIAL / trial}: no arm root with a sheet; make one with `sfzmaps find trial root`",
-                   err=True)
-        raise typer.Exit(1)
-    roots = {"today": config.DATA_DIR, **{arm: trials.arm_root(trial, arm) for arm in trials.ARMS}}
-    here = (trials.TRIAL / trial).resolve()
-    if config.DATA_DIR.resolve() == here or here in config.DATA_DIR.resolve().parents:
-        typer.echo(f"{config.DATA_DIR}: the data root in force lies inside the trial ({here}), so it is not today's "
-                   f"data; unset SFZMAPS_DATA_DIR and run again", err=True)
-        raise typer.Exit(1)
-    refused = []
-    for sid in sids:
-        try:
-            trials.check_blocks(trial, sid)
-        except ValueError as e:
-            refused.append(str(e))
-    for sid in sids:
-        for label, root in roots.items():
-            refused += trials.unplaced(root, sid, label)
-    folder = pages.OUT / "runs" / run
-    if not (folder / "log.json").is_file():
-        refused.append(f"{folder / 'log.json'}: no run log")
-    if refused:
-        for why in refused:
-            typer.echo(why, err=True)
-        typer.echo("nothing compared", err=True)
-        raise typer.Exit(1)
-    try:
-        ground = trials.trained_union(folder, config.DATA_DIR)
-    except FileNotFoundError as e:
-        typer.echo(str(e), err=True)
-        raise typer.Exit(1) from None
-    what = {"worst": "the most block-side points off the print today", "busiest": "the most block-side points",
-            "centre": "the sheet's middle"}
-    out = {"trial": trial, "run": run, "window_px": trials.WINDOW_PX, "line_px": trials.LINE_PX, "sheets": {}}
-    for sid in sids:
-        label = f"{sid[0]}/{sid[1]}"
-        pts = trials.side_points(sid)
-        got = {"numbers": {}, "reach_ft": {}, "control_points_on_trained_ground": {}, "side_points": len(pts),
-               "places": {}}
-        for col, root in roots.items():
-            gcps = trials.control_points(root, sid)
-            got["numbers"][col] = n = trials.numbers(root, sid)
-            got["reach_ft"][col] = reach = trials.reach_ft(pts, gcps)
-            got["control_points_on_trained_ground"][col] = on = trials.share_on(gcps, ground)
-
-            def ft(v):
-                return "-" if v is None else f"{v:.1f}"
-            typer.echo(trials.row(sid, col, n) + f"; block-side points to the nearest control point p50 "
-                       f"{ft(reach['p50'])} / p90 {ft(reach['p90'])} ft; control points on trained ground "
-                       + ("-" if on is None else f"{on:.3f}"))
-        boxes = trials.places(sid, config.DATA_DIR)
-        off = np.asarray(trials.off_print(sid, config.DATA_DIR), bool)
-        lines = trials.block_lines(list(boxes.values()))
-        look_dir = trials.TRIAL / trial / "look" / sid[0]
-        look_dir.mkdir(parents=True, exist_ok=True)
-        for place in trials.PLACES:                 # this command's own pictures of an earlier run, never kept stale
-            for end in (".png", ".small.png"):
-                (look_dir / f"{sid[1]}__{place}{end}").unlink(missing_ok=True)
-        if "worst" not in boxes:
-            got["places"]["worst"] = {"left_out": "no block-side point is off the print today"}
-            typer.echo(f"{label} worst: left out, no block-side point is off the print today")
-        for first, group in trials.shared(boxes).items():
-            b = boxes[first]
-            inside = trials.in_box(pts, b)
-            pic = trials.placed_picture(
-                trials.arm_root(trial, "traced") / "warp" / sid[0] / sid[1] / "warped.tif",
-                trials.arm_root(trial, "finder") / "warp" / sid[0] / sid[1] / "warped.tif", b, lines,
-                f"RESULT: {label}, {' = '.join(group)}: left placed from today's traced blocks, right from the "
-                f"finder's blocks")
-            f_pic = look_dir / f"{sid[1]}__{first}.png"
-            f_small = trials.write_picture(pic, f_pic)
-            for place in group:
-                entry = {"box_ft": list(b), "chosen_by": what[place], "side_points": int(inside.sum()),
-                         "off_print_today": int((inside & off).sum()), "picture": str(f_pic),
-                         "picture_px": [int(pic.shape[1]), int(pic.shape[0])], "same_box_as": group}
-                if f_small is not None:
-                    entry["overview"] = str(f_small)
-                got["places"][place] = entry
-            names = " and ".join(f"{p} ({what[p]})" for p in group)
-            typer.echo(f"{label} {names}" + (" share one box" if len(group) > 1 else "") + f": {int(inside.sum())} "
-                       f"block-side points, {int((inside & off).sum())} off the print today; {f_pic} "
-                       f"({pic.shape[1]} x {pic.shape[0]} px)")
-        out["sheets"][label] = got
-    f = trials.TRIAL / trial / "compare.json"
-    f.write_text(json.dumps(out, indent=1))
-    typer.echo(str(f))
 
 
 if __name__ == "__main__":

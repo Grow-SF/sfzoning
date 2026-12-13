@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { versionedName } from "../lib/downloadNames.mjs";
 import type { Version } from "../lib/downloadRows";
 import { eraOf, extraFiles, releaseChanges, releaseFiles, releaseManifest, urlsTxt } from "../lib/releaseFiles";
+import { fileLabel } from "../lib/releaseView";
 import { ALL, filterQuery, formatZip, matches, parseFilter, type Filter } from "../lib/releaseFilter";
 
 const EXT: Record<string, string> = { geojson: "geojson.zip", gpkg: "gpkg.zip", shp: "shp.zip", cog: "tif" };
@@ -35,8 +36,25 @@ describe("eraOf", () => {
     expect(eraOf("1980-1990-height")).toBe("1980-1990");
     expect(eraOf("1980-1990-su")).toBe("1980-1990");
     expect(eraOf("1980")).toBe("1980");
+    expect(eraOf("1972-height")).toBe("1972");
+    expect(eraOf("1972-su")).toBe("1972");
+    expect(eraOf("1996-2000-pd")).toBe("1996-2000");
+    expect(eraOf("1996-2000-cz")).toBe("1996-2000");
     expect(eraOf("today")).toBe("today");
     expect(eraOf("nope")).toBeUndefined();
+    const extraVersions = [
+      ver("1972-height", "citywide", "cog", D, "d1d1d1d1"),
+      ver("1972-su", "citywide", "cog", D, "d2d2d2d2"),
+      ver("1996-2000-pd", "citywide", "cog", D, "d3d3d3d3"),
+      ver("1996-2000-cz", "citywide", "cog", D, "d4d4d4d4"),
+    ];
+    const extraFilesList = releaseFiles(release(extraVersions.map((x) => x.name)), { versions: extraVersions });
+    expect(extraFilesList.map((f) => [f.era, f.series, fileLabel(f)])).toEqual([
+      ["1972", "1972-height", "Height scan, citywide"],
+      ["1972", "1972-su", "Special-use scan, citywide"],
+      ["1996-2000", "1996-2000-pd", "Preservation scan, citywide"],
+      ["1996-2000", "1996-2000-cz", "Coastal zone scan, citywide"],
+    ]);
   });
 });
 

@@ -5,7 +5,6 @@ import pytest
 
 from sfzmaps import runner
 from sfzmaps.pages import Page
-from sfzmaps.place import switch
 
 
 def test_cli_run_all_continues_past_a_failing_series(monkeypatch):
@@ -285,29 +284,6 @@ def test_cli_frame_series_predicts_only_those_series_in_a_gpu_turn_and_names_the
     assert res.exit_code == 1 and "sfzmaps build --force frame-model" in res.output
     assert calls == ["check_disk", "model_stale"]
 
-def test_warp_with_no_series_skips_the_switched_ones_and_refuses_one_named(monkeypatch):     # design §20 test 9
-    import contextlib
-
-    from typer.testing import CliRunner
-
-    from sfzmaps import build, cli, gpu
-    from sfzmaps.place import switch
-    from sfzmaps.sheetwarp import run as sheetwarp
-    from sfzmaps.sheetwarp import sheet
-
-    warped = []
-    monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921"}))
-    monkeypatch.setattr(sheet, "placed_sheets", lambda s: ["x"] if s in ("1921", "1948") else [])
-    monkeypatch.setattr(sheetwarp, "correct_series", lambda s, jobs, force: warped.append(s))
-    monkeypatch.setattr(build, "require_toolchain", lambda system_tools: None)
-    monkeypatch.setattr(gpu, "gpu_turn", lambda *a, **k: contextlib.nullcontext())
-    res = CliRunner().invoke(cli.app, ["warp"])
-    assert res.exit_code == 0, res.output
-    assert warped == ["1948"] and "1921: left out" in res.output
-    res = CliRunner().invoke(cli.app, ["warp", "1948", "1921"])
-    assert res.exit_code == 2 and warped == ["1948"]
-
-
 def _publish_spies(monkeypatch, calls, fail_paper=False, fail_review=False):
     """The writes a publish makes, recorded in order: each layer (series, scores, paper, min_zoom, max_zoom), the
     manifest (series, scores, tile report) and the review page (series); and runner._warp_checked failing."""
@@ -317,10 +293,13 @@ def _publish_spies(monkeypatch, calls, fail_paper=False, fail_review=False):
     report = tiles.TileReport(3, {11: 3})
     monkeypatch.setattr(stitch, "load_scores", lambda s: scores)
 
-    def layer(series, scores=None, *, paper=False, min_zoom=None, max_zoom=None, force=False):
+    def layer(series, scores=None, *, paper=False, min_zoom=None, max_zoom=None, force=False, map_type=None):
         if paper and fail_paper:
             raise RuntimeError(f"no warped sheets for series {series}")
-        calls.append(("layer", series, scores, paper, min_zoom, max_zoom))
+        if map_type is None:
+            calls.append(("layer", series, scores, paper, min_zoom, max_zoom))
+        else:
+            calls.append(("layer", series, scores, paper, min_zoom, max_zoom, map_type))
         return Path(f"{series}.pmtiles"), report, True
 
     def review(series):
@@ -331,7 +310,6 @@ def _publish_spies(monkeypatch, calls, fail_paper=False, fail_review=False):
     monkeypatch.setattr(stitch, "publish_layer", layer)
     monkeypatch.setattr(manifest, "write", lambda s, sc, r: calls.append(("manifest", s, sc, r)) or Path("m.json"))
     monkeypatch.setattr(reviewpage, "write", review)
-    monkeypatch.setattr(runner, "_warp_checked", lambda *a, **k: pytest.fail("re-warped a sheet"))
     return scores, report
 
 
@@ -376,42 +354,12 @@ def test_the_stages_publish_fails_on_a_failing_review_page_and_a_manual_one_repo
     assert res.exit_code == 0 and "review page skipped (OSError: no ogr2ogr)" in res.output and len(calls) == 2
 
 
-def test_an_unswitched_series_is_published_as_before(monkeypatch):
-    """The three writes of the publish before it moved into `reviewpage.publish_series` (cli._publish at 900cbcd):
-    `stitch.publish_layer(series, scores, min_zoom=11, max_zoom=18)`, `manifest.write(series, scores, report)`,
-    `reviewpage.write(series)`, in that order, from `run` and `tiles`; a failing review page is reported, not raised."""
+def test_run_publishes_known_series_only_through_their_publish_stage(monkeypatch):
     from typer.testing import CliRunner
 
     from sfzmaps import cli, pages
-    from sfzmaps.sources import datasf
 
-    monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921"}))     # 1948 stands for an unswitched series
-    monkeypatch.setattr(datasf, "load_reference", lambda: None)
-    monkeypatch.setattr(pages, "discover", lambda: [Page("1948", "s1", Path("x"), None)])
-    monkeypatch.setattr(runner, "run_series", lambda s, **k: {})
-    calls = []
-    scores, report = _publish_spies(monkeypatch, calls)
-    before = [("layer", "1948", scores, False, 11, 18), ("manifest", "1948", scores, report), ("review", "1948")]
-    for argv in (["run", "--year", "1948"], ["tiles", "--year", "1948"]):
-        calls.clear()
-        res = CliRunner().invoke(cli.app, argv)
-        assert res.exit_code == 0, res.output
-        assert calls == before, argv
-    calls.clear()
-    _publish_spies(monkeypatch, calls, fail_review=True)
-    res = CliRunner().invoke(cli.app, ["tiles", "--year", "1948"])
-    assert res.exit_code == 0 and calls == before[:2] and "review page skipped (OSError: no ogr2ogr)" in res.output
-
-
-def test_run_publishes_a_switched_series_only_through_its_stage(monkeypatch):
-    from typer.testing import CliRunner
-
-    from sfzmaps import cli, pages
-    from sfzmaps.sources import datasf
-
-    monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921"}))     # 1948 stands for an unswitched series
-    monkeypatch.setattr(datasf, "load_reference", lambda: None)
-    monkeypatch.setattr(pages, "discover", lambda: [Page(s, "s1", Path("x"), None) for s in ("1921", "1948")])
+    monkeypatch.setattr(pages, "discover", lambda: [Page(s, "s1", Path("x"), None) for s in ("1921", "custom")])
     ran, published = [], []
     monkeypatch.setattr(runner, "run_series", lambda s, **k: ran.append(s) or {})
     monkeypatch.setattr(cli, "_publish", lambda s, *a, **k: published.append(s))
@@ -424,41 +372,11 @@ def test_run_publishes_a_switched_series_only_through_its_stage(monkeypatch):
     # a partial run publishes nothing anyway: allowed
     res = CliRunner().invoke(cli.app, ["run", "--year", "1921", "--sheet", "s1"])
     assert res.exit_code == 0 and ran == ["1921", "1921"] and published == []
-    # --all: every series run, the switched one left unpublished
+    # --all: every series run, known series left to publish-<S>, synthetic/custom series published
     res = CliRunner().invoke(cli.app, ["run", "--all"])
     assert res.exit_code == 0, res.output
-    assert ran[-2:] == ["1921", "1948"] and published == ["1948"]
+    assert sorted(ran[-2:]) == ["1921", "custom"] and published == ["custom"]
     assert "1921: not published (1921 is placed by the stitch" in res.output
-
-
-def test_paper_leaves_a_switched_series_to_its_stage(monkeypatch, tmp_path):
-    from typer.testing import CliRunner
-
-    from sfzmaps import cli, config, fresh, reading, stitch, tiles
-    from sfzmaps.transform import SheetTransform
-
-    monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921"}))     # 1948 stands for an unswitched series
-    monkeypatch.setattr(config, "WORK_DIR", tmp_path)
-    for s in ("1921", "1948"):
-        d = tmp_path / s / "s1"
-        d.mkdir(parents=True)
-        for f in ("transform.json", "page.png", "page.json", "warped.tif"):
-            (d / f).write_text("{}")
-    warped, layers = [], []
-    monkeypatch.setattr(fresh, "is_fresh", lambda out, srcs, force: False)
-    monkeypatch.setattr(fresh, "record", lambda out, srcs: None)
-    monkeypatch.setattr(SheetTransform, "from_json", classmethod(lambda cls, j, folder=None: "T"))
-    monkeypatch.setattr(reading, "load_page", lambda p: types.SimpleNamespace(mask_boxes=[]))
-    monkeypatch.setattr(runner, "_warp_checked", lambda png, t, boxes, out, paper: warped.append(out))
-    monkeypatch.setattr(stitch, "publish_layer", lambda s, paper, min_zoom, max_zoom, force: layers.append(
-        (s, paper, min_zoom, max_zoom)) or (Path("p.pmtiles"), tiles.TileReport(1, {}), True))
-    res = CliRunner().invoke(cli.app, ["paper", "--all"])
-    assert res.exit_code == 0, res.output
-    # the unswitched series re-warped from data/work and published as before; the switched one neither
-    assert warped == [tmp_path / "1948" / "s1" / "warped_paper.tif"] and layers == [("1948", True, 11, 18)]
-    assert "1921: left out (1921 is placed by the stitch" in res.output and "1948: 1 sheets warped" in res.output
-    res = CliRunner().invoke(cli.app, ["paper", "--year", "1921"])
-    assert res.exit_code == 2 and len(warped) == 1 and len(layers) == 1
 
 
 def test_districts_without_the_review_page(monkeypatch, tmp_path):

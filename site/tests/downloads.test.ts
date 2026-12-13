@@ -76,6 +76,17 @@ describe("rows", () => {
     expect(e.scans[1].citywide?.versionsUrl).toBe("/data/versions/1980-1990-height/citywide");
     expect(r.at(-1)!.scans).toEqual([]);
   });
+  it("lists height and special-use scans for 1964-1980 and preservation/coastal-zone for 1996-2000s", () => {
+    const e1972 = r.find((x) => x.era.id === "1972")!;
+    expect(e1972.scans.map((s) => [s.series, s.label])).toEqual([
+      ["1972", "Zoning"], ["1972-height", "Height"], ["1972-su", "Special use"],
+    ]);
+    const e2000 = r.find((x) => x.era.id === "2000s")!;
+    expect(e2000.scans.map((s) => [s.series, s.label])).toEqual([
+      ["2000-digital-zoning", "Zoning"], ["2000-digital-height", "Height"], ["2000-digital-su", "Special use"],
+      ["2000-digital-pd", "Preservation"], ["2000-digital-cz", "Coastal zone"],
+    ]);
+  });
 });
 
 describe("helpers", () => {

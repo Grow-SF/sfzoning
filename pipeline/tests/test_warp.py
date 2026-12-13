@@ -17,7 +17,7 @@ from shapely.geometry import box
 
 from sfzmaps import config, warp
 from sfzmaps.reading import Box
-from sfzmaps.sheetwarp import apply
+from sfzmaps import warp as apply
 from sfzmaps.transform import GCP, Correction, SheetTransform
 from synthetic import make_sheet
 

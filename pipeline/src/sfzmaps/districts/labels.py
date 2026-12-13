@@ -37,7 +37,7 @@ from shapely import STRtree, voronoi_polygons
 from shapely.geometry import MultiPoint, Point, Polygon
 from shapely.ops import unary_union
 
-from sfzmaps import answers, config, linework, llm, reading
+from sfzmaps import answers, config, llm, reading
 from sfzmaps.transform import SheetTransform
 
 log = logging.getLogger(__name__)
@@ -397,6 +397,39 @@ def heavy_line_mask(page_img: np.ndarray) -> np.ndarray:
     return _heavy(page_img)[0]
 
 
+def _disk(d: int) -> np.ndarray:
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (d, d))
+
+
+def _binarize(img: np.ndarray) -> np.ndarray:
+    """Bool ink mask, robust to uneven illumination (8x downsampled paper estimate + Otsu)."""
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+    if g.dtype != np.uint8:
+        g = cv2.normalize(g, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    h, w = g.shape
+    small = cv2.resize(g, (max(1, w // 8), max(1, h // 8)), interpolation=cv2.INTER_AREA)
+    bg = cv2.dilate(small, np.ones((61, 61), np.uint8))
+    bg = cv2.blur(bg, (31, 31))
+    bg = cv2.resize(bg, (w, h), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+    bg = np.maximum(bg, 0.5 * float(np.percentile(bg, 90)))
+    norm = np.clip(g.astype(np.float32) / np.maximum(bg, 1.0) * 255.0, 0, 255).astype(np.uint8)
+    t, _ = cv2.threshold(norm, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    ink = norm <= t
+    sub = g[::4, ::4]
+    if float(((sub >= 200) & (sub < 245)).mean()) > 0.3:  # camera photo (1948): seal 1-2 px hairline breaks
+        ink = cv2.morphologyEx(ink.astype(np.uint8), cv2.MORPH_CLOSE, _disk(3)) > 0
+    return ink
+
+
+def _stroke_width(ink: np.ndarray) -> float:
+    """Typical thin-line width (px) from the distance-transform medial ridge."""
+    d = cv2.distanceTransform(ink.astype(np.uint8), cv2.DIST_L2, 5)
+    ridge = (d > 0) & (d >= cv2.dilate(d, np.ones((3, 3), np.uint8)))
+    v = np.round(d[ridge] * 2).astype(int)
+    v = v[(v >= 2) & (v <= 12)]
+    return max(1.0, float(np.argmax(np.bincount(v))) - 1.0) if len(v) else 0.0
+
+
 def thin_stroke_width(ink: np.ndarray) -> float:
     """The sheet's thin-stroke (block outline) width: the most common stroke-ridge width
     (2 x distance-to-paper - 1, at local maxima) of at least MIN_THIN_PX.  Hairlines are left
@@ -408,23 +441,23 @@ def thin_stroke_width(ink: np.ndarray) -> float:
     w = np.round(2 * d[ridge] - 1).astype(int)
     w = w[(w >= MIN_THIN_PX) & (w < 4 * MIN_THIN_PX + 8)]
     if not w.size:
-        return float(linework.stroke_width(ink) or 1.0)
+        return float(_stroke_width(ink) or 1.0)
     return float(np.bincount(w).argmax())
 
 
 def _heavy(page_img: np.ndarray) -> tuple[np.ndarray, float]:
     """(heavy-line mask, the width threshold in px)."""
-    ink = linework.binarize(page_img)
+    ink = _binarize(page_img)
     sw = thin_stroke_width(ink)
     width_thr = max(HEAVY_FACTOR * sw, sw + HEAVY_MIN_EXTRA)
     d_thr = (width_thr + 1) / 2
     d = cv2.distanceTransform(ink.astype(np.uint8), cv2.DIST_L2, 5)
     core = (d >= d_thr).astype(np.uint8)
     r = int(np.ceil(d_thr)) + 1
-    heavy = (cv2.dilate(core, linework._disk(2 * r + 1)) > 0) & ink
+    heavy = (cv2.dilate(core, _disk(2 * r + 1)) > 0) & ink
     if GAP_CLOSE_PX > 1:
         heavy = cv2.morphologyEx(heavy.astype(np.uint8), cv2.MORPH_CLOSE,
-                                 linework._disk(GAP_CLOSE_PX)) > 0
+                                 _disk(GAP_CLOSE_PX)) > 0
     return heavy, width_thr
 
 
@@ -542,7 +575,7 @@ def walls_and_bridges(page_img: np.ndarray, extra: np.ndarray | None = None
     if extra is not None:
         heavy = heavy | extra
     every = _bridge_all(heavy, BRIDGE_PX)
-    kept = _ink_bridges(heavy, every, linework.binarize(page_img)) if INK_SHARE is not None else every
+    kept = _ink_bridges(heavy, every, _binarize(page_img)) if INK_SHARE is not None else every
     return kept, every, width_thr
 
 
@@ -637,7 +670,7 @@ def regions(page_img: np.ndarray, exclude: np.ndarray | None = None,
     bridged = (wall or walls(page_img))[0]
     inside = ~exclude if exclude is not None else np.ones(heavy.shape, bool)
     k = int(BLOB_FACTOR * width_thr) | 1
-    blobs = cv2.morphologyEx(heavy.astype(np.uint8), cv2.MORPH_OPEN, linework._disk(k)) > 0
+    blobs = cv2.morphologyEx(heavy.astype(np.uint8), cv2.MORPH_OPEN, _disk(k)) > 0
     free = _polygons(~bridged & inside, 4, MIN_REGION_PX)
     solid = _polygons(blobs & inside, 8, max(MIN_REGION_PX, 4 * k * k))   # not line corners
     if solid:   # small holes are filled in free regions; a blob's hole must stay open

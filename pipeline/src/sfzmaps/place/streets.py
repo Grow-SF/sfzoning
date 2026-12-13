@@ -18,7 +18,7 @@ its junction set and groups in the spike's Python order.
 
 Stage `streets-<series>` (`streets_series`, `sfzmaps place streets`): every sheet of `series_sheets` read by the
 finder's recorded run (RUN) in one exclusive GPU turn, then its crossings on the CPU, written to
-`data/streets/<series>/<sheet>.npz` with what they were made from (`place.crossings`). This module imports only the
+`data/streets/<series>/<sheet>.npz` with what they were made from (`place.data`). This module imports only the
 crossings' file format and the finder, never the stitch or the warp.
 """
 import csv
@@ -38,8 +38,8 @@ from skimage.morphology import skeletonize
 from sfzmaps import config
 from sfzmaps.find import pages, read, wholesheet
 from sfzmaps.frame import data as frame_data
-from sfzmaps.place import crossings
-from sfzmaps.place.crossings import Crossings
+from sfzmaps.place import data as place_data
+from sfzmaps.place.data import Crossings
 
 log = logging.getLogger(__name__)
 
@@ -356,12 +356,21 @@ def street_crossings(street: np.ndarray) -> tuple[Crossings, dict]:
 
 # ---------------------------------------------------------------- the stage: streets-<series>
 
-def series_sheets(series: str) -> list[str]:
+def series_sheets(series: str, map_type: str | None = None) -> list[str]:
     """The series' sheets the placement works on: its `map` pages in inputs/page_kinds.csv less its duplicate scans
-    (inputs/<series>/duplicate_scans.csv, left out: a duplicate is never read or placed), sorted. The same list for
-    the streets stage and the placement (`place.stage`)."""
+    (inputs/<series>/duplicate_scans.csv, left out: a duplicate is never read or placed), sorted. Optional `map_type`
+    filters by `page_kinds.csv`'s `map_type` column (e.g. `"zoning"`, `"height"`, `"su"`)."""
+    from sfzmaps import inputs as sfz_inputs
+
+    if map_type is not None and map_type not in sfz_inputs.MAP_TYPES:
+        raise ValueError(f"unknown map_type {map_type!r}; expected one of {sfz_inputs.MAP_TYPES}")
     with open(config.INPUTS_DIR / "page_kinds.csv", newline="") as f:
-        maps = {r["sheet"] for r in csv.DictReader(f) if r["series"] == series and r["kind"] == "map"}
+        maps = {
+            r["sheet"]
+            for r in csv.DictReader(f)
+            if r["series"] == series and r["kind"] == "map"
+            and (map_type is None or (r.get("map_type") or "").strip() == map_type)
+        }
     dup = pages.duplicate_scans(series)
     return sorted(s for s in maps if s not in dup)
 
@@ -433,7 +442,7 @@ def streets_series(series: str, root: Path = config.DATA_DIR, device: str | None
         c, info = street_crossings(mask)
         meta = {"run": RUN, "model_sha256": model_sha, "frame_cut_sha256": sha256(frame_cut_path(series, s)),
                 "read_sha256": sha256(f_read), **mask_info, **info}
-        crossings.save(crossings.path(out_dir.parent, series, s), c, meta)
+        place_data.save_crossings(place_data.crossings_path(out_dir.parent, series, s), c, meta)
         found[s] = len(c.xy)
         log.info("%s/%s: %d crossings in %.1f s", series, s, found[s], time.perf_counter() - t)
     log.info("%s: crossings of %d sheets in %.1f s", series, len(sheets), time.perf_counter() - t1)

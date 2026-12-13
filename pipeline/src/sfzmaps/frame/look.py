@@ -2,8 +2,8 @@
 
 A sheet picture is the scan with its paper white and its ink in two plain colours: ink the cut keeps in `KEPT_RGB`,
 ink it deletes in `DELETED_RGB`, each shaded by the ink's darkness only, nothing in between (a shrunk px takes the
-colour of most of its ink).  The outline of the kept region (the fitted frame, its notches and the removed blocks'
-holes) is drawn on top in magenta, as straight lines: the polygons of `outline.json` simplified within
+colour of most of its ink).  The outline of the kept region (the fitted frame, its corner boxes and the removed
+blocks' holes) is drawn on top in magenta, as straight lines: the polygons of `outline.json` simplified within
 `OUTLINE_TOLERANCE` px (a px staircase along a straight fitted line becomes that line).  Where a label is given, its
 frame and boxes are drawn in green, wider, beneath the outline.  Pages are shrunk (Pillow BOX) and never enlarged.
 

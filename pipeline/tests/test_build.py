@@ -7,30 +7,29 @@ import pytest
 
 from sfzmaps import build, config
 from sfzmaps.districts.series import SERIES
-from sfzmaps.place import switch
 
 
 def test_every_series_is_in_exactly_one_stage():
     table = build.stages()
     owned = [s for st in table.values() for s in st.series]
     assert sorted(owned) == sorted(SERIES) and len(owned) == len(set(owned))
-    # shared comes last and needs the old stages only: not the saved reads' images (no output is made
-    # from them), not the warp stages (the old pipeline's merge doesn't read them) and not the solver's,
-    # but the maps it publishes from their solves, and the switched series' publishing (publish-<S>)
+    # shared comes last and needs the old stages, every solver-publish* stage, and every publish-<S> stage
     from sfzmaps.districts import solved
     assert list(table)[-1] == "shared" and set(table["shared"].upstream) == {
         n for n in table if n not in ("shared", "saved-reads", *build.RECORDED) and not n.startswith("warp-")
         and not table[n].command} | {solved.stage_name(s) for s in solved.SOLVED} | {
-        f"publish-{s}" for s in switch.SWITCHED}
+        f"publish-{s}" for s in SERIES}
 
 
 def test_a_period_reads_heights_before_zoning_and_never_special_use():
     st = build.stages()["period-1980-1990"]
     assert st.districts == ("1980-1990-height", "1980-1990-zoning")
     assert build.stage_commands("period-1980-1990")[-2:] == [
-        ["districts", "--series", "1980-1990-height"], ["districts", "--series", "1980-1990-zoning"]]
+        ["districts", "--series", "1980-1990-height", "--no-review-page"],
+        ["districts", "--series", "1980-1990-zoning", "--no-review-page"]]
     assert build.stage_commands("edition-1960") == [
-        ["run", "--year", "1960"], ["paper", "--year", "1960"], ["districts", "--series", "1960"]]
+        ["run", "--year", "1960", "--no-publish"], ["districts", "--series", "1960", "--no-review-page"]]
+    assert build.stage_commands("today") == [["districts", "--series", "today"]]
     assert build.stage_commands("shared") == [["districts", "--shared"]]
 
 
@@ -47,12 +46,12 @@ def test_dvc_yaml_is_the_same_with_no_data(tmp_path, monkeypatch):
     assert build.dvc_yaml() == build.dvc_yaml_path().read_text()
 
 
-def test_stage_deps_are_per_series_and_skip_the_editor():
+def test_stage_deps_are_per_series_and_skip_build_driver():
     st = build.stages()["edition-1960"]
     deps = build.stage_deps(st)
     assert "inputs/1960" in deps and "inputs/1921" not in deps and "data/raw" in deps
-    assert not any(d.startswith("src/sfzmaps/editor") or d.endswith("build.py") for d in deps)
-    assert build.stage_outs(st) == ["data/work/1960", "data/out/1960"]
+    assert not any(d.endswith("build.py") for d in deps)
+    assert build.stage_outs(st) == ["data/work/1960", "data/out/1960/districts"]
     assert "data/out/1975/districts" in build.stage_deps(build.stages()["shared"])
     assert "data/out/1980-1990-height/districts" not in build.stage_deps(build.stages()["shared"])
 
@@ -63,22 +62,19 @@ def test_status_keys_with_or_without_a_path_prefix():
     assert build.stale_stages("{}") == set() == build.stale_stages("")
 
 
-def test_plan_adds_downstream_and_limits_to_targets(monkeypatch):
-    # 1948 stands for a series placed per sheet whose warp has only its own solver downstream (no text detector reads
-    # it), as it was before it was switched
-    monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921"}))
+def test_plan_adds_downstream_and_limits_to_targets():
     t = build.stages()
-    # an SU map's warp: no solver reads it (every other warp has its series' solver stages downstream)
+    # an SU map's warp feeds only its publish stage (no solver reads it)
     su, su2 = "warp-1980-1990-su", "warp-1990-1996-su"
-    assert build.plan_run({su}, None, t) == [su]
+    assert build.plan_run({su}, None, t) == [su, "publish-1980-1990-su"]
     assert build.plan_run({"edition-1948"}, None, t) == []        # the old stages are frozen
     assert build.plan_run({su, su2}, [su], t) == [su]
     assert build.plan_run(set(), [su], t) == []
     assert build.plan_run(set(), [su], t, force=True) == [su]
-    # a series' warp reruns its solver
-    assert build.plan_run({"warp-1948"}, None, t) == ["warp-1948", *(f"solver-{p}-1948" for p in
-                                                                    ("page", "lots", "prints", "labels", "walls",
-                                                                     "solve"))]
+    # a series' warp reruns its solver and its publish stage
+    assert build.plan_run({"warp-1948"}, None, t) == [
+        "warp-1948", *(f"solver-{p}-1948" for p in ("page", "lots", "prints", "labels", "walls", "solve")),
+        "publish-1948"]
     with pytest.raises(ValueError):
         build.plan_run(set(), ["edition-1999"], t)
 
@@ -253,11 +249,8 @@ def test_stage_fails_while_any_sheet_is_in_error_even_on_a_retry(tmp_path, monke
         build.run_stage("edition-1960", run=run)
 
 
-def test_stage_fails_when_paper_skips_or_a_paid_read_is_needed(tmp_path, monkeypatch):
+def test_stage_fails_when_a_paid_read_is_needed(tmp_path, monkeypatch):
     _stage_env(tmp_path, monkeypatch)
-    with pytest.raises(build.StageFailed, match="skipped"):
-        build.run_stage("edition-1960", run=lambda a, e: (0, "1960: skipped (no warped sheets)\n")
-                        if a[0] == "paper" else (0, ""))
     with pytest.raises(build.StageFailed) as e:
         build.run_stage("edition-1960", run=lambda a, e: (build.PAID_READ_EXIT, "") if a[0] == "districts" else (0, ""))
     assert e.value.paid_read and "SFZMAPS_MAX_USD" in str(e.value)
@@ -357,29 +350,16 @@ def test_saved_reads_stage_fails_unless_the_images_match(tmp_path, monkeypatch):
     build.run_stage("saved-reads", run=lambda argv, env: pytest.fail("runs no sfzmaps command"))
 
 
-def test_every_series_has_one_warp_stage_after_the_stage_that_places_it():
+def test_every_series_has_one_coupled_warp_stage_and_one_publish_stage():
     table = build.stages()
     names = list(table)
-    warps = {n: st for n, st in table.items() if st.warp}
-    # a series placed by the stitch has its placement's stage under the same name instead
-    assert sorted([*(st.warp for st in warps.values()), *switch.SWITCHED]) == sorted(SERIES)
-    for n, st in warps.items():
-        assert n == f"warp-{st.warp}" and not st.series and not st.districts and not st.frozen
-        owner = [o for o, ost in table.items() if st.warp in ost.series]
-        assert len(owner) == 1 and st.upstream == (owner[0], "refdata")
-        assert names.index(n) > names.index(owner[0]) and names.index(n) < names.index("shared")
-    for s in switch.SWITCHED:
-        st = table[f"warp-{s}"]
-        assert st.command == ("place", "series", s) and not st.warp and not st.frozen
-        assert names.index(st.name) > names.index("place-reference") and names.index(st.name) < names.index("shared")
-
-
-def test_a_warp_stage_reads_its_series_work_and_writes_data_warp():
-    st = build.stages()["warp-1960"]
-    assert build.stage_commands("warp-1960") == [["warp", "1960"]]
-    assert build.stage_deps(st) == build._code_deps() + [
-        "pyproject.toml", "uv.lock", "../pixi.toml", "../pixi.lock", "data/ref", "data/work/1960"]
-    assert build.stage_outs(st) == ["data/warp/1960"]
+    for s in sorted(SERIES):
+        w = table[f"warp-{s}"]
+        assert w.command == ("place", "series", s) and not w.frozen and w.alone
+        assert names.index(w.name) > names.index("place-reference") and names.index(w.name) < names.index("shared")
+        p = table[f"publish-{s}"]
+        assert p.command == ("tiles", "--year", s, "--with-paper") and not p.frozen and not p.alone
+        assert names.index(p.name) > names.index(w.name) and names.index(p.name) < names.index("shared")
 
 
 def test_the_old_pipeline_stages_are_frozen():
@@ -406,7 +386,7 @@ def test_a_command_stage_depends_on_its_import_closure_and_reads(monkeypatch):
     for d in ("src/sfzmaps/solver/paths.py", "src/sfzmaps/config.py", "pyproject.toml", "uv.lock",
               "data/warp/2000-digital-zoning"):
         assert d in deps
-    assert not any(d.startswith("src/sfzmaps/districts") or d.endswith("sheetwarp/probabilistic.py")
+    assert not any(d.startswith("src/sfzmaps/districts") or d.endswith("place/warp.py")
                    for d in deps)
     assert not any(d.endswith("build.py") for d in deps)
     assert build.stage_outs(st) == ["data/solver/page"]
@@ -500,16 +480,16 @@ def test_reader_stage_deps():
     # the prints, the lots and the owner's answers, for the answered blocks
     rest = [d for d in deps if not d.startswith("src/")]
     for s in paths.TEXT_TRAIN_SERIES:
+        assert f"data/warp/{s}" in rest, s
         for sheet in paths.TEXT_SHEETS[s]:
-            for f in (f"data/work/{s}/{sheet}/page.png", f"data/work/{s}/{sheet}/district_labels.json",
-                      f"data/warp/{s}/{sheet}/transform.json", f"data/warp/{s}/{sheet}/correction.npz"):
+            for f in (f"data/work/{s}/{sheet}/page.png", f"data/work/{s}/{sheet}/district_labels.json"):
                 assert f in rest, f
     for f in ("saved-reads/answers/text-on-every-sheet.jsonl.gz", "saved-reads/answers/experiments-2000/text-positions",
               "data/solver/prints/prints.parquet", "data/solver/prints/terra_boxes.json", "data/solver/lots/lots.npz",
               "data/solver/lots/table.parquet", f"inputs/{labels.CODE_CHECK}/{labels.CASES_FILE}",
               f"inputs/{labels.CODE_CHECK}/{labels.ANSWERS_FILE}", "pyproject.toml", "uv.lock"):
         assert f in rest, f
-    assert len(rest) == 2 + 4 * sum(len(paths.TEXT_SHEETS[s]) for s in paths.TEXT_TRAIN_SERIES) + 8
+    assert len(rest) == 2 + 2 * sum(len(paths.TEXT_SHEETS[s]) for s in paths.TEXT_TRAIN_SERIES) + len(paths.TEXT_TRAIN_SERIES) + 8
     # nothing of the walls' detector: the reader's detectors are their own
     assert not any(d.startswith("data/solver/text/") or d == "data/solver/text" for d in rest)
 
@@ -599,12 +579,20 @@ def test_the_2000_map_is_published_after_the_solve_by_its_own_stage():
               "src/sfzmaps/districts/solved.py", "src/sfzmaps/districts/assemble.py", "src/sfzmaps/solver/codes.py"):
         assert d in deps, d
     assert build.stage_outs(st) == [f"data/out/2000-digital-zoning/districts/{n}" for n in solved.PUBLISHED]
-    # the period's stage keeps its sheets, tiles and heights, and leaves the published files to it
+    # the period's stage keeps its sheets and heights; solver-publish owns districts/ and publish-* owns tiles
     period = build.stage_outs(t["period-2000-digital"])
     assert "data/work/2000-digital-zoning" in period and "data/out/2000-digital-zoning" not in period
     assert "data/out/2000-digital-zoning/districts/height.parquet" in period
-    assert "data/out/2000-digital-height" in period
+    assert "data/work/2000-digital-height" in period and "data/out/2000-digital-height" not in period
+    assert "data/work/2000-digital-su" in period and "data/out/2000-digital-su" not in period
     assert "data/out/2000-digital-zoning/districts" in build.stage_deps(t["shared"])
+    # publish-2000-digital-zoning waits for both warp-2000-digital-zoning and solver-publish
+    pub = t["publish-2000-digital-zoning"]
+    assert pub.upstream == ("warp-2000-digital-zoning", "period-2000-digital", "solver-publish", "refdata")
+    assert "data/out/2000-digital-zoning/districts" in pub.reads
+    # non-use series (height, su) have no districts/ folder and don't read one
+    assert "data/out/2000-digital-height/districts" not in t["publish-2000-digital-height"].reads
+    assert "data/out/2000-digital-su/districts" not in t["publish-2000-digital-su"].reads
 
 
 def _overlaps(a: str, b: str) -> bool:
@@ -636,17 +624,10 @@ def _assert_dvc_accepts(t):
 
 
 def _with_a_solve(series, monkeypatch):
-    """The stage table once `series` is in districts.solved.SOLVED, with a stand-in for its solver's stages (writing
-    its root's lots and solve after its warp), as stages() makes it."""
+    """The stage table once `series` is in districts.solved.SOLVED."""
     from sfzmaps.districts import solved
-    t = build.stages()
-    owner = {s: n for n, st in t.items() for s in st.series}
     monkeypatch.setattr(solved, "SOLVED", solved.SOLVED | {series})
-    st = build.publish_stage(series, t, owner)
-    shared = t.pop("shared")
-    t[st.name] = st
-    t["shared"] = build.Stage("shared", (), (), (*shared.upstream, st.name), frozen=True)
-    return t
+    return build.stages()
 
 
 @pytest.mark.parametrize("series, owner, height", [("1960", "edition-1960", None),
@@ -670,13 +651,13 @@ def test_a_series_published_from_its_solve_gets_its_own_stage_and_its_edition_ha
     assert build.stage_outs(st) == [f"data/out/{series}/districts/{n}" for n in
                                     ("parcels.fgb", "districts.fgb", "stats.json", "stats.json.inputs.json",
                                      "unknown_codes.json")]
-    # its edition or period keeps its sheets, tiles and heights, and hands it the published files
     outs = build.stage_outs(t[owner])
     assert f"data/work/{series}" in outs and f"data/out/{series}" not in outs
-    assert f"data/out/{series}/{series}.pmtiles" in outs and f"data/out/{series}/review.html" in outs
+    assert f"data/out/{series}/{series}.pmtiles" not in outs and f"data/out/{series}/review.html" not in outs
     assert (f"data/out/{series}/districts/height.parquet" in outs) == bool(height)
     assert not any(o.startswith(f"data/out/{series}/districts/") and "height" not in o for o in outs)
-    assert st.name in t["shared"].upstream
+    assert st.name in t[f"publish-{series}"].upstream
+    assert st.name in t["shared"].upstream and f"publish-{series}" in t["shared"].upstream
     _assert_dvc_accepts(t)
 
 
@@ -694,143 +675,26 @@ def test_needs_prepare_is_false_for_command_stages():
     assert build.needs_prepare(["x"], {"x": st}) is False
 
 
-@pytest.mark.parametrize("build_jobs, workers", [(1, 6), (2, 3), (4, 1), (8, 1)])
-def test_the_warp_stages_a_build_runs_at_once_share_one_budget_of_workers(monkeypatch, build_jobs, workers):
-    monkeypatch.setenv(build.BUILD_JOBS_ENV, str(build_jobs))
-    monkeypatch.setattr(build, "WARP_WORKERS", 6)
-    got = []
-    build.run_stage("warp-1960", run=lambda argv, env: got.append(argv) or (0, ""))
-    assert got == [["warp", "1960", "--jobs", str(workers)]]
+# --- the placement and publishing stages (all 22 series) ------------------------------------------------------
 
-
-# --- the placement's stages (a series placed by the stitch: place.switch.SWITCHED) -----------------------------
-
-NEW = {"frame-model", "find-model", "frame", "streets-1921", "streets-2000-digital-zoning", "place-reference",
-       "publish-1921"}
 TILE_FILES = ("1921.pmtiles", "1921.inputs.json", "1921-paper.pmtiles", "1921-paper.inputs.json",
               "changes.wgs84.geojson", "manifest.json", "review.html")
 
 
-def _blocks(yaml: str) -> dict[str, str]:
-    """dvc.yaml's text per stage, in order"""
-    out, name = {}, None
-    for line in yaml.splitlines(keepends=True):
-        if line.startswith("  ") and not line.startswith("   "):
-            name = line.strip().rstrip(":")
-            out[name] = ""
-        if name:
-            out[name] += line
-    return out
-
-
-def test_with_nothing_switched_the_stage_table_is_todays(monkeypatch):           # design §20 test 8
-    monkeypatch.setattr(switch, "SWITCHED", frozenset())
+def test_every_warp_reads_only_its_own_series_and_sheet_neighbours():
     t = build.stages()
-    assert not NEW & set(t)
-    assert t["warp-1921"] == build.Stage("warp-1921", (), (), ("edition-1921", "refdata"), warp="1921")
-    assert not any(st.alone for st in t.values())
-
-
-def test_every_other_switched_warp_reads_the_crossings_frame_cuts_and_pages_of_the_series_that_sets_the_resolution():
-    # place.switch.WHOLE_FT_SERIES: its rough starts give every other switched series' whole its resolution
-    t, ref = build.stages(), switch.WHOLE_FT_SERIES
-    own = t[f"warp-{ref}"]
-    assert own.upstream[1:] == ("refdata", "frame", f"streets-{ref}", "place-reference")
-    assert own.reads.count(f"data/streets/{ref}") == 1
-    for s in sorted(switch.SWITCHED - {ref}):
+    for s in sorted(SERIES):
         st = t[f"warp-{s}"]
-        assert st.upstream[1:] == ("refdata", "frame", f"streets-{s}", "place-reference", f"streets-{ref}",
-                                   own.upstream[0])
-        assert {f"data/streets/{ref}", f"data/frame/{ref}", f"data/work/{ref}",
-                f"inputs/{ref}/duplicate_scans.csv"} <= set(st.reads)  # its pages: each frame cut is checked by them
-        assert f"data/streets/{ref}" in build.stage_deps(st)
-
-
-def test_switching_1921_adds_the_new_stages_and_changes_only_warp_1921(monkeypatch):
-    monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921"}))
-    on, on_yaml = build.stages(), build.dvc_yaml()
-    monkeypatch.setattr(switch, "SWITCHED", frozenset())
-    off, off_yaml = build.stages(), build.dvc_yaml()
-    assert set(on) - set(off) == NEW and set(off) <= set(on)
-    changed = {"warp-1921", "edition-1921", "shared"}
-    for n in off:
-        if n not in changed:
-            assert (build.stage_deps(on[n]), build.stage_outs(on[n]), build.stage_commands_of(on[n])) == \
-                   (build.stage_deps(off[n]), build.stage_outs(off[n]), build.stage_commands_of(off[n])), n
-    assert on["warp-1921"].command == ("place", "series", "1921")
-    # the edition keeps its deps and hands its published files to publish-1921; shared waits for that stage too
-    assert build.stage_deps(on["edition-1921"]) == build.stage_deps(off["edition-1921"])
-    assert build.stage_outs(off["edition-1921"]) == ["data/work/1921", "data/out/1921"]
-    assert build.stage_commands_of(off["edition-1921"]) == [["run", "--year", "1921"], ["paper", "--year", "1921"],
-                                                            ["districts", "--series", "1921"]]
-    assert on["shared"].upstream == (*off["shared"].upstream, "publish-1921")
-    assert build.stage_deps(on["shared"]) == build.stage_deps(off["shared"])
-    # dvc.yaml: every other stage's text unchanged byte for byte, in the same order (shared's upstream is not in it);
-    # the new block, warp-1921 then publish-1921 last in it, comes after the per-sheet warps and before the solver's
-    # stages
-    a, b = _blocks(on_yaml), _blocks(off_yaml)
-    assert all(a[n] == b[n] for n in b if n not in {"warp-1921", "edition-1921"})
-    assert a["edition-1921"] != b["edition-1921"]
-    assert [n for n in a if n not in NEW | {"warp-1921"}] == [n for n in b if n != "warp-1921"]
-    names = list(a)
-    block = names[names.index("frame-model"):names.index("publish-1921") + 1]
-    assert block == ["frame-model", "find-model", "frame", "streets-1921", "streets-2000-digital-zoning",
-                     "place-reference", "warp-1921", "publish-1921"]
-    assert names.index("warp-2000-digital-su") < names.index("frame-model")
-    assert names.index("publish-1921") < min(names.index(n) for n in names if n.startswith("solver-"))
-
-
-def _pre_switch_code_deps() -> list[str]:
-    """`build._code_deps` as it was before the tile layer read the switch (1f27533 to 089ff13), frozen."""
-    src = config.PIPELINE_DIR / "src" / "sfzmaps"
-    return [f"src/sfzmaps/{p.name}" for p in sorted(src.iterdir()) if p.name not in build.CODE_EXCLUDE]
-
-
-def test_with_nothing_switched_dvc_yaml_differs_from_the_pre_switch_one_only_by_the_switch_line(monkeypatch):
-    # The tile layer reads `place.switch` (where a series' sheets are), so every old-style stage (edition-*,
-    # period-*, today, shared, each per-sheet warp-<S>) tracks place/switch.py, though the rest of `place` stays out of
-    # their code.  What this guards: the old-style stages' code deps (`_code_deps`) against a frozen copy of them as
-    # they were before the switch: with SWITCHED empty, each old-style stanza has exactly the one line
-    # `- src/sfzmaps/place/switch.py` more, after its last code line, so a later addition to their code deps (a new
-    # top-level module, a narrowed CODE_EXCLUDE) fails here.  The other stanzas (the command stages, refdata,
-    # saved-reads) never read `_code_deps`, so their half compares the generator with itself and only checks that the
-    # stanzas and their order line up; it cannot catch a change to them.  (Against the committed pre-plan dvc.yaml,
-    # 1f27533, the command stages whose import closure holds the tile layer, solver-publish*, list place/__init__.py
-    # and place/switch.py besides: their closure, tested below.)
-    monkeypatch.setattr(switch, "SWITCHED", frozenset())
-    now = _blocks(build.dvc_yaml())
-    monkeypatch.setattr(build, "_code_deps", _pre_switch_code_deps)
-    before = _blocks(build.dvc_yaml())
-    assert list(now) == list(before)
-    t = build.stages()
-    old_style = {n for n, st in t.items() if not (st.command or st.refdata or st.recorded or st.saved_reads)}
-    assert old_style == {n for n in t if n.startswith(("edition-", "period-", "warp-"))} | {"today", "shared"}
-    assert {f"warp-{s}" for s in SERIES} <= old_style
-    line = "      - src/sfzmaps/place/switch.py\n"
-    for n in now:
-        if n not in old_style:
-            assert now[n] == before[n], n
-            continue
-        lines = before[n].splitlines(keepends=True)
-        last = max(i for i, x in enumerate(lines) if x.startswith("      - src/sfzmaps/"))
-        assert now[n] == "".join([*lines[:last + 1], line, *lines[last + 1:]]), n
-
-
-def test_every_stage_that_runs_the_tile_layer_tracks_the_switch():
-    # a change to SWITCHED moves where the tile layer reads a series' sheets: every stage listing stitch.py or
-    # manifest.py lists the switch too (the old-style stages through `_code_deps`, the command stages through their
-    # import closure)
-    assert [d for d in build._code_deps() if d.startswith("src/sfzmaps/place/")] == ["src/sfzmaps/place/switch.py"]
-    for n, st in build.stages().items():
-        deps = build.stage_deps(st)
-        if {"src/sfzmaps/stitch.py", "src/sfzmaps/manifest.py"} & set(deps):
-            assert "src/sfzmaps/place/switch.py" in deps, n
+        assert st.upstream[1:] == ("frame", f"streets-{s}", "place-reference")
+        assert {f"data/streets/{s}", f"data/frame/{s}", f"data/work/{s}", "data/placeref",
+                "inputs/page_kinds.csv", "inputs/sheet_neighbours.csv", "../pixi.lock"} <= set(st.reads)
+        for other in sorted(set(SERIES) - {s}):
+            assert f"data/streets/{other}" not in st.reads
 
 
 def test_the_placement_stages_read_and_write_what_their_commands_do():
     t = build.stages()
-    placed = switch.placed_series()
-    assert "1921" in placed and "2000-digital-zoning" in placed
+    placed = tuple(sorted(SERIES))
     fr = t["frame"]
     assert fr.command == ("frame", "--predict-only", *(a for s in placed for a in ("--series", s)))
     assert fr.upstream[0] == "frame-model" and set(fr.upstream[1:]) == {n for n, st in t.items() if st.series}
@@ -841,30 +705,26 @@ def test_the_placement_stages_read_and_write_what_their_commands_do():
     assert st.reads == ("data/find/runs/all-pieces/model.pt", "data/work/1921", "data/frame/1921",
                         "inputs/page_kinds.csv", "inputs/1921/duplicate_scans.csv")
     assert build.stage_outs(st) == ["data/find/runs/all-pieces/sheets/1921", "data/streets/1921"]
-    # 2000 has no duplicate scans file: nothing of its inputs folder is read
     assert not any(r.startswith("inputs/2000-digital-zoning") for r in t["streets-2000-digital-zoning"].reads)
     ref = t["place-reference"]
-    assert ref.upstream == ("refdata", "streets-2000-digital-zoning", "warp-2000-digital-zoning", "period-2000-digital")
+    assert ref.upstream == ("refdata",) and ref.reads == ("data/ref",)
     assert build.stage_outs(ref) == ["data/placeref"]
     w = t["warp-1921"]
-    assert w.upstream == ("edition-1921", "refdata", "frame", "streets-1921", "place-reference")
-    for r in ("data/streets/1921", "data/frame/1921", "data/work/1921", "data/placeref", "inputs/districts.csv",
-              "inputs/print_turns.csv", "inputs/sheet_anchors.csv",
-              "inputs/1921/duplicate_scans.csv", "../pixi.lock"):
+    assert w.upstream == ("edition-1921", "frame", "streets-1921", "place-reference")
+    for r in ("data/streets/1921", "data/frame/1921", "data/work/1921", "data/placeref", "inputs/page_kinds.csv",
+              "inputs/sheet_neighbours.csv", "inputs/1921/duplicate_scans.csv", "../pixi.lock"):
         assert r in w.reads, r
     assert not any(r.startswith("inputs/1921/") and r != "inputs/1921/duplicate_scans.csv" for r in w.reads)
     assert build.stage_outs(w) == ["data/warp/1921", "data/stitch/1921"]
     assert {n for n, s in t.items() if s.alone} == {"frame", *(f"streets-{s}" for s in placed),
-                                                     *(f"warp-{s}" for s in switch.SWITCHED)}
+                                                     *(f"warp-{s}" for s in placed)}
     _assert_dvc_accepts(t)
 
 
-def test_a_build_of_warp_1921_from_a_clean_state_runs_the_placement_and_the_2000_warp_it_is_measured_on():
+def test_a_build_of_warp_1921_from_a_clean_state_needs_no_other_series():
     t = build.stages()
-    # every stage stale (nothing recorded); the recorded models are frozen, recorded only by --force
-    assert build.plan_run(set(t), ["warp-1921"], t) == [
-        "warp-2000-digital-zoning", "frame", "streets-1921", "streets-2000-digital-zoning", "place-reference",
-        "warp-1921"]
+    # every stage stale (nothing recorded); recorded models and editions are frozen
+    assert build.plan_run(set(t), ["warp-1921"], t) == ["frame", "streets-1921", "place-reference", "warp-1921"]
     assert build.plan_run(set(), ["frame-model", "find-model"], t, force=True) == ["frame-model", "find-model"]
 
 
@@ -907,16 +767,16 @@ def test_streets_and_reference_do_not_depend_on_the_stitch_or_the_warp():
     t = build.stages()
     for n in ("streets-1921", "streets-2000-digital-zoning"):
         deps = build.stage_deps(t[n])
-        assert "src/sfzmaps/place/streets.py" in deps and "src/sfzmaps/place/crossings.py" in deps
-        assert not any(p.endswith(("place/stitch.py", "place/whole.py", "sheetwarp/probabilistic.py")) for p in deps)
+        assert "src/sfzmaps/place/streets.py" in deps and "src/sfzmaps/place/data.py" in deps
+        assert not any(p.endswith(("place/warp.py", "place/join.py", "sfzmaps/warp.py")) for p in deps)
     deps = build.stage_deps(t["place-reference"])
-    assert not any(p.endswith(("place/stitch.py", "place/whole.py", "place/stage.py", "place/streets.py"))
+    assert not any(p.endswith(("place/warp.py", "place/join.py", "place/streets.py"))
                    for p in deps)
     # the tile layer and the district readers never run in a placement stage (build.PLACEMENT_NOT_RUN)
     for n in ("streets-1921", "streets-2000-digital-zoning", "place-reference", "warp-1921"):
         deps = build.stage_deps(t[n])
         assert not {"src/sfzmaps/stitch.py", "src/sfzmaps/manifest.py", "src/sfzmaps/districts/sampling.py",
-                    "src/sfzmaps/place/look.py", "src/sfzmaps/place/switch.py"} & set(deps)
+                    "src/sfzmaps/place/look.py"} & set(deps)
 
 
 def _not_run_problems(st: build.Stage) -> list:
@@ -1029,28 +889,18 @@ def test_a_stage_run_alone_has_no_other_stage_beside_it():
     assert spans["a"] or spans["c"] or spans["d"]      # the others still run side by side
 
 
-def test_a_series_both_switched_and_published_from_its_solve_stops_the_stage_table(monkeypatch):
-    from sfzmaps.districts import solved
-    monkeypatch.setattr(solved, "SOLVED", solved.SOLVED | {"1921"})
-    with pytest.raises(ValueError, match="1921 is both placed by the stitch"):
-        build.stages()
-
-
-def test_a_switched_series_stage_runs_its_placement_without_a_share_of_the_warp_workers(monkeypatch):
-    monkeypatch.setenv(build.BUILD_JOBS_ENV, "2")
+def test_warp_stage_runs_place_series_at_zero_dollars():
     got = []
     build.run_stage("warp-1921", run=lambda argv, env: got.append((argv, env["SFZMAPS_MAX_USD"])) or (0, ""))
     assert got == [(["place", "series", "1921"], "0")]
 
 
-# --- publishing a switched series (design §5, `publish-<S>`) ------------------------------------------------------
+# --- publishing every series (`publish-<S>`) ------------------------------------------------------------------
 
 def test_publish_1921_builds_the_tiles_from_data_warp_and_the_edition_keeps_its_reads():
     t = build.stages()
     assert t["publish-1921"].command == ("tiles", "--year", "1921", "--with-paper")
     assert build.stage_outs(t["edition-1921"]) == ["data/work/1921", "data/out/1921/districts"]
-    # the edition: the old pipeline's sheets (what the district readers read) unpublished, no paper re-warp of the old
-    # placement (nothing reads it once switched), the districts without the review page (publish-1921's)
     assert build.stage_commands("edition-1921") == [["run", "--year", "1921", "--no-publish"],
                                                     ["districts", "--series", "1921", "--no-review-page"]]
 
@@ -1059,54 +909,34 @@ def test_publish_1921_reads_the_placement_and_the_sheets_records_and_writes_what
     t = build.stages()
     p = t["publish-1921"]
     assert p.upstream == ("warp-1921", "edition-1921", "refdata") and not (p.frozen or p.alone or p.series)
-    # the placement's rasters and footprints; the old pipeline's sheet records (score.json: the draw order and status;
-    # page.json: the sheet numbers; changes.geojson: the review page's overlay); the sheets' reviews (manifest's
-    # status; 1921 has no page patches); the districts folder (whether the review page links its pmtiles); the parcels
-    # (the review page's blocks); the review page's template; the pinned GDAL tools
-    assert p.reads == ("data/warp/1921", "data/work/1921", "inputs/1921/reviews", "data/out/1921/districts",
-                       "data/ref/parcels.parquet", "src/sfzmaps/templates/review.html", "../pixi.toml", "../pixi.lock")
-    # its code holds the order of the writes and the zooms (reviewpage.publish_series, stitch's MIN_ZOOM/MAX_ZOOM)
+    assert p.reads == ("data/warp/1921", "data/work/1921", "inputs/page_kinds.csv",
+                       "inputs/1921/duplicate_scans.csv", "inputs/1921/reviews",
+                       "data/out/1921/districts", "data/ref/parcels.parquet", "src/sfzmaps/templates/review.html",
+                       "../pixi.toml", "../pixi.lock")
     assert "src/sfzmaps/reviewpage.py" in build.stage_deps(p) and "src/sfzmaps/stitch.py" in build.stage_deps(p)
     assert build.stage_outs(p) == [f"data/out/1921/{f}" for f in TILE_FILES]
     deps = build.stage_deps(p)
-    for f in ("stitch.py", "manifest.py", "reviewpage.py", "tiles.py", "place/switch.py"):
+    for f in ("stitch.py", "manifest.py", "reviewpage.py", "tiles.py"):
         assert f"src/sfzmaps/{f}" in deps, f
-    # no placement code runs in it: of place/, only the switch (where the sheets are)
-    assert [d for d in deps if d.startswith("src/sfzmaps/place/")] == ["src/sfzmaps/place/__init__.py",
-                                                                       "src/sfzmaps/place/switch.py"]
-    # the edition keeps the sheets and the districts; together the two write what the edition wrote alone
+    assert not [d for d in deps if d.startswith("src/sfzmaps/place/")]
     ed = build.stage_outs(t["edition-1921"])
     assert not any(_overlaps(a, b) for a in ed for b in build.stage_outs(p))
     assert "publish-1921" in t["shared"].upstream
     _assert_dvc_accepts(t)
-    # from a clean state, a build of it runs the placement first (the edition and refdata are frozen)
     assert build.plan_run(set(t), ["publish-1921"], t) == [
-        "warp-2000-digital-zoning", "frame", "streets-1921", "streets-2000-digital-zoning", "place-reference",
-        "warp-1921", "publish-1921"]
+        "frame", "streets-1921", "place-reference", "warp-1921", "publish-1921"]
 
 
-def test_a_switched_series_page_patches_are_read_by_its_publish_once_there(tmp_path, monkeypatch):
-    # a patched sheet number (inputs/<S>/pages/<sheet>.json, merged by inputs.page_dict) decides whether a sheet is in
-    # the layers (stitch.layer_sheets): read once the folder exists, as warp-<S> reads it; nothing when it does not
+def test_a_series_page_patches_are_read_by_its_publish_once_there(tmp_path, monkeypatch):
     owner = {"1921": "edition-1921"}
     monkeypatch.setattr(config, "PIPELINE_DIR", tmp_path)
-    assert not any(r.startswith("inputs/") for r in build.publish_tiles_stage("1921", owner).reads)
+    assert [r for r in build.publish_tiles_stage("1921", owner).reads if r.startswith("inputs/")] == ["inputs/page_kinds.csv"]
     (tmp_path / "inputs" / "1921" / "pages").mkdir(parents=True)
     reads = build.publish_tiles_stage("1921", owner).reads
-    assert [r for r in reads if r.startswith("inputs/")] == ["inputs/1921/pages"]
+    assert [r for r in reads if r.startswith("inputs/")] == ["inputs/page_kinds.csv", "inputs/1921/pages"]
 
 
-def test_with_nothing_switched_no_stage_publishes_and_the_edition_publishes_as_before(monkeypatch):
-    monkeypatch.setattr(switch, "SWITCHED", frozenset())
-    t = build.stages()
-    assert not any(n.startswith("publish-") for n in t)
-    assert "publish-1921" not in build.dvc_yaml()
-    assert build.stage_commands_of(t["edition-1921"]) == [["run", "--year", "1921"], ["paper", "--year", "1921"],
-                                                          ["districts", "--series", "1921"]]
-
-
-def test_a_switched_series_edition_runs_without_publishing_and_its_publish_runs_the_tiles_at_zero_dollars(
-        tmp_path, monkeypatch):
+def test_edition_and_publish_run_at_zero_dollars(tmp_path, monkeypatch):
     _stage_env(tmp_path, monkeypatch)
     got = []
     for name in ("edition-1921", "publish-1921"):
@@ -1116,23 +946,39 @@ def test_a_switched_series_edition_runs_without_publishing_and_its_publish_runs_
                    (["tiles", "--year", "1921", "--with-paper"], "0")]
 
 
-def test_a_switched_zoning_series_in_a_period_hands_only_its_tiles_to_its_publish(monkeypatch):
-    # a period's zoning series keeps the read of its heights in districts/ (the period's stage writes it): its publish
-    # stage writes the tiles, manifest and review page only (the series taken out of SOLVED: switched and solved at
-    # once is refused)
-    from sfzmaps.districts import solved
-    s = "1990-1996-zoning"
-    monkeypatch.setattr(switch, "SWITCHED", frozenset({"1921", s}))
-    monkeypatch.setattr(solved, "SOLVED", solved.SOLVED - {s})
+def test_period_hands_all_tiles_to_publish_and_solved_zoning_to_solver_publish():
     t = build.stages()
+    s = "1990-1996-zoning"
     assert build.stage_outs(t[f"publish-{s}"]) == [f"data/out/{s}/{f.replace('1921', s)}" for f in TILE_FILES]
+    assert t[f"publish-{s}"].upstream == (f"warp-{s}", "period-1990-1996", f"solver-publish-{s}", "refdata")
     outs = build.stage_outs(t["period-1990-1996"])
-    assert f"data/out/{s}/districts" in outs and f"data/out/{s}" not in outs
-    # the heights' districts rewrite the zoning series' review page: both without it; the height series' own sheets
-    # are published as before
+    assert f"data/out/{s}/districts/height.parquet" in outs and f"data/out/{s}" not in outs
+    assert "data/work/1990-1996-height" in outs and "data/out/1990-1996-height" not in outs
+    assert "data/work/1990-1996-su" in outs and "data/out/1990-1996-su" not in outs
     assert build.stage_commands_of(t["period-1990-1996"]) == [
-        ["run", "--year", s, "--no-publish"], ["run", "--year", "1990-1996-height"], ["run", "--year", "1990-1996-su"],
-        ["paper", "--year", "1990-1996-height"], ["paper", "--year", "1990-1996-su"],
+        ["run", "--year", s, "--no-publish"], ["run", "--year", "1990-1996-height", "--no-publish"],
+        ["run", "--year", "1990-1996-su", "--no-publish"],
         ["districts", "--series", "1990-1996-height", "--no-review-page"],
         ["districts", "--series", s, "--no-review-page"]]
+    for non_use in ("1990-1996-height", "1990-1996-su"):
+        pub = t[f"publish-{non_use}"]
+        assert pub.upstream == (f"warp-{non_use}", "period-1990-1996", "refdata")
+        assert f"data/out/{non_use}/districts" not in pub.reads
+        assert f"data/out/{non_use}/districts" not in outs
+    # 2000-digital-zoning special case: solver-publish (not solver-publish-2000-digital-zoning)
+    assert t["publish-2000-digital-zoning"].upstream == (
+        "warp-2000-digital-zoning", "period-2000-digital", "solver-publish", "refdata")
+    # today has no scans: no warp-today / publish-today, and keeps data/work/today + data/out/today
+    assert "warp-today" not in t and "publish-today" not in t
+    assert build.stage_outs(t["today"]) == ["data/work/today", "data/out/today"]
+    # multi-layer books declare their extra stitched PMTiles & inputs.json in publish-<S>
+    outs_1972 = build.stage_outs(t["publish-1972"])
+    for layer in ("1972", "1972-height", "1972-su"):
+        for suffix in (".pmtiles", ".inputs.json", "-paper.pmtiles", "-paper.inputs.json"):
+            assert f"data/out/1972/{layer}{suffix}" in outs_1972
+    outs_96su = build.stage_outs(t["publish-1996-2000-su"])
+    for layer in ("1996-2000-su", "1996-2000-pd", "1996-2000-cz"):
+        for suffix in (".pmtiles", ".inputs.json", "-paper.pmtiles", "-paper.inputs.json"):
+            assert f"data/out/1996-2000-su/{layer}{suffix}" in outs_96su
+    assert "inputs/1980/duplicate_scans.csv" in t["publish-1980"].reads
     _assert_dvc_accepts(t)
