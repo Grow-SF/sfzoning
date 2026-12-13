@@ -1,8 +1,9 @@
 # Stitch, then warp once: the placement as pipeline stages (design, 2026-11-28)
 
 This design turns the spike folders into `sfzmaps` stages. Paths are relative to `pipeline/` unless they start with
-`docs/`; `spike:` means `pipeline/scripts/spikes/`. Revised the same day with a builder check's
-findings and the coordinator's rulings.
+`docs/`; `spike:` means `pipeline/scripts/spikes/`. The spike folders named here left the tree in 33663674 and are
+in git history at its parent; `corner-placement` and `street-fingerprint` are also on branch `placement-one-process`.
+Revised the same day with a builder check's findings and the coordinator's rulings.
 
 ## As built (2026-12-01)
 
@@ -167,7 +168,7 @@ Anti-goals:
 - **The pull request** holds only work performed and used. Experiments go to `placement-experiments-archive`.
 
 ### 4. Facts the design rests on, and corrections to the integration map
-These were checked in the code, against the integration recon (a working note, not in git).
+These were checked in the code.
 
 **The finder's training and the 1921 placement.** For 1921 the dependency on `data/warp/1921` is not through lot
 labels: `inputs/find/label_sources.csv` gives 1921 no `lots`.
@@ -429,14 +430,14 @@ Cycles, and how each is broken:
   the warp in overlapping pieces, which is not built yet (this design, §10)."
 - **The device probe** (`whole_run.py:133-152`) is recorded beside it.
 - **Pieces come with the first series that needs them.**
-  - Deferring: no series estimated over 64 GB can be switched until then: 1929-1975, and probably 1980 (recon §10,
-    inferred), and the owner must look at the seams that pieces bring.
+  - Deferring: no series estimated over 64 GB can be switched until then: 1929-1975, and probably 1980 (inferred),
+    and the owner must look at the seams that pieces bring.
   - Building now: code the 1921 result never runs.
 - **Rejected:** a coarser frame. It fits memory but loses resolution.
 
 ### 11. Item 3: the stretch prior
 - **Now.** `data/placeref/stretch.json`, measured by M0's `stretch_spread` (`m0.py:314`) on 2000's current
-  corrections. The spike used 0.0092 (`adaptor.py:44`; `findings.md:28`). Port only that measurement and its sheet
+  corrections. The spike used 0.0092 (`adaptor.py:44`). Port only that measurement and its sheet
   list; the list must not use `measures`, which leaves the branch.
 - `finefit.fine_inputs` takes it as an argument in place of `settings.for_series` (`settings.py:65-105`).
 - It is partly circular (probabilistic.py:95-104).
@@ -453,8 +454,8 @@ Cycles, and how each is broken:
 - A tied but rank-deficient sheet is still refused by name, until Phase 5 (§16).
 
 ### 13. Item 4: hand-picked numbers on the stage path
-Sources: the typed-numbers audit's rows (a working file, not in git) and W1-W31
-(`docs/superpowers/specs/2026-11-28-one-step-placement-design.md` §6.1).
+Sources: an audit of the typed numbers on the stage path, and the list W1-W31 from the one-step placement design
+(§6.1), a draft that was never committed.
 - A replacement in the warp enters as an argument used by the new stage only, with today's value as the default.
 - Each replacement is shown on 1921 and checked on 2000 and the training sheets.
 - "Engineering" means a stop or storage setting whose reaching is recorded and fails the stage.
@@ -503,14 +504,14 @@ Work is not done until every row is replaced, or justified next to the number in
     without his word.
 
 ### 15. Item 5: Bayview (325427), cause first
-What is known (from the stitch-first spike's Task 4 review, a working file outside the repository):
+What is known (from the stitch-first spike's Task 4 review):
 - All 152 of its ties are in the western 30-49% of the page. Its south-east is 2.6-3.9 bend lengths from any tie.
 - Against its stiff start, the stitch turns it +0.199 degrees, scales it -0.70%, and moves it 128 ft at its ties and
   221 ft at the south-east corner. The far side lands 150-260 ft off, beyond the warp's first blur (44 ft).
 - Warped alone from its stiff start, it is right.
 - 204401, 156908 and 333266 reach as far from their ties and are fine. Why this sheet: not established.
 
-Read `spike:spread-from-keypoints-2026-11-28/` and its outputs (`data/place/spread/`, not in git) first: they already tried both of the
+Read `spike:spread-from-keypoints-2026-11-28/` first: it already tried both of the
 owner's ideas, after the warp. That work is not adopted, because it is a second machinery, but its per-block
 measurements are evidence for T6.
 
@@ -658,9 +659,8 @@ Leaves the branch (to `placement-experiments-archive`):
   `test_place_m0.py` (if m0 goes), plus the removed functions' parts of `test_place_start.py` and
   `test_place_finefit.py`.
 
-Untracked, and never in the pull request: `spike:graph-match-2026-11-26/`, `spike:street-continuity-2026-11-26/`,
-and two specs. §13 cites `2026-11-28-one-step-placement-design.md`; ask the coordinator whether to commit it or
-archive it.
+Never committed, and never in the pull request: the graph-match and street-continuity spikes (2026-11-26) and two
+specs, one of them the one-step placement design whose list W1-W31 §13 uses.
 
 ### 20. Item 9: tests
 - **Fixtures.** Synthetic, with numbers from measured sheets. The fixtures may keep the spike's 1921-measured numbers
