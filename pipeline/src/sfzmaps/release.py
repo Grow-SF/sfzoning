@@ -3,8 +3,9 @@
 Checks (tree clean, HEAD is origin/main, DVC data matches dvc.lock), then the GIS downloads export,
 the tile publish and the downloads publish (site/scripts, with the Blob token from the env file
 `ship` uses), then a branch and pull request carrying the files they changed
-(site/lib/published.json, downloads.json, download-versions.json and sheet-numbers.json). Merging
-that PR deploys. All git, gh, node and DVC calls go through `Deps`, so tests inject them.
+(site/lib/published.json, downloads.json, download-versions.json, download-releases.json and
+sheet-numbers.json). Merging that PR deploys. All git, gh, node and DVC calls go through `Deps`,
+so tests inject them.
 """
 from __future__ import annotations
 
@@ -18,7 +19,8 @@ from zoneinfo import ZoneInfo
 from sfzmaps import config, ship
 
 MANIFESTS = ["site/lib/published.json", "site/lib/downloads.json",
-             "site/lib/download-versions.json", "site/lib/sheet-numbers.json"]
+             "site/lib/download-versions.json", "site/lib/download-releases.json",
+             "site/lib/sheet-numbers.json"]
 SCRIPTS = ["publish-tiles.mjs", "publish-downloads.mjs"]
 PR_FOOTER = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
 DVC_STATUS = ["uv", "tool", "run", "--from", "dvc==3.67.1", "dvc", "status", "--json"]

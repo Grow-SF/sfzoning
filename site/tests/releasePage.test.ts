@@ -20,10 +20,10 @@ const urlsOf = (v: ReleaseView): string[] =>
 describe("releaseView", () => {
   const v = releaseView(current, H, M);
 
-  it("counts the committed release: 469 files in 15 editions", () => {
-    expect(v.id).toBe("2026-11-18");
+  it("counts the committed latest release across all 15 editions", () => {
+    expect(v.id).toBe(current.id);
     expect(v.latest).toBe(true);
-    expect(v.totals.files).toBe(469);
+    expect(v.totals.files).toBe(current.names.length);
     expect(v.totals.editions).toBe(15);
     expect(v.editions).toHaveLength(15);
   });
@@ -34,11 +34,13 @@ describe("releaseView", () => {
     expect(first).toEqual(["lots.geojson", "lots.gpkg", "lots.shp"]);
   });
 
-  it("groups 1921's 16 sheets in one row with the current sheet zip and CSV", () => {
+  it("groups 1921's sheets in one row with the current sheet zip and CSV", () => {
     const g = v.editions.find((x) => x.era === "1921")!.rows.find((r) => r.type === "sheets");
     if (g?.type !== "sheets") throw new Error("no sheet group for 1921");
-    expect(g.count).toBe(16);
-    expect(g.sheets).toHaveLength(16);
+    const expected = M.sheets["1921"].items.length;
+    expect(expected).toBeGreaterThan(0);
+    expect(g.count).toBe(expected);
+    expect(g.sheets).toHaveLength(expected);
     expect(g.zipUrl).toBe("/data/files/1921/sfzoning-1921-sheets-latest.zip");
     expect(g.listUrl).toBe("/data/sheets/1921");
   });
