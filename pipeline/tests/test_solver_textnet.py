@@ -1483,7 +1483,7 @@ def test_the_scores_stage_reads_the_model_and_the_test_drawings_with_their_place
     assert [d for d in deps if not d.startswith("src/")] == [
         "pyproject.toml", "uv.lock", "data/solver/text/model.pt",
         *_text_files("data/work", paths.TEXT_TEST_SERIES, ("page.png", "district_labels.json")),
-        *_text_files("data/warp", paths.TEXT_TEST_SERIES, ("transform.json", "correction.npz")),
+        *(f"data/warp/{s}" for s in paths.TEXT_TEST_SERIES),
         "saved-reads/answers/text-on-every-sheet.jsonl.gz"]
     names = list(table)
     assert names.index("solver-text") < names.index("solver-text-scores") < names.index("solver-walls")
