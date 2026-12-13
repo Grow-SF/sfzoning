@@ -108,10 +108,10 @@ export async function uploadedBytesMatch(read, hash, wait = pause) {
 }
 
 /** Every file the site reads that the pipeline can change, by its usual path. */
-function filesToPublish() {
-  const pointer = JSON.parse(readFileSync(path.join(OUT, "shared/districts.json"), "utf8"));
+export function filesToPublish(pointer = JSON.parse(readFileSync(path.join(OUT, "shared/districts.json"), "utf8"))) {
   const series = pointer.eras;
   return [
+    ...series.filter((s) => s !== "today").map((s) => `${s}/${s}-paper.pmtiles`),
     ...series.map((s) => `${s}/districts/stats.json`),
     pointer.archive,
     pointer.table,
