@@ -174,80 +174,21 @@ link `work/` or `out/` between checkouts.
 **Sharing** is [Shipping the cache](#shipping-the-cache): each commit's data and answers on the
 Blob store.
 
-## Shipping the cache
+## Shipping the cache (retired)
 
-Each branch or worktree builds and works locally; nothing leaves the machine until the branch is
-ready to merge. Then `uv run sfzmaps ship` publishes what that commit needs, so `main` (and
-anyone) gets it with `uv run sfzmaps pull` and builds at $0 with nothing to do.
-
-- **What a commit needs**: its processed data (the DVC objects its `dvc.lock` names: `work/`,
-  `out/` and `ref/`), and the vision answers that data was made from. Every artifact made from
-  answers keeps a sidecar, `<artifact>.answers`, listing the answer keys it was made from,
-  written before the artifact and versioned with it. Only live artifacts count (every page's
-  `page.json`, map pages' `labels.json`, each series' district reads, which fold in the legend
-  and district labels they used), so answers from abandoned or superseded experiments never
-  ship.
-- **Shipped objects back public downloads.** The single `dvc/files/md5/…` objects (the large
-  sheets) are also what the site's public sheet downloads link to. Never delete one, and never
-  `dvc gc` them away.
-- **Data packs.** Data objects under 8 MB travel in *data packs*: uncompressed zips of at most
-  256 MB, named by their sha256 (`cache/datapacks/<sha>.zip`). Larger objects are stored alone
-  (`dvc/files/md5/…`). Today that's 13 packs (3.5 GB, about 10,250 objects) plus 204
-  single objects (7 GB), so a fresh `pull` makes 219 requests instead of one per object (about
-  10,450): the manifest, the answer pack, 13 data packs and 204 single objects; measured into an
-  empty DVC cache, it took 11.5 minutes, and `dvc checkout` then took 3 seconds. The shipped
-  manifest (version 2) says which pack holds each small object; an object a pack on `main`
-  already holds keeps that pack, so a ship packs only new small objects.
-- **`sfzmaps ship`** (needs `site/.env.local`, or `SFZMAPS_ENV_FILE=<path>` naming another, e.g.
-  the main checkout's from a worktree; never calls the vision API) refuses a dirty tree or
-  data that doesn't match `dvc.lock`. It uploads the data the Blob store lacks, one new
-  *answer pack* of exactly the needed answers `main` hasn't shipped (a zip named by its sha256,
-  with an index of every answer's sha256), and the full list of needed answers. Then it commits
-  the pack's record (`pipeline/cache-packs/<sha>.json`) and `pipeline/cache-needed.json`: push
-  them with the branch. Uploads come first and records last, and nothing is ever overwritten:
-  every name is the hash of its bytes. Requests stay few: one listing call per 1,000 names,
-  then one file at a time, one request per file up to 100 MB; a larger file goes up with the
-  SDK's multipart upload (`put(..., { multipart: true })`, which `@vercel/blob` 2.8.2 splits
-  into 8 MB parts, sends 8 at once in Node and retries part by part). `--dry-run` says what would upload and how many requests it takes; more than
-  500 need `--yes`. `--repack` (run once, for PR #28) also moved the small objects that older
-  ships stored alone into packs; it shipped 13 packs (3.46 GB) in about 95 requests.
-- **`sfzmaps pull`** applies the packs recorded at this commit (sha-checked, put-if-absent) and
-  fetches the data its `dvc.lock` names that the local DVC cache lacks, then checks it out:
-  each data pack holding a missing object once (4 at a time; every member md5-checked, written
-  atomically, present ones skipped, so an interrupted pull resumes), then single objects (also
-  4 at a time, md5-checked). Commits shipped before data packs (version 1 manifests) still pull, one
-  request per object. Public URLs, no token. (`pull-drive` is the older Drive download.)
-- **The merge gate.** The `Cache shipped` workflow checks every PR touching the pipeline, with
-  public reads only: every recorded pack and needed answer, and every data object (in a data
-  pack `ship` confirmed, or alone), is on the Blob store; no two packs disagree on an answer;
-  and `dvc.lock` matches the code (a commit added after shipping, or a rebase without a
-  rebuild, fails). With GitHub's "require branches
-  to be up to date before merging", the merged tree is exactly the shipped one, so ordinary
-  merge commits work; `git bisect --first-parent` walks the shipped states.
-- **Old artifacts.** A build replays artifacts made before sidecars existed from the cache, at
-  $0, and writes their sidecars without touching them. `uv run sfzmaps answers --baseline`
-  records whatever couldn't be replayed (its answers aren't cached under today's prompt) in
-  `pipeline/cache-baseline.json`, by exact md5, accepted as it is; `--check` lists live
-  artifacts still without a record.
-- **The store's limits.** These settings come from Vercel's Blob docs, not from tests against
-  the store (testing there risks its DDoS protection). Pro rate limits are 4,500 advanced
-  operations a minute (75/s) and 7,200 simple ones (120/s), counted per blob: "Deleting 100
-  blobs in a batch counts as 100 operations, not one." Deletes are free but count as advanced
-  operations. Multipart parts must be at least 5 MB and equal in size except the last, and the
-  docs recommend multipart for files over 100 MB.
-- **Never delete an answer to force a re-read**: packs keep one answer per key. Change the prompt
-  or its context instead (the key changes).
-
-Costs: Blob storage is $0.023/GB-month (about 13 GB of data plus packs); a contributor's first
-full `pull` is about $0.65 at $0.05/GB, then only what changed.
+We no longer ship DVC build caches (`sfzmaps ship`) or gate PRs on `Cache shipped`: all active
+placement, warp, solver, and tiling stages run locally at `$0` via `uv run sfzmaps build`, and
+only final site tiles and `/data` downloads are uploaded to Vercel Blob on release. Historical
+paid vision-answer packs remain in `pipeline/cache-packs/` and can still be restored with
+`uv run sfzmaps pull`.
 
 ## Releasing
 
 `uv run sfzmaps release` does everything public after a merge, in order. It stops at the first
 problem:
 
-1. Checks: the tree is clean, `HEAD` is `origin/main` (after a fetch), DVC data matches
-   `dvc.lock`, and this commit's cache is shipped (the `Cache shipped` workflow's check).
+1. Checks: the tree is clean, `HEAD` is `origin/main` (after a fetch), and DVC data matches
+   `dvc.lock`.
 2. `sfzmaps downloads` (the GIS export).
 3. `site/scripts/publish-tiles.mjs`, then `publish-downloads.mjs`, with the Blob token from
    `site/.env.local` or `SFZMAPS_ENV_FILE`, like `ship`.

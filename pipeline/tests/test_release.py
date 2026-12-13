@@ -9,11 +9,11 @@ SHA = "a" * 40
 
 class Fake:
     """Injected git / node / gh / dvc; records calls."""
-    def __init__(self, dirty="", head=SHA, main=SHA, shipped=(), changed=" M site/lib/downloads.json",
+    def __init__(self, dirty="", head=SHA, main=SHA, changed=" M site/lib/downloads.json",
                  dvc=(0, "{}"), git_fail=None, gh=None, env_ok=True, bad_tools=(), downloads_error=None):
         self.git_fail, self.gh, self.env_ok = git_fail or {}, gh, env_ok
         self.bad_tools, self.downloads_error = list(bad_tools), downloads_error
-        self.dirty, self.head, self.main, self.shipped, self.changed, self.dvc = dirty, head, main, shipped, changed, dvc
+        self.dirty, self.head, self.main, self.changed, self.dvc = dirty, head, main, changed, dvc
         self.git_calls, self.node_calls, self.run_calls, self.out, self.downloads_calls = [], [], [], [], 0
 
     def git(self, *a):
@@ -53,7 +53,7 @@ class Fake:
             if self.downloads_error:
                 raise self.downloads_error
             return {}
-        return release.Deps(git=self.git, node=self.node, run=self.run, check_shipped=lambda s: list(self.shipped),
+        return release.Deps(git=self.git, node=self.node, run=self.run,
                             downloads=dl, env_file=self._env, today=lambda: "2026-11-04", echo=self.out.append,
                             toolchain=lambda: list(self.bad_tools))
 
@@ -78,13 +78,6 @@ def test_release_stops_when_not_at_origin_main():
         release.release(d=f.deps())
     assert ("fetch", "origin", "main") in f.git_calls
     assert f.node_calls == []
-
-
-def test_release_stops_when_cache_not_shipped():
-    f = Fake(shipped=["answer pack abc wasn't confirmed"])
-    with pytest.raises(release.ReleaseError, match="wasn't confirmed"):
-        release.release(d=f.deps())
-    assert f.node_calls == [] and f.downloads_calls == 0
 
 
 def test_release_stops_when_dvc_data_differs():
