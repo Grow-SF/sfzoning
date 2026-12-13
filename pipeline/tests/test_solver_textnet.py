@@ -1796,3 +1796,14 @@ def test_the_text_reader_command_runs_its_stage(monkeypatch):
         assert said in res.output
     assert runner.invoke(cli.app, ["solver", "text-reader", "--device", "cuda"]).exit_code != 0
     assert got == ["cpu"]
+
+
+def test_scores_and_reader_stages_skip_unplaced_sheets_without_transform(maps):
+    # Dropping the older map's transform.json simulates an unplaced duplicate/maps=2/ssd page in TEXT_SHEETS
+    (data.warp_dir(OLD_SHEET, OLD) / "transform.json").unlink()
+    for loader in (score_stage._load_placed_sheets, reader_stage._load_placed_sheets):
+        kept = loader([paths.SERIES, OLD])
+        assert [(sd.series, sd.sheet) for sd in kept] == [(paths.SERIES, SHEET)]
+        assert kept[0].ft_per_px == pytest.approx(4.0) and kept[0].world.size > 0
+        with pytest.raises(FileNotFoundError, match="no placed sheets"):
+            loader([OLD])
