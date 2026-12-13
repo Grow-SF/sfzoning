@@ -2,8 +2,8 @@
 
 An overnight investigation of the 44 incidents of 20+ lots in the solve `final` (5,114 of its 7,100 wrong lots).
 Investigation only: no solver code, input or stage output changed. Scripts are in `pipeline/scripts/incidents/`
-(commits 01368b8, 59e1903, 64f737e, e144830, 2c5e55b, 48bfe4c, made on a branch that was not pushed). They write
-their outputs to `pipeline/data/solver/experiments/incidents-*`, which is not in git. Where a diagnosis and its
+(commits 01368b8, 59e1903, 64f737e, e144830, 2c5e55b, 48bfe4c, made on a branch that was not pushed); they remake
+its measurements and pictures. Where a diagnosis and its
 adversarial check differ, this note uses the check.
 
 ## The answer
@@ -217,4 +217,4 @@ score on the owner's 717 answers, runs after it and was not in when this note wa
 The investigation's reports and rulings (the census, search, walls and placement reports and their adversarial
 checks) were working files, not kept in the repository. The scripts in `pipeline/scripts/incidents/` remake the
 measurements: `census.py` the census (`incidents.json`), `search_summary.py` the search summary, `walls_compare.py`
-and `placement_labels.py` the walls and placement measures, each into `pipeline/data/solver/experiments/incidents-*/`.
+and `placement_labels.py` the walls and placement measures.

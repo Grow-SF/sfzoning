@@ -95,7 +95,7 @@ The labels the solve reads are still five saved LLM reads per print (prints.py, 
     height of, loses its disc. The rest keep a disc of q99/2 of the code-word lengths (84 px). On the 2000 map, 58 of
     1,653 points keep one.
   - **Size.** It makes 24% of the in-box ink unknown on the 2000 map: codes 26%, block numbers 9%, street names 25%,
-    other 29% (`experiments/textlines/labels_rule.json`).
+    other 29%.
   - **Status.** It is off by default (the shipped stages use "boxes"), and the rule written in advance did not adopt
     it (section 10).
 

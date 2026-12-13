@@ -6,8 +6,7 @@
   powers, then red team & correct the plan, then proceed with implementation of this text reader improvement."
 - **Checked by:**
   - a builder check (six questions; answered here as "my call");
-  - a red team: `pipeline/data/solver/experiments/redteam-text-vs-line/findings.md`, F1-F12, with scripts in
-    `pipeline/scripts/spikes/redteam_text_vs_line/`.
+  - a red team (findings F1-F12), with scripts in `pipeline/scripts/spikes/redteam_text_vs_line/`.
 - **This version is the corrected one.** The first draft's gate would have rejected a detector that fixed the
   owner's RM-2 case (F1).
 - **The owner reviews this in the morning.**

@@ -124,8 +124,7 @@ On 11-18 the owner reversed that for this release.
 ## 5. The headline table
 
 All 699 answered code labels, each quarter read by a detector and a reader that never saw it, seed 0. Intervals
-resample whole blocks. Sources: each run's `vs_*.json`, which `scripts/wordread/run_detector.py` writes under
-`pipeline/data/solver/experiments/wordread/detector/runs/` (not in git).
+resample whole blocks. Sources: each run's `vs_*.json`, which `scripts/wordread/run_detector.py` writes.
 
 "Today" is the shipped stages: `solver-boxes` read by the text reader.
 
@@ -263,7 +262,7 @@ Results: `docs/research/joint-solver/notes/2026-11-16-search-move-and-reader-spi
 - **Idea.** Can the zoning-trained detector and reader read height labels?
 - **Result.** The detector and S3 boxes found 218 of 221 saved height labels; the reader read 2 (8% with a height
   grammar). It never saw "NN-X" or "OS", and read "OS" upside down as "SO". Outputs
-  by `scripts/spikes/heights_spike.py`, into `pipeline/data/solver/experiments/spike-heights/` (not in git).
+  by `scripts/spikes/heights_spike.py`.
 - **Verdict.** Not pursued; heights ship as published.
 
 #### The text reader's labels, T0-T3 (11-16 21:00 to 11-17 01:26)
@@ -286,8 +285,7 @@ Results: `docs/research/joint-solver/notes/2026-11-16-search-move-and-reader-spi
 
 - **Idea.** Test the T2 implementer's guess that the held-out detectors over-call line ink because of the
   328-pixel unknown disc, before retraining (the owner's "do the cheap test").
-- **Built.** `scripts/spikes/detector_overcall.py` (ba36061); it writes its
-  results to `pipeline/data/solver/experiments/detector-overcall/` (not in git); the root-cause note
+- **Built.** `scripts/spikes/detector_overcall.py` (ba36061), which remakes its results; the root-cause note
   `docs/research/joint-solver/notes/2026-11-16-text-target-root-cause.md` (dc32995); the literature note
   `2026-11-16-text-graphics-separation-literature.md`.
 - **Result.** Non-text line ink called text: 31% inside the discs for the held-out detectors, 0.1-0.3% for 30-pixel
@@ -322,7 +320,7 @@ Results: `docs/research/joint-solver/notes/2026-11-17-text-vs-line-results.md`.
 
 - **Idea.** Trace our pipeline and the best published methods step by step, and list what we miss.
 - **Built.** Notes `2026-11-17-our-text-pipeline-trace.md`, `2026-11-17-text-detectors-traced.md`,
-  `2026-11-17-map-text-approaches-traced.md` (bf5723d); the report https://claude.ai/artifact/BAGwr4yy8Bfsf1pqWVvVhC.
+  `2026-11-17-map-text-approaches-traced.md` (bf5723d); a comparison report drawn from them.
 - **Result.** No published method forms words from connected ink; the box step cost about 49 points of reading
   (96% at Terra's boxes against 48% at ours); the reader had only practised on good boxes; the map's geography was
   unused.
@@ -360,8 +358,8 @@ Every item was to be screened on NE at two seeds and kept by a rule written befo
   Mission St). Red = ink called text; outlines = our boxes; green / purple = our reading agrees / differs from
   Terra's; yellow = Terra words we missed, with a reason.
 - **Result.** On p07: Terra 1,106 words, ours 995, matched 447, missed 659. Miss reasons: merged with another word
-  293, below the level 156, wrong size 116, outside the map 64, split 18, merged into a line 12. Published
-  https://claude.ai/artifact/Ckx4CuXsFwgne4TsNkzJEN.
+  293, below the level 156, wrong size 116, outside the map 64, split 18, merged into a line 12. Published as a
+  review page.
 - **Verdict.** Done. **Lesson.** Merging words was the top cause from the first page, and stayed so.
 
 #### Task 3: reader crops from our own boxes, sloppy crops, masking
@@ -375,7 +373,7 @@ Every item was to be screened on NE at two seeds and kept by a rule written befo
 
 #### Task 4: the reader experiments (item 3)
 
-- **Built.** `scripts/wordread/run_reader.py` (92b0c40). Outputs `experiments/wordread/runs/{base,a}-ne-s{0,1}/`.
+- **Built.** `scripts/wordread/run_reader.py` (92b0c40), which remakes the runs `{base,a}-ne-s{0,1}`.
 - **Measure.** NE's 285 code labels on today's boxes, two seeds.
 - **Result.** Base 0.316 (mean of seeds), arm (a) 0.333; paired +0.0175 [-0.012, +0.048]. Reading at Terra's boxes
   was unchanged.
@@ -503,8 +501,8 @@ Every item was to be screened on NE at two seeds and kept by a rule written befo
 ### 6.3 End to end, 11-17 evening
 
 After "you absolutely should have validated the ideas before spending 8 hours on them", the ruling was end to end
-first: new boxes into today's reader into the headline, before any more polish. Every run below wrote to
-`pipeline/data/solver/experiments/wordread/detector/runs/` (not in git).
+first: new boxes into today's reader into the headline, before any more polish. `scripts/wordread/run_detector.py`
+made every run below.
 
 #### crude-map
 
@@ -513,7 +511,7 @@ first: new boxes into today's reader into the headline, before any more polish. 
 - **Built.** `run_detector.py crude` (658d390). 3 minutes for NE.
 - **Result.** NE 142/285 = 49.8% against 92 (+17.5 pt [+11.3, +23.9]). All quarters 343/699 = 49.1% (+8.2 pt
   [+3.7, +12.6]). Outside NE, patches merged more words than today's boxes (no tags to split them). On p07 the owner's
-  labels went 46 to 71 of 122. Page https://claude.ai/artifact/2xzg3uJiXy9xxN7botpGmf (v1 NE, v2 whole sheet).
+  labels went 46 to 71 of 122. Shown on the Mission review page (v1 NE, v2 whole sheet).
 - **Verdict.** Kept as the base. **Lesson.** The first end-to-end number, after a day of parts, was the biggest gain
   of the day.
 
@@ -555,8 +553,8 @@ first: new boxes into today's reader into the headline, before any more polish. 
 - **Built.** `run_detector.py crude --kind map` (2661bf3).
 - **Result.** 414/699 = 59.2% [55.5, 63.1]; +18.3 pt against today, +10.2 pt against crude-map, every quarter up.
   Merged boxes against Terra fell from 1,588 to 446; the cost is fragments where the kind flickers (80,834 boxes,
-  mostly read as empty). The kind agrees with Terra's on 78% of word ink. On p07: 79 of 122. Page v3 at
-  https://claude.ai/artifact/2xzg3uJiXy9xxN7botpGmf.
+  mostly read as empty). The kind agrees with Terra's on 78% of word ink. On p07: 79 of 122. Shown as v3 on the
+  Mission review page.
 - **Verdict.** The best version. Proposed next (not run): the reader retrained on crude-kind's boxes.
 - **Lesson.** The second simple use of an output the detector already had gave the second big gain.
 
@@ -565,8 +563,8 @@ first: new boxes into today's reader into the headline, before any more polish. 
 - **Idea.** The owner judges by looking at boxes on the map, on a phone; the page must be usable.
 - **Built.** `wordread/review.py` rewritten (ae1d18e): a calm default (grey ink, boxes as thin outlines coloured by
   kind), layer chips, upright readings that avoid each other, tap for details in a bottom sheet, a navigator through
-  the wrong labels with their causes, versions as a segmented control. Numbers byte-identical. Published v4 at
-  https://claude.ai/artifact/2xzg3uJiXy9xxN7botpGmf; learned-links later added as a fourth version.
+  the wrong labels with their causes, versions as a segmented control. Numbers byte-identical. Published as v4 of
+  the Mission review page; learned-links later added as a fourth version.
 - **Verdict.** Done. **Lesson.** Every result needs its map page, and the page must work on a phone.
 
 #### Learned links and the boundary diagnostic
@@ -576,7 +574,7 @@ first: new boxes into today's reader into the headline, before any more polish. 
   components.
 - **Built.** `scripts/wordread/links.py`, `run_detector.py crude --links`, `tests/test_wordread_links.py` (e24aa90).
   Each fold's MLP trained on the other three quarters (37.95 M same pairs, 2.36 M different, 120,820 of them between
-  two words). Outputs `experiments/wordread/detector/links/`.
+  two words).
 - **Result.** Held out, the MLP called same pairs right about 79% and different pairs about 85% (balanced). With the
   measured prior (+2.8 log odds) it cut only 1-2% of word-word pairs. End to end 351/699 = 50.2%, -9.0 pt [-12.0,
   -6.1] against crude-kind; merged stayed the top cause (221 of 348 wrong).
@@ -592,8 +590,8 @@ first: new boxes into today's reader into the headline, before any more polish. 
 ## 7. Why the best version still gets labels wrong: the five-way causes
 
 Each wrong label is put in one cause by Terra's words and their ink inside the box at the label's point
-(`scripts/wordread/label_causes.py`; a box "holds" a word when more than half its ink is inside). It writes
-`pipeline/data/solver/experiments/wordread/causes/` (not in git); page https://claude.ai/artifact/SC6Ut8UjjpNSVHR6iBANLk.
+(`scripts/wordread/label_causes.py`; a box "holds" a word when more than half its ink is inside), which also drew a
+review page of the causes.
 
 | Cause | Today | Map | Kind | Links |
 |---|---|---|---|---|
@@ -728,10 +726,9 @@ named in its file name.
   scan (`2026-11-16-text-pipeline-from-the-scan-design.md`), search move and reader spikes, text reader labels and
   publish, text detector text vs line, map text fields way.
 
-### Results (not in git)
+### Results
 
-The runs wrote their results under `pipeline/data/solver/experiments/`, which is not in git. The scripts that write
-them are in the repository:
+The scripts in the repository remake the runs' results:
 
 | Scripts | What they write |
 |---|---|
@@ -742,23 +739,16 @@ them are in the repository:
 | `pipeline/scripts/textlines/` | Text vs line: runs, baselines, panels |
 | `pipeline/scripts/spikes/` | The spikes S0-S3, heights and the detector over-call |
 
-The progress page is among the published pages below; its source, this note as a phone-readable page and the solve
-before T1 (the saved-reads baseline, 4,543 wrong lots) were kept with the results.
+The solve before T1 is the saved-reads baseline (4,543 wrong lots).
 
 Stage outputs: `pipeline/data/solver/text/` (`solver-text`), `text-reader/` (the four held-out detectors),
 `boxes/`, `text-crops/`, `text-train/`, `text-read/` (the text reader).
 
 ### Published pages
 
-- Mission review, crude-kind with four versions: https://claude.ai/artifact/2xzg3uJiXy9xxN7botpGmf
-- Causes: https://claude.ai/artifact/SC6Ut8UjjpNSVHR6iBANLk
-- Progress: https://claude.ai/artifact/PnbodJhmTTyTJjPKXgKzfE
-- Comparison report: https://claude.ai/artifact/BAGwr4yy8Bfsf1pqWVvVhC
-- Text-vs-line morning report: https://claude.ai/artifact/9GPpC6Y7ZvE3LAH7AyVNZU
-- Baseline review (today's boxes): https://claude.ai/artifact/Ckx4CuXsFwgne4TsNkzJEN
-- Word-heads preview: https://claude.ai/artifact/SqpLkTJ1rRtfR2Uwt2RH9g; pack preliminary:
-  https://claude.ai/artifact/VQra75hKcAEdMJBquyy6x3; the agreed mockup:
-  https://claude.ai/artifact/2ytdcmDwbya7t72JMTxg5F
+The work was shown on review pages: the Mission review (crude-kind with four versions), the causes, the progress
+page, the comparison report, the text-vs-line morning report, the baseline review (today's boxes), the word-heads
+preview, the pack preliminary and the agreed mockup.
 
 ### What is reusable
 

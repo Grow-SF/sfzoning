@@ -2,8 +2,8 @@
 
 The plan is `docs/superpowers/plans/2026-11-17-text-detector-text-vs-line.md` (Task 7) and the spec is
 `docs/superpowers/specs/2026-11-17-text-detector-text-vs-line-design.md`. The verdicts come from
-`pipeline/scripts/textlines/decide.py`; its rule was written before the runs. Run outputs are in
-`pipeline/data/solver/experiments/textlines/` and are not committed. Cost: $0, with no LLM calls.
+`pipeline/scripts/textlines/decide.py`; its rule was written before the runs. The scripts in
+`pipeline/scripts/textlines/` remake the run outputs. Cost: $0, with no LLM calls.
 
 ## Summary for the owner
 
@@ -317,8 +317,7 @@ Reading:
 
 ## Pictures
 
-The scripts in `pipeline/scripts/textlines/` draw them into `pipeline/data/solver/experiments/textlines/`, which is
-not in git.
+The scripts in `pipeline/scripts/textlines/` draw them.
 - Panels, one per run (control-ne s0-s2, composites-ne s0-s2, control-sw s0): `variant.py`.
 
   Each panel shows the run, r328 and the old quarter model.
