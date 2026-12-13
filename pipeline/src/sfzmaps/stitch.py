@@ -1,10 +1,10 @@
 """Stitch a series' warped sheets into one VRT (overlaps resolved by sheet quality).
 
 Paper is transparent, so overlapping sheets would show both sheets' ink.  Every sheet gets a
-cutline: its footprint (warped.footprint.geojson written by warp.warp_sheet: the neatline
-interior minus mask boxes, EPSG:2227; the raster bounds when that file is missing) minus the
-union of the footprints of all higher-priority sheets (draw_order: passed over needs_review,
-then lower holdout_p50_ft on top).  A sheet that overlaps a higher-priority one is re-warped
+cutline: its footprint (warped.footprint.geojson written by warp.warp_sheet: the inked content
+inside the frame finder's kept region, EPSG:2227; the raster bounds when that file is missing)
+minus the union of the footprints of all higher-priority sheets (draw_order: passed over
+needs_review, then lower holdout_p50_ft on top).  A sheet that overlaps a higher-priority one is re-warped
 with `gdalwarp -cutline` onto its own pixel grid (nearest neighbour, so no resampling) into
 OUT_DIR/<series>/cut/<sheet>.tif; the others are used as they are.  The VRT lists the
 resulting rasters in draw order, so it also stays correct if a cutline is imperfect.
@@ -56,9 +56,9 @@ def load_scores(series: str) -> dict[str, SheetScore]:
 # Paper mode: a lower sheet runs this far under the sheet above it, so footprint tracing
 # error (traced at most FOOTPRINT_MAX_PX wide, ~25 ft per step) never opens a gap between them.
 PAPER_OVERLAP_FT = 25.0
-# Paper mode: plain paper drawn under every sheet, filling the gaps between sheets narrower than
-# this many source px (each sheet's border band, warp.NEATLINE_INSET_PX, is cut on both sides
-# of a shared neatline).  It is underneath, so it never covers a sheet's ink.
+# Paper mode: plain paper drawn under every sheet, filling narrow gaps between abutting sheets
+# where the frame cut trims each side of a shared border.  It is underneath, so it never covers
+# a sheet's ink.
 PAPER_BACKING_GAP_PX = 70
 # The zoom levels a published layer is tiled at (display: which zoom levels the site is served; they set the tiles'
 # bytes, never a sheet's placement).  The defaults of `publish_layer`, `reviewpage.publish_series` and the CLI's
@@ -97,9 +97,7 @@ def footprint(series: str, sheet_id: str, paper: bool = False, *, root: Path):
     try:
         feats = json.loads(fp.read_text())["features"]
         from shapely.ops import unary_union
-        g = unary_union([shape(f["geometry"]) for f in feats])
-        if not g.is_empty:
-            return g
+        return unary_union([shape(f["geometry"]) for f in feats])
     except (OSError, ValueError, KeyError):
         pass
     import rasterio

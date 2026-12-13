@@ -105,11 +105,19 @@ def test_classify_thumbnail_max_1024(tmp_path):
     assert info.mask_boxes == [Box(x0=0, y0=0, x1=2000, y1=1000)]
 
 
-def test_exclusion_mask_includes_boxes(tmp_path):
-    a = np.full((200, 300), 255, np.uint8)
-    info = PageInfo(kind="map", mask_boxes=[Box(x0=10, y0=20, x1=50, y1=60)])
-    m = reading.exclusion_mask(a, info)
+def test_frame_outside_reads_cut_and_checks_shape(tmp_path, monkeypatch):
+    monkeypatch.setattr(reading.config, "DATA_DIR", tmp_path / "data")
+    out = np.zeros((200, 300), np.uint8)
+    out[20:60, 10:50] = 255
+    f = tmp_path / "data" / "frame" / "1960" / "s1" / "outside.png"
+    f.parent.mkdir(parents=True)
+    cv2.imwrite(str(f), out)
+    m = reading.frame_outside("1960", "s1", (200, 300))
     assert m[30, 20] and not m[100, 200]
+    with pytest.raises(ValueError, match="expected"):
+        reading.frame_outside("1960", "s1", (201, 300))
+    with pytest.raises(FileNotFoundError, match="sfzmaps build frame"):
+        reading.frame_outside("1960", "missing")
 
 
 def test_calibrate_picks_smallest_adequate_scale(tmp_path):

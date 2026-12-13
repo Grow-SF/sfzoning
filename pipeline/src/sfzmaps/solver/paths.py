@@ -26,8 +26,7 @@ SHEETS_2000 = tuple(f"{SERIES_2000}-p{i:02d}" for i in range(1, 14))
 # solve (TABLE_SCORED_SERIES; `scripts/all_years/score_series.py`, on the 2000 map's paths).
 TABLE_SERIES = (SERIES_2000,)
 TABLE_SCORED_SERIES = (SERIES_2000, "1996-2000-zoning")
-# The series printed on the 2000 drawing's sheets (the same frame and layout): their crop is the printed frame
-# (`frame.find_frame`); every other series' is its neatline interior as the warp finds it (`page.sheet_crop`).
+# The series printed on the 2000 drawing's sheets (the same pen width and code spelling, used by `transfer`).
 FRAME_SERIES = (SERIES_2000, "2000-digital-height", "2000-digital-su", "1996-2000-zoning", "1996-2000-height",
                 "1996-2000-su", "1990-1996-zoning", "1990-1996-height", "1990-1996-su", "1980-1990-zoning",
                 "1980-1990-height", "1980-1990-su")

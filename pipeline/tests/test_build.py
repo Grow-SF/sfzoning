@@ -424,6 +424,16 @@ def test_the_page_and_the_lots_read_only_the_inputs_file_they_use():
         inputs = [d for d in build.stage_deps(t[name]) if d.startswith("inputs/")]
         # a README, PROVENANCE.md or the table's by-eye corrections (read only in scoring) rerun nothing
         assert inputs == [f"inputs/{used}"], name
+    # solver-page and solver-page-<S> both depend on the frame cut, never legacy frame.py / sheetcrop.py / inputs/<S>
+    assert set(t["solver-page"].upstream) == {"frame", "warp-2000-digital-zoning"}
+    deps_2000 = build.stage_deps(t["solver-page"])
+    assert "data/frame/2000-digital-zoning" in deps_2000
+    assert not any(d.endswith(("solver/frame.py", "solver/sheetcrop.py")) for d in deps_2000)
+    assert set(t["solver-page-1960"].upstream) == {"frame", "warp-1960"}
+    deps_1960 = build.stage_deps(t["solver-page-1960"])
+    assert "data/frame/1960" in deps_1960
+    assert not any(d.startswith("inputs/") or d.endswith(("solver/frame.py", "solver/sheetcrop.py")) for d in deps_1960)
+    assert not any(d.startswith("inputs/") for d in build.stage_deps(t["solver-walls-1960"]))
 
 
 def test_the_walls_read_what_build_walls_reads_and_follow_the_one_detector():
@@ -438,7 +448,7 @@ def test_the_walls_read_what_build_walls_reads_and_follow_the_one_detector():
               "data/warp/2000-digital-zoning", "src/sfzmaps/solver/walls.py", "src/sfzmaps/solver/wallevidence.py",
               "src/sfzmaps/solver/textgrid.py"):
         assert d in deps, d
-    assert [d for d in deps if d.startswith("inputs/")] == ["inputs/merged-page/2000-digital-zoning.json"]
+    assert [d for d in deps if d.startswith("inputs/")] == []
     # the held-out detectors' chance is an experiment's (`walls --chance held-out`), never the stage's
     assert "solver-text-reader" not in st.upstream and not any("text-reader" in d for d in deps)
     # not the prints' table, the detector's weights or scores, the rest of the labels, or the solve's code; of the

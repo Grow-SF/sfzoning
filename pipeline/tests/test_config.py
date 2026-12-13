@@ -41,6 +41,7 @@ def test_estimate_includes_prompt_text_tokens(tmp_path, monkeypatch):
 
     png = tmp_path / "page.png"
     cv2.imwrite(str(png), np.full((600, 600), 255, np.uint8))
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(pages, "discover", lambda: [Page("1948", "1", png, None)])
     monkeypatch.setattr(cli, "_page_png", lambda page: png)
     monkeypatch.setattr(llm, "is_cached", lambda *a: False)
