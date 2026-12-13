@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3 (`zipfile`, `hashlib`), the existing node scripts `site/scripts/blob-list.mjs` and `blob-put.mjs`, DVC 3.67.1, pytest.
 
-**Spec:** None. The owner's words: "I thought we were doing option 2 from the beginning. at no point did you tell me it'd be thousands of small files. You only told me it'd be large zip files." Also memory `minimize-remote-requests`: "If 7 requests would get all the data, you should have made 7 requests."
+**Spec:** None. The owner's words: "I thought we were doing option 2 from the beginning. at no point did you tell me it'd be thousands of small files. You only told me it'd be large zip files." Also the standing rule on remote requests: "If 7 requests would get all the data, you should have made 7 requests."
 
 ## Measured now (this worktree's dvc.lock, PR #28)
 

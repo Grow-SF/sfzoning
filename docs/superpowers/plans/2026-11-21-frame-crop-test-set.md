@@ -276,7 +276,7 @@ cannot be fixed in the fit.
   - two each from 1921, 1929, 1935 and 1948 that have a compass rose drawn over the map and a section badge;
   - two from the 1980–1990 special-use series with the small block that was missed on test sheet p05.
 
-  Drawn by agents with a written brief (a working file outside the repository), pointed at
+  Drawn by agents with a written brief, pointed at
   the training folder. The controller checks each against its scan.
 - [ ] **Step 3: Commit the labels.** Then `sfzmaps frame --dev` (budget: 18 minutes, the model is refitted). Report
   the per-box table before | after.
