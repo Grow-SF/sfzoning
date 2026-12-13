@@ -18,7 +18,7 @@ labels   per incident (default IDS: the incidents whose cheapest right answer th
          under its text box, its placement options (lot, table code, solved code, right code, chance), its far-side
          lot, the placement fit's answer for it (a hand move, the table's, none), the hand rows of label_fixes.csv
          within MATCH_PX of it, the pen strokes starting at it, the owner's code-check answer and the code reader's
-         saved posterior (CODEREADER_RECORDS, its top three).  A rule classes each charge (CLASSES).  Writes
+         saved posterior (CODEREADER_RECORDS under --codereader-dir, its top three).  A rule classes each charge (CLASSES).  Writes
          OUT/labels.json and OUT/labels.txt.
 picture  the incident's placement at 2x the grid: page ink grey, the table's borders green and the solve's blue, the
          incident's lots yellow and the rest of its changed set orange; each label's options as arrows from its text
@@ -45,6 +45,10 @@ affected every walled area (or solved district, --unit district) of a quarter ho
 street   every label printed in a street, city-wide: how often its top reading is the table code of the lot under its
          text (side A), of its far-side lot (side B), of both, of neither.
 
+--codereader-dir DIR (before the command) names the pre-fix code reader's Task 3 folder (full_cpu8.records,
+prior.json, labs.pkl); the original runs read it from a local scratch folder.  Without it the code reader's
+posterior is left out, as when those files are gone.
+
 Reads only; writes into data/solver/experiments/incidents-placement/.  CPU, one thread."""
 import argparse
 import csv
@@ -53,6 +57,7 @@ import math
 import pickle
 from collections import Counter, defaultdict
 from dataclasses import replace
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -73,11 +78,10 @@ from sfzmaps.solver.trust import load_prints
 OUT = runs.EXPERIMENTS_DIR / "incidents-placement"
 IDS = (5, 10, 11, 19, 20, 24, 25, 26, 27, 28, 30, 31, 32, 35, 40, 42)
 SHOW = 0.05                 # a label is listed when it moves the energy by at least this (either way)
-SCRATCH = ("/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/eb18d2fc-e22a-48a6-afbc-57c31cd3e134/scratchpad/"
-           "codereader/task3/")
-CODEREADER_RECORDS = SCRATCH + "full_cpu8.records"   # the pre-fix code reader's full run (evidence per label)
-CODEREADER_PRIOR = SCRATCH + "prior.json"
-CODEREADER_LABELS = SCRATCH + "labs.pkl"             # its labels: crops, every read, the owner's answers
+CODEREADER_DIR: Path | None = None                  # the pre-fix code reader's Task 3 folder (--codereader-dir)
+CODEREADER_RECORDS = "full_cpu8.records"            # the pre-fix code reader's full run (evidence per label)
+CODEREADER_PRIOR = "prior.json"
+CODEREADER_LABELS = "labs.pkl"                      # its labels: crops, every read, the owner's answers
 NONE_MASS, OTHER_MASS = 0.02, 0.03                   # posterior.py's defaults at that run
 READ_NAMES = (("sol", "sol_code"), ("terra", "terra_code"), ("third", "third_code"), ("recheck", "recheck_code"),
               ("turned", "turned_code"))
@@ -113,15 +117,17 @@ class _Unpickler(pickle.Unpickler):
 
 def codereader() -> tuple[dict, dict]:
     """(print index -> the code reader's label: crop, reads, the owner's answer), (print index -> posterior over
-    codes, "none", "other"), from the pre-fix run's saved records; empty when they are gone."""
+    codes, "none", "other"), from the pre-fix run's saved records; empty when they are gone or not named."""
+    if CODEREADER_DIR is None:
+        return {}, {}
     try:
-        labs = _Unpickler(open(CODEREADER_LABELS, "rb")).load()
-        prior = json.loads(open(CODEREADER_PRIOR).read())
+        labs = _Unpickler(open(CODEREADER_DIR / CODEREADER_LABELS, "rb")).load()
+        prior = json.loads(open(CODEREADER_DIR / CODEREADER_PRIOR).read())
     except FileNotFoundError:
         return {}, {}
     by_index = {lab.index: lab for lab in labs if lab.index >= 0}
     post = {}
-    with open(CODEREADER_RECORDS, "rb") as fh:
+    with open(CODEREADER_DIR / CODEREADER_RECORDS, "rb") as fh:
         while True:
             try:
                 key, _, _, ev, _ = _Unpickler(fh).load()
@@ -1140,6 +1146,8 @@ def crops_picture(ident, linc, pics) -> None:
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--codereader-dir", type=Path,
+                    help="the pre-fix code reader's Task 3 folder (full_cpu8.records, prior.json, labs.pkl)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("labels")
     p.add_argument("ids", type=int, nargs="*")
@@ -1161,6 +1169,7 @@ if __name__ == "__main__":
     p.add_argument("--max-lots", type=int, default=3000)
     p.add_argument("--unit", choices=("area", "district"), default="area")
     args = ap.parse_args()
+    CODEREADER_DIR = args.codereader_dir
     if args.cmd == "labels":
         labels_cmd(args.ids or IDS)
     elif args.cmd == "picture":

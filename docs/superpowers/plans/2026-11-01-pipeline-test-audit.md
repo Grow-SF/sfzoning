@@ -11,7 +11,7 @@
 ## Global Constraints
 
 - Read-only on the repo: no test or code changes. Nothing is deleted in this plan.
-- All output goes to `$SCRATCH/test-audit/` (the session scratchpad). Coverage tools are added only per run with `uv run --with`, never to the project.
+- All output goes to `$SCRATCH/test-audit/` (a scratch folder outside the repository). Coverage tools are added only per run with `uv run --with`, never to the project.
 - No API calls. Never read env files. Tests already mock paid calls; stop if one doesn't.
 - A verdict must come from reading the test's body and the code it covers. Test names alone are not evidence, and neither is the first audit.
 

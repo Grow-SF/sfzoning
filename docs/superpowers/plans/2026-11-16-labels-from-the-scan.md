@@ -1,7 +1,8 @@
 # The Map's Labels From the Scan Alone: Implementation Plan
 
 > **SUPERSEDED (2026-11-16 ~12:30).** Written before the red team
-> (`.superpowers/sdd/2026-11-16-labels-from-the-scan/redteam.md`) and the library survey (`survey.md`). Next:
+> and the library survey (verbatim task records, removed from the tree on 2026-12-01; in git history at 02f89d0 as
+> `docs/research/joint-solver/notes/2026-11-18-text-reader-records/2026-11-16-labels-from-the-scan/redteam.md` and `survey.md`). Next:
 > `docs/superpowers/plans/2026-11-16-search-move-and-reader-spikes.md`. The reader rebuild gets a revised spec and
 > plan after its spikes.
 
@@ -62,7 +63,7 @@ ce828df: the generalised hold-outs `SheetData.held` and the `solver-text-reader`
   - Commit locally only, never push. Stage only your own files. Never commit `pipeline/data/`.
   - The controller runs `sfzmaps build`.
   - Commit messages end with `Co-Authored-By: <your model> <noreply@anthropic.com>` and
-    `Claude-Session: https://claude.ai/code/session_01UjTgrnx2j4PhzZErrad25Q`.
+    `Claude-Session: <the session's link>`.
 
 ## Review Focus
 

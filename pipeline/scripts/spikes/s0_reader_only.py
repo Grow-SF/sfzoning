@@ -1,6 +1,7 @@
 """Spike S0: the 2000 solver's map when the only reading is our own template reader's posterior (no LLM reads).
 
-A measurement, not shipped code (brief: .superpowers/sdd/2026-11-16-search-move-and-reader-spikes/task-S01-brief.md;
+A measurement, not shipped code (brief: S0 of Task S-C in
+docs/superpowers/plans/2026-11-16-search-move-and-reader-spikes.md;
 the shared pieces and how a posterior enters the energy: reader_spike.py).
 
     uv run python scripts/spikes/s0_reader_only.py solve     # control, s0 and s0-mix, four quarters each

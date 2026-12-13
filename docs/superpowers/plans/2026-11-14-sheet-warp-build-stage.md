@@ -43,8 +43,8 @@ typer, DVC (via `sfzmaps build`), pytest.
 ## Reference
 
 The scripts at commit 7d208d6 (`pipeline/scripts/sheet_warp/steps/*.py`, `warp.py`) are the reference
-implementation: port each function from the script named in the task, keeping its arithmetic. Their outputs on this
-machine (git-ignored data, worktree `saved-reads`):
+implementation: port each function from the script named in the task, keeping its arithmetic. Their outputs (git-ignored
+data, in the checkout that ran them):
 
 - `pipeline/data/sheet-warp/fits/1921/20180102094142210/` and `.../fits/2000-digital-zoning/<13 sheets>/`: every
   intermediate file (`block_side_points.npz`, `block_side_points_on_page.npz`, `fit_targets.npz`,
@@ -54,11 +54,11 @@ machine (git-ignored data, worktree `saved-reads`):
   `extra_evidence_inputs.npz`, `extra_evidence_correction.npz`), and `fits/scores.jsonl`, `fits/choice.json`.
 - `pipeline/data/sheet-warp/stand-in-data/work/<series>/<sheet>/warped.tif`, `warped_paper.tif` and footprints:
   the warps made with the chosen corrections (the 1921 sheet above and the 13 2000 sheets).
-- For every other 1921–1990 sheet, the approved run's rebuild, old file names:
-  `/Users/sbuss/workspace/sfzoning/.claude/worktrees/cache-maybe/pipeline/data/prob-warp/rebuild-2026-11-13/run-notext/<series>/<sheet>/confit_<sheet>_p1.npz`
+- For every other 1921–1990 sheet, the approved run's rebuild, old file names, in another checkout's git-ignored data:
+  `pipeline/data/prob-warp/rebuild-2026-11-13/run-notext/<series>/<sheet>/confit_<sheet>_p1.npz`
   and `confit_<sheet>_prob6.npz` (`Gc` arrays). Read only; never write there.
 
-**Port check:** `uv run python /private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/eb18d2fc-e22a-48a6-afbc-57c31cd3e134/scratchpad/check_port.py SERIES SHEET STAGE`
+**Port check:** `uv run python check_port.py SERIES SHEET STAGE` (the script lives in a scratch folder)
 from `pipeline/` calls the new functions on one sheet and compares every array with the reference, printing
 `SAME`/`DIFF` per array and `ALL SAME` at the end. STAGE is `targets`, `first`, `probabilistic`, `street` or `warp`
 (each includes the earlier ones). It is verification tooling outside the repo; don't commit it. Use sheets

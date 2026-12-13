@@ -22,10 +22,8 @@ Walls, the solve and the fresh-clone check are a second plan.
 
 - **No reads outside a fresh clone.**
   - Package code and tests never read `pipeline/data/rnd`, another worktree, a scratch folder, or `/tmp`.
-  - One-off comparisons against J7's files may read
-    `/Users/sbuss/workspace/sfzoning/.claude/worktrees/cache-maybe/pipeline/data/rnd` (read-only). They live in the
-    scratch folder `/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/eb18d2fc-e22a-48a6-afbc-57c31cd3e134/scratchpad/solver/`,
-    never in git, and their results go in the task report.
+  - One-off comparisons against J7's files may read another checkout's `pipeline/data/rnd` (read-only). They live
+    in a scratch folder outside the repository (`solver/`), never in git, and their results go in the task report.
 - **No model calls, ever.** Saved answers are read from `pipeline/saved-reads/answers/*.jsonl.gz` by `cache_key`.
   Never call `llm.ask_json` or anything that can reach the API. Never print or read `pipeline/.env`.
 - **No per-item freshness stamps** (`fresh.record` / `*.inputs.json`), per issue #61. A stage recomputes its whole
@@ -36,8 +34,8 @@ Walls, the solve and the fresh-clone check are a second plan.
   - the detector's predictions are within 0.01.
   - Seed everything. Torch uses `torch.use_deterministic_algorithms(True)`.
 - **Port sources:**
-  - R&D scripts: `git show bubble-rnd/snapshot-w3:pipeline/scripts/bubble-rnd/k8/<name>.py` (`zstrokes.py` and
-    `zlotchar2.py` are on `bubble-rnd/wall-field`).
+  - R&D scripts: one-off scripts on branches that were not pushed, not kept (the stroke finder and the lot-size fit
+    on a second such branch). They are named below by what they do.
   - The detector: `pipeline/scripts/joint_solver/textnet/` on this branch.
   - The solver's readers of these files: `pipeline/scripts/joint_solver/{data,labels,placement}.py`.
   - Keep each method and its named constants. Drop dead branches and unused outputs.
@@ -58,7 +56,7 @@ Walls, the solve and the fresh-clone check are a second plan.
 - **Commits** end with:
   ```
   Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-  Claude-Session: https://claude.ai/code/session_01UjTgrnx2j4PhzZErrad25Q
+  Claude-Session: <the session's link>
   ```
 - **Don't touch** the old pipeline's frozen stages, `pipeline/data/` contents other than `data/solver/`, or the
   `joint_solver` package (the second plan moves it).
@@ -149,7 +147,7 @@ Walls, the solve and the fresh-clone check are a second plan.
 - Create, by running the fetch: `pipeline/inputs/zoning-2000/april2000.geojson.gz` and
   `pipeline/inputs/zoning-2000/PROVENANCE.md`.
 - Create: `pipeline/inputs/zoning-2000/table-corrections.csv`, copied byte for byte from the R&D
-  `k8/judge2/final2.csv`.
+  table corrections.
 - Create: `pipeline/inputs/zoning-2000/README.md`: what each file is, and that the corrections are used only in
   scoring.
 - Modify: `pipeline/src/sfzmaps/cli.py` (`sfzmaps solver fetch-table`).
@@ -192,7 +190,7 @@ Walls, the solve and the fresh-clone check are a second plan.
 - [ ] **Step 2:** Run them and see them fail. Then implement. Then see them pass.
 - [ ] **Step 3: The real fetch.**
   - Run `uv run sfzmaps solver fetch-table`.
-  - One-off check, in the scratch folder: the fetched table equals R&D's `zon2000/april2000.geojson` row for row
+  - One-off check, in the scratch folder: the fetched table equals R&D's earlier download row for row
     (same row count and order; blklot, zoning, and geometry equal by `shapely.equals_exact(tol=1e-9)` after both are
     read).
   - Report the result. If rows differ, report how, and don't paper over it.
@@ -205,8 +203,8 @@ Walls, the solve and the fresh-clone check are a second plan.
 **Files:**
 - Create: `pipeline/src/sfzmaps/solver/grid.py` (the grid constants, `to_grid(xy) -> (col,row)` float array,
   `to_map(colrow) -> xy`).
-- Create: `pipeline/src/sfzmaps/solver/frame.py`, a port of `zframe2.py`.
-- Create: `pipeline/src/sfzmaps/solver/page.py`, a port of `zmerge.py`.
+- Create: `pipeline/src/sfzmaps/solver/frame.py`, a port of the R&D frame finder.
+- Create: `pipeline/src/sfzmaps/solver/page.py`, a port of the R&D page merge.
 - Create: `pipeline/inputs/merged-page/2000-digital-zoning.json`.
 - Modify: `build.py` `stages()`: register `solver-page`.
 - Modify: `cli.py`: `sfzmaps solver page`.
@@ -253,7 +251,7 @@ Walls, the solve and the fresh-clone check are a second plan.
 - [ ] **Step 3: Run it.**
   - Run `uv run sfzmaps solver page` and note the time.
   - Run it again: `ink.png` and `sheets.png` must be byte-identical (`cmp`).
-  - One-off comparison with R&D `k8/MALLP_c1/raw.png`:
+  - One-off comparison with R&D's merged page:
     - the share of R&D ink px that are ink here, and the reverse;
     - a picture (scratch folder) of one 2000 × 2000 px window with R&D ink red, new ink blue and both black. Say
       what it shows.
@@ -305,7 +303,7 @@ Walls, the solve and the fresh-clone check are a second plan.
 - [ ] **Step 3: Run it.**
   - Run `uv run sfzmaps solver lots`, twice, and `cmp` the npz files. Write npz with fixed key order; if np.savez
     isn't byte-stable, compare the arrays instead and say so.
-  - One-off comparison with R&D `zon2000/truth_grid.npz` and `lotcode_run.npz`:
+  - One-off comparison with R&D's lot grid and scored lots:
     - pair count, against 437,252;
     - pairs common by (a, b);
     - scored count, against 152,351;
@@ -343,9 +341,9 @@ Walls, the solve and the fresh-clone check are a second plan.
   - `PRINTS_DIR/terra_boxes.json` (every sheet's decoded Terra boxes, all kinds, for the text stages);
   - `PRINTS_DIR/summary.json` (counts by kind; third-read keys found and missing).
 - **The method,** ported:
-  - from `labread2.py`, first half: matching, and keeping a print inside the sheet's warp footprint
+  - from R&D's label placing, first half: matching, and keeping a print inside the sheet's warp footprint
     (`data/warp/.../warped.footprint.geojson`) and the mapped area;
-  - from `addprints.py`: joining the turned pass. Its box-to-page conversion is given in the positions file. The IoU
+  - from R&D's print trust: joining the turned pass. Its box-to-page conversion is given in the positions file. The IoU
     > 0.3 cutoff and "the largest edge wins" stay, named.
   - from `read3.py` and `read3r.py`: the crops and prompts. Each key is `llm._key(llm._encode(crop), prompt, schema)`,
     with the scripts' own pydantic schema copied.
@@ -368,11 +366,11 @@ Walls, the solve and the fresh-clone check are a second plan.
   - Run `uv run sfzmaps solver prints`, twice. The parquet is identical (compare with pandas `equals`).
   - Report the third-read key match rate. **Below 95% for either read: stop and report (status BLOCKED)** with what
     differs (crop size, prompt, encoding).
-  - One-off comparison with R&D `labread2_cwfwx` (nw file):
+  - One-off comparison with R&D's placed labels (nw file):
     - the count, against 1,906;
     - prints within 4 ft of an R&D print;
     - agreement of the top reads on matched prints;
-    - the decoded Terra boxes against R&D `k8/pNN/textboxes_gpt-6.1-terra.json`, by count and exact equality.
+    - the decoded Terra boxes against R&D's per-sheet Terra box files, by count and exact equality.
 - [ ] **Step 4:** Update `dvc.yaml` and the README. Run the full suite. Commit.
 
 ### Task 6: The text detector (`solver-text-{q}`)
@@ -434,7 +432,7 @@ Walls, the solve and the fresh-clone check are a second plan.
 
 **Files:**
 - Modify, as the spike decides: `pipeline/src/sfzmaps/solver/textnet/train.py` (the device default) and the README.
-- The measurements go in the task report, not in git.
+- The measurements go in the task report.
 
 - [ ] **Step 1: The spike.** Run `train_quarter("nw", iterations=200)` twice on `mps` and twice on `cpu` (into the
   scratch folder, by monkeypatching `text_dir`). For each device, report:
@@ -455,13 +453,13 @@ Walls, the solve and the fresh-clone check are a second plan.
 ### Task 8: Label trust (`labels/readings_{q}.npz`)
 
 **Files:**
-- Create: `pipeline/src/sfzmaps/solver/trust.py`, a port of the fitting half of `addprints.py` in mode
+- Create: `pipeline/src/sfzmaps/solver/trust.py`, a port of the fitting half of R&D's print trust in mode
   `K3=pqf`.
 - Test: `pipeline/tests/test_solver_trust.py`.
 
 **Interfaces:**
 - **`trust.features(prints, lots) -> FeatureTable`**: rows of (print, candidate code), the 23 features J7 used. That
-  is lotclf6's 17, the turned pass's 5 and the single-letter one; the 6 always-zero place-answer columns are dropped.
+  is the R&D print classifier's 17, the turned pass's 5 and the single-letter one; the 6 always-zero place-answer columns are dropped.
   The constants stay:
   - `lcf = -log(max(1-conf, 1e-3))`;
   - log height relative to the median;
@@ -491,8 +489,8 @@ Walls, the solve and the fresh-clone check are a second plan.
 ### Task 9: Street sides, lot size, strokes, and the `solver-labels` stage
 
 **Files:**
-- Create: `pipeline/src/sfzmaps/solver/streetside.py` (a port of `labside.py`), `lotsize.py` (a port of
-  `zlotchar2.py`), `strokes.py` (a port of `zstrokes.py`) and `labels_stage.py` (`build_labels()` runs trust, street
+- Create: `pipeline/src/sfzmaps/solver/streetside.py` (a port of R&D's street sides), `lotsize.py` (a port of
+  R&D's lot-size fit), `strokes.py` (a port of R&D's stroke finder) and `labels_stage.py` (`build_labels()` runs trust, street
   sides, lot size and strokes).
 - Modify: `build.py`: `solver-labels`.
 - Modify: `cli.py`: `sfzmaps solver labels`.
@@ -529,7 +527,7 @@ Walls, the solve and the fresh-clone check are a second plan.
   - Run `uv run sfzmaps solver labels`, twice: identical outputs.
   - One-off comparisons:
     - street-side rates against J7's (nw 0.828 / 0.810);
-    - lot-size PMI against `zlotchar2.npz`, the largest difference on shared codes;
+    - lot-size PMI against R&D's lot-size fit, the largest difference on shared codes;
     - stroke count and miles against R&D's raw-page strokes, if they exist (otherwise against the cleaned page's
       84,130 strokes / 1,315 mi; say which).
 - [ ] **Step 4:** Update `dvc.yaml` and the README. Run the full suite. Commit.

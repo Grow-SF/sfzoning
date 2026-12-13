@@ -69,7 +69,7 @@ Background:
   Before a commit: `uv run pytest -q`.
 - **Git:** `git add <paths>` and `git commit` as separate plain commands. Messages end with
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and
-  `Claude-Session: https://claude.ai/code/session_01UjTgrnx2j4PhzZErrad25Q`.
+  `Claude-Session: <the session's link>`.
 
 ## Review Focus
 
@@ -214,7 +214,7 @@ def test_shading_never_covers_red_ink(tmp_path):
   from the baseline. It writes it to `experiments/wordread/review/<run>/review.html`, and keeps `before` from the
   previous run's numbers. The controller publishes it to one Artifact URL and updates it in place.
 - [ ] **Step 4: Run the tests, then build the baseline page.** Open the HTML and check the overlays against the agreed
-  mockup (`https://claude.ai/artifact/2ytdcmDwbya7t72JMTxg5F`). Expected: PASS, and a page.
+  mockup. Expected: PASS, and a page.
 - [ ] **Step 5: Commit** `review.py`, `review_page.py` and the test.
 
 ### Task 3: Reader crops from our own boxes, sloppy crops and masking (`textread` options)

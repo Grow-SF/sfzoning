@@ -31,7 +31,7 @@ The release rebuild of every map (the stale district stages, heights, the 1996-2
 ## Where things stand
 
 Sources: the survey of where LLM output enters (`docs/research/joint-solver/notes/2026-11-16-text-reader-survey.md`,
-with file:line references), the spikes' results (`pipeline/data/solver/experiments/spike-s{0,1,2,3}/`), and the
+with file:line references), the spikes' results (remade by the scripts in `pipeline/scripts/spikes/`), and the
 previous plan's results note (`docs/research/joint-solver/notes/2026-11-16-search-move-and-reader-spikes.md`).
 
 **LLM output still used to make the solve's answer** (at inference):

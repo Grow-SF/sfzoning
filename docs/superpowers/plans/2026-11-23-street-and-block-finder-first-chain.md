@@ -28,7 +28,7 @@
 - Say "zoning border" (never bare "border") in everything the owner reads.
 - Before every commit run `pgrep -f "sfzmaps build"`; commit only if nothing is found. Messages end with:
   `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>` and
-  `Claude-Session: https://claude.ai/code/session_01UjTgrnFxxUqpDGdyiFtNFS`
+  `Claude-Session: <the session's link>`
 - Tests: `cd pipeline && OMP_NUM_THREADS=1 uv run pytest -q tests/test_find_*.py`, plus the test file of any existing module the task changed. Not the full suite per task (the owner, 2026-11-23); CI runs it on the pull request.
 
 ## Review Focus

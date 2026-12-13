@@ -1,4 +1,5 @@
-"""Red-team measurements for the text-vs-line design. CPU, one thread, read-only (writes only to the scratchpad).
+"""Red-team measurements for the text-vs-line design. CPU, one thread, read-only (writes only to redteam-out/ beside
+this script).
 
   real     per 2000 sheet: Terra-word ink split by the stroke rule (M1's base: scores.long_lines) and the run rule
   synth    synthetic RM-2-style cases with exact truth: what each line rule calls line, glyph ink included

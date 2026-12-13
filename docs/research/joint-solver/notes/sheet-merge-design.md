@@ -1,7 +1,9 @@
 # Probabilistic sheet merging: design (2026-11-12, for the owner's review; nothing built)
 
+The checks in it were run with one-off scripts that were not kept.
+
 ## What is wrong now (traced at Fulton, not guessed)
-`mosaic.py` gives every map pixel to whichever sheet's drawn-area polygon contains it, and keeps that sheet's ink there.
+The old merging step gives every map pixel to whichever sheet's drawn-area polygon contains it, and keeps that sheet's ink there.
 Three hard cut-offs:
 
 1. **One sheet per place.** Inside the drawn area a sheet is trusted completely. One pixel outside, it is ignored
@@ -91,14 +93,14 @@ The scan layer becomes switchable:
 The twin scan (1996-2000-zoning, same drawing) fits the same model as more sheets once it is registered.
 
 ## Build log (2026-11-12, after the owner's go-ahead)
-- **zstack.py:** all 13 sheets laid on the solve's grid, unclipped (cleaned ink, raw ink, on-page, signed distance to the
+- **The stack:** all 13 sheets laid on the solve's grid, unclipped (cleaned ink, raw ink, on-page, signed distance to the
   drawn edge).
-- **M2 coverage (zcover.py, block outlines, no answer key):** sheets print fully from 40-120 ft inside their edge.
+- **M2 coverage (block outlines, no answer key):** sheets print fully from 40-120 ft inside their edge.
   - Half coverage sits 2-66 ft inside the edge (p05 +2, p07 +66).
   - p04, p05, p12 and p13 print 12-40 ft past their edge.
   - RED TEAM: the frame line at the edge puts ink near both block edges and background, so this measure reads frames
     as low coverage. Coverage at the edge is underestimated.
-- **Border form of the merge (zsheetev.py), held out by quarter (zborderfit3.py, on top of +lots+wall):**
+- **Border form of the merge, held out by quarter (a border fit on top of +lots+wall):**
 
   | Set | Log-loss | Near joins (<100 ft) | Missed (near) | False (near) |
   |---|---|---|---|---|
@@ -112,7 +114,7 @@ The twin scan (1996-2000-zoning, same drawing) fits the same model as more sheet
 
   - Coverage-weighted ink alone = the control. The merge's value is in the stroke width: unclipped sheets show a line's
     full width where the clip halved it.
-  - zframew.py: near joins, ink 24+ ft wide is about 14x likelier on a table line.
+  - Near joins, ink 24+ ft wide is about 14x likelier on a table line.
   - Thin or no ink under a table line: 9.9% from the old page, 4.7% from the unclipped sheets.
   - Coverage-weighted width is worse at Fulton (-0.05 vs +0.40). The coverage curve is confounded at the edge (above),
     so it under-trusts p04's edge.
@@ -130,13 +132,13 @@ The twin scan (1996-2000-zoning, same drawing) fits the same model as more sheet
 - **v22 (+cover+ws):** 4,414. Vs v22m it fixed 51 (incl. Kezar's two P lots) and broke 152:
   - RM-1 -> RH-3 79 (blocks 1152/1130/1125);
   - NC-2 -> RM-1 54 (blocks 1770-72).
-- **CAUSE (zlodiff.py):** p03's title block and legend strip lie over the Western Addition. The widest-over-sheets width
+- **CAUSE:** p03's title block and legend strip lie over the Western Addition. The widest-over-sheets width
   read legend rules as strokes, moving odds there by 1-3 points without crossing even odds.
-  - The earlier legend check (zlegendcheck.py) counted only crossings of even odds, so it missed this.
+  - The earlier legend check counted only crossings of even odds, so it missed this.
   - LESSON: red-team how far odds move, not only threshold crossings.
-- **Stack picture (stack_city_raw_all.png):** every sheet carries a title and legend strip below its frame, lying over the
+- **Stack picture (every sheet's raw ink on the city grid):** every sheet carries a title and legend strip below its frame, lying over the
   next sheet's map. Sheets draw only inside their own frame; neighbours meet frame to frame.
-- **Fix (zsheetz.py):** evidence added over sheets, split by four zones of distance to each sheet's own edge (far outside
+- **Fix:** evidence added over sheets, split by four zones of distance to each sheet's own edge (far outside
   where legends sit / just outside / edge / inside). The fit learns each zone's weight.
   - Odds moved on non-lines under legends vs elsewhere: +cover+ws 0.88 vs 0.50; +zx+zy 0.54 vs 0.42; +merged+zy
     0.55 vs 0.46.

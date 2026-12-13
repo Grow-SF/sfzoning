@@ -13,8 +13,8 @@ minutes.
 - The largest, RH-1 read as RH-1(S) behind Mission St, holds 1,838 alone.
 - Fixing a few causes may matter more than any general change.
 
-**Already diagnosed** (`/private/tmp/claude-501/-Users-sbuss-workspace-sfzoning/eb18d2fc-e22a-48a6-afbc-57c31cd3e134/scratchpad/incidents/report.md`,
-with its scripts in the same folder):
+**Already diagnosed** (a first inspection's report, with its scripts, in a scratch folder outside the
+repository):
 - **451 lots RH-1(D) → RH-1, Junipero Serra.** The map prints the whole roadway as P, but the table's P parcel is only
   the east strip. The west edge's border px fall mid-road, among the street lettering.
 - **267 lots RM-1 → NC-1, California St.** A placement near-tie. Three NC-1 labels are printed in the street with leader
@@ -60,20 +60,19 @@ with its scripts in the same folder):
   the stage's solve `final`.
 - **Pictures say what they are for,** and whether anything in them needs action. They are drawn at the grid's own
   resolution or 2x, never downscaled.
-- **Read the owner's rules and past tries before proposing anything.** The memory folder is
-  `/Users/sbuss/.claude/projects/-Users-sbuss-workspace-sfzoning/memory/`. In particular:
-  - `decisions-log.md`;
-  - `whole-line-tried.md`, `spread-solve-tried.md`, `leader-lines-exist.md`, `past-rejections-confounded.md`,
-    `special-case-labels.md`, `fix-table-offsets.md`, `parks-always-public.md`;
-  - `probabilities-not-cutoffs.md`, `zoning-border-rules.md`, `one-problem-synthetic-tests.md`,
-    `tests-from-measured-distributions.md`, `errors-stack-dont-discard.md`, `learn-priors-and-mixture.md`,
-    `deterministic-no-llm-answers.md`, `principled-loop.md`;
+- **Read the owner's rules and past tries before proposing anything.** They are in the assistant's memory notes,
+  outside the repository. In particular:
+  - the decisions log;
+  - the past tries: whole-line judging, the spread solve, leader lines, past rejections confounded, special-case
+    labels, fixing table offsets, parks always public;
+  - the rules: probabilities not cutoffs, zoning border rules, one problem per synthetic test, tests from measured
+    distributions, errors stack, learned priors and mixture, no LLM answers, the principled loop;
   - `docs/research/joint-solver/` (the R&D notes).
 
 ## How new information is handled
 
-Every rule below is applied by the controller and recorded in the ledger
-(`.superpowers/sdd/2026-11-16-big-incidents/progress.md`) as a ruling.
+Every rule below is applied by the controller and recorded in the ledger (the investigation's working log,
+outside the repository) as a ruling.
 
 - **A cause outside the taxonomy:** add a class, and re-run the census for it (Task 3).
 - **A cause that past tries already cover:** say so and cite the try. Re-propose it only if the old rejection was
@@ -108,7 +107,7 @@ One agent. Its outputs are `incidents.json` and a table in `pipeline/data/solver
     Split it into label, wall and placement terms (and any others the energy has).
   - **Which term made the wrong answer cheaper,** and by how much.
   - **Is the solved answer the run's own minimum on that set?** If not, the search missed it.
-  - **The same incident in J7's solve** (`scratchpad/solver/j7_lot_of_new.npy` maps lots, comparisons only): does J7
+  - **The same incident in J7's solve** (`solver/j7_lot_of_new.npy` in the scratch folder maps lots, comparisons only): does J7
     get it right, and if so, which of its inputs differs (its walls, its labels)?
 - **For incidents of 20–99 lots:** the same energy split, automated, with no pictures.
 
@@ -188,5 +187,5 @@ and publishes the report page. Pictures are embedded, and the page stays under 1
 
 ## Ledger
 
-`.superpowers/sdd/2026-11-16-big-incidents/progress.md`, first line: this plan's path. Each task's dispatch, result
+A working log outside the repository; first line: this plan's path. Each task's dispatch, result
 and every ruling goes in it.

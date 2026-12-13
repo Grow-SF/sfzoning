@@ -201,7 +201,7 @@ Until the owner decides, the port keeps today's behaviour (p09, p10 only) so the
 ## How we know it works
 
 1. **The port changes nothing.** For every sheet the approved run's rebuild covers (174 sheets; reference outputs
-   in the `cache-maybe` worktree, `pipeline/data/prob-warp/rebuild-2026-11-13/run-notext/`), the new code's first
+   in another checkout's `pipeline/data/prob-warp/rebuild-2026-11-13/run-notext/`), the new code's first
    and probabilistic corrections are byte-identical (`Gc` arrays) to the current scripts' (1921–1990) or equal to
    the 2026-11-14 run of the current scripts (2000). Then the test above runs as a separate step.
 2. **Unit tests** for what is ours: `SheetTransform` with a correction (to_pixel adds the field; to_world inverts it;

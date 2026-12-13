@@ -52,7 +52,7 @@ both.
   - Tests run on the CPU (`cd pipeline && uv run pytest -q`).
   - Commit locally only, and don't push. Stage only your own files.
   - Commit messages end with `Co-Authored-By: <the model you are> <noreply@anthropic.com>` and
-    `Claude-Session: https://claude.ai/code/session_01UjTgrnx2j4PhzZErrad25Q`.
+    `Claude-Session: <the session's link>`.
 
 ## Review Focus
 

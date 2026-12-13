@@ -54,7 +54,7 @@ The special-use maps are out of scope: none of their sheets were ever read.
    - Training: small patches of neighbouring lots, answered whole ("every lot in this patch is R-1-D").
    - Scoring: random lots, held out by area and never trained on.
 
-   The pages extend the existing label-check builder (branch `label-checks`) and keep its owner-requested design:
+   The pages extend the existing label-check builder (on a branch that was not pushed) and keep its owner-requested design:
    - the reading drawn on the scan beside the mark;
    - the keyboard-shortcut bar at the bottom;
    - one case at a time, answers saved as they are tapped.
@@ -106,7 +106,7 @@ The special-use maps are out of scope: none of their sheets were ever read.
   - 1960 lots (`answers-1960-lots`: 75 random and 225 where the maps disagree);
   - 1960 low-confidence labels (`answers-1960-lowconf`);
   - 1921 lots (`answers-1921`).
-- **The review page of every year's differences:** https://claude.ai/artifact/Hw94SYjGWcFkfd1CmcFbeY
+- **The review page of every year's differences,** published.
 
 ## Left to the builder
 

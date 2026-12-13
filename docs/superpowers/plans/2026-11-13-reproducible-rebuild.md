@@ -29,7 +29,7 @@ they were wrong, not copied exactly.
 - The owner's direction of 2026-11-13: "ensure that everything in the map warper, the text detector, and the solver
   are fully reproducible from a fresh clone of the repo, and have *deterministic* outputs (small epsilon
   notwithstanding)"; "Some of the earlier approaches were wrong".
-- The decisions log (memory `decisions-log`).
+- The owner's earlier decisions (a log kept outside the repository).
 - This replaces `2026-11-13-solver-inputs-rebuild.md`, which aimed at exact rebuilds.
 
 ## Global Constraints
@@ -77,13 +77,13 @@ A fixed inputs ──► B warper ──► C merged page ──► E solver inp
   - Then: PR.
 - [ ] **A2. The April 2000 table.** A `datasf.fetch_zoning_2000` (data set `cfhj-8c6b`) and a frozen stage
   `zoning-2000` (like `refdata`).
-  - Check: the fetched table equals the kept download (`rnd/zon2000/april2000.geojson`) row for row.
+  - Check: the fetched table equals the kept R&D download row for row.
   - Test: the stage is frozen and its output is the table's parquet.
 - [ ] **A3. Decisions people made, in git.**
   - `label_fixes.csv` (D3).
   - [x] The code-check and leader-check answers: moved to `pipeline/inputs/code-check-2000/` in #59 (not
     `inputs/2000-digital-zoning/`, which the 2000 build stage depends on as a whole).
-  - The frame-cut regions picked by eye (`zcuts.py`'s constants) as an input file.
+  - The frame-cut regions picked by eye (an R&D script's constants) as an input file.
 - [ ] **A4. Declared dependencies.** A `rnd` extra in `pipeline/pyproject.toml` (torch==2.15.0, PyMaxflow), locked in
   `uv.lock`.
   - Check: `uv sync --extra rnd` in a fresh clone, then `python -c "import torch, maxflow"`.
@@ -109,7 +109,7 @@ A fixed inputs ──► B warper ──► C merged page ──► E solver inp
 ### C. The merged page
 
 - [ ] **C1. Package `pipeline/scripts/merge/`.**
-  - Port `zmerge.py`, with the frame from `zframe2.py` and the cuts from A3.
+  - Port the R&D page merge, with the frame from the R&D frame finder and the cuts from A3.
   - Outputs: `raw.png` and `nsheets.png` on the fixed grid (4 ft/px, top-left 5979300, 2124100, 11900 × 9825), with
     no cleaned output.
   - Determinism: byte-identical (it is a union of 1-bit pages).

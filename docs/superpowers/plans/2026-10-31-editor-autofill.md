@@ -24,7 +24,7 @@
 - Commit messages end with:
   ```
   Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-  Claude-Session: https://claude.ai/code/session_01UjTgribg1ST4QF8gSMrmVR
+  Claude-Session: <the session's link>
   ```
 
 ## Review Focus

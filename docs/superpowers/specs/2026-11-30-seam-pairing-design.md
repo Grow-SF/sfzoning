@@ -1,7 +1,7 @@
 # Seam pairing by likelihood: design (2026-11-30)
 
-Plan: `docs/superpowers/plans/2026-11-30-seam-pairing.md`. Evidence: ledger `progress.md` ("PAIRING"), tables in
-`pipeline/data/place/stitch-pipeline/pairing-test/`.
+Plan: `docs/superpowers/plans/2026-11-30-seam-pairing.md` (removed from the tree in 33663674; in git history at its
+parent). Evidence: the pairing tests run while it was built.
 
 ## In plain words
 Where two sheets overlap, the placement pairs the street crossings both sheets printed and fits the sheets to each other
