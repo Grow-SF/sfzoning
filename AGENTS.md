@@ -86,6 +86,17 @@ and the license notices. See `NOTICE` and `LICENSING.md`. Shipped code
 would put the code under their terms; MIT, BSD, ISC and Apache-2.0 are fine,
 and LGPL only as a separate library.
 
+## Replacing old code
+
+When a new subsystem replaces an older one (frame cutter, placement, warper,
+stitcher, reader), be relentless about deleting the old code in the same PR:
+
+- Trace **every** caller across the codebase, migrate all of them onto the new
+  replacement, and delete the old heuristic, fallback, helper, and tests
+  immediately.
+- Do not retain obsolete code "for historical reasons", backwards compatibility,
+  or because an older build stage is `frozen=True`.
+
 ## Checking your work
 
 - Tests: `cd pipeline && uv run pytest`; in `site/`, `npm run lint`,

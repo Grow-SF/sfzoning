@@ -8,7 +8,7 @@ height maps print 40-X, 65-A...).  Steps, all in page pixels until the parcel jo
    Cached as ``work/<series>/<sheet>/district_labels.json`` keyed by the page.png sha256.
 2. ``heavy_line_mask``: heavy district lines vs thin block / lot lines by local stroke width
    (distance transform), relative to the sheet's measured thin-stroke width.
-3. ``regions``: connected areas inside the neatline between heavy lines (``walls``: their gaps
+3. ``regions``: connected areas inside the frame cut between heavy lines (``walls``: their gaps
    bridged where the bridge runs over printed ink), as polygons.
 4. ``assign_regions``: one code per region; conflicting codes split the region by a geodesic
    Voronoi of its labels, distance measured around heavy lines (minority codes capped to a
@@ -107,7 +107,7 @@ GEO_PX = 4
 # the region it would have with every bridge (ink or not), when no other code is printed in
 # it and it is at most PARK_MAX_PX.
 PARK_CLOSED = True
-# A lot coded only from pieces that reach the page's edge (the neatline, a legend, the margin:
+# A lot coded only from pieces that reach the excluded border (the frame cut, a legend, the margin:
 # the unbounded page background) and whose backing label is over OPEN_REACH_FT away takes no
 # code from this sheet (#38: the Fort Miley VA hospital read C-2 from a label 2,700 ft away;
 # #35: Mission lots on 2000 sheet 8 read M-1 through the margin).  Another sheet may still read
@@ -251,11 +251,6 @@ def load_labels(path: Path) -> list[DistrictLabel]:
     return [DistrictLabel.model_validate(x) for x in json.loads(Path(path).read_text())["labels"]]
 
 
-def _page_info(sheet_dir: Path) -> reading.PageInfo | None:
-    p = Path(sheet_dir) / "page.json"
-    return reading.load_page(p) if p.exists() else None
-
-
 def _dedupe(labs: list[DistrictLabel]) -> list[DistrictLabel]:
     kept: list[DistrictLabel] = []
     for lb in sorted(labs, key=lambda l: -l.confidence):
@@ -357,7 +352,7 @@ def _read(d, series, sha, key, scale, tile, overlap, client, write: bool = True)
     img = cv2.imread(str(d / "page.png"), cv2.IMREAD_GRAYSCALE)
     if img is None:
         raise RuntimeError(f"cannot read {d / 'page.png'}")
-    skip = reading.exclusion_mask(img, _page_info(d))
+    skip = reading.frame_outside(series, d.name, img.shape, missing_ok=True)
     scale = scale or district_scale(series)
     _, tiles = reading.select_tiles(img, scale=scale, tile=tile, overlap=overlap, skip=skip)
     if client is None and tiles and not llm.CACHE_ONLY and not all(
@@ -663,7 +658,7 @@ def _component_polygon(mask: np.ndarray, ox: int, oy: int) -> Polygon | None:
 
 def regions(page_img: np.ndarray, exclude: np.ndarray | None = None,
             wall: tuple[np.ndarray, float] | None = None) -> list[Polygon]:
-    """Polygons (page px) of the connected areas between heavy lines, inside the neatline
+    """Polygons (page px) of the connected areas between heavy lines, inside the frame cut
     (exclude: True outside it / in legends).  Solid heavy blobs much thicker than a line (a
     tiny district box filled by its own bold code) are regions too."""
     heavy, width_thr = _heavy(page_img)
@@ -1024,7 +1019,7 @@ def supporting_labels(regs: list[Polygon], labs: list[DistrictLabel],
 
 def open_pieces(assigned, exclude: np.ndarray) -> list[bool]:
     """Per assigned piece: does it come within OPEN_EDGE_PX of the page edge or an excluded area
-    (outside the neatline, legends)?"""
+    (outside the frame cut, legends)?"""
     import shapely
 
     edge = exclude.copy()
@@ -1225,7 +1220,7 @@ def assign_parcels(parcels, sheet, transform: SheetTransform | None = None, *,
     extra = twin_heavy(img, series, sid) if TWIN_FUSE else None
     kept, every_bridge, thr = walls_and_bridges(img, extra)
     wall = (kept, thr)
-    exclude = reading.exclusion_mask(img, _page_info(d))
+    exclude = reading.frame_outside(series, sid, img.shape, missing_ok=True)
     regs = regions(img, exclude, wall)
     closed = None
     if PARK_CLOSED and INK_SHARE is not None:

@@ -16,6 +16,7 @@ from sfzmaps.districts.labels import DistrictLabel
 @pytest.fixture(autouse=True)
 def tmp_dirs(tmp_path, monkeypatch):
     monkeypatch.setattr(llm, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
     monkeypatch.setattr(reading.config, "VISION_CONCURRENCY", 1)
     llm.CallCounter.reset()
@@ -353,8 +354,9 @@ class Fake:
 
 def test_read_district_labels_offsets_dedupes_and_caches():
     lm = sl.build(codes=CODES)
-    d = sl.write_sheet("1960", "s1", lm, page_json={"kind": "map", "mask_boxes": [
-        {"x0": 1000, "y0": 700, "x1": 1220, "y1": 860}]})
+    outside = lm.exclude.copy()
+    outside[700:860, 1000:1220] = True
+    d = sl.write_sheet("1960", "s1", lm, outside=outside)
 
     def fn(img, schema, n):
         return schema(labels=[

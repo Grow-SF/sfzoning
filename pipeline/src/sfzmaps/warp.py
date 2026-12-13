@@ -90,6 +90,8 @@ def paper_alpha(img: np.ndarray, region: np.ndarray | None = None) -> np.ndarray
 
     `region` (bool, True = inside the map) restricts the colour Otsu statistics.
     """
+    if img.ndim == 3 and img.shape[2] == 4:
+        img = img[..., :3]
     if img.dtype != np.uint8:
         img = cv2.normalize(img, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
     lum = _lum(img).astype(np.float32)
@@ -100,6 +102,9 @@ def paper_alpha(img: np.ndarray, region: np.ndarray | None = None) -> np.ndarray
     if region is not None and region.any():
         sample = sample[region]
     otsu, _ = cv2.threshold(sample.reshape(-1, 1), 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    if otsu <= float(sample.min()) and sample.max() > sample.min():
+        # OpenCV Otsu returns 0.0 on bimodal {0, 255} BGR scans; fall back to PAPER_GRAY
+        otsu = float(PAPER_GRAY)
     sat = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)[..., 1].astype(np.float32) / 255.0
     dark = np.clip((otsu - lum) / RAMP_COLOR, 0, 1)
     colour = np.clip((sat - SAT_PAPER) / SAT_RAMP, 0, 1)
@@ -118,7 +123,7 @@ def split_frame_outside(outside: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     out = np.asarray(outside, dtype=bool)
     if not out.any():
         return np.zeros_like(out), np.zeros_like(out)
-    n, labels = cv2.connectedComponents(out.view(np.uint8), connectivity=4)
+    n, labels = cv2.connectedComponents(np.ascontiguousarray(out, dtype=np.uint8), connectivity=4)
     is_edge = np.zeros(n, bool)
     is_edge[labels[0, :]] = True
     is_edge[labels[-1, :]] = True
@@ -127,6 +132,58 @@ def split_frame_outside(outside: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     is_edge[0] = False
     border = is_edge[labels]
     return border, out & ~border
+
+
+def peel_border_slivers(img: np.ndarray, outside: np.ndarray) -> np.ndarray:
+    """Expand the page-edge `border` part of `outside` to include long, thin slivers of printed
+    frame bars that `outside.png` split mid-stroke along its cut boundary.
+
+    Only considers 8-connected dark ink components inside `keep = ~outside` that:
+      * touch the outer `border` cut (`min_d <= 2 px`, never floating interior cutouts),
+      * stay entirely within a thin ribbon along that cut (`max_d <= band_px`), and
+      * span at least `4 * band_px` along the page (~60-75 px on full scans), so printed letters
+        and short clipped hatch dashes near the cut are never touched.
+    """
+    out = np.asarray(outside, dtype=bool)
+    if not out.any() or out.all():
+        return out
+    border, _ = split_frame_outside(out)
+    if not border.any():
+        return out
+    h, w = out.shape
+    keep = ~out
+    # Distance from outer `border` into the page; pad with 1 so physical page edges are not cuts.
+    inside_border = np.ascontiguousarray(~border, dtype=np.uint8)
+    dist = cv2.distanceTransform(np.pad(inside_border, 1, constant_values=1), cv2.DIST_L2, 5)[1:-1, 1:-1]
+    band_px = float(max(12, round(max(h, w) / 350)))
+    min_span = int(round(4 * band_px))
+    if img.ndim == 3 and img.shape[2] == 4:
+        img = img[..., :3]
+    lum = _lum(img)
+    if img.ndim == 2:
+        thr = PAPER_GRAY - RAMP_GRAY // 2
+    else:
+        sample = lum[keep] if keep.any() else lum
+        thr, _ = cv2.threshold(sample.reshape(-1, 1), 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+        if thr <= float(sample.min()) and sample.max() > sample.min():
+            thr = float(PAPER_GRAY)
+    dark = (lum < thr) & keep
+    if not dark.any():
+        return out
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(np.ascontiguousarray(dark, dtype=np.uint8), connectivity=8)
+    d_dark, l_dark = dist[dark], labels[dark]
+    max_d = np.zeros(n, np.float32)
+    min_d = np.full(n, np.inf, np.float32)
+    np.maximum.at(max_d, l_dark, d_dark)
+    np.minimum.at(min_d, l_dark, d_dark)
+    span = np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT])
+    is_sliver = (min_d <= 2.0) & (max_d <= band_px) & (span >= min_span)
+    is_sliver[0] = False
+    if not is_sliver.any():
+        return out
+    sliver = is_sliver[labels]
+    sliver = (cv2.dilate(sliver.view(np.uint8), np.ones((5, 5), np.uint8)) > 0) & keep & (dist <= band_px)
+    return out | sliver
 
 
 def content_mask(excl: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, float]:
@@ -154,7 +211,7 @@ def content_mask(excl: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, float
 def footprint_polygons(excl: np.ndarray, alpha: np.ndarray, t: SheetTransform):
     """Shapely geometry (EPSG:2227) of the sheet's content: the ink (alpha > 0), closed with a
     FOOTPRINT_CLOSE_PX kernel (at FOOTPRINT_MAX_PX width) and with enclosed holes filled, inside
-    the non-excluded area.  Not simply the neatline interior: a framed page often has blank
+    the non-excluded area.  Not simply the full kept frame: a framed page often has blank
     corners beyond the drawn map, and a cutline there would hide a neighbour's real content."""
     from shapely.geometry import Polygon
 
@@ -338,6 +395,7 @@ def warp_sheet(png: Path, t: SheetTransform, outside: np.ndarray, out: Path,
     excl = np.asarray(outside, dtype=bool)
     if excl.shape != (h, w):
         raise ValueError(f"outside mask shape {excl.shape} != page shape {(h, w)}")
+    excl = peel_border_slivers(img, excl)
     res = median_scale_ft_per_px(t, (h, w))
     keep = ~excl
     paper_rgb = paper_colour(img, keep if keep.any() else None) if paper else None
@@ -391,8 +449,6 @@ def warp_sheet(png: Path, t: SheetTransform, outside: np.ndarray, out: Path,
 
 
 # ---------------------------------------------------------------- corrected-sheet warp
-
-WARP_FILES = ("warped.tif", "warped.footprint.geojson", "warped_paper.tif", "warped_paper.footprint.geojson")
 
 
 @dataclass

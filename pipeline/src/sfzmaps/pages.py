@@ -1,10 +1,10 @@
-"""Page registry (which scans are map sheets), rendering, and neatline detection.
+"""Page registry (which scans are map sheets), rendering, and two-page spread splitting.
 
 Two-page photos (1948 "A-and-B.jpg", an open atlas spread). When both A and B also exist as
 single scans the photo is ignored. When only one of them does (1948: "2-and-3", sheet 3
 alone as 3.jpg), the photo yields one Page for the missing sheet (id "2"), with `other` set
 to the single scan of the page to cut away. render() crops the photo to that page:
-neatline_frames finds the framed pages, and the frame whose content matches `other` (ORB
+_spread_frames locates the two framed pages, and the frame whose content matches `other` (ORB
 features, homography inliers) is the one dropped; see crop_box. The crop origin is the
 offset from the photo's pixels (the owner's answer key "2-and-3.jpg.just-2.points") to
 page.png's.
@@ -182,45 +182,10 @@ def render(page: Page, out: Path, force: bool = False) -> Path:
     return out
 
 
-def neatline_mask(img: np.ndarray) -> np.ndarray:
-    """Bool mask of the area inside the map's outer border (border included).
-
-    The border is the largest near-rectangular closed dark contour covering
-    more than 40% of the page; returns all-True if none is found.
-    """
-    full = np.ones(img.shape[:2], bool)
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
-    if gray.dtype != np.uint8:
-        gray = cv2.normalize(gray, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
-    h, w = gray.shape
-    s = min(1.0, 1500 / max(h, w))
-    small = cv2.resize(gray, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA) if s < 1 else gray
-    _, bw = cv2.threshold(small, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
-    k = max(3, round(max(small.shape) / 300)) | 1
-    bw = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
-    contours, _ = cv2.findContours(bw, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    page_area = small.shape[0] * small.shape[1]
-    best, best_area = None, 0.0
-    for c in contours:
-        area = cv2.contourArea(c)
-        if area <= 0.4 * page_area or area <= best_area:
-            continue
-        rect = cv2.minAreaRect(c)
-        if rect[1][0] * rect[1][1] <= 0 or area / (rect[1][0] * rect[1][1]) < 0.9:
-            continue
-        best, best_area = c, area
-    if best is None:
-        return full
-    mask = np.zeros(small.shape, np.uint8)
-    cv2.fillPoly(mask, [cv2.convexHull(best)], 1)
-    if s < 1:
-        mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_NEAREST)
-    return mask.astype(bool)
-
-
-def _frame_contours(img: np.ndarray, min_frac: float) -> tuple[list, float, tuple[int, int]]:
-    """Near-rectangular closed dark contours covering more than `min_frac` (and at most 90%)
-    of the page, at the working scale: (contours, scale, working shape)."""
+def _spread_frames(img: np.ndarray, min_frac: float = 0.1) -> list[tuple[int, int, int, int]]:
+    """Bounding boxes (x0, y0, x1, y1 in full-resolution pixels, x1/y1 exclusive) of the
+    separate framed pages on a two-page photograph (used by `crop_box` to split spreads like
+    1948 "2-and-3.jpg"), left to right. A box inside another is dropped."""
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
     if gray.dtype != np.uint8:
         gray = cv2.normalize(gray, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
@@ -232,28 +197,16 @@ def _frame_contours(img: np.ndarray, min_frac: float) -> tuple[list, float, tupl
     bw = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
     contours, _ = cv2.findContours(bw, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     page_area = small.shape[0] * small.shape[1]
-    out = []
+    boxes = set()
     for c in contours:
         area = cv2.contourArea(c)
         rect = cv2.minAreaRect(c)
         if area <= min_frac * page_area or rect[1][0] * rect[1][1] <= 0 \
                 or area / (rect[1][0] * rect[1][1]) < 0.85 or area > 0.9 * page_area:
             continue
-        out.append(c)
-    return out, s, small.shape
-
-
-def neatline_frames(img: np.ndarray, min_frac: float = 0.1) -> list[tuple[int, int, int, int]]:
-    """Bounding boxes (x0, y0, x1, y1 in full-resolution pixels, x1/y1 exclusive) of the
-    separate framed maps on a page (near-rectangular closed dark contours), left to right. The
-    inner and outer lines of one thick border are one frame: a box inside another is dropped."""
-    contours, s, _ = _frame_contours(img, min_frac)
-    h, w = img.shape[:2]
-    boxes = set()
-    for c in contours:
-        x, y, bw, bh = cv2.boundingRect(c)
+        x, y, bw_, bh_ = cv2.boundingRect(c)
         boxes.add((max(0, int(x / s)), max(0, int(y / s)),
-                   min(w, int(np.ceil((x + bw) / s))), min(h, int(np.ceil((y + bh) / s)))))
+                   min(w, int(np.ceil((x + bw_) / s))), min(h, int(np.ceil((y + bh_) / s)))))
     tol = round(2 / s)
 
     def inside(a, b):
@@ -291,7 +244,7 @@ def content_match(a: np.ndarray, b: np.ndarray) -> int:
 
 
 MIN_CONTENT_MATCH = 100   # homography inliers that make a frame "the other page"
-CROP_MARGIN_FRAC = 0.02   # margin kept around the frame, so the whole neatline stays on the page
+CROP_MARGIN_FRAC = 0.02   # margin kept around the spread's frame so the full border stays on page.png
 
 
 def crop_box(page: Page) -> tuple[int, int, int, int] | None:
@@ -312,7 +265,7 @@ def _crop_box(source: Path, _m1: int, other: Path, _m2: int) -> tuple[int, int, 
     oth = cv2.imread(str(other), cv2.IMREAD_GRAYSCALE)
     if img is None or oth is None:
         raise RuntimeError(f"cannot read {source if img is None else other}")
-    frames = neatline_frames(img)
+    frames = _spread_frames(img)
     if len(frames) != 2:
         raise RuntimeError(f"{source.name}: expected two framed pages, found {len(frames)}")
     score = [content_match(img[y0:y1, x0:x1], oth) for x0, y0, x1, y1 in frames]

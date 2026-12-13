@@ -1,7 +1,7 @@
 """Synthetic label-and-boundary map (Reader B): thin block outlines, heavy district lines,
 codes printed in the regions, plus a linear page->world transform and modern parcels.
 
-Layout (page px): a heavy neatline frame; blocks of BW x BH px on a STEP_X x STEP_Y grid with
+Layout (page px): a heavy border frame; blocks of BW x BH px on a STEP_X x STEP_Y grid with
 thin (THIN px) outlines; heavy (HEAVY px) district lines on street centres:
 - a vertical line at x = 410 and x = 810 (full height), and a horizontal one at y = 410 left
   of x = 410, giving districts TL (x<410, y<410), BL (x<410, y>410), MID (410<x<810) and
@@ -22,7 +22,7 @@ from sfzmaps import config
 from sfzmaps.transform import GCP, SheetTransform
 
 W, H = 1220, 860
-FRAME = (10, 10, 1210, 850)    # neatline (outer edge of the heavy frame)
+FRAME = (10, 10, 1210, 850)    # outer edge of the heavy border frame
 THIN, HEAVY = 2, 7
 STEP_X, STEP_Y, BW, BH = 100, 80, 80, 60
 ORIGIN = (20, 20)              # top-left block corner
@@ -35,7 +35,7 @@ CENTRES = {"TL": (200, 200), "BL": (200, 600), "MID": (610, 400), "RIGHT": (1010
 @dataclass
 class LabelMap:
     img: np.ndarray            # gray uint8 page
-    exclude: np.ndarray        # bool, True outside the neatline
+    exclude: np.ndarray        # bool, True outside the map frame
     transform: SheetTransform
     parcels: gpd.GeoDataFrame  # EPSG:2227, blklot / block_num
 
@@ -100,8 +100,9 @@ def build(*, districts: bool = True, codes: dict[str, str] | None = None) -> Lab
     return LabelMap(img, exclude, linear_transform(), parcels)
 
 
-def write_sheet(series: str, sheet_id: str, lm: LabelMap, page_json: dict | None = None):
-    """page.png, page.json and transform.json under WORK_DIR/<series>/<sheet_id>."""
+def write_sheet(series: str, sheet_id: str, lm: LabelMap, page_json: dict | None = None,
+                outside: np.ndarray | None = None):
+    """page.png, page.json, transform.json under WORK_DIR and frame outside.png under DATA_DIR/frame."""
     import json
 
     d = config.WORK_DIR / series / sheet_id
@@ -109,4 +110,8 @@ def write_sheet(series: str, sheet_id: str, lm: LabelMap, page_json: dict | None
     cv2.imwrite(str(d / "page.png"), lm.img)
     (d / "page.json").write_text(json.dumps(page_json or {"kind": "map", "mask_boxes": []}))
     (d / "transform.json").write_text(json.dumps({**lm.transform.to_json(), "origin": "auto"}))
+    f = config.DATA_DIR / "frame" / series / sheet_id / "outside.png"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    mask = lm.exclude if outside is None else outside
+    cv2.imwrite(str(f), mask.astype(np.uint8) * 255)
     return d

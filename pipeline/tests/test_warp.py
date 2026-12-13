@@ -126,6 +126,11 @@ def test_color_paper_rule():
     assert a[10, 10] == 0
     assert a[75, 75] == 255
     assert a[140, 40] == 255
+    # Pure bimodal {0, 255} BGR (where OpenCV Otsu returns 0.0) must still mark black ink opaque
+    bw = np.full((64, 64, 3), 255, np.uint8)
+    bw[20:40, 20:40] = 0
+    a_bw = warp.paper_alpha(bw)
+    assert a_bw[30, 30] == 255 and a_bw[5, 5] == 0
 
 
 def test_gray_alpha_soft_edge():
@@ -203,6 +208,43 @@ def test_split_frame_outside_separates_border_from_floating_interior():
     assert interior[100:130, 120:160].all()
     assert np.array_equal(border | interior, outside)
     assert not (border & interior).any()
+
+
+def test_peel_border_slivers_drops_cut_frame_bar_but_keeps_crossing_streets():
+    """A thin frame-bar sliver left inside `keep` by a mid-stroke cut is peeled into `outside`,
+    preventing `paper_content` from bridging across a blank margin, while a street line extending
+    into the map survives untouched."""
+    img = np.full((1600, 1800), 255, np.uint8)
+    outside = np.ones((1600, 1800), bool)
+    outside[100:1500, 100:1600] = False
+    # Leftover 7-px sliver of a black printed frame bar flush against the right cut (col 1593..1599)
+    img[200:1400, 1593:1600] = 0
+    # Real street grid on the left, separated by a 60-px blank margin from the frame bar
+    # (close enough that MORPH_CLOSE bridges across the margin if the frame-bar sliver isn't peeled)
+    for y in range(250, 1350, 60):
+        img[y:y + 4, 200:1530] = 0
+    for x in range(200, 1540, 60):
+        img[250:1350, x:x + 4] = 0
+    # Real street crossing all the way out to the top cut (extending 300 px deep into the map)
+    img[100:400, 800:806] = 0
+
+    # Short letter (~18 px) right next to a floating interior cutout AND a short dash near the border must NOT be peeled
+    outside[500:600, 500:600] = True
+    img[485:499, 520:534] = 0                 # 14x14 letter right above interior cutout
+    img[101:113, 400:425] = 0                 # 12x25 short dash near outer border
+
+    # Without peeling, the frame-bar sliver pulls the blank margin into paper_content
+    assert warp.paper_content(img, outside)[800, 1560] == 255
+
+    peeled = warp.peel_border_slivers(img, outside)
+    assert peeled[500, 1596]                  # leftover long frame-bar sliver peeled
+    assert not peeled[105, 803]               # crossing street kept all the way to the cut
+    assert not peeled[492, 527]               # letter abutting interior cutout untouched
+    assert not peeled[107, 412]               # short dash near outer border untouched
+    assert not peeled[300, 500]               # interior map ink untouched
+    c = warp.paper_content(img, peeled)
+    assert c[800, 1560] == 0                  # blank margin between blocks and peeled bar is NOT content
+    assert c[800, 800] == 255                 # street grid IS content
 
 
 def test_warp_writes_footprint_and_clears_frame(tmp_path):

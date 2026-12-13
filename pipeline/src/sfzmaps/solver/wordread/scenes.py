@@ -426,7 +426,7 @@ def _held_points(sd: data.SheetData, xy: np.ndarray) -> np.ndarray:
 
 def load_footprint(sd: data.SheetData):
     """The sheet's printed map on the map (ft): the warp's content footprint (`warped.footprint.geojson` beside its
-    placement: the neatline's interior less the legend and mask boxes); None when there is none."""
+    placement: the frame finder's kept region); None when there is none."""
     import json
     f = data.warp_dir(sd.sheet, sd.series) / "warped.footprint.geojson"
     if not f.is_file():
