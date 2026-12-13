@@ -276,19 +276,17 @@ def stroke_text_chance(strokes, text: np.ndarray) -> np.ndarray:
     return letter_share(strokes, text) / 255.0
 
 
-def text_rings(boxes: list[dict], quad, cuts) -> list[np.ndarray]:
-    """A sheet's text boxes as page px rings (4, 2): each box's word rectangle (`textnet.boxes.word_rect`: the axis box
-    turned to its reading angle), kept when its centre is inside the sheet's crop quad and in none of its cut boxes
-    ([x0, y0, x1, y1], both ends inside)."""
+def text_rings(boxes: list[dict], crop: np.ndarray) -> list[np.ndarray]:
+    """A sheet's text boxes as page px rings (4, 2): each box's word rectangle (`textnet.boxes.word_rect`: the axis
+    box turned to its reading angle), kept when its rounded centre falls inside the sheet's bool `crop` mask."""
     from sfzmaps.solver.textnet.boxes import word_rect
-    q = np.asarray(quad, float)
+    h, w = crop.shape
     out = []
     for b in boxes:
         ring = word_rect(b["box"], float(b.get("angle_deg") or 0.0))
         cx, cy = ring.mean(0)
-        inside = all((q[(e + 1) % 4, 0] - q[e, 0]) * (cy - q[e, 1]) - (q[(e + 1) % 4, 1] - q[e, 1]) * (cx - q[e, 0])
-                     >= 0 for e in range(4))
-        if inside and not any(x0 <= cx <= x1 and y0 <= cy <= y1 for x0, y0, x1, y1 in cuts):
+        xi, yi = int(round(cx)), int(round(cy))
+        if 0 <= xi < w and 0 <= yi < h and crop[yi, xi]:
             out.append(ring)
     return out
 

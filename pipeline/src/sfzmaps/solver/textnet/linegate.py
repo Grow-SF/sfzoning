@@ -300,7 +300,7 @@ def district_weight(shape: tuple[int, int], my: np.ndarray, mx: np.ndarray, touc
 class CityGeo:
     """The real Geo: each page px's map point through the sheet's placement samples (`data._world_at`, in bands of
     `data.BAND` rows), its quarter (`grid.quarter_of`, every px), and at the ink px the merged page reads (inside the
-    sheet's crop: its frame quad in the page stage's frames.json minus the cut boxes, `page.crop_mask`) the grid px
+    sheet's saved crop (`page/crops/<sheet>.png`, read via `page.load_crop`) the grid px
     holding it (`grid_px`), its block (`C.grown_raster`'s lot -> that lot's `block_num` in lots/table.parquet,
     numbered in sorted order) and M1a's weights, inside the cut and beyond it (see the module).  Other px (the margins
     and cut boxes, whose ink is not the grid's ink the weight was measured on; px off the grid; every px of a sheet not
@@ -328,7 +328,7 @@ class CityGeo:
             names, lot_block = np.unique(C.lots["block_num"].astype(str).to_numpy(), return_inverse=True)
             self._city = {"table": table, "d": d, "touch": near_touch, "grown": C.grown_raster,
                           "lot_block": lot_block.astype(np.int32), "names": names,
-                          "frames": json.loads((paths.PAGE_DIR / "frames.json").read_text()), "cuts": page.load_cuts()}
+                          "frames": json.loads((paths.PAGE_DIR / "frames.json").read_text())}
         return self._city
 
     @property
@@ -360,9 +360,8 @@ class CityGeo:
         block = np.full((h, w), -1, np.int32)
         weight = np.zeros((h, w), np.float32)
         context = np.zeros((h, w), np.float32)
-        quad = B["frames"].get(sd.sheet) if sd.series == paths.SERIES else None
-        mapped = np.zeros((h, w), bool) if quad is None else \
-            page.crop_mask((h, w), np.asarray(quad, float), B["cuts"].get(sd.sheet, []))
+        mapped = page.load_crop(sd.sheet, (h, w)) if sd.series == paths.SERIES and sd.sheet in B["frames"] else \
+            np.zeros((h, w), bool)
         ink = data.page_ink(sd) & mapped
         cols = np.arange(w)
         gh, gw = B["grown"].shape

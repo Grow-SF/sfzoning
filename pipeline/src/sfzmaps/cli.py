@@ -1005,8 +1005,8 @@ def solver_fetch_table() -> None:
 
 @solver_app.command("page")
 def solver_page() -> None:
-    """Merge the warped 2000 sheets into one page on the solver's grid: data/solver/page/ink.png, sheets.png and
-    frames.json."""
+    """Merge the warped 2000 sheets into one page on the solver's grid: data/solver/page/ink.png, sheets.png,
+    frames.json and crops/<sheet>.png."""
     import logging
 
     from sfzmaps.solver import page

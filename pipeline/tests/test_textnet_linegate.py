@@ -340,3 +340,45 @@ def test_a_rotated_box_is_judged_by_its_own_edges_not_its_bounding_rectangle():
     sd2, _, ink2 = _page_with_words([(96, 76, 104, 84), (60, 58, 200, 61)], [(80, 60, 120, 100)], [0])
     sd2 = dataclasses.replace(sd2, words=diamond)
     assert linegate.clean_word_mask(sd2, linerules.line_px(ink2, FT_PER_PX)).tolist() == [False]
+
+
+def test_city_geo_masks_ink_with_saved_page_crop(tmp_path, monkeypatch):
+    """CityGeo._rasters reads page/crops/<sheet>.png via page.load_crop: ink inside the crop gets
+    its block and border weight, while ink outside the crop gets block -1 and weight 0."""
+    import json
+
+    monkeypatch.setattr(paths, "PAGE_DIR", tmp_path / "page")
+    sheet = "2000-digital-zoning-p01"
+    h, w = 16, 16
+    crop = np.zeros((h, w), np.uint8)
+    crop[:, :8] = 255                                  # left half kept, right half cut out
+    (tmp_path / "page" / "crops").mkdir(parents=True)
+    cv2.imwrite(str(tmp_path / "page" / "crops" / f"{sheet}.png"), crop)
+    (tmp_path / "page" / "frames.json").write_text(json.dumps({sheet: [[0, 0], [7, 0], [7, 15], [0, 15]]}))
+
+    ink = np.zeros((h, w), bool)
+    ink[4, 4] = True                                   # inside crop
+    ink[4, 12] = True                                  # outside crop
+    # World coordinates on grid: step=data.PLACEMENT_STEP -> 2x2 sample grid covering [0..16)
+    s = data.PLACEMENT_STEP
+    gy, gx = np.mgrid[0:2, 0:2]
+    world = np.stack([grid.X0 + (gx * s + 0.5) * grid.FT_PER_PX,
+                      grid.Y1 - (gy * s + 0.5) * grid.FT_PER_PX], axis=-1).astype(np.float64)
+    sd = data.SheetData(series=paths.SERIES, sheet=sheet, height=h, width=w,
+                        ink_bits=np.packbits(ink, axis=1), words=np.zeros((0, 4, 2), np.int32),
+                        kinds=np.zeros(0, np.uint8), angles=np.zeros(0, np.int16),
+                        other=np.zeros((0, 4, 2), np.int32), points=np.zeros((0, 2), np.int32),
+                        world=world, ft_per_px=grid.FT_PER_PX)
+    geo = linegate.CityGeo()
+    geo._city = {
+        "table": {"touch": {"w": np.array([1.0]), "w_context": np.array([0.5])},
+                  "across": {"w": np.array([1.0]), "w_context": np.array([0.5])}},
+        "d": np.zeros((h, w), np.int16),
+        "touch": np.ones((h, w), bool),
+        "grown": np.zeros((h, w), np.int32),
+        "lot_block": np.array([7], np.int32),
+        "names": np.array(["0001"]),
+        "frames": json.loads((tmp_path / "page" / "frames.json").read_text()),
+    }
+    assert geo.block(sd)[4, 4] == 7 and geo.border_weight(sd)[4, 4] == 1.0
+    assert geo.block(sd)[4, 12] == -1 and geo.border_weight(sd)[4, 12] == 0.0

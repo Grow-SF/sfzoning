@@ -1,61 +1,11 @@
+import cv2
 import numpy as np
+import pytest
 
-from sfzmaps.solver import frame, grid, page
+from sfzmaps import config
+from sfzmaps.solver import grid, page, paths
 
 X0, Y1 = 5979300.0, 2124100.0     # the grid's top-left corner, EPSG:2227 ft
-
-
-def _meet(xline, yline):
-    """Where x = a + b*y meets y = c + d*x."""
-    a, b = xline
-    c, d = yline
-    x = (a + b * c) / (1 - b * d)
-    return [x, c + d * x]
-
-
-TILT = 0.004   # the scan turned by 0.004 rad: horizontal lines go down 4 px per 1000, vertical ones left
-
-
-def _frame_page(bars: bool = False) -> np.ndarray:
-    """A 4200 x 3300 page with the frame drawn where find_frame looks: the left, right and top bands 8 px wide, the
-    legend box's top line 3 px thick.  `bars`: 3 px bars of map ink 55-95 px above the legend line along the bottom's
-    first 1800 px, each 120 px long at its own row, so the legend line is found at fewer than 60% of the points."""
-    h, w = 4200, 3300
-    pg = np.full((h, w), 255, np.uint8)
-    ys, xs = np.arange(h), np.arange(w)
-    left = np.rint(120 - TILT * ys).astype(int)       # the left band's inner (last dark) column
-    right = np.rint(3170 - TILT * ys).astype(int)     # the right band's inner (first dark) column
-    top = np.rint(500 + TILT * xs).astype(int)        # the top band's inner (last dark) row
-    legend = np.rint(4000 + TILT * xs).astype(int)    # the legend line's first dark row
-    for y in ys:
-        pg[y, left[y] - 7:left[y] + 1] = 0
-        pg[y, right[y]:right[y] + 8] = 0
-    for x in xs:
-        pg[top[x] - 7:top[x] + 1, x] = 0
-        pg[legend[x]:legend[x] + 3, x] = 0
-    if bars:
-        for k, x0 in enumerate(range(400, 2200, 120)):
-            r = 3905 + (k * 13) % 40
-            pg[r:r + 3, x0:x0 + 120] = 0
-    return pg
-
-
-def _drawn_corners() -> np.ndarray:
-    inset = frame.FRAME_INSET_PX
-    L, R = (120 + inset, -TILT), (3170 - inset, -TILT)
-    T, B = (500 + inset, TILT), (4000 - inset, TILT)
-    return np.array([_meet(L, T), _meet(R, T), _meet(R, B), _meet(L, B)])
-
-
-def test_find_frame_on_a_drawn_frame():
-    got = frame.find_frame(_frame_page())
-    assert got.shape == (4, 2)
-    assert np.abs(got - _drawn_corners()).max() < 1.0
-
-
-def test_find_frame_takes_the_bottom_at_the_common_gap_below_the_top_when_map_ink_hides_the_legend_line():
-    got = frame.find_frame(_frame_page(bars=True))
-    assert np.abs(got - _drawn_corners()).max() < 1.0
 
 
 def test_grid_round_trip_and_north_up():
@@ -65,6 +15,102 @@ def test_grid_round_trip_and_north_up():
     pts = np.array([[6000000.5, 2100000.25], [5990000.0, 2110001.0]])
     assert np.allclose(grid.to_map(grid.to_grid(pts)), pts)
     assert (grid.WIDTH, grid.HEIGHT, grid.FT_PER_PX) == (11900, 9825, 4.0)
+
+
+def test_sheet_crop_reads_frame_outside_and_subtracts_cuts(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(paths, "SERIES", "2000-digital-zoning")
+    pg = np.full((300, 400), 255, np.uint8)
+    outside = np.full((300, 400), 255, np.uint8)
+    outside[40:251, 50:351] = 0
+    outside[180:200, 200:230] = 255    # interior cutout from frame finder
+    cut_file = tmp_path / "data" / "frame" / "2000-digital-zoning" / "s1" / "outside.png"
+    cut_file.parent.mkdir(parents=True)
+    cv2.imwrite(str(cut_file), outside)
+    quad, crop = page.sheet_crop("s1", pg, {"s1": [[100, 100, 140, 130], [-10, -10, -5, -5]]})
+    assert crop[40, 50] and crop[250, 350] and not crop[39, 50] and not crop[40, 351]
+    assert not crop[190, 215]          # interior cutout preserved
+    assert not crop[100, 100] and not crop[130, 140] and crop[131, 140]
+    np.testing.assert_array_equal(quad, [[50, 40], [350, 40], [350, 250], [50, 250]])
+
+    # All-outside mask falls back to full-page bounding quad with empty crop
+    empty_file = tmp_path / "data" / "frame" / "2000-digital-zoning" / "empty" / "outside.png"
+    empty_file.parent.mkdir(parents=True)
+    cv2.imwrite(str(empty_file), np.full((300, 400), 255, np.uint8))
+    q_empty, c_empty = page.sheet_crop("empty", pg, {})
+    assert not c_empty.any()
+    np.testing.assert_array_equal(q_empty, [[0, 0], [399, 0], [399, 299], [0, 299]])
+
+    # Shape mismatch fails loudly
+    bad_file = tmp_path / "data" / "frame" / "2000-digital-zoning" / "bad" / "outside.png"
+    bad_file.parent.mkdir(parents=True)
+    cv2.imwrite(str(bad_file), np.zeros((10, 10), np.uint8))
+    with pytest.raises(ValueError, match="its page"):
+        page.sheet_crop("bad", pg, {})
+
+    # Missing frame cut fails loudly naming the frame stage
+    with pytest.raises(FileNotFoundError, match="sfzmaps build frame"):
+        page.sheet_crop("missing", pg, {})
+
+
+@pytest.mark.parametrize("series", ["2000-digital-zoning", "1960"])
+def test_build_page_writes_crops_and_removes_stale_crops(tmp_path, monkeypatch, series):
+    import json
+    from sfzmaps.transform import GCP, SheetTransform
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
+    monkeypatch.setattr(paths, "SERIES", series)
+    monkeypatch.setattr(paths, "PAGE_DIR", tmp_path / "solver" / "page")
+    monkeypatch.setattr(paths, "CUTS_FILE", tmp_path / "cuts.json")
+    monkeypatch.setattr(grid, "WIDTH", 60)
+    monkeypatch.setattr(grid, "HEIGHT", 60)
+    if series == "2000-digital-zoning":
+        (tmp_path / "cuts.json").write_text(json.dumps({"s1": [{"box": [25, 25, 30, 30]}]}))
+    h, w = 40, 40
+    pg = np.full((h, w), 255, np.uint8)
+    pg[15, 20] = 0    # kept ink
+    pg[27, 27] = 0    # inside cut box on 2000, kept on 1960
+    pg[2, 2] = 0      # outside frame
+    outside = np.full((h, w), 255, np.uint8)
+    outside[5:35, 5:35] = 0
+    work_dir = tmp_path / "work" / series / "s1"
+    warp_dir = tmp_path / "data" / "warp" / series / "s1"
+    frame_dir = tmp_path / "data" / "frame" / series / "s1"
+    for d in (work_dir, warp_dir, frame_dir):
+        d.mkdir(parents=True)
+    cv2.imwrite(str(work_dir / "page.png"), pg)
+    cv2.imwrite(str(frame_dir / "outside.png"), outside)
+    corners = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]
+    tr = SheetTransform([GCP(x, y, X0 + (x + 0.5) * 4.0, Y1 - (y + 0.5) * 4.0, "manual")
+                         for x, y in corners], 1.0)
+    (warp_dir / "transform.json").write_text(json.dumps(tr.to_json()))
+    # Seed a stale crop to verify build_page cleans it up
+    stale = paths.PAGE_DIR / "crops" / "old_sheet.png"
+    stale.parent.mkdir(parents=True)
+    cv2.imwrite(str(stale), np.zeros((10, 10), np.uint8))
+
+    summary = page.build_page()
+    assert summary["sheets"] == 1
+    assert not stale.exists()
+    crop = page.load_crop("s1", (h, w))
+    assert crop[15, 20] and not crop[2, 2]
+    assert crop[27, 27] == (series != "2000-digital-zoning")
+    ink = page.load_ink()
+    assert ink[15, 20] and not ink[2, 2]
+    assert ink[27, 27] == (series != "2000-digital-zoning")
+
+
+def test_load_crop_reads_saved_crop_and_checks_shape(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "PAGE_DIR", tmp_path / "page")
+    want = np.zeros((40, 60), bool)
+    want[5:35, 10:50] = True
+    f = page.crop_file("s1")
+    f.parent.mkdir(parents=True)
+    cv2.imwrite(str(f), want.astype(np.uint8) * 255)
+    np.testing.assert_array_equal(page.load_crop("s1", (40, 60)), want)
+    with pytest.raises(ValueError, match="its page"):
+        page.load_crop("s1", (41, 60))
 
 
 class Shifted:
@@ -93,6 +139,14 @@ def _on_grid(a, dx, dy, shape):
 QUAD = np.array([[50.0, 40.0], [350.0, 40.0], [350.0, 250.0], [50.0, 250.0]])   # page px: TL, TR, BR, BL
 
 
+def _rect_crop(shape, cuts=()):
+    crop = np.zeros(shape, bool)
+    crop[40:251, 50:351] = True
+    for x0, y0, x1, y1 in cuts:
+        crop[y0:y1 + 1, x0:x1 + 1] = False
+    return crop
+
+
 def test_a_sheet_lands_where_its_transform_says():
     shape = (300, 420)
     pg = np.full((300, 400), 255, np.uint8)
@@ -101,10 +155,7 @@ def test_a_sheet_lands_where_its_transform_says():
     pg[20, 20] = 0                    # outside the frame
     pg[60:70, 300:303] = 90           # dark grey: ink too (below 128)
     pg[80, 80] = 200                  # light grey: paper
-    cut = [100, 100, 140, 130]        # x0, y0, x1, y1, inclusive
-    crop = page.crop_mask(pg.shape, QUAD, [cut])
-    assert crop[40, 50] and crop[250, 350] and not crop[39, 50] and not crop[40, 351]
-    assert not crop[100, 100] and not crop[130, 140] and crop[131, 140]
+    crop = _rect_crop(pg.shape, [[100, 100, 140, 130]])
 
     tr = Shifted(30, 20)
     ink, sheets = np.zeros(shape, bool), np.zeros(shape, np.uint8)
@@ -129,7 +180,7 @@ def test_two_sheets_union_and_count():
     b[150, 200] = 0                   # grid (190, 240)
     a[160, 240] = 0                   # grid (180, 270) ...
     b[140, 230] = 0                   # ... and b at the same grid px: one ink px
-    crop = page.crop_mask(a.shape, QUAD, [])
+    crop = _rect_crop(a.shape)
     ink, sheets = np.zeros(shape, bool), np.zeros(shape, np.uint8)
     page.lay_sheet(Shifted(30, 20), a, crop, ink, sheets)
     page.lay_sheet(Shifted(40, 40), b, crop, ink, sheets)

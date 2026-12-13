@@ -8,8 +8,7 @@
               `paths.READER_TEXT_DIR/<sheet>/chance.png`
 
 Each sheet's chance is read through the sheet's corrected placement exactly as the merged page reads its ink
-(`page.sheet_px`: the same crop, the frame of `page/frames.json` minus the cut boxes, and the same page px for every
-grid px).  A grid px takes the chance only from the sheets that inked it (page < INK_BELOW at the page px it reads, as
+(`page.sheet_px`: the saved crop `page/crops/<sheet>.png`, and the same page px for every grid px).  A grid px takes the chance only from the sheets that inked it (page < INK_BELOW at the page px it reads, as
 the merge reads ink); where several did, the largest chance wins, and a px no sheet inked is 0.  The sheets are those
 the warp placed, once they are seen to be the detector's (`paths.check_sheets`).
 
@@ -78,7 +77,6 @@ def text_chance(source: str | None = None) -> np.ndarray:
     names = paths.check_sheets()
     files = _chance_files(names, check_source(source))
     frames = json.loads((paths.PAGE_DIR / "frames.json").read_text())
-    cuts = page.load_cuts()
     out = np.zeros((grid.HEIGHT, grid.WIDTH), np.uint8)
     for name in names:
         if name not in frames:
@@ -88,7 +86,7 @@ def text_chance(source: str | None = None) -> np.ndarray:
         pg = page.load_page(name)
         dark = pg < grid.INK_BELOW
         quad = np.asarray(frames[name], float)
-        crop = page.load_crop(name, pg.shape, quad, cuts)
+        crop = page.load_crop(name, pg.shape)
         chance = _read(files[name], pg.shape)
         del pg
         for rows, cols, on, yi, xi in page.sheet_px(tr, crop, out.shape, page.grid_box(tr, quad, out.shape)):

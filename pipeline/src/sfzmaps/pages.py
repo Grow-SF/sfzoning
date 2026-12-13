@@ -243,26 +243,9 @@ def _frame_contours(img: np.ndarray, min_frac: float) -> tuple[list, float, tupl
     return out, s, small.shape
 
 
-def neatline_frames_mask(img: np.ndarray, min_frac: float = 0.1) -> np.ndarray:
-    """Like neatline_mask, but for pages holding several framed maps side by side (a photo of
-    a two-page spread, 1948 "2-and-3"): the union of every near-rectangular closed dark
-    contour covering more than `min_frac` (and less than 90%) of the page, border included.  A page-sized
-    dark blob (cloth around a photographed spread) is skipped, so all contours are examined.  All-True if none."""
-    h, w = img.shape[:2]
-    contours, s, shape = _frame_contours(img, min_frac)
-    if not contours:
-        return np.ones((h, w), bool)
-    mask = np.zeros(shape, np.uint8)
-    for c in contours:
-        cv2.fillPoly(mask, [cv2.convexHull(c)], 1)
-    if s < 1:
-        mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_NEAREST)
-    return mask.astype(bool)
-
-
 def neatline_frames(img: np.ndarray, min_frac: float = 0.1) -> list[tuple[int, int, int, int]]:
     """Bounding boxes (x0, y0, x1, y1 in full-resolution pixels, x1/y1 exclusive) of the
-    separate framed maps on a page (the contours of neatline_frames_mask), left to right. The
+    separate framed maps on a page (near-rectangular closed dark contours), left to right. The
     inner and outer lines of one thick border are one frame: a box inside another is dropped."""
     contours, s, _ = _frame_contours(img, min_frac)
     h, w = img.shape[:2]

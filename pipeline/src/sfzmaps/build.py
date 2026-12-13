@@ -149,9 +149,9 @@ def stages() -> dict[str, Stage]:
     # The 2000 solver's inputs: command stages, each naming its code, its reads and its writes.
     # Of a checked-in inputs folder, only the file read: its README or PROVENANCE.md never rerun the chain, and the
     # table's by-eye corrections (read only in scoring) rerun only the solve.
-    out["solver-page"] = Stage("solver-page", (), (), ("warp-2000-digital-zoning",), command=("solver", "page"),
+    out["solver-page"] = Stage("solver-page", (), (), ("frame", "warp-2000-digital-zoning"), command=("solver", "page"),
                                reads=("data/warp/2000-digital-zoning", "data/work/2000-digital-zoning",
-                                      "inputs/merged-page/2000-digital-zoning.json"),
+                                      "data/frame/2000-digital-zoning", "inputs/merged-page/2000-digital-zoning.json"),
                                writes=("data/solver/page",), code=("sfzmaps.solver.page",))
     out["solver-lots"] = Stage("solver-lots", (), (), ("solver-page",), command=("solver", "lots"),
                                reads=("inputs/zoning-2000/april2000.geojson.gz", "data/solver/page"),
@@ -252,13 +252,13 @@ def stages() -> dict[str, Stage]:
                                  reads=("data/solver/prints/prints.parquet", "data/solver/lots", "data/solver/page",
                                         "data/ref"),
                                  writes=("data/solver/labels",), code=("sfzmaps.solver.labels_stage",))
-    # the walls read what `walls.build_walls` reads: the merged page (and its frames), the cut boxes, the lots, the
+    # the walls read what `walls.build_walls` reads: the merged page (its frames and saved crops), the lots, the
     # strokes, the Terra boxes, the warp's placements, and for the text discount the detector's chance (stage
     # solver-text's, the default `textgrid` source) and the sheets' pages it is read on.  (The held-out detectors'
     # chance is an experiment's, `walls --chance held-out`, never the stage's.)
     out["solver-walls"] = Stage("solver-walls", (), (), ("solver-labels", "solver-text"),
                                 command=("solver", "walls"),
-                                reads=("data/solver/page", "inputs/merged-page/2000-digital-zoning.json",
+                                reads=("data/solver/page",
                                        "data/solver/lots", "data/solver/labels/strokes.npz",
                                        "data/solver/prints/terra_boxes.json", "data/solver/text/chance",
                                        "data/work/2000-digital-zoning", "data/warp/2000-digital-zoning"),
@@ -340,7 +340,7 @@ def _placement_stages(owner: dict[str, str]) -> dict[str, Stage]:
             command=("place", "series", s),
             reads=(f"data/streets/{s}", f"data/frame/{s}", f"data/work/{s}", "data/placeref",
                    "inputs/page_kinds.csv", "inputs/sheet_neighbours.csv",
-                   *_present(f"inputs/{s}/duplicate_scans.csv", f"inputs/{s}/pages"),
+                   *_present(f"inputs/{s}/duplicate_scans.csv"),
                    "../pixi.toml", "../pixi.lock"),
             writes=(f"data/warp/{s}", f"data/stitch/{s}"), code=("sfzmaps.place.warp",), cut=PLACEMENT_NOT_RUN,
             alone=True)
@@ -395,8 +395,9 @@ def _all_years_stages(owner: dict[str, str]) -> dict[str, Stage]:
             out[name] = Stage(name, (), (), upstream, command=("solver", "--series", s, part, *extra), reads=reads,
                               writes=(f"{root}/{'text' if part == 'text-chance' else part}",),
                               code=code if isinstance(code, tuple) else (code,))
-        stage("page", (f"warp-{s}",), (f"data/warp/{s}", f"data/work/{s}", f"inputs/{s}"),
-              ("sfzmaps.solver.page", "sfzmaps.solver.sheetcrop"))
+        stage("page", ("frame", f"warp-{s}"),
+              (f"data/warp/{s}", f"data/work/{s}", f"data/frame/{s}", *_present(f"inputs/merged-page/{s}.json")),
+              "sfzmaps.solver.page")
         stage("lots", (f"solver-page-{s}",), ("inputs/zoning-2000/april2000.geojson.gz", f"{root}/page"),
               "sfzmaps.solver.lots")
         stage("prints", (f"solver-lots-{s}",), ("saved-reads/answers", f"data/work/{s}", f"data/warp/{s}",
@@ -408,7 +409,7 @@ def _all_years_stages(owner: dict[str, str]) -> dict[str, Stage]:
               "sfzmaps.solver.transfer")
         stage("walls", (f"solver-labels-{s}", f"solver-text-chance-{s}", "solver-transfer"),
               (f"{root}/page", f"{root}/lots", f"{root}/labels/strokes.npz", f"{root}/text/chance", f"data/work/{s}",
-               f"data/warp/{s}", f"inputs/{s}", models, "data/solver/labels/strokes.npz"),
+               f"data/warp/{s}", models, "data/solver/labels/strokes.npz"),
               "sfzmaps.solver.transfer", ("--workers", str(ALL_YEARS_WALL_WORKERS)))
         info = INFO[s]
         vocabulary = (f"data/out/{info.period}-zoning/districts/height.parquet",) if info.role == "height" else \

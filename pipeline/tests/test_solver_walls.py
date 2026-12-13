@@ -184,13 +184,15 @@ def test_letter_share_counts_stroke_points_in_text():
     assert share[~top][0] == 0
 
 
-def test_text_rings_drop_boxes_outside_the_frame_and_in_cuts():
-    quad = np.array([[0, 0], [100, 0], [100, 100], [0, 100]], float)
-    boxes = [{"box": [10, 10, 30, 20], "angle_deg": 0},       # kept
-             {"box": [150, 10, 170, 20], "angle_deg": 0},     # outside the frame
-             {"box": [60, 60, 80, 70], "angle_deg": 0},       # inside a cut box
-             {"box": [10, 40, 20, 80], "angle_deg": 90}]      # kept, turned
-    rings = wallevidence.text_rings(boxes, quad, [[50, 50, 99, 99]])
+def test_text_rings_drop_boxes_outside_the_crop_mask():
+    crop = np.zeros((101, 101), bool)
+    crop[:101, :101] = True
+    crop[50:100, 50:100] = False                               # interior cutout
+    boxes = [{"box": [10, 10, 30, 20], "angle_deg": 0},        # kept
+             {"box": [150, 10, 170, 20], "angle_deg": 0},      # outside the page
+             {"box": [60, 60, 80, 70], "angle_deg": 0},        # inside the cutout
+             {"box": [10, 40, 20, 80], "angle_deg": 90}]       # kept, turned
+    rings = wallevidence.text_rings(boxes, crop)
     assert len(rings) == 2
     np.testing.assert_allclose(np.sort(rings[0][:, 0]), [10, 10, 30, 30])
     np.testing.assert_allclose(np.sort(rings[1][:, 1]), [40, 40, 80, 80])
@@ -198,7 +200,7 @@ def test_text_rings_drop_boxes_outside_the_frame_and_in_cuts():
 
 def test_terra_text_puts_page_boxes_on_the_grid_through_the_sheet_placement(tmp_path, monkeypatch):
     """Page px (x right, y down) -> map ft (2 ft per page px, x east, y north) -> grid (col east, row south): a box
-    keeps its place and its long side; a box outside the sheet's frame is left out."""
+    keeps its place and its long side; a box outside the sheet's saved crop is left out."""
     sheet = f"{paths.SERIES}-p01"
     corners = [(0, 0), (400, 0), (0, 400), (400, 400)]
     placement = SheetTransform([GCP(x, y, grid.X0 + 2 * x, grid.Y1 - 2 * y, "manual") for x, y in corners], 1.0)
@@ -209,14 +211,16 @@ def test_terra_text_puts_page_boxes_on_the_grid_through_the_sheet_placement(tmp_
     for name, folder, content in (("PRINTS_DIR", "prints", {"terra_boxes.json": {sheet: [
             {"box": [100, 40, 140, 60], "angle_deg": 0},          # wide, near the top: grid cols 50-70, rows 20-30
             {"box": [20, 200, 30, 260], "angle_deg": 90},          # tall, lower left: cols 10-15, rows 100-130
-            {"box": [100, 380, 140, 399], "angle_deg": 0}]}}),     # its centre below the frame: left out
+            {"box": [100, 380, 140, 399], "angle_deg": 0}]}}),     # its centre below the crop: left out
             ("PAGE_DIR", "page", {"frames.json": {sheet: [[0, 0], [400, 0], [400, 300], [0, 300]]}})):
         (tmp_path / folder).mkdir()
         for f, data in content.items():
             (tmp_path / folder / f).write_text(json.dumps(data))
         monkeypatch.setattr(paths, name, tmp_path / folder)
-    (tmp_path / "cuts.json").write_text("{}")
-    monkeypatch.setattr(paths, "CUTS_FILE", tmp_path / "cuts.json")
+    crop = np.zeros((400, 400), np.uint8)
+    crop[:301, :400] = 255
+    (tmp_path / "page" / "crops").mkdir()
+    cv2.imwrite(str(tmp_path / "page" / "crops" / f"{sheet}.png"), crop)
     text = walls.terra_text((200, 100))
     rows, cols = np.nonzero(text)
     wide = rows < 50
@@ -294,6 +298,8 @@ def _sheet(tmp_path, name, col0, row0, page_image, chance):
     last = SHEET_PX - 1
     frames[name] = [[0, 0], [last, 0], [last, last], [0, last]]
     (tmp_path / "page" / "frames.json").write_text(json.dumps(frames))
+    (tmp_path / "page" / "crops").mkdir(exist_ok=True)
+    cv2.imwrite(str(tmp_path / "page" / "crops" / f"{name}.png"), np.full((SHEET_PX, SHEET_PX), 255, np.uint8))
     paths.TEXT_CHANCE_DIR.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(paths.TEXT_CHANCE_DIR / f"{name}.png"), np.ascontiguousarray(chance))
 
@@ -334,7 +340,7 @@ def test_text_chance_takes_the_largest_chance_of_the_sheets_that_inked_each_px(t
         folder = config.DATA_DIR / "warp" / paths.SERIES / name
         tr = SheetTransform.from_json(json.loads((folder / "transform.json").read_text()), folder=folder)
         pg = cv2.imread(str(config.WORK_DIR / paths.SERIES / name / "page.png"), cv2.IMREAD_GRAYSCALE)
-        page.lay_sheet(tr, pg, page.crop_mask(pg.shape, frames[name], []), ink, covered,
+        page.lay_sheet(tr, pg, page.load_crop(name, pg.shape), ink, covered,
                        page.grid_box(tr, np.array(frames[name]), ink.shape))
     np.testing.assert_array_equal(every > 0, ink)
     assert not runs.WALLS_DIR.exists()                     # computed, not written
