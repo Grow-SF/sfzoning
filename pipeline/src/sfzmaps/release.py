@@ -1,11 +1,10 @@
 """`sfzmaps release`: everything that goes public after a merge, in one command.
 
-Checks (tree clean, HEAD is origin/main, DVC data matches dvc.lock, this commit's cache is
-shipped), then the GIS downloads export, the tile publish and the downloads publish (site/scripts,
-with the Blob token from the env file `ship` uses), then a branch and pull request carrying the
-files they changed (site/lib/published.json, downloads.json, download-versions.json and
-sheet-numbers.json). Merging that PR
-deploys. All git, gh, node and DVC calls go through `Deps`, so tests inject them.
+Checks (tree clean, HEAD is origin/main, DVC data matches dvc.lock), then the GIS downloads export,
+the tile publish and the downloads publish (site/scripts, with the Blob token from the env file
+`ship` uses), then a branch and pull request carrying the files they changed
+(site/lib/published.json, downloads.json, download-versions.json and sheet-numbers.json). Merging
+that PR deploys. All git, gh, node and DVC calls go through `Deps`, so tests inject them.
 """
 from __future__ import annotations
 
@@ -53,7 +52,6 @@ class Deps:
     git: Callable[..., str] = ship._git                              # git(*args) -> stdout
     node: Callable[..., subprocess.CompletedProcess] = ship._node    # node(script, args); reads the env file
     run: Callable[..., subprocess.CompletedProcess] = _run           # run(cmd, cwd=None)
-    check_shipped: Callable[[str], list[str]] = ship.check_shipped   # the `Cache shipped` workflow's check
     downloads: Callable[[Callable[[str], None]], dict] = _downloads_run  # downloads(log)
     toolchain: Callable[[], list[str]] = _tools_outside_pixi           # tools outside pixi
     env_file: Callable[[], object] = ship.env_file_path              # raises ShipError when missing
@@ -102,10 +100,6 @@ def checks(d: Deps | None = None) -> list[str]:
     st = d.run(DVC_STATUS, cwd=config.PIPELINE_DIR)
     if st.returncode != 0 or (st.stdout or "").strip() not in ("", "{}"):
         problems.append("the data doesn't match dvc.lock; run `uv run sfzmaps build` and commit dvc.lock")
-    try:
-        problems += d.check_shipped(st.stdout if st.returncode == 0 else "{}")
-    except ship.ShipError as e:
-        problems.append(str(e))
     return problems
 
 

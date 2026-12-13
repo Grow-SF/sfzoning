@@ -1,4 +1,4 @@
-"""Tests for the coupled crossing-TPS warp (`sfzmaps.place.join.warp`) and join prior guards."""
+"""Tests for the coupled crossing-TPS warp (`sfzmaps.place.warp`) and join prior guards."""
 from __future__ import annotations
 
 import math
@@ -6,9 +6,9 @@ import math
 import numpy as np
 import pytest
 
-from sfzmaps.place.join import anchor, solve, warp as cw
-from sfzmaps.place.similarity import Similarity
-from sfzmaps.sheetwarp import apply
+from sfzmaps import warp as apply
+from sfzmaps.place import join as anchor, join as solve, warp as cw
+from sfzmaps.place.data import Similarity
 from sfzmaps.transform import SheetTransform
 
 

@@ -16,7 +16,6 @@ from typing import Literal
 
 from sfzmaps import config, stitch
 from sfzmaps.districts.series import SERIES
-from sfzmaps.place import switch
 
 DOWNLOADS_DIR = config.DATA_DIR / "downloads"
 # Bump by hand only to force a refresh the code below doesn't show (say, a GDAL option that
@@ -47,11 +46,14 @@ class Item:
     fmt: Literal["geojson", "gpkg", "shp", "cog"]
     filename: str
     sources: list[Path]
+    source_series: str = ""
+    map_type: str | None = None
 
 
-def _item(series: str, layer: str, fmt: str, sources: list[Path]) -> Item:
+def _item(series: str, layer: str, fmt: str, sources: list[Path],
+          source_series: str = "", map_type: str | None = None) -> Item:
     return Item(f"{series}/{layer}.{fmt}", series, layer, fmt,  # type: ignore[arg-type]
-                f"{series}-{layer}.{_EXT[fmt]}", sources)
+                f"{series}-{layer}.{_EXT[fmt]}", sources, source_series or series, map_type)
 
 
 def latest_name(series: str, layer: str, fmt: str) -> str:
@@ -59,11 +61,33 @@ def latest_name(series: str, layer: str, fmt: str) -> str:
     return f"sfzoning-{series}-{layer}-latest.{_EXT[fmt]}"
 
 
-def citywide_sources(series: str) -> list[Path]:
-    """Every placed sheet's warped_paper.tif and footprint, plus the stitching code: the sheets the image is made of,
-    where the paper layer reads them (`switch.placement_root`: data/warp for a series placed by the stitch, whose
-    duplicate scans have no folder there, and data/work for every other)."""
-    tifs = sorted((switch.placement_root(series) / series).glob("*/warped_paper.tif"))
+def scan_layers() -> list[tuple[str, str, str | None]]:
+    """Every downloadable scan layer as `(download_series, source_series, map_type)`:
+    each primary series in `SERIES`, plus its extra stitched layers (e.g. `1972-height`, `1972-su`,
+    `1996-2000-pd`, `1996-2000-cz`)."""
+    out: list[tuple[str, str, str | None]] = []
+    for s in SERIES:
+        out.append((s, s, None))
+        for mt in stitch.extra_layers(s):
+            out.append((stitch.layer_series_name(s, mt), s, mt))
+    return out
+
+
+def resolve_scan_layer(download_series: str) -> tuple[str, str | None]:
+    """Map a download series name to `(source_series, map_type)`."""
+    for ds, src, mt in scan_layers():
+        if ds == download_series:
+            return src, mt
+    return download_series, None
+
+
+def citywide_sources(series: str, map_type: str | None = None) -> list[Path]:
+    """Every placed sheet's `data/warp/<series>/<sheet>/warped_paper.tif` and footprint for `map_type`
+    (or the series' primary layer when None), plus the stitching code."""
+    warp_dir = config.DATA_DIR / "warp" / series
+    all_tifs = sorted(warp_dir.glob("*/warped_paper.tif"))
+    keep = set(stitch.layer_sheets(series, [t.parent.name for t in all_tifs], map_type=map_type))
+    tifs = [t for t in all_tifs if t.parent.name in keep]
     out: list[Path] = []
     for t in tifs:
         fp = t.with_name("warped_paper.footprint.geojson")
@@ -81,10 +105,10 @@ def catalog() -> list[Item]:
         for layer, name in (("lots", "parcels.fgb"), ("districts", "districts.fgb")):
             for fmt in VECTOR_FORMATS:
                 items.append(_item(s, layer, fmt, [d / name]))
-    for s in SERIES:
-        src = citywide_sources(s)
-        if src:
-            items.append(_item(s, "citywide", "cog", src))
+    for ds, src, mt in scan_layers():
+        src_files = citywide_sources(src, map_type=mt)
+        if src_files:
+            items.append(_item(ds, "citywide", "cog", src_files, source_series=src, map_type=mt))
     return items
 
 

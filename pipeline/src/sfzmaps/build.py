@@ -10,30 +10,29 @@ STAGE`) once those have run and been recorded, and doesn't run when what they wr
 A stage is the smallest unit whose writes don't cross another's (DVC refuses two stages writing
 into one tracked folder, and a height series' districts write into its zoning series' out/):
 
-  edition-<E>   one series (1921 ... 1980): run, paper, districts
-  period-<P>    a period's zoning, height and special-use series (1980-1990 ...): run and paper
+  edition-<E>   one series (1921 ... 1980): run (no publish), districts (no review page)
+  period-<P>    a period's zoning, height and special-use series (1980-1990 ...): run (no publish)
                 for each, then districts for height before zoning (zoning reads the heights)
   today         districts for today's DataSF zoning
   shared        the merged archive the site reads (districts --shared)
-  warp-<S>      the sheet warp of one series (sfzmaps warp S), after the stage above that places it; for a series
-                placed by the stitch (place.switch.SWITCHED), its placement instead (sfzmaps place series S), after:
   frame-model, find-model  the frame cutter's model and the street finder's weights: recorded, never refitted
-  frame         the frame cut of the placed series (sfzmaps frame --predict-only --series S ...)
-  streets-<S>   a placed series' finder reads and street crossings (sfzmaps place streets S)
-  place-reference  today's crossings, the allowances and the stretch, on the 2000 map (sfzmaps place reference)
-  publish-<S>   a switched series' paper and ink tiles, manifest and review page, from its placement in data/warp
-                (sfzmaps tiles --year S --with-paper), after warp-<S>; its edition or period stage keeps its sheets
-                (data/work) and districts, and publishes nothing of it
+  frame         the frame cut of every series (sfzmaps frame --predict-only --series S ...)
+  streets-<S>   a series' finder reads and street crossings (sfzmaps place streets S)
+  place-reference  today's street crossings (sfzmaps place reference, from data/ref)
+  warp-<S>      coupled crossing-TPS placement and warp of one series (sfzmaps place series S), into
+                data/warp/<S> and data/stitch/<S>
+  publish-<S>   a series' paper and ink tiles, manifest and review page, from its placement in data/warp
+                (sfzmaps tiles --year S --with-paper), after warp-<S> (and solver-publish* when solved)
   solver-<part> one of the 2000 solver's inputs (sfzmaps solver <part>), after the 2000 warp
   solver-publish  the 2000 map's zoning from the solve (sfzmaps solver publish): the published files of
                 out/2000-digital-zoning/districts/, which its period's stage leaves to it
   solver-publish-<S>  the same for each other series published from its solve (districts.solved.SOLVED;
                 sfzmaps solver publish --series S), after its edition or period and the stages writing its solve
 
-The old pipeline's stages (edition-*, period-*, today, shared) are frozen: the sheet warp replaces
-them, so a build runs only the warp-* stages (`build --force NAME` still runs an old one). The
-recorded models (frame-model, find-model) are frozen too: `build --force frame-model find-model`
-records them, checking only that their files are there.
+The old pipeline's stages (edition-*, period-*, today, shared) are frozen: the placement and solver
+stages replace them (`build --force NAME` still runs an old one). The recorded models (frame-model,
+find-model) are frozen too: `build --force frame-model find-model` records them, checking only that
+their files are there.
 
 A stage never spends money: it runs with SFZMAPS_MAX_USD=0, so a cached answer is free and any
 live vision call fails the stage. Paid reads are run deliberately, then `sfzmaps build` again.
@@ -60,9 +59,9 @@ log = logging.getLogger(__name__)
 # DVC runs pinned, outside the project environment: upgrading it must not change uv.lock (a dep
 # of every stage) and so restale everything.
 DVC = ["uv", "tool", "run", "--from", "dvc==3.67.1", "dvc"]
-# Code that can't change a build output: the editor, the build driver, bundling, evaluation,
-# shipping (ship, cachepack, datapack, release), the toolchain check, the GIS downloads and the GPU's turns.
-CODE_EXCLUDE = {"editor", "build.py", "share.py", "evaluate.py", "ship.py", "cachepack.py",
+# Code that can't change a build output: the build driver, bundling, shipping (ship, cachepack, datapack,
+# release), the toolchain check, the GIS downloads and the GPU's turns.
+CODE_EXCLUDE = {"build.py", "share.py", "ship.py", "cachepack.py",
                 "datapack.py", "release.py", "toolchain.py", "downloads", "savedreads.py", "solver", "gpu.py",
                 "place", "frame", "find", "__pycache__"}
 # (solver: the 2000 solver's stages name their own code, as an import closure.  place, frame, find: the placement's
@@ -88,24 +87,17 @@ RECORDED = {"frame-model": ("data/frame/model", "data/frame/reducer.npz"), "find
 # The exit code of a pipeline command stopped by llm.FATAL (the $0 cap, or no API key): "needs a
 # paid read", not a bug. Same value as cli.PAID_READ_EXIT (a test keeps them equal).
 PAID_READ_EXIT = 75
-# How `build --system-tools` reaches its stages' commands (`sfzmaps warp` checks its tools too). Same value as
-# cli.SYSTEM_TOOLS_ENV (a test keeps them equal).
+# How `build --system-tools` reaches its stages' commands. Same value as cli.SYSTEM_TOOLS_ENV (a test keeps them equal).
 SYSTEM_TOOLS_ENV = "SFZMAPS_SYSTEM_TOOLS"
-# Sheets the sheet warp fits at once, in all: `sfzmaps warp` alone, or shared by the warp stages a build runs at
-# once.  Not in config.py (the warp's code fingerprint): changing it must not refit every sheet.
-WARP_WORKERS = 6
-# How `build --jobs` reaches a stage's process: the warp stages a build runs at once share WARP_WORKERS.
-BUILD_JOBS_ENV = "SFZMAPS_BUILD_JOBS"
 
 
 @dataclass(frozen=True)
 class Stage:
     name: str
-    series: tuple[str, ...]      # run and paper, in this order
+    series: tuple[str, ...]      # run, in this order
     districts: tuple[str, ...]   # districts --series, in this order
     upstream: tuple[str, ...] = ()
     frozen: bool = False         # never run by a build or dvc repro; only `build --force NAME`
-    warp: str | None = None      # the series this stage corrects (`sfzmaps warp`): a sheet-warp stage
     command: tuple[str, ...] = ()   # the `sfzmaps` argv tail of a command stage (no old-pipeline machinery)
     reads: tuple[str, ...] = ()     # a command stage's data and input deps, relative to pipeline/
     writes: tuple[str, ...] = ()    # a command stage's outs
@@ -150,13 +142,9 @@ def stages() -> dict[str, Stage]:
         name = f"edition-{period}" if len(members) == 1 else f"period-{period}"
         out[name] = Stage(name, tuple(members), tuple(reads), ("refdata",), frozen=True)
     out["today"] = Stage("today", (), ("today",), ("refdata",), frozen=True)
-    # The old pipeline is replaced by the sheet warp: its stages never run again, only `build --force`.
+    # The old pipeline is replaced by the coupled warp: its stages never run again, only `build --force`.
     old = tuple(n for n in out if n != "saved-reads")
     owner = {s: n for n, st in out.items() for s in st.series}
-    from sfzmaps.place import switch
-    for s in SERIES:
-        if s not in switch.SWITCHED:
-            out[f"warp-{s}"] = Stage(f"warp-{s}", (), (), (owner[s], "refdata"), warp=s)
     out.update(_placement_stages(owner))
     # The 2000 solver's inputs: command stages, each naming its code, its reads and its writes.
     # Of a checked-in inputs folder, only the file read: its README or PROVENANCE.md never rerun the chain, and the
@@ -195,11 +183,11 @@ def stages() -> dict[str, Stage]:
         command=("solver", "text-scores"),
         reads=("data/solver/text/model.pt",
                *_text_sheet_files("data/work", paths.TEXT_TEST_SERIES, ("page.png", "district_labels.json")),
-               *_text_sheet_files("data/warp", paths.TEXT_TEST_SERIES, ("transform.json", "correction.npz")), terra),
+               *(f"data/warp/{s}" for s in paths.TEXT_TEST_SERIES), terra),
         writes=("data/solver/text-scores",), code=("sfzmaps.solver.textnet.score_stage",), cut=text_cut)
     # The code reader's detectors (`sfzmaps solver text-reader`): four, each with a quarter of the city and the
     # answered blocks held out on every training map, by map area.  So they read, beside what the detector's stage
-    # reads, each training sheet's placement (the warp's transform.json and correction.npz, file by file), and for the
+    # reads, each training map's warp directory (skipping unplaced duplicate/maps=2/ssd sheets), and for the
     # answered blocks what `codereader.labels.load_labels` reads: the prints (prints.parquet and the Terra boxes), the
     # lots (each grid px's nearest lot and each lot's block) and the owner's answers (the code-check cases).
     code_check = "inputs/code-check-2000"
@@ -207,7 +195,7 @@ def stages() -> dict[str, Stage]:
         "solver-text-reader", (), (), ("solver-lots", "solver-prints", *(f"warp-{s}" for s in paths.TEXT_TRAIN_SERIES)),
         command=("solver", "text-reader"),
         reads=(*_text_sheet_files("data/work", paths.TEXT_TRAIN_SERIES, ("page.png", "district_labels.json")),
-               *_text_sheet_files("data/warp", paths.TEXT_TRAIN_SERIES, ("transform.json", "correction.npz")), terra,
+               *(f"data/warp/{s}" for s in paths.TEXT_TRAIN_SERIES), terra,
                "saved-reads/answers/experiments-2000/text-positions", "data/solver/prints/prints.parquet",
                "data/solver/prints/terra_boxes.json", "data/solver/lots/lots.npz", "data/solver/lots/table.parquet",
                f"{code_check}/codecheck_cases_published.json", f"{code_check}/codecheck_answers.json"),
@@ -293,17 +281,15 @@ def stages() -> dict[str, Stage]:
     # and the publish stage writes the published files of its districts folder (`solved.PUBLISHED`,
     # `_period_out_files`).  Last but `shared`, after whatever stages write the series' solve.
     from sfzmaps.districts import solved
-    both = sorted(switch.SWITCHED & solved.SOLVED)
-    if both:
-        raise ValueError(f"{', '.join(both)} is both placed by the stitch (place.switch.SWITCHED) and published from "
-                         "its solve (districts.solved.SOLVED): the stage table for that is not built yet")
     publishers = []
     for s in SERIES:
         if s in solved.SOLVED:
             st = publish_stage(s, out, owner)
             out[st.name] = st
             publishers.append(st.name)
-    publishers += [f"publish-{s}" for s in sorted(switch.SWITCHED)]
+    for s in sorted(SERIES):
+        out[f"publish-{s}"] = publish_tiles_stage(s, owner)
+        publishers.append(f"publish-{s}")
     out["shared"] = Stage("shared", (), (), (*old, *publishers), frozen=True)
     return out
 
@@ -316,24 +302,16 @@ def _present(*paths: str) -> tuple[str, ...]:
 
 
 def _placement_stages(owner: dict[str, str]) -> dict[str, Stage]:
-    """The stages placing the series of `place.switch.SWITCHED` by the stitch (design §5), none when it is empty, in
-    dependency order: the recorded models (`RECORDED`), the frame cut of the placed series (`frame`, `switch.
-    placed_series()`: the switched ones and the training series), each placed series' finder reads and street
-    crossings (`streets-<S>`), the reference measured on the training series (`place-reference`), and each switched
-    series' placement (`warp-<S>`, in place of its per-sheet warp stage: its downstream keeps the name).  The three
-    that take an exclusive GPU turn or all CPU cores (`frame`, `streets-<S>`, `warp-<S>`) run `alone`, so a build runs
-    no two of them at once, and a switched series' `warp-<S>` has every core for its composites (one worker per core,
-    `place.stage.place_series`).  Each stage's code is its entry module's import closure (the file formats,
-    `place.crossings` and `place.placeref`, hold no measuring code, so the finder's reads never depend on the stitch or
-    the warp); `PLACEMENT_NOT_RUN` is left out of it."""
+    """The placement stages for every series, in dependency order: the recorded models (`RECORDED`),
+    the frame cut of every series (`frame`), each series' finder reads and street crossings (`streets-<S>`),
+    today's street reference (`place-reference`, from `data/ref`), and each series' coupled crossing-TPS
+    warp (`warp-<S>`).  Stages that take an exclusive GPU turn or all CPU cores (`frame`, `streets-<S>`,
+    `warp-<S>`) run `alone`, so a build runs no two of them at once.  Each stage's code is its entry
+    module's import closure (`PLACEMENT_NOT_RUN` left out)."""
     from sfzmaps.districts.series import SERIES
-    from sfzmaps.place import switch
 
     out: dict[str, Stage] = {}
-    if not switch.SWITCHED:
-        return out
-    placed = switch.placed_series()
-    train = switch.TRAINING_SERIES
+    placed = tuple(sorted(SERIES))
     for name in RECORDED:
         out[name] = Stage(name, (), (), frozen=True)
     out["frame"] = Stage(
@@ -352,12 +330,11 @@ def _placement_stages(owner: dict[str, str]) -> dict[str, Stage]:
             writes=(f"{FIND_RUN}/sheets/{s}", f"data/streets/{s}"),
             code=("sfzmaps.place.streets",), cut=PLACEMENT_NOT_RUN, alone=True)
     out["place-reference"] = Stage(
-        "place-reference", (), (), ("refdata", f"streets-{train}", f"warp-{train}", owner[train]),
+        "place-reference", (), (), ("refdata",),
         command=("place", "reference"),
-        reads=("data/ref", f"data/streets/{train}", f"data/frame/{train}", f"data/work/{train}", f"data/warp/{train}",
-               *_present(f"inputs/{train}/duplicate_scans.csv")),
+        reads=("data/ref",),
         writes=("data/placeref",), code=("sfzmaps.place.reference",), cut=PLACEMENT_NOT_RUN)
-    for s in sorted(switch.SWITCHED):
+    for s in placed:
         out[f"warp-{s}"] = Stage(
             f"warp-{s}", (), (), (owner[s], "frame", f"streets-{s}", "place-reference"),
             command=("place", "series", s),
@@ -365,30 +342,26 @@ def _placement_stages(owner: dict[str, str]) -> dict[str, Stage]:
                    "inputs/page_kinds.csv", "inputs/sheet_neighbours.csv",
                    *_present(f"inputs/{s}/duplicate_scans.csv", f"inputs/{s}/pages"),
                    "../pixi.toml", "../pixi.lock"),
-            writes=(f"data/warp/{s}", f"data/stitch/{s}"), code=("sfzmaps.place.stage",), cut=PLACEMENT_NOT_RUN,
+            writes=(f"data/warp/{s}", f"data/stitch/{s}"), code=("sfzmaps.place.warp",), cut=PLACEMENT_NOT_RUN,
             alone=True)
-        out[f"publish-{s}"] = publish_tiles_stage(s, owner)
     return out
 
 
 def publish_tiles_stage(s: str, owner: dict[str, str]) -> Stage:
-    """`publish-<S>` of a switched series: its ink and paper layers, manifest and review page (`sfzmaps tiles --year S
-    --with-paper`: `reviewpage.publish_series(paper=True)`, the paper layer alone, never `paper`'s re-warp), the files
-    its edition's or period's stage leaves to it (`_tile_files`).  After `warp-<S>` (the placement it tiles: nothing publishes the
-    series before it) and the series' edition or period (the sheets' records it reads, and its districts, which the
-    review page links when they are there).  It reads the placement's rasters and footprints (data/warp/<S>); of the
-    old pipeline's sheets (data/work/<S>) score.json (draw order, status), page.json (sheet numbers) and changes.geojson
-    (the review page's overlay); the sheets' reviews (`manifest.status_of`) and page patches (`inputs.page_dict`: a
-    patched sheet number decides whether a sheet is in the layers, `stitch.layer_sheets`); the series' districts
-    folder (the review page links `<S>-districts.pmtiles` when it is there: a file that may not exist, so the folder
-    its edition writes); the parcels (the review page's blocks, `reviewpage.ensure_blocks`); the review page's
-    template; and the pinned GDAL tools that cut and tile.  Its code: the tile layer, the manifest, the review page
-    (with `reviewpage.publish_series`, the order of the writes and the zooms) and the tiling, their import closure."""
+    """`publish-<S>`: a series' ink and paper layers, manifest and review page (`sfzmaps tiles --year S
+    --with-paper`), the files its edition or period stage leaves to it (`_tile_files`).  Runs after
+    `warp-<S>`, its edition or period stage, and `solver-publish*` when `s in solved.SOLVED`."""
+    from sfzmaps.districts import solved
+    from sfzmaps.districts.series import SERIES
+
+    has_districts = SERIES[s].role == "use"
+    upstream = (f"warp-{s}", owner[s], *((solved.stage_name(s),) if s in solved.SOLVED else ()), "refdata")
     return Stage(
-        f"publish-{s}", (), (), (f"warp-{s}", owner[s], "refdata"), command=("tiles", "--year", s, "--with-paper"),
+        f"publish-{s}", (), (), upstream, command=("tiles", "--year", s, "--with-paper"),
         reads=(f"data/warp/{s}", f"data/work/{s}", "inputs/page_kinds.csv",
-               *_present(f"inputs/{s}/reviews", f"inputs/{s}/pages"),
-               f"data/out/{s}/districts", "data/ref/parcels.parquet", "src/sfzmaps/templates/review.html",
+               *_present(f"inputs/{s}/duplicate_scans.csv", f"inputs/{s}/reviews", f"inputs/{s}/pages"),
+               *((f"data/out/{s}/districts",) if has_districts else ()),
+               "data/ref/parcels.parquet", "src/sfzmaps/templates/review.html",
                "../pixi.toml", "../pixi.lock"),
         writes=tuple(f"data/out/{s}/{f}" for f in _tile_files(s)),
         code=("sfzmaps.stitch", "sfzmaps.manifest", "sfzmaps.reviewpage", "sfzmaps.tiles"))
@@ -495,20 +468,29 @@ def _overlaps(a: str, b: str) -> bool:
     return a == b or a.startswith(b + "/") or b.startswith(a + "/")
 
 
-def _period_out_files(series: str) -> tuple[str, ...]:
-    """What an edition's or period's stage writes in out/<series> of a series published from its solve
-    (districts.solved.SOLVED): its tiles, manifest and review page, and in a period the read of its heights in
-    districts/; the rest of districts/ is the series' publish stage's (DVC lets no two stages write one folder)."""
-    heights = ("districts/height.json", "districts/height.parquet", "districts/height.parquet.answers",
-               "districts/height.parquet.inputs.json") if _height_series(series) else ()
-    return (*_tile_files(series), *heights)
+def _height_district_files(series: str) -> tuple[str, ...]:
+    """What a period's stage writes in out/<series>/districts/ for a zoning series published from its solve
+    (districts.solved.SOLVED): the read of its heights (tiles belong to publish-<S>; the rest of districts/
+    belongs to solver-publish*)."""
+    return ("districts/height.json", "districts/height.parquet", "districts/height.parquet.answers",
+            "districts/height.parquet.inputs.json") if _height_series(series) else ()
 
 
 def _tile_files(series: str) -> tuple[str, ...]:
     """What publishing a series writes in out/<series> (`cli._publish` and the paper layer): its ink and paper layers
-    with their stamps, the review page's overlay, the manifest and the review page."""
-    return (f"{series}.pmtiles", f"{series}.inputs.json", f"{series}-paper.pmtiles", f"{series}-paper.inputs.json",
-            "changes.wgs84.geojson", "manifest.json", "review.html")
+    with their stamps (plus any extra stitched `map_type` layers like 1964-1980 height/SU or 1996-2000 PD/CZ), the
+    review page's overlay, the manifest and the review page."""
+    from sfzmaps import stitch
+
+    layers = [series] + [
+        stitch.layer_series_name(series, mt)
+        for mt in stitch.extra_layers(series, inputs_dir=config.PIPELINE_DIR / "inputs")
+    ]
+    files: list[str] = []
+    for stem in layers:
+        files.extend((f"{stem}.pmtiles", f"{stem}.inputs.json", f"{stem}-paper.pmtiles", f"{stem}-paper.inputs.json"))
+    files.extend(("changes.wgs84.geojson", "manifest.json", "review.html"))
+    return tuple(files)
 
 
 def _review_page_of(series: str) -> str:
@@ -572,11 +554,9 @@ def plan_run(stale: set[str], targets: list[str] | None, table: dict[str, Stage]
 # --- dvc.yaml --------------------------------------------------------------------------------
 
 def _code_deps() -> list[str]:
-    """The old-style stages' code: every top-level entry of src/sfzmaps not in CODE_EXCLUDE, and of the placement
-    (`place`, excluded) the switch, which tells the tile layer (`stitch`, `manifest`) where a series' sheets are."""
+    """The old-style stages' code: every top-level entry of src/sfzmaps not in CODE_EXCLUDE."""
     src = config.PIPELINE_DIR / "src" / "sfzmaps"
-    return [f"src/sfzmaps/{p.name}" for p in sorted(src.iterdir()) if p.name not in CODE_EXCLUDE] + \
-        ["src/sfzmaps/place/switch.py"]
+    return [f"src/sfzmaps/{p.name}" for p in sorted(src.iterdir()) if p.name not in CODE_EXCLUDE]
 
 
 def _command_stage_deps(st: Stage) -> list[str]:
@@ -597,8 +577,6 @@ def stage_deps(st: Stage) -> list[str]:
     if st.saved_reads:
         return ["saved-reads/images.manifest.tsv"]
     deps = _code_deps() + ["pyproject.toml", "uv.lock", "../pixi.toml", "../pixi.lock"]
-    if st.warp:
-        return deps + ["data/ref", f"data/work/{st.warp}"]
     if st.shared:
         from sfzmaps.districts.series import SERIES
         # data/ref and park_maps.csv: the check that park_maps.csv still matches the maps
@@ -625,18 +603,18 @@ def stage_outs(st: Stage) -> list[str]:
         return list(RECORDED[st.name])
     if st.saved_reads:
         return ["data/saved-reads/images"]
-    if st.warp:
-        return [f"data/warp/{st.warp}"]
     from sfzmaps.districts import solved
-    from sfzmaps.place import switch
+    from sfzmaps.districts.series import SERIES
     names = st.series or st.districts
 
     def outs(s: str) -> list[str]:
-        if s in switch.SWITCHED:      # its tiles, manifest and review page are publish-<S>'s
-            return [f"data/work/{s}", f"data/out/{s}/districts"]
-        if s in solved.SOLVED:
-            return [f"data/work/{s}", *(f"data/out/{s}/{f}" for f in _period_out_files(s))]
-        return [f"data/work/{s}", f"data/out/{s}"]
+        if s not in SERIES:                 # today: no warp or publish stage
+            return [f"data/work/{s}", f"data/out/{s}"]
+        if SERIES[s].role != "use":         # height / su: tiles are publish-<S>'s, no districts/
+            return [f"data/work/{s}"]
+        if s in solved.SOLVED:              # tiles are publish-<S>'s; published districts are solver-publish*'s
+            return [f"data/work/{s}", *(f"data/out/{s}/{f}" for f in _height_district_files(s))]
+        return [f"data/work/{s}", f"data/out/{s}/districts"]
     return [o for s in names for o in outs(s)]
 
 
@@ -675,23 +653,18 @@ def stage_commands_of(st: Stage) -> list[list[str]]:
     """`stage_commands` of a stage given whole (so two stage tables can be compared)."""
     if st.command:
         return [list(st.command)]
-    if st.warp:
-        return [["warp", st.warp]]
     if st.shared:
         return [["districts", "--shared"]]
     if st.refdata:
         return [["refdata"]]
     if st.saved_reads or st.recorded:
         return []                      # checked in run_stage itself (savedreads.check, recorded_missing)
-    # A switched series' sheets are placed and published by its own stages (warp-<S>, publish-<S>): its edition or
-    # period runs the old pipeline's sheets (still what the district readers read) without publishing, no `paper` (its
-    # re-warp of the old placement's paper sheets has no reader once the series is switched), and districts without
-    # the review page, which is publish-<S>'s
-    from sfzmaps.place import switch
-    on = switch.SWITCHED
-    cmds = [["run", "--year", s, *(["--no-publish"] if s in on else [])] for s in st.series]
-    cmds += [["paper", "--year", s] for s in st.series if s not in on]
-    return cmds + [["districts", "--series", s, *(["--no-review-page"] if _review_page_of(s) in on else [])]
+    # Every series' sheets are placed and published by its own stages (warp-<S>, publish-<S>): its edition or
+    # period runs the old pipeline's sheets (still what the district readers read) without publishing, no `paper`,
+    # and districts without the review page (which is publish-<S>'s).
+    from sfzmaps.districts.series import SERIES
+    cmds = [["run", "--year", s, "--no-publish"] for s in st.series]
+    return cmds + [["districts", "--series", s, *(["--no-review-page"] if _review_page_of(s) in SERIES else [])]
                    for s in st.districts]
 
 
@@ -735,16 +708,9 @@ def recorded_missing(name: str) -> list[Path]:
     return [f for f in files if not f.is_file()]
 
 
-def warp_workers(build_jobs: int) -> int:
-    """The sheets one warp stage fits at once when a build runs `build_jobs` stages at once: WARP_WORKERS
-    shared between them, at least one each."""
-    return max(1, WARP_WORKERS // max(1, build_jobs))
-
-
 def run_stage(name: str, run: Callable[[list[str], dict], tuple[int, str]] | None = None) -> None:
     """Run one stage's commands in order, at $0 (SFZMAPS_MAX_USD=0). StageFailed when a command
-    fails, any sheet of the stage is in error afterwards (run keeps going past a failing sheet
-    and exits 0, and a retry must not accept it) or paper skips a series."""
+    fails or any sheet of the stage is in error afterwards."""
     st = stages()[name]
     if st.saved_reads:
         from sfzmaps import savedreads
@@ -775,8 +741,6 @@ def run_stage(name: str, run: Callable[[list[str], dict], tuple[int, str]] | Non
 
     run = run or default_run
     for argv in stage_commands(name):
-        if argv[0] == "warp":
-            argv = [*argv, "--jobs", str(warp_workers(int(os.environ.get(BUILD_JOBS_ENV) or 1)))]
         code, err = run(argv, env)
         what = "sfzmaps " + " ".join(argv)
         if code == PAID_READ_EXIT:
@@ -784,8 +748,6 @@ def run_stage(name: str, run: Callable[[list[str], dict], tuple[int, str]] | Non
                               f"yourself with SFZMAPS_MAX_USD set, then build again.", paid_read=True)
         if code != 0:
             raise StageFailed(f"{what} failed (exit {code})")
-        if argv[0] == "paper" and f"{argv[2]}: skipped (" in err:
-            raise StageFailed(f"{what} skipped the series: {err.strip().splitlines()[-1]}")
     bad = sorted(_errored_sheets(st.series))
     if bad:
         raise StageFailed(f"{len(bad)} sheet(s) in error: {', '.join(bad[:8])}"
@@ -854,7 +816,7 @@ def build_lock(path: Path | None = None):
 
 def needs_prepare(order: list[str], table: dict[str, Stage]) -> bool:
     """Whether prepare() is needed: only the old pipeline's stages use today's blocks and zoning."""
-    return any(not (table[n].warp or table[n].command or table[n].recorded) for n in order)
+    return any(not (table[n].command or table[n].recorded) for n in order)
 
 
 def prepare() -> None:
@@ -1019,8 +981,7 @@ def build(targets: list[str] | None, jobs: int, dry_run: bool, force: bool,
 
         def one(name: str) -> None:
             env = {**os.environ, fresh.CHANGED_DEPS_ENV: json.dumps(changed.get(name, [])),
-                   SYSTEM_TOOLS_ENV: "1" if system_tools else "0",
-                   BUILD_JOBS_ENV: str(jobs)}
+                   SYSTEM_TOOLS_ENV: "1" if system_tools else "0"}
             with open(logs / f"{name}.log", "w") as f:
                 p = subprocess.run(["uv", "run", "--frozen", "sfzmaps", "stage", name],
                                    cwd=config.PIPELINE_DIR, stdout=f, stderr=subprocess.STDOUT, env=env)

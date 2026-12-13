@@ -1,13 +1,9 @@
-"""Synthetic street masks and allowance fixture for placement tests (`test_place_stage.py`, `test_place_streets.py`,
-`test_place_reference.py`)."""
-import json
+"""Synthetic street masks for placement tests (`test_place_stage.py`, `test_place_streets.py`)."""
 import math
-from pathlib import Path
 
 import numpy as np
 
 ARM_PX = 55  # how far each street runs past its crossing in synthetic masks
-FIXTURE = Path(__file__).parent / "fixtures" / "place" / "allowance_table_p08_last_band.json"
 
 
 def _band_rows(centre: int, width: int) -> slice:
@@ -67,8 +63,3 @@ def angle_set_close(got, want, tol: float) -> bool:
     d = np.abs((got[:, None] - want[None, :] + math.pi) % (2 * math.pi) - math.pi)
     pick = d.argmin(axis=0)
     return len(set(pick.tolist())) == len(want) and bool((d[pick, np.arange(len(want))] <= tol).all())
-
-
-def allowance_table() -> dict:
-    """2000 p08's measured allowance table (last band) for `test_place_reference.py`."""
-    return json.loads(FIXTURE.read_text())

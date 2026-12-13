@@ -155,8 +155,7 @@ def zoning_series_of(series: str) -> str:
 # Modules that make the per-sheet files a read fingerprints by content (warps, fits, scores, the
 # stitched tiles): their code reaches a read only through those files, so a change there reruns
 # the read only when it changes the files.
-SHEET_PRODUCERS = frozenset({"sfzmaps.runner", "sfzmaps.warp", "sfzmaps.refine", "sfzmaps.placement",
-                             "sfzmaps.anchors", "sfzmaps.tiles", "sfzmaps.pointsfile"})
+SHEET_PRODUCERS = frozenset({"sfzmaps.runner", "sfzmaps.warp", "sfzmaps.tiles"})
 # The code publish() runs: the joins, the rules and the categories (not the readers).
 PUBLISH_MODULES = ("sfzmaps.districts.assemble", "sfzmaps.districts.categories",
                    "sfzmaps.districts.rules", "sfzmaps.districts.series", "sfzmaps.inputs",

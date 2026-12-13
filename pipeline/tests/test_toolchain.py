@@ -38,10 +38,10 @@ def test_build_refuses_tools_outside_the_flake_unless_told(monkeypatch, capsys):
 
 
 def test_every_stage_depends_on_the_pinned_toolchain():
-    # Every built stage that runs pixi's tools (GDAL, poppler) depends on pixi.toml and pixi.lock. refdata is never
-    # built, and command stages (the 2000 solver's) don't: they run no pixi tool, only libraries pinned by uv.lock.
-    built = [st for st in build.stages().values() if not st.frozen and not st.command]
-    assert built and all({"../pixi.toml", "../pixi.lock"} <= set(build.stage_deps(st)) for st in built)
+    # Every stage that runs pixi's tools (gdalwarp, gdalbuildvrt, pmtiles, etc.: warp-* and publish-*)
+    # depends on pixi.toml and pixi.lock.
+    gdal_stages = [st for n, st in build.stages().items() if n.startswith(("warp-", "publish-"))]
+    assert gdal_stages and all({"../pixi.toml", "../pixi.lock"} <= set(build.stage_deps(st)) for st in gdal_stages)
 
 
 def test_render_check_compares_fresh_renders_with_the_recorded_hashes(tmp_path, monkeypatch):

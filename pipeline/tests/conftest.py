@@ -6,10 +6,9 @@
   calling the network (or reading pipeline/.env).  Tests of the client itself opt out with
   ``@pytest.mark.real_openai_client`` (they build it with __new__ or a fake SDK);
 * where there is a GPU (`mps`), each test process holds a shared turn on it (`sfzmaps.gpu`) for the whole session,
-  taken without waiting.  When a detector's exclusive turn has it, the session never uses it: the warp's fits run
-  on the CPU (SFZMAPS_WARP_DEVICE=cpu) and the tests that need the GPU (marked ``mps``) are skipped.  Either way the
-  tests can't give a detector training beside them wrong numbers (two processes on `mps` at once do), and never
-  wait for one.
+  taken without waiting.  When a detector's exclusive turn has it, the session never uses it (tests that need the GPU,
+  marked ``mps``, are skipped).  Either way the tests can't give a detector training beside them wrong numbers (two
+  processes on `mps` at once do), and never wait for one.
 """
 import os
 
@@ -56,15 +55,7 @@ def _gpu_turn_for_the_session():
         finally:
             gpu.end_turn(turn)
         return
-    before = os.environ.get("SFZMAPS_WARP_DEVICE")
-    os.environ["SFZMAPS_WARP_DEVICE"] = "cpu"
-    try:
-        yield True
-    finally:
-        if before is None:
-            os.environ.pop("SFZMAPS_WARP_DEVICE", None)
-        else:
-            os.environ["SFZMAPS_WARP_DEVICE"] = before
+    yield True
 
 
 @pytest.fixture(autouse=True)

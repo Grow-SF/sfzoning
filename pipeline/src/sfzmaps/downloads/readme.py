@@ -44,11 +44,11 @@ _WHAT = {
     "lots": "One polygon per San Francisco lot (today's DataSF parcels) with the zoning district "
             "the {edition} map assigns it. " + _CRS["lots"],
     "districts": "The {edition} zoning districts: the lots merged by district code. " + _CRS["districts"],
-    "citywide": "The {edition} zoning map sheets stitched into one citywide georeferenced image "
+    "citywide": "The {edition} {map_kind} sheets stitched into one citywide georeferenced image "
                 "(Cloud Optimized GeoTIFF, California State Plane III, feet, EPSG:2227). " + _SCAN +
                 " In the stitch, plain paper fills the gaps between sheets, and sheets coarser than "
                 "the finest sheet are resampled up to its resolution.",
-    "sheets": "The aligned sheets of the {edition} zoning map, one GeoTIFF per sheet, each at its own "
+    "sheets": "The aligned sheets of the {edition} {map_kind}, one GeoTIFF per sheet, each at its own "
               "resolution (California State Plane III, feet, EPSG:2227). " + _SCAN,
 }
 _WHAT_TODAY = {
@@ -111,6 +111,18 @@ def _newest(series: str, layer: str, fmt: str | None) -> str:
             f"  {versions}")
 
 
+def _map_kind(series: str) -> str:
+    if series.endswith("-height"):
+        return "height map"
+    if series.endswith("-su"):
+        return "special-use map"
+    if series.endswith("-pd"):
+        return "preservation district map"
+    if series.endswith("-cz"):
+        return "coastal zone map"
+    return "zoning map"
+
+
 def readme(series: str, layer: str, updated: str, commit: str, fmt: str | None = None) -> str:
     """`fmt` (geojson, gpkg, shp or cog) names the file the README sits in; sheets need none."""
     if fmt is None and layer != "sheets":
@@ -124,7 +136,7 @@ def readme(series: str, layer: str, updated: str, commit: str, fmt: str | None =
         "TITLE": "San Francisco zoning today" if today else "San Francisco historic zoning",
         "EDITION": series,
         "LAYER_NAME": layer,
-        "WHAT": _wrap(what.format(edition=f"{series} edition")),
+        "WHAT": _wrap(what.format(edition=f"{series} edition", map_kind=_map_kind(series))),
         "FIELDS": _fields(series, layer),
         "HOW": _wrap(_HOW_TODAY if today else _HOW),
         "CONFIDENCE": _wrap(_CONFIDENCE_TODAY if today else _CONFIDENCE),

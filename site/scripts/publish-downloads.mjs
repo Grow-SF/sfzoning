@@ -104,8 +104,8 @@ export function sheetRoot(series, s) {
   return root;
 }
 
-/** A sheet's file under its root. */
-const sheetRel = (series, s) => `${series}/${s.sheet}/warped_paper.tif`;
+/** A sheet's file under its root (`s.source_series` when a layered download reads from another series' warp dir). */
+const sheetRel = (series, s) => `${s.source_series ?? series}/${s.sheet}/warped_paper.tif`;
 
 /**
  * What to publish. Pure: no I/O.
@@ -241,15 +241,17 @@ export function plan(index, manifest, history, numbers, listing, today, { local 
     const items = entries.map((s) => {
       const old = before.get(s.sheet);
       const root = sheetRoot(series, s);
-      const where = root === "work" ? {} : { root };
+      const src = s.source_series && s.source_series !== series ? s.source_series : undefined;
+      const where = { ...(root === "work" ? {} : { root }), ...(src ? { source_series: src } : {}) };
       const at = { root, rel: sheetRel(series, s) };
       if (isVersioned(series, old) && old.md5 === s.md5) {
         locals[old.name] = at;
         version({ series, layer: `sheet-${old.number}`, fmt: "cog", name: old.name, date: old.updated, bytes: old.bytes, sha256: old.sha256 });
-        if ((old.root ?? "work") === root) return old;
-        // The same bytes now under another root: the published file stays, the item says where it is now.
+        if ((old.root ?? "work") === root && old.source_series === src) return old;
+        // The same bytes now under another root/source: the published file stays, the item says where it is now.
         const moved = { ...old, ...where };
         if (root === "work") delete moved.root;
+        if (!src) delete moved.source_series;
         return moved;
       }
       const updated = old && old.md5 === s.md5 ? old.updated : today;

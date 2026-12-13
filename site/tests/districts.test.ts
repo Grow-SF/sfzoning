@@ -5,7 +5,7 @@ import { gunzipped, lotCard, lotCategory, NO_VALUE, parseManifest, type SharedDi
 import { confidenceLabel, lookupRule, type Rule } from "@/lib/rules";
 import { isPartialMap, parksLine, threePlusShare, type DistrictStats } from "@/lib/stats";
 import { publishedPath } from "@/lib/tiles";
-import { dvcProblem, hashedName, plan, uploadedBytesMatch } from "../scripts/publish-tiles.mjs";
+import { dvcProblem, filesToPublish, hashedName, plan, uploadedBytesMatch } from "../scripts/publish-tiles.mjs";
 import { buildRules } from "../scripts/build-rules.mjs";
 
 const PIPELINE_CATEGORIES = [
@@ -231,5 +231,27 @@ describe("dvcProblem", () => {
       /doesn't match dvc.lock \(period-1980-1990\).*sfzmaps build/,
     );
     expect(dvcProblem("not json")).toMatch(/could not read/);
+  });
+});
+
+describe("filesToPublish", () => {
+  it("includes each scan era's paper PMTiles alongside stats and shared districts, excluding today", () => {
+    const pointer = {
+      eras: ["1921", "2000-digital-zoning", "today"],
+      archive: "shared/districts-abc.pmtiles",
+      table: "shared/districts-abc.table.gz",
+      cards: "shared/districts-abc.cards.json.gz",
+    };
+    expect(filesToPublish(pointer)).toEqual([
+      "1921/1921-paper.pmtiles",
+      "2000-digital-zoning/2000-digital-zoning-paper.pmtiles",
+      "1921/districts/stats.json",
+      "2000-digital-zoning/districts/stats.json",
+      "today/districts/stats.json",
+      "shared/districts-abc.pmtiles",
+      "shared/districts-abc.table.gz",
+      "shared/districts-abc.cards.json.gz",
+      "shared/districts.json",
+    ]);
   });
 });

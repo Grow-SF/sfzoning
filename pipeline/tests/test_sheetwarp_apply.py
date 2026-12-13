@@ -11,8 +11,8 @@ import shapely
 from scipy.ndimage import map_coordinates
 
 from sfzmaps import config, reading, warp
-from sfzmaps.sheetwarp import apply
-from sfzmaps.sheetwarp.sheet import Sheet
+from sfzmaps import warp as apply
+from sfzmaps.warp import Sheet
 from sfzmaps.transform import GCP, Correction, SheetTransform
 from synthetic import make_sheet
 from test_warp import (MASK_BOX, PUSH_PX, PX_PER_FT, _blocks, _frozen_warp_sheet, alpha_at,

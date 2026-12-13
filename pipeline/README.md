@@ -45,10 +45,8 @@ All commands run from `pipeline/` as `uv run sfzmaps <command>`.
 | `refdata [--force]` | Download DataSF parcels and street centerlines; build blocks, corners and intersections in `data/ref/`. Also the park outlines: DataSF's Recreation and Parks Properties and the National Park Service's land tracts in the city. |
 | `parks [--out CSV] [--maps]` | The park lots `data/ref/` shows (at least half the lot inside a Rec and Park property, or an NPS tract the NPS owns outright that today's zoning calls P), with the NPS conveyance year: the candidates for `inputs/parks.csv`. |
 | `run --year S` / `run --all` | Run every page of a series: classify, read labels, rough fit, extract linework, refine, classify real change, score, warp; then stitch, tile, write the manifest and review page. Fresh stages are skipped; human reviews are kept (`--force-auto` ignores them, `--force` reruns everything). `--sheet ID` and `--until STAGE` make a partial run that does not republish the series. |
-| `tiles --year S` | Rebuild the stitched VRT, PMTiles, manifest and review page for one series from existing warps. |
-| `paper --year S` / `paper --all` | Warp each placed sheet as it looks on paper (opaque, colours untouched, cubic resampling) to `warped_paper.tif` and publish `out/<series>/<series>-paper.pmtiles`: the layer the site shows as the original map. The transparent-paper `<series>.pmtiles` stays for the review page and the district readers. The PDFs are 1-bit black and white at 300 dpi; their white is multiplied onto `warp.PAPER_TINT`, the 1948 photos' cream paper, so every era sits on the same paper (ink stays black; 1948 is untouched). Each sheet keeps its map up to its frame; the printed border rule and the 1948 photos' binding shadows are erased (`warp.erase_border_rules`). The stitch stacks a plain-paper backing (`stitch.paper_backing`, for narrow gaps), every sheet's whole paper (legend and title boxes filled with paper), then every sheet's inked content in priority order, so blank paper never hides a neighbour's map. |
+| `tiles --year S [--with-paper]` | Rebuild the stitched VRT, PMTiles, manifest and review page for one series from `data/warp/<S>/` (`--with-paper` also builds `<S>-paper.pmtiles`, stage `publish-<S>`). |
 | `review --year S` | Serve `data/out/` on 127.0.0.1 and open the series review page. Makes the page's districts layer (`out/<S>/districts/<S>-districts.pmtiles`) first if the series' districts changed; builds don't make it, since the site reads the shared archive. |
-| `edit [--year S] [--sheet ID]` | Start the control-point editor on 127.0.0.1:8765 (`--demo` for a synthetic sheet). |
 | `downloads [--series S ...]` | Write the public GIS downloads into `data/downloads/` (git-ignored) and its `index.json`: per edition, lot and district zips (GeoJSON, GeoPackage, Shapefile), the citywide Cloud Optimized GeoTIFF, and the per-sheet list. An item whose sources are unchanged is not rewritten, so its date stays. $0, no API calls; not a DVC stage; needs the pixi GDAL. |
 | `bundle` | Write the processed files into `data/share/` as zips plus `PROCESSED.json`, for copying by hand into the Drive folder `old-planning-maps/processed/`. |
 | `pull` | This commit's cache from the Blob store: its answer packs and the data its `dvc.lock` names. See [Shipping the cache](#shipping-the-cache). |
@@ -56,8 +54,6 @@ All commands run from `pipeline/` as `uv run sfzmaps <command>`.
 | `release [--dry-run] [--no-pr]` | After a merge, from an up-to-date `main`: check, run `downloads`, publish tiles and downloads to the Blob store, and open a PR with the updated manifests. See [Releasing](#releasing). |
 | `answers [--check\|--baseline]` | Which artifacts know the answers they were made from; record the rest. |
 | `pull-drive` | The older way: the processed zips from the public Drive `processed/` folder, extracted into `data/`. |
-| `crossref --year S` / `--all` | Re-place flagged sheets by matching each to the same printed sheet number in another edition that passed (SIFT + RANSAC on the drawings, composed with that sheet's transform), then rerun refine and score. A result is kept only if it scores better, and is then pinned as the sheet's seed (`inputs/<series>/seeds/`; commit it); otherwise the sheet's files and seed are restored. Republishes improved series (`--no-publish` to skip). No API calls. |
-| `eval --year 1948\|1960` | Per-sheet score next to the distance from our transform to the owner's manual `.points` (the answer key). |
 | `estimate --year S` / `--all` | Estimate API calls, tokens and USD for the uncached pages (no API calls). It is an estimate: image tokens use OpenAI's patch formula, prompt text is a flat `config.EST_TEXT_TOKENS_PER_CALL` (~350) per call, and output is a flat `EST_OUT_TOKENS` per call. |
 | `calibrate --year S --sheet ID` | Find the smallest label-reading scale that keeps 95% of full-resolution recall. |
 | `districts --check [--against DIR...]` | The $0 accuracy check of the district reads: see [Checking the district reads](#checking-the-district-reads). |
@@ -110,33 +106,24 @@ whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, 
   special-use series, heights read before zoning), `today`, and `shared`, the merged
   archive the site reads. `pipeline/dvc.yaml` is generated from `sfzmaps.build`
   (`sfzmaps build --write-dvc-yaml`); a test keeps them equal.
-- **The placement's stages.** A series in `place.switch.SWITCHED` (1921, 1929, 1935 and 1948) is placed by
-  `sfzmaps.place.join` + coupled crossing-TPS warp, not by the per-sheet warp. Its `warp-<series>` stage runs
-  `sfzmaps place series <series>` instead of `sfzmaps warp`, into `data/warp/<series>/` and `data/stitch/<series>/`,
-  and `sfzmaps warp` leaves it out (and refuses it by name). Each sheet is warped at its own native scan resolution
-  on CPU (no GPU and no cross-series resolution coupling).
-  Before it, for the switched series and the 2000 map (`switch.placed_series()`): `frame` cuts their pages with the
-  frame cutter's model (`sfzmaps frame --predict-only --series S ...`, into `data/frame/<series>/`). Each page's
-  frame is the rectangle holding the most log odds of "inside the frame" in the network's output (no printed rule is
-  looked for): every tilt on the network's own grid, then finer to page px, where the four sides and corners are
-  refined with the learned frame-ink curve (`frame_ink`) blended with the network's patch probability so frame-border
-  ink is cut while blank map paper stays kept; the page's edge adds nothing, so a side the scan cuts off runs to the
-  page edge. Each corner, on its own, is square, rounded or a legend box, whichever keeps the most of the same field (a
-  cut at least one network patch deep, with legend boxes bounded by the training labels); legends and compass roses
-  inside the frame are cut as removed blocks. Duplicate scans
-  (`inputs/<series>/duplicate_scans.csv`) are left out;
+- **The placement's stages.** Every series is placed by `sfzmaps.place.join` + coupled crossing-TPS warp
+  (`sfzmaps place series <series>`, stage `warp-<series>`), into `data/warp/<series>/` and `data/stitch/<series>/`.
+  Each sheet is warped at its own native scan resolution on CPU (no GPU and no cross-series resolution coupling).
+  Before it: `frame` cuts every series' pages with the frame cutter's model (`sfzmaps frame --predict-only --series S ...`,
+  into `data/frame/<series>/`). Each page's frame is the rectangle holding the most log odds of "inside the frame" in
+  the network's output: every tilt on the network's own grid, then finer to page px, where the four sides and corners
+  are refined with the learned frame-ink curve (`frame_ink`) blended with the network's patch probability so frame-border
+  ink is cut while blank map paper stays kept. Duplicate scans (`inputs/<series>/duplicate_scans.csv`) are left out;
   `streets-<series>` reads each sheet with the street finder and finds its street crossings (`sfzmaps place streets
   <series>`, into `data/find/runs/all-pieces/sheets/<series>/` and `data/streets/<series>/`); `place-reference`
-  builds `data/placeref/today.npz` (`sfzmaps place reference`, into `data/placeref/`). `frame` and `streets-*`
+  builds `data/placeref/today.npz` from `data/ref/streets.parquet` (`sfzmaps place reference`). `frame` and `streets-*`
   take the GPU alone, and `warp-*` uses all CPU cores for parallel `gdalwarp`, so a build runs each of them with no
-  other stage beside it. After `warp-<series>`, `publish-<series>`
-  publishes the series' ink and paper tiles, manifest and review page from that placement (`sfzmaps tiles --year
-  <series> --with-paper`, into `data/out/<series>/`; it never re-warps a sheet). The series' edition stage keeps
-  `data/work/<series>` (the old placement, which the district readers still read) and `data/out/<series>/districts/`:
-  it runs `sfzmaps run --no-publish` and `sfzmaps districts --no-review-page`, and no `sfzmaps paper`. By hand,
-  `sfzmaps run --year <series>` (without `--no-publish`) and `sfzmaps paper --year <series>` refuse a switched
-  series, naming its stage, and their `--all` leaves it unpublished. With `SWITCHED` empty, none of these stages
-  exist and the stage table is the old one.
+  other stage beside it. After `warp-<series>` (and `solver-publish*` for solved series), `publish-<series>`
+  publishes the series' ink and paper tiles, manifest and review page from `data/warp/<series>/` (`sfzmaps tiles --year
+  <series> --with-paper`, into `data/out/<series>/`; it never re-warps a sheet). Each edition or period stage keeps
+  `data/work/<series>` (the old sheets that the district readers still read) and runs `sfzmaps run --no-publish` and
+  `sfzmaps districts --no-review-page`. By hand, `sfzmaps run --year <series>` (without `--no-publish`) refuses any
+  known series, naming its `publish-<series>` stage.
 - **Recorded models.** `frame-model` (`data/frame/model/`, `data/frame/reducer.npz`) and `find-model`
   (`data/find/runs/all-pieces/model.pt`) are frozen: a build never refits them, it only reads them. To change one,
   refit it deliberately (`sfzmaps frame`, or `sfzmaps find train --run all-pieces`), then record it with `sfzmaps
@@ -187,80 +174,21 @@ link `work/` or `out/` between checkouts.
 **Sharing** is [Shipping the cache](#shipping-the-cache): each commit's data and answers on the
 Blob store.
 
-## Shipping the cache
+## Shipping the cache (retired)
 
-Each branch or worktree builds and works locally; nothing leaves the machine until the branch is
-ready to merge. Then `uv run sfzmaps ship` publishes what that commit needs, so `main` (and
-anyone) gets it with `uv run sfzmaps pull` and builds at $0 with nothing to do.
-
-- **What a commit needs**: its processed data (the DVC objects its `dvc.lock` names: `work/`,
-  `out/` and `ref/`), and the vision answers that data was made from. Every artifact made from
-  answers keeps a sidecar, `<artifact>.answers`, listing the answer keys it was made from,
-  written before the artifact and versioned with it. Only live artifacts count (every page's
-  `page.json`, map pages' `labels.json`, each series' district reads, which fold in the legend
-  and district labels they used), so answers from abandoned or superseded experiments never
-  ship.
-- **Shipped objects back public downloads.** The single `dvc/files/md5/…` objects (the large
-  sheets) are also what the site's public sheet downloads link to. Never delete one, and never
-  `dvc gc` them away.
-- **Data packs.** Data objects under 8 MB travel in *data packs*: uncompressed zips of at most
-  256 MB, named by their sha256 (`cache/datapacks/<sha>.zip`). Larger objects are stored alone
-  (`dvc/files/md5/…`). Today that's 13 packs (3.5 GB, about 10,250 objects) plus 204
-  single objects (7 GB), so a fresh `pull` makes 219 requests instead of one per object (about
-  10,450): the manifest, the answer pack, 13 data packs and 204 single objects; measured into an
-  empty DVC cache, it took 11.5 minutes, and `dvc checkout` then took 3 seconds. The shipped
-  manifest (version 2) says which pack holds each small object; an object a pack on `main`
-  already holds keeps that pack, so a ship packs only new small objects.
-- **`sfzmaps ship`** (needs `site/.env.local`, or `SFZMAPS_ENV_FILE=<path>` naming another, e.g.
-  the main checkout's from a worktree; never calls the vision API) refuses a dirty tree or
-  data that doesn't match `dvc.lock`. It uploads the data the Blob store lacks, one new
-  *answer pack* of exactly the needed answers `main` hasn't shipped (a zip named by its sha256,
-  with an index of every answer's sha256), and the full list of needed answers. Then it commits
-  the pack's record (`pipeline/cache-packs/<sha>.json`) and `pipeline/cache-needed.json`: push
-  them with the branch. Uploads come first and records last, and nothing is ever overwritten:
-  every name is the hash of its bytes. Requests stay few: one listing call per 1,000 names,
-  then one file at a time, one request per file up to 100 MB; a larger file goes up with the
-  SDK's multipart upload (`put(..., { multipart: true })`, which `@vercel/blob` 2.8.2 splits
-  into 8 MB parts, sends 8 at once in Node and retries part by part). `--dry-run` says what would upload and how many requests it takes; more than
-  500 need `--yes`. `--repack` (run once, for PR #28) also moved the small objects that older
-  ships stored alone into packs; it shipped 13 packs (3.46 GB) in about 95 requests.
-- **`sfzmaps pull`** applies the packs recorded at this commit (sha-checked, put-if-absent) and
-  fetches the data its `dvc.lock` names that the local DVC cache lacks, then checks it out:
-  each data pack holding a missing object once (4 at a time; every member md5-checked, written
-  atomically, present ones skipped, so an interrupted pull resumes), then single objects (also
-  4 at a time, md5-checked). Commits shipped before data packs (version 1 manifests) still pull, one
-  request per object. Public URLs, no token. (`pull-drive` is the older Drive download.)
-- **The merge gate.** The `Cache shipped` workflow checks every PR touching the pipeline, with
-  public reads only: every recorded pack and needed answer, and every data object (in a data
-  pack `ship` confirmed, or alone), is on the Blob store; no two packs disagree on an answer;
-  and `dvc.lock` matches the code (a commit added after shipping, or a rebase without a
-  rebuild, fails). With GitHub's "require branches
-  to be up to date before merging", the merged tree is exactly the shipped one, so ordinary
-  merge commits work; `git bisect --first-parent` walks the shipped states.
-- **Old artifacts.** A build replays artifacts made before sidecars existed from the cache, at
-  $0, and writes their sidecars without touching them. `uv run sfzmaps answers --baseline`
-  records whatever couldn't be replayed (its answers aren't cached under today's prompt) in
-  `pipeline/cache-baseline.json`, by exact md5, accepted as it is; `--check` lists live
-  artifacts still without a record.
-- **The store's limits.** These settings come from Vercel's Blob docs, not from tests against
-  the store (testing there risks its DDoS protection). Pro rate limits are 4,500 advanced
-  operations a minute (75/s) and 7,200 simple ones (120/s), counted per blob: "Deleting 100
-  blobs in a batch counts as 100 operations, not one." Deletes are free but count as advanced
-  operations. Multipart parts must be at least 5 MB and equal in size except the last, and the
-  docs recommend multipart for files over 100 MB.
-- **Never delete an answer to force a re-read**: packs keep one answer per key. Change the prompt
-  or its context instead (the key changes).
-
-Costs: Blob storage is $0.023/GB-month (about 13 GB of data plus packs); a contributor's first
-full `pull` is about $0.65 at $0.05/GB, then only what changed.
+We no longer ship DVC build caches (`sfzmaps ship`) or gate PRs on `Cache shipped`: all active
+placement, warp, solver, and tiling stages run locally at `$0` via `uv run sfzmaps build`, and
+only final site tiles and `/data` downloads are uploaded to Vercel Blob on release. Historical
+paid vision-answer packs remain in `pipeline/cache-packs/` and can still be restored with
+`uv run sfzmaps pull`.
 
 ## Releasing
 
 `uv run sfzmaps release` does everything public after a merge, in order. It stops at the first
 problem:
 
-1. Checks: the tree is clean, `HEAD` is `origin/main` (after a fetch), DVC data matches
-   `dvc.lock`, and this commit's cache is shipped (the `Cache shipped` workflow's check).
+1. Checks: the tree is clean, `HEAD` is `origin/main` (after a fetch), and DVC data matches
+   `dvc.lock`.
 2. `sfzmaps downloads` (the GIS export).
 3. `site/scripts/publish-tiles.mjs`, then `publish-downloads.mjs`, with the Blob token from
    `site/.env.local` or `SFZMAPS_ENV_FILE`, like `ship`.
@@ -352,141 +280,20 @@ Every other map sheet is `needs_review`, with the first failing reason
 same sheet in another edition that passed; see the commands table. Non-map pages (covers, text, indexes, legends) are skipped and keep
 their kind in `page.json`.
 
-## The sheet warp (`sfzmaps warp`)
+## Coupled sheet placement and warp (`sfzmaps place series`)
 
-The pipeline places each scanned sheet on the city. Small errors remain: a sheet's printed block lines can miss
-the real block lines by a few pixels. The sheet warp corrects each sheet's placement so its printed block lines land
-on the block lines of its year, then warps the sheet with that correction. It works on every placed sheet of a series.
-The published maps of the series placed by the stitch (see [Builds](#builds)) are tiled from `data/warp/`; the other
-series' published maps don't use the warped sheets yet.
+Every series is placed and warped as a coupled multi-sheet citywide fit on CPU (`sfzmaps place series <series>`,
+stage `warp-<series>`). See [src/sfzmaps/place/README.md](src/sfzmaps/place/README.md) for the full
+walkthrough of the 7-step street-prior join and coupled crossing-TPS warp.
 
-### Running it
-
-```
-uv run sfzmaps warp [SERIES ...] [--jobs N] [--force] [--system-tools]
-```
-
-With no series it does every series except those placed by the stitch (`place.switch.SWITCHED`, see
-[Builds](#builds)); naming one of those is refused. A sheet is skipped when all its outputs are there and nothing it is made from
-has changed since its last warp: the files in "What it reads", the code the warp runs, and the versions of the
-libraries that compute it (PyTorch, NumPy, SciPy, OpenCV, Shapely, scikit-image, and the GDAL of `gdalwarp`).
-`--force` redoes it. `uv run sfzmaps build` runs one `warp-<series>` stage per series when its inputs are stale, like
-every other stage. Warping needs the pinned GDAL, so run inside the pixi environment (`pixi shell` or `pixi run`),
-as for the rest of the pipeline; like `sfzmaps build`, it refuses tools from elsewhere unless you pass
-`--system-tools`. The fits use PyTorch, which comes with the pipeline's own dependencies.
-
-The fits run on the Mac's GPU when there is one, and on the CPU otherwise, which is slower.
-`SFZMAPS_WARP_DEVICE=cpu` or `=mps` (the GPU) picks one. The method is deterministic: a sheet fitted twice on the same
-device gets the same correction. The GPU and the CPU give slightly different corrections from each other, so each sheet's
-`scores.json` records the device that fitted it. The sheet's freshness record also holds the macOS version, so a
-different device or macOS version refits the sheet.
-
-Mind memory: each warp fits `--jobs` sheets at once (6 by default), and a large sheet's fit takes several GB.
-`sfzmaps build -j N` runs N series at once and shares one budget of 6 sheets among them: each warp stage fits
-`max(1, 6 // N)` sheets at a time. So `-j 1` does one series with 6 sheets at once, `-j 2` two series with 3 each, and
-`-j 4` four series with 1 each. The total is at most 6 sheets while N is 6 or less (each series gets at least 1),
-which is safe on a 64 GB Mac.
-
-### How fast it is
-
-Each probabilistic stage stops when its loss has settled (it fell by less than 1e-4 of itself over 25 steps, after at
-least 50 steps), with 800 steps as the most it takes. The preparation is faster too: distance maps by OpenCV, the
-crop's features computed once, and block-side points placed through a precomputed grid that agrees with the exact
-placement to within 0.001 px.
-
-- The fits on five real sheets run 6 to 25 times faster than before (1948 sheet 11: 245 s down to 10 s), with the same
-  scores: the mean share of block-side points within 1 px changed by +0.0001.
-- Preparing the two biggest sheets went from 152 s to 36 s and from 286 s to 58 s.
-- Whole sheets, 1929 (12 sheets) on the GPU: 2.95 sheets a minute with 3 sheets at a time, 4.07 with 6 (the default),
-  4.24 with 9.
-
-### The steps, for each sheet
-
-1. **What to aim at.** Points every 2 ft along the side of every block of the sheet's year, inside the sheet's drawn
-   map. On the scan, the centre line of every stroke no wider than a block line, and for each direction a map of the
-   distance to the nearest such line running that way. A point fits the print when it lies within 1 px of a printed
-   line running its way.
-2. **The first correction.** Sides the print already holds stay where they are. Every other side is moved onto the
-   nearest printed line running its way, carried outward from the held sides so neighbouring sides move together. The
-   correction is a smooth field (a grid every 50 px) fitted to all of that.
-3. **The probabilistic correction.** Each block-side point either lies on a printed block line running its way, or
-   isn't printed (missing, or hidden under heavy ink). Ink counts as a block line by how likely its stroke width says
-   it is. The fit is the smooth field that makes all the points together most probable, held to stretching about as
-   much as today's placement does, with a steep penalty wherever it would fold the scan over. It starts blurred to half
-   a street width and sharpens in stages.
-4. **The choice.** The probabilistic correction where it puts at least as many block-side points within 1 px of the
-   print as the first correction and never folds the scan; otherwise the first correction.
-5. **Street edges and later blocks (2000 sheets p09 and p10 only).** These two don't go through the choice: they
-   get the probabilistic correction, fitted with this extra evidence as well. Every other sheet is fitted to the blocks of
-   its own year. On these two, much of the printed street grid has no blocks in the year's lot records (land held
-   whole then and split up later, such as the Hunters Point shipyard on p09), so the fit has little to hold on to
-   there. They also use the outlines of later blocks and the edges of every street, each point counted by how little
-   the year's own blocks already explain it. Otherwise the fit is the probabilistic correction.
-6. **The warp.** The scan is first resampled by the correction, then warped as the pipeline warps it otherwise (its
-   control-point grid and resolution), so wherever the correction is zero the result is the same as before. A sheet
-   with nothing to fit is written with today's placement, uncorrected.
-
-### What it reads
-
-| What | Where | Comes from |
-|---|---|---|
-| each sheet's scan, placement and outputs (`page.png`, `page.json`, `transform.json`, `refine.json`, `blocks_px.geojson`, `warped.tif`, `warped_paper.tif` and their footprints) | `data/work/<series>/<sheet>/` | the pipeline's build from the scans (`sfzmaps pull` brings them; `sfzmaps build` remakes them) |
-| a page's hand-made patch, if it has one (the warp takes the mask boxes from the patched `page.json`) | `inputs/<series>/pages/<sheet>.json` | made by hand |
-| the lots of each map's year, and every lot ever recorded | `data/ref/parcels.parquet` | DataSF's parcels, the pipeline's reference data |
-| street centre lines (street edges only) | `data/ref/streets.parquet` | DataSF, the pipeline's reference data |
-| the old placement check's verdict, which `scores.json` carries | `data/work/<series>/<sheet>/score.json` | the pipeline's build |
-| GDAL, for the warps | the pixi environment | `pixi.toml`, `pixi.lock` |
-| PyTorch, for the fits | the pipeline's Python environment | `pyproject.toml`, `uv.lock` |
-
-### What it writes
-
-`pipeline/data/warp/<series>/<sheet>/`:
+Each finished sheet under `pipeline/data/warp/<series>/<sheet>/` holds:
 
 | File | What |
 |---|---|
-| `transform.json` | today's placement plus `"correction": {"file": "correction.npz"}`; load it with `SheetTransform.from_json(d, folder=...)`, which applies the correction itself |
-| `correction.npz` | the chosen correction and which kind it is |
-| `scores.json` | the scores, the choice, the old placement check's verdict, or why the sheet was left uncorrected |
-| `warped.tif`, `warped_paper.tif` | the sheet warped with its correction, and the paper layer, each with its footprint |
-
-### Results
-
-Only what has been checked. "The approved run" means the corrections the owner looked at and approved on
-2026-11-09, made by earlier scripts.
-
-- **Every sheet, 2026-11-14:** all 357 placed sheets corrected and warped on the Mac's GPU in 81 minutes
-  (`sfzmaps build -j 2`); none was left uncorrected.
-- **As good as before it got faster.** On the 149 sheets the earlier (CPU) method had corrected, the share of
-  block-side points within 1 px of the print is the same on average (0.6786 both); no sheet is more than 0.004 lower,
-  and 148 of the 149 choose the same correction. None folds.
-- **The 208 sheets corrected for the first time** (the rest of 1972–1980, and the 1980–2000 height, special-use and
-  1996–2000 scans) all fit the print better than the pipeline's own placement: per series, the share within 1 px
-  rises from 0.39–0.67 to 0.46–0.80, and every sheet gains.
-- **Sheets printed from the same drawing agree better once corrected** (a period's zoning, height and special-use
-  scans, and the 1996–2000 scan against the 2000 map): the share of one sheet's ink within 4 ft of the other's rises
-  on nearly every pair (zoning against height, every pair in every period: about 0.50 → 0.55). The exception is 2000
-  p09, fitted with street edges and later blocks, against the scans of the same drawing that aren't (its special-use
-  sheet 0.81 → 0.68, the 1996–2000 scan 0.89 → 0.78): see "Next".
-- **The same every run:** a sheet fitted twice in separate processes on the same Mac gives byte-identical corrections.
-- **Before the speed-up, the port changed no numbers:** 1921's corrections were identical to the approved run's
-  rebuild of 2026-11-13 (which reproduced the approved run byte for byte), and every correction checked was identical
-  to what the earlier scripts made.
-- **No text removal.** The approved run took the printed zoning codes out of the ink before fitting. Fitted with and
-  without on the 13 2000 sheets, the scores were the same (within 1 px 0.759 both), so the warp reads no text.
-- **2000 is fitted like every other year**, so its corrections differ from the approved run's, which fitted the 2000
-  sheets on their own measured area with a fixed scale. Scored on the same points, the old 2000 setup's corrections
-  and the new ones are equal (within 1 px 0.749 against 0.748, within 2 px 0.812 both).
-- **The faster method does not reproduce the approved run byte for byte.** Its corrections are judged by the same
-  scores instead.
-
-### Next
-
-1. Look at the seams where warped sheets meet, by eye, across every series (spot checks on 1948 and 2000 show no new
-   jogs or doubled lines).
-2. Decide whether street edges and later blocks should apply by ground rather than by sheet name: today only 2000 p09
-   and p10 use them, so p09 now disagrees with the other scans of the same drawing. Test it on every sheet; the owner
-   decides.
-3. Move whatever reads the old pipeline's sheets onto `data/warp`.
+| `transform.json` | exact per-sheet affine base plus `"correction": {"file": "correction.npz"}`; load with `SheetTransform.from_json(d, folder=...)` |
+| `correction.npz` | smooth 50 px displacement residual grid (`Correction`) |
+| `scores.json` | coupled world/seam residuals, pad/edge shifts, and series summary |
+| `warped.tif`, `warped_paper.tif` | the warped ink and opaque-paper GeoTIFFs, each with its `.footprint.geojson` |
 
 ## The 2000 solver (`sfzmaps solver`)
 
@@ -847,9 +654,8 @@ work on `mps` takes a turn (`sfzmaps.gpu`, an `flock` on `/tmp/sfzmaps-mps.lock`
 macOS deletes files in `/tmp` that nobody has touched for 3 days, so every turn taken sets the file's times to now,
 and a turn whose file was deleted (and maybe made again by another process) while it waited is taken again on the
 file now at that path. The detector's stage trains and scores in one exclusive turn, its scores stage predicts in one, and each
-trial's recipe trains and predicts in one: nothing else computes on the GPU meanwhile. The sheet warp's fits (`sfzmaps warp`) take a shared turn: warps run beside each other, never beside a
-detector. The tests hold a shared turn for their whole run, taken without waiting; while a detector has the GPU they
-never use it (the warp's fits run on the CPU and the tests marked `mps` are skipped). The loss stays on the device
+trial's recipe trains and predicts in one: nothing else computes on the GPU meanwhile. The tests hold a shared turn for their whole run, taken without waiting; while a detector has the GPU they
+never use it (tests marked `mps` are skipped). The loss stays on the device
 between progress lines (every 250 steps, so the GPU is not waited on each step); a mean loss there that is not finite
 stops the training. Each batch goes to the GPU without waiting either (`train.Copies`): a waiting copy to `mps` first
 waits for all the work queued before it. A copy that doesn't wait reads the batch's memory only when the GPU gets to
@@ -1175,11 +981,6 @@ reads it yet, and `sfzmaps build` doesn't run it. Everything is $0 (no API calls
 | `sfzmaps find train --run R --sheet S/H ... [--no-noise] [--unbroken] [--no-resize] [--seed N] [--no-trace] [--steps N] [--every N] [--device cpu\|mps] [--look]` | trains on the named lot-labelled sheets and every `train` crop, each tile shown at a print size measured from the sheets the finder is used on; keeps the last step (the `choose` crops' score at each checkpoint is logged as a held-out trace and chooses nothing); `--steps` and `--every` are engineering settings (train N steps, or checkpoint every N, instead of the recipe's); `--device` is cpu or mps (mps where there is one); `--look` also draws training tiles without and with noise |
 | `sfzmaps find count --run R [--device cpu\|mps]` | reads every `choose` and every `test` crop with the run's kept model and measures each set alike and on its own: the found areas are the connected pieces of ground the model calls not street; it counts their panoptic quality (how well they match the answer key's areas, counting stray areas and missed ones), blocks found, held whole, joined, cut up or lost, street and block ground, and block-boundary distances in feet both ways (answer key to model edge, model edge to answer key), per crop, per era and pooled; `--device` is cpu or mps (mps where there is one) |
 | `sfzmaps find read --run R --sheet S/H ... \| --series S [--device cpu\|mps]` | reads whole sheets with the run's kept model at the page's own size and writes, per sheet, the read (the chance of street and of a block edge at every pixel, `runs/<run>/sheets/<series>/<sheet>.npz`) and a RESULT picture beside it (the scan with the ground the model calls street tinted and its block edges drawn); duplicate scans are never read |
-| `sfzmaps find outline-offset --run R --trial T --sheet S/H ...` | a report: measures, per era (one sheet each, a sheet whose tracing works), where the edge of the finder's areas sits against today's traced block outlines: at every pixel along each traced outline, how far the area the finder calls not street reaches past the outline, towards the street (negative: it stops short). Measured on the traced blocks alone in their finder area, with the figures for every block and for mostly white and mostly ink blocks (by the tracing step's own rule) beside it, and the sheet's half line width. An area ending at the outer edge of an outlined block's line measures half the measured line width plus half a pixel, because the tracing step takes the outline through the centres of the outer ink pixels and moves it in by half the measured line width. Nothing reads it to decide anything. Reads the run's stored reads and today's data, read only; writes only `trial/<T>/outline_offsets.json`. Refuses a sheet with no stored read, naming the `find read` command |
-| `sfzmaps find blocks --run R --trial T --sheet S/H ...` | makes each sheet's blocks for placement from the finder's stored read and writes them into the trial's `finder` arm (`trial/<T>/finder/work/<series>/<sheet>/blocks_px.geojson`), in place of the traced blocks copied there; the file's freshness record stays as copied, so the placement steps run there use the finder's blocks and do not trace the page again. A block is a piece of ground the finder calls not street, outlined by the tracing step's own outline code (pieces at the page's edge or the frame cut are cut; an outlined block is moved in by half the sheet's line width, a solid one is not, by the tracing step's own rule). Each block keeps figures of the read on and just outside its rim; the street figure is taken where the chance has only just passed one half, so its low end lies near one half for every block and says little about how sure the read was (the per-pixel chances stored with each sheet's read are its confidence). Writes the counts to `trial/<T>/blocks/<series>/<sheet>.json` and two debugging pictures at the page's own size, each with a reduced overview copy (`.small.png`), in `trial/<T>/look/<series>/`: `<sheet>__outlines.png`, today's traced blocks beside the finder's, each block shaded with a bright outline; and `<sheet>__areas.png`, each area the finder calls not street tinted by what became of it (alone, joined to other blocks, cut at the rim, dropped by the cleaning). Prints per sheet the traced and finder blocks and good corners, the areas cut and cleaned away, the areas holding two or more of the year's blocks, how many traced blocks lie alone in a finder area, share one, or lie on street, and today's blocks inside the frame cut by what became of the area they fall in. Today's data and the `traced` arm are only read. Writes only into the `finder` arm. Refuses a sheet with no finder arm root (naming `find trial root`), no stored read (naming `find read`), no traced arm root, or no placement today |
-| `sfzmaps find trial root --trial T --arm traced\|finder --sheet S/H ...` | makes one arm's separate data root, `trial/<T>/<arm>/`, for trying the finder's blocks in placement: `raw`, `ref` and `cache` linked to today's, and each sheet's work files up to and including its blocks (page, page classification, labels, blocks, paper warp, with their freshness records and saved answers) copied, never linked; nothing made after the blocks is copied, so the placement steps run there (`SFZMAPS_DATA_DIR=<root>`) make it again. Refuses a root in today's `work`, `warp` or `out` or holding a link into them, a duplicate scan, a sheet with a review or a seed, and a root prepared before |
-| `sfzmaps find trial numbers --trial T --run R` | prints, per trial sheet, one line for today's data and one for each arm root: blocks, good corners, control points, the placement check and its held-out errors, the warp's choice and its share of block-side points within 1 px of a printed line, each read from that root's own files; whether the `traced` arm came out exactly as today, file by file; and the run's training ground on the sheet (the share under its lot-labelled sheets, its hand crops there). Reads today's and the trial's data; writes only `trial/<T>/numbers.json` |
-| `sfzmaps find trial compare --trial T --run R` | compares each trial sheet placed from today's traced blocks (the `traced` arm) with it placed from the finder's blocks (the `finder` arm), beside today's placement. First it checks every sheet's finder blocks file is the one `find blocks` wrote (its sha256 against `trial/<T>/blocks/<series>/<sheet>.json`; a file traced again or changed is refused) and that today and both arms have the sheet placed (control points and a warped scan; otherwise it names the `sfzmaps run` or `sfzmaps warp` to run). Then per sheet, for today, traced and finder: the numbers of `find trial numbers`; how far the sheet's block-side points (every 2 ft along every side of the year's blocks, the points the warp scores) lie from the nearest control point, in feet (median and 90th percentile); and the share of control points on ground the run was trained on with lot labels. It picks three places per sheet from today's placement, the same for both arms (the most block-side points more than 1 px from the print, by the warp's own measure; the most block-side points; the sheet's middle), each 1,200 px of today's warped scan on a side, and for each writes `trial/<T>/look/<series>/<sheet>__<place>.png`: the scan warped onto today's map, placed from the traced blocks on the left and from the finder's blocks on the right, at the warped scan's own resolution, today's block lines drawn on top in magenta 3 px wide (a reduced `.small.png` copy when a picture is larger than 3,000 px; a picture over 8,000 px on a side is refused). Places that fall in the same box get one picture, named after the first, and the printed row says which places share it; when no block-side point is off the print today the worst place is left out and the row says so. Refuses to run when the data root in force lies inside the trial (unset `SFZMAPS_DATA_DIR`). Reports only: nothing passes or fails a sheet. Prints the table; writes only `trial/<T>/compare.json` and those pictures (its own earlier place pictures removed first) |
 
 Inputs, in git: `inputs/find/label_sources.csv` (each series' era and the lots that label it),
 `inputs/find/unlabelled_lots.csv` (lots that carry no lot label: the two parks held as one lot; see
@@ -1188,8 +989,7 @@ Inputs, in git: `inputs/find/label_sources.csv` (each series' era and the lots t
 It also reads the scans, the frame cuts and the warp's placements under `data/`. Outputs, under `data/find/`:
 `labels/<series>/` (the label files), `look/` (pictures), and `runs/<run>/` (`model.pt`, `log.json`, `counts.json`,
 and each choosing and test crop's read and picture as `reads/<set>/<series>__<crop>.npz` and
-`look/<set>/<series>__<crop>.png`; each whole sheet read by `find read` as `sheets/<series>/<sheet>.npz` and `.png`),
-and `trial/<trial>/` (the trial's data roots, one per arm; `numbers.json`; `blocks/` the counts `find blocks` wrote per sheet; `look/` the debugging and comparison pictures; `compare.json` what `find trial compare` measured; and `outline_offsets.json` what `find outline-offset` measured). In the counts, `lot_blocks_joined` is the year's blocks joined to others inside outlines that were kept, while `blocks_in_them` (in the areas holding two or more of the year's blocks) also counts blocks in areas cut at the map's edge.
+`look/<set>/<series>__<crop>.png`; each whole sheet read by `find read` as `sheets/<series>/<sheet>.npz` and `.png`).
 
 The hand crops are training and scoring images, never results: nothing reads them as the map's answer. The ground
 under the `choose` and `test` crops is left out of all training, on every year's scan, and a choosing crop may not
@@ -1205,11 +1005,10 @@ Everything is under `pipeline/data/` (git-ignored; set `SFZMAPS_DATA_DIR` to mov
   output): DataSF parcels, streets, today's zoning, Rec and Park properties
   (`rec_park_properties.parquet`), and NPS land tracts (`nps_tracts.parquet`).
 - `cache/llm/`: cached API answers.
-- `work/<series>/<sheet>/`: per-sheet stages, i.e. `page.png`, `page.json`,
-  `labels.json`, `rough.json`, `refine.json`, `changes.geojson`, `transform.json`,
-  `score.json`, `warped.tif`, `warped_paper.tif` (after `paper`). Machine output only:
-  everything a person decides is in `inputs/`.
-- `warp/<series>/<sheet>/`: corrected placements and warped sheets (see The sheet warp).
+- `work/<series>/<sheet>/`: per-sheet rendered pages (`page.png`, `page.json`) and
+  historical work outputs. Machine output only: everything a person decides is in `inputs/`.
+- `warp/<series>/<sheet>/`: coupled crossing-TPS placements and warped GeoTIFFs (see
+  [Coupled sheet placement and warp](#coupled-sheet-placement-and-warp-sfzmaps-place-series)).
 - `out/<series>/`: `<series>.pmtiles`, `<series>-paper.pmtiles`, `manifest.json` (per-sheet status,
   `needs_review` reasons, scores, limits, bounds), `review.html`.
 - `out/ref/blocks.pmtiles`: today's blocks for the review pages.
@@ -1217,36 +1016,6 @@ Everything is under `pipeline/data/` (git-ignored; set `SFZMAPS_DATA_DIR` to mov
 - `tmp/`: scratch while tiling (outside `out/`, which DVC versions); safe to delete when no
   build is running.
 - `share/`: the `bundle` output.
-
-## Reviewing and editing
-
-1. `uv run sfzmaps review --year 1968` opens the series over today's blocks. The
-   sidebar lists each sheet's status, reason, held-out p50/p95 and the limit
-   applied. Click a sheet to zoom to it.
-2. For a `needs_review` sheet, follow "Open in editor", or run
-   `uv run sfzmaps edit --year 1968 --sheet <id>`. The editor shows the scan beside
-   today's blocks, with the control points colored by residual and the worst
-   areas highlighted. Drag, add, delete or disable points, and mark areas as
-   real change or no modern equivalent. The preview and the held-out score update
-   as you edit.
-3. Save. This writes `inputs/<series>/reviews/<sheet>.json` (commit it) and re-runs warp, score, stitch and tile for that
-   sheet. A later automatic run never overwrites a human review unless you pass
-   `--force-auto`. You can accept a sheet that still fails, with a note.
-   The review records the reviewer as `$SFZMAPS_REVIEWER`, or `"owner"` if that
-   is unset. It never records your git email, because reviews are committed to the public repository.
-   An edited set of 100 or more enabled points (usually the automatic points the
-   editor starts from) is fit with the automatic warp's smoothing,
-   `TPS_SMOOTHING`. A sparser hand-placed set uses `MANUAL_TPS_SMOOTHING`.
-   The review stores the smoothing it used. The held-out score refits the warp
-   on your edited points, leaving out one group of blocks at a time, so moving or
-   disabling points changes it.
-4. **Auto-fill from my points** (needs 4 or more enabled points of your own; `auto`
-   points don't count) seeds the automatic matcher from your points and fills in the
-   matched block corners. It never saves: review the result, then Save. Saving an
-   auto-fill fits it with usually `TPS_SMOOTHING` (the result is dense; under 100 enabled
-   points it is `MANUAL_TPS_SMOOTHING`) and records `autofill` in the review.
-5. For 1948 and 1960, the editor offers the owner's manual `.points` and adopts
-   them when they score better.
 
 ## Checking the district reads
 

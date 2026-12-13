@@ -1,29 +1,27 @@
-"""Coupled multi-sheet crossing-TPS warp (`sfzmaps.place.join.warp`).
+"""Stage `warp-<series>` (`sfzmaps.place.warp`): join sheets, fit coupled crossing-TPS warps, and write rasters.
 
-Turns rigid per-sheet placements (`placement-<series>.json`, from `join.run`) into smooth,
-seam-locked per-sheet warps in `data/warp/<series>/<sheet>/` on CPU (~1 s/series, no GPU):
-
-1. **Per-sheet anisotropic un-stretch** (`_unstretch_sheet`): on any sheet whose rigid median
-   distance to `today.npz` exceeds `0.18 * d_block`, a fast local chamfer FFT tests small X/Y
-   aspect scales (±6% / ±4%) and shifts within `2.5 * d_block` (with a soft shift prior so
-   periodic grids do not hop an avenue). Removes photocopy/scan aspect distortion before matching.
-2. **Coupled per-sheet affine** (`_solve_coupled_affine`): joint 6-DOF/sheet Huber-IRLS solve
-   against `today.npz` (world match radius capped below `0.48 * d_block` so parallel streets
-   cannot alias) and mutual-NN overlap crossings across neighbour seams.
-3. **Coupled discrete thin-plate spline** (`_solve_coupled_tps`): one sparse linear system
-   (`splu`) across every sheet's ~3-block residual grid, minimizing exact discrete TPS bending
-   energy (`Dxx, Dyy, sqrt(2)*Dxy`, null space = all affines) subject to Tukey-weighted world
-   crossings (so moved/historic streets drop to weight 0) and strongly weighted seam crossings.
-4. **Per-sheet export** (`sheet_correction`, `write_sheet`): puts the affine in the 4-corner
-   `SheetTransform` base and samples the smooth TPS residual into a 50-px `Correction` grid,
-   then writes `correction.npz`, `scores.json`, `warped*.tif` + footprints, and `transform.json`.
+1. Validate every active-`map_type` sheet's inputs (page image, frame cut, street crossings,
+   `way_up`, `data/placeref/today.npz`, and `inputs/sheet_neighbours.csv`).
+2. Run `sfzmaps.place.join.join_series` (previews off) for citywide rigid placements.
+3. Fit coupled per-sheet warps on street crossings (`fit_series` -> `fit_coupled`, CPU, ~1-2 s):
+   - Per-sheet anisotropic un-stretch (`_unstretch_sheet`) when rigid misfit > `0.18 * d_block`.
+   - Joint Huber-IRLS affine across all sheets (`_solve_coupled_affine`, match radius < `0.48 * d_block`).
+   - One sparse discrete thin-plate spline solve (`_solve_coupled_tps`, exact discrete bending energy
+     with Tukey-weighted world ties and strongly weighted seam ties).
+4. Export each sheet's affine base + 50-px `Correction` grid (`sheet_correction`, `write_sheet`)
+   and write `data/warp/<series>/<sheet>/` + `data/stitch/<series>/` atomically (`place_series`).
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
+import multiprocessing
+import os
+import shutil
 import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,19 +31,19 @@ from scipy.ndimage import gaussian_filter
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
-from sfzmaps import config
-from sfzmaps.place import crossings, inputs as place_inputs, placeref, warpkind
-from sfzmaps.place.crossings import save_npz
-from sfzmaps.place.similarity import Similarity
-from sfzmaps.sheetwarp import apply
-from sfzmaps.sheetwarp.sheet import Sheet
+from sfzmaps import config, warp as raster_warp
+from sfzmaps.place import data as place_data, join
+from sfzmaps.place.data import Similarity, save_npz
+from sfzmaps.place.streets import frame_cut_path, series_sheets, sha256
 from sfzmaps.transform import GCP, Correction, SheetTransform
-
-from sfzmaps.place.join import run as join_run
+from sfzmaps.warp import Sheet
 
 log = logging.getLogger(__name__)
 
-KIND = warpkind.STITCHED
+
+# ================================================================ Coupled crossing-TPS solver & sheet writer
+
+KIND = "coupled crossing-tps"
 CHOSEN = "coupled crossing tps"
 CORRECTION_SPACING_PX = 50.0
 
@@ -598,7 +596,7 @@ def _kept_samples(keep: np.ndarray, step: int = 8) -> np.ndarray:
 def sheet_correction(
     warp: SheetWarp, keep: np.ndarray, spacing: float = CORRECTION_SPACING_PX,
 ) -> tuple[SheetTransform, Correction, int, dict[str, float]]:
-    """Build `(base_transform, Correction, pad_px, edge_shift_px)` for `apply.warp_with_correction`.
+    """Build `(base_transform, Correction, pad_px, edge_shift_px)` for `raster_warp.warp_with_correction`.
 
     `base_transform` holds the exact Stage-1 affine; `Correction` holds only the smooth TPS residual
     `u(p0) = warp.to_page(base.to_world(p0)) - p0` on a `spacing`-px grid covering `[-pad, w-1+pad]`.
@@ -699,7 +697,7 @@ def write_sheet(
     scan = Sheet(series, sheet)
     if tuple(scan.page.shape[:2]) != warp.shape:
         raise ValueError(f"{series}/{sheet}: page shape {scan.page.shape[:2]} != keep shape {warp.shape}")
-    apply._require_covers(corr, warp.shape, pad)
+    raster_warp._require_covers(corr, warp.shape, pad)
     out_dir.mkdir(parents=True, exist_ok=True)
     save_npz(out_dir / "correction.npz", compressed=True, Gc=corr.grid,
              spacing=np.float64(corr.spacing), origin=np.asarray(corr.origin, float), kind=np.str_(KIND))
@@ -717,7 +715,7 @@ def write_sheet(
         ) if k in series_stats},
     }
     (out_dir / "scores.json").write_text(json.dumps(scores, indent=1, sort_keys=True, allow_nan=False) + "\n")
-    apply.warp_with_correction(scan, corr, out_dir, base=base, pad=pad)
+    raster_warp.warp_with_correction(scan, corr, out_dir, base=base, pad=pad)
     (out_dir / "transform.json").write_text(json.dumps(
         {**base.to_json(), "correction": {"file": "correction.npz"}, "placement": KIND},
         allow_nan=False,
@@ -733,19 +731,19 @@ def write_sheet(
 
 def fit_series(series: str, placed: dict[str, Similarity] | None = None) -> tuple[CoupledFit, dict[str, np.ndarray]]:
     """Load crossings, frame cuts, neighbours, and `today.npz` for `series` and run `fit_coupled`."""
-    sim_by = placed if placed is not None else join_run.load_placement(series)
-    sheets = sorted(sim_by, key=join_run.nat)
-    edges_raw = join_run.neighbour_edges(series, sheets)
+    sim_by = placed if placed is not None else join.load_placement(series)
+    sheets = sorted(sim_by, key=join.nat)
+    edges_raw = join.neighbour_edges(series, sheets)
     edges = [(a, b) for a, b, _, _ in edges_raw if a in sim_by and b in sim_by]
     px_by, width_by, keeps, shapes = {}, {}, {}, {}
     for s in sheets:
-        cr = crossings.load(crossings.path(config.DATA_DIR / "streets", series, s))
+        cr = place_data.load_crossings(place_data.crossings_path(config.DATA_DIR / "streets", series, s))
         px_by[s] = np.asarray(cr.xy, dtype=np.float64)
         width_by[s] = np.asarray(cr.width_px, dtype=np.float64)
-        kp = place_inputs.frame_cut(series, s)
+        kp = place_data.frame_cut(series, s)
         keeps[s] = kp
         shapes[s] = (int(kp.shape[0]), int(kp.shape[1]))
-    city = placeref.load_city(config.DATA_DIR / "placeref")
+    city = place_data.load_city(config.DATA_DIR / "placeref")
     fit = fit_coupled(sheets, edges, px_by, sim_by, shapes, np.asarray(city.xy, dtype=np.float64))
     widths_ft = []
     for s in sheets:
@@ -758,3 +756,220 @@ def fit_series(series: str, placed: dict[str, Similarity] | None = None) -> tupl
     if widths_ft:
         fit.stats["street_ft"] = round(float(np.median(np.concatenate(widths_ft))), 2)
     return fit, keeps
+
+
+# ================================================================ Stage `warp-<series>` driver
+
+def _streets_stage(series: str) -> str:
+    return f"run `sfzmaps build streets-{series}`"
+
+
+def require_inputs(series: str, sheets: list[str]) -> None:
+    """Refuse (ValueError, one line per sheet, naming the stage to run) any missing or stale input."""
+    bad = []
+    for sheet in sheets:
+        sid = f"{series}/{sheet}"
+        page = config.WORK_DIR / series / sheet / "page.png"
+        cut = frame_cut_path(series, sheet)
+        f = place_data.crossings_path(config.DATA_DIR / "streets", series, sheet)
+        if not page.is_file():
+            bad.append(f"{sid}: no page image ({page}); {_streets_stage(series)} (its upstreams make the page)")
+        elif not cut.is_file():
+            bad.append(f"{sid}: no frame cut ({cut}); {_streets_stage(series)} (its upstream `frame` cuts the page)")
+        elif not (f.is_file() and f.with_suffix(".json").is_file()):
+            bad.append(f"{sid}: no street crossings ({f}); {_streets_stage(series)}")
+        elif place_data.crossings_meta(f).get("frame_cut_sha256") != sha256(cut):
+            bad.append(f"{sid}: its street crossings ({f}) were made from another frame cut than today's ({cut}); "
+                       f"{_streets_stage(series)}")
+    if bad:
+        raise ValueError("\n".join(bad) + "\nnothing placed")
+
+
+def require_reference() -> Path:
+    """Verify `data/placeref/today.npz` exists, refusing by name when missing."""
+    root = config.DATA_DIR / "placeref"
+    if not (root / place_data.TODAY).is_file():
+        raise ValueError(f"{root}: no {place_data.TODAY}; run `sfzmaps build place-reference`; nothing placed")
+    return root
+
+
+def _checked_sheets(series: str) -> list[str]:
+    """The series' active-`map_type` sheets, refused by name before anything is read or written."""
+    sheets = series_sheets(series)
+    if not sheets:
+        raise ValueError(f"{series}: no map sheet in inputs/page_kinds.csv (less its duplicate scans); nothing placed")
+    require_inputs(series, sheets)
+    for sid in (f"{series}/{s}" for s in sheets):
+        place_data.way_up(sid)                                    # MissingWayUp names page_kinds.csv `way_up`
+    return sheets
+
+
+def _json(path: Path, doc) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, indent=1, sort_keys=True, allow_nan=False) + "\n")
+
+
+def _remove(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    elif path.exists() or path.is_symlink():
+        path.unlink()
+
+
+def _swap_in(new: Path, final: Path) -> None:
+    """Atomically replace `final` with `new` via rename, restoring the old folder if the rename fails."""
+    old = final.with_name(f".{final.name}.old")
+    _remove(old)
+    had = final.exists()
+    if had:
+        final.rename(old)
+    try:
+        new.rename(final)
+    except BaseException:
+        if had:
+            old.rename(final)
+        raise
+    _remove(old)
+
+
+_THREAD_ENV = ("VECLIB_MAXIMUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+
+
+@contextlib.contextmanager
+def _worker_pool(workers: int):
+    """Spawn `workers` isolated processes for `write_sheet` (GDAL/rasterio-safe)."""
+    env = {
+        **{k: "1" for k in _THREAD_ENV},
+        "SFZMAPS_DATA_DIR": str(config.DATA_DIR),
+        "SFZMAPS_INPUTS_DIR": str(config.INPUTS_DIR),
+    }
+    old = {k: os.environ.get(k) for k in env}
+    os.environ.update(env)
+    try:
+        with ProcessPoolExecutor(
+            max_workers=workers,
+            mp_context=multiprocessing.get_context("spawn"),
+            initializer=_worker_init,
+            initargs=(logging.getLogger().getEffectiveLevel(),),
+        ) as pool:
+            yield pool
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def write_sheets(
+    series: str,
+    sheets: list[str],
+    fit: CoupledFit,
+    keeps: dict,
+    warp_dir: Path,
+    workers: int,
+) -> dict[str, dict]:
+    """Write every sheet's warped folder under `warp_dir`, collecting and naming every failure."""
+    out, failed = {}, {}
+
+    def _finish(sheet: str, get) -> None:
+        sid = f"{series}/{sheet}"
+        try:
+            out[sid] = get()
+            log.info("%s: pad %d px, world med %s ft (%d ties) in %.1f s",
+                     sid, out[sid]["pad_px"], out[sid]["world_med_ft"], out[sid]["n_world_ties"], out[sid]["seconds"])
+        except Exception as e:
+            failed[sid] = str(e) if str(e).startswith(sid) else f"{sid}: {type(e).__name__}: {e}"
+            log.error("%s failed", sid, exc_info=e)
+
+    if workers <= 1:
+        for s in sheets:
+            _finish(s, lambda s=s: write_sheet(
+                warp_dir / s, series, s, fit.warps[s], keeps[s], fit.stats,
+            ))
+    else:
+        with _worker_pool(workers) as pool:
+            futures = {
+                pool.submit(
+                    write_sheet, warp_dir / s, series, s, fit.warps[s], keeps[s], fit.stats,
+                ): s
+                for s in sheets
+            }
+            for f in as_completed(futures):
+                _finish(futures[f], f.result)
+    if failed:
+        raise ValueError("\n".join(failed[s] for s in sorted(failed)) + "\nnothing placed")
+    return {f"{series}/{s}": out[f"{series}/{s}"] for s in sheets}
+
+
+def place_series(series: str, out_root: Path = config.DATA_DIR, workers: int | None = None) -> dict:
+    """Stage `warp-<series>`: writes `out_root/warp/<series>/` and `out_root/stitch/<series>/`."""
+    seconds: dict[str, float] = {}
+    t = time.perf_counter()
+
+    def lap(name: str) -> None:
+        nonlocal t
+        seconds[name] = round(time.perf_counter() - t, 1)
+        log.info("%s: %s in %.1f s", series, name, seconds[name])
+        t = time.perf_counter()
+
+    sheets = _checked_sheets(series)
+    require_reference()
+    try:
+        edges = join.neighbour_edges(series, sheets)
+    except join.Stop as e:
+        raise ValueError(f"{e}; nothing placed") from None
+    if not edges:
+        raise ValueError(f"{series}: no neighbour edges in inputs/sheet_neighbours.csv; nothing placed")
+    lap("inputs")
+
+    warp_dir = Path(out_root) / "warp" / series
+    rec_dir = Path(out_root) / "stitch" / series
+    warp_new, rec_new = warp_dir.with_name(f".{series}.new"), rec_dir.with_name(f".{series}.new")
+    try:
+        _remove(warp_new)
+        _remove(rec_new)
+        rec_new.mkdir(parents=True)
+        try:
+            joined = join.join_series(series, out=rec_new / "join", previews=False)
+        except join.Stop as e:
+            raise ValueError(f"{e}; nothing placed") from None
+        in_table = {s for a, b, _, _ in edges for s in (a, b)}
+        singletons, _ = join.singleton_sheets(series, sheets, in_table)
+        expected = in_table | set(singletons)
+        not_joined = {s: r for s, r in (joined.get("not_joined") or {}).items() if s in expected}
+        if not_joined:
+            lines = [f"{series}/{s}: not joined ({reason})" for s, reason in sorted(not_joined.items())]
+            raise ValueError("\n".join(lines) + "\nnothing placed")
+        placed = {s: joined["world"][s] for s in sorted(expected, key=join.nat) if s in joined["world"]}
+        missing = [s for s in expected if s not in placed]
+        if missing:
+            lines = [f"{series}/{s}: not placed by join" for s in sorted(missing)]
+            raise ValueError("\n".join(lines) + "\nnothing placed")
+        lap("join")
+
+        fit, keeps = fit_series(series, placed=placed)
+        _json(rec_new / "warp.json", {"series": series, **fit.stats})
+        lap("coupled warp")
+
+        placed_sheets = sorted(fit.warps, key=join.nat)
+        warp_new.mkdir(parents=True)
+        n_workers = workers if workers is not None else min(len(placed_sheets), os.cpu_count() or 1)
+        made = write_sheets(series, placed_sheets, fit, keeps, warp_new, n_workers)
+        _swap_in(warp_new, warp_dir)
+        _swap_in(rec_new, rec_dir)
+    except BaseException:
+        _remove(warp_new)
+        _remove(rec_new)
+        raise
+    lap("warp rasters")
+
+    return {
+        "series": series,
+        "sheets": made,
+        "stats": fit.stats,
+        "not_joined": joined.get("not_joined", {}),
+        "warp": str(warp_dir),
+        "record": str(rec_dir),
+        "seconds": seconds,
+    }

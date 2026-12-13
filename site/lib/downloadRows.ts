@@ -33,6 +33,8 @@ export type ManifestSheet = {
   sheet: string; number: string; name: string; bytes: number; md5: string; sha256: string; updated: string; local?: string;
   /** The pipeline data folder its file is read from when published: absent means "work"; "warp" for a series placed by the stitch. */
   root?: string;
+  /** The pipeline series directory holding the sheet when different from the download series (e.g. "1972" for "1972-height"). */
+  source_series?: string;
 };
 export type Manifest = {
   files: Record<string, ManifestFile>;
@@ -47,7 +49,7 @@ export type Version = { series: string; layer: string; fmt: string; name: string
 export type Cell = FileLinks & { fmt: string; label: "GeoJSON" | "GeoPackage" | "Shapefile"; bytes: number; updated: string };
 export type ScanCell = {
   series: string;
-  label: "Zoning" | "Height" | "Special use" | "";
+  label: "Zoning" | "Height" | "Special use" | "Preservation" | "Coastal zone" | "";
   citywide?: Omit<Cell, "label">;
   sheets?: { series: string; count: number; bytes: number; updated: string };
 };
@@ -68,16 +70,35 @@ function vectorCells(m: Manifest, series: string, layer: string): Cell[] {
   return cells;
 }
 
+const MULTI_LAYER_YEARS = new Set(["1964", "1968", "1972", "1975", "1980"]);
+const PD_CZ_SERIES = new Set(["1996-2000-zoning", "2000-digital-zoning"]);
+
 export function scanSeries(era: Era): { series: string; label: ScanCell["label"] }[] {
-  return era.scanSeries.flatMap<{ series: string; label: ScanCell["label"] }>((s) =>
-    s.endsWith("-zoning")
-      ? [
-          { series: s, label: "Zoning" as const },
-          { series: s.replace(/-zoning$/, "-height"), label: "Height" as const },
-          { series: s.replace(/-zoning$/, "-su"), label: "Special use" as const },
-        ]
-      : [{ series: s, label: "" as const }],
-  );
+  return era.scanSeries.flatMap<{ series: string; label: ScanCell["label"] }>((s) => {
+    if (s.endsWith("-zoning")) {
+      const base = s.replace(/-zoning$/, "");
+      const out: { series: string; label: ScanCell["label"] }[] = [
+        { series: s, label: "Zoning" },
+        { series: `${base}-height`, label: "Height" },
+        { series: `${base}-su`, label: "Special use" },
+      ];
+      if (PD_CZ_SERIES.has(s)) {
+        out.push(
+          { series: `${base}-pd`, label: "Preservation" },
+          { series: `${base}-cz`, label: "Coastal zone" },
+        );
+      }
+      return out;
+    }
+    if (MULTI_LAYER_YEARS.has(s)) {
+      return [
+        { series: s, label: "Zoning" },
+        { series: `${s}-height`, label: "Height" },
+        { series: `${s}-su`, label: "Special use" },
+      ];
+    }
+    return [{ series: s, label: "" }];
+  });
 }
 
 function scanCell(m: Manifest, series: string, label: ScanCell["label"]): ScanCell {

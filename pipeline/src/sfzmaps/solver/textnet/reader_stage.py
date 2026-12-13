@@ -212,6 +212,26 @@ def quarter_scores(sheets: list[data.SheetData], chances: dict[str, np.ndarray],
 
 # --- the stage ------------------------------------------------------------------------------------------------------
 
+def _load_placed_sheets(series_list) -> list[data.SheetData]:
+    """Load sheets via `data.load_sheets(..., placement=False)` and attach each placed sheet's world
+    placement, skipping unplaced sheets (duplicate scans, `maps=2`, `ssd`) that have no `transform.json`."""
+    raw = data.load_sheets(series_list, hold_out_validation=False, placement=False)
+    out, skipped = [], []
+    for sd in raw:
+        if not (data.warp_dir(sd.sheet, sd.series) / "transform.json").is_file():
+            skipped.append(f"{sd.series}/{sd.sheet}")
+            continue
+        tr = data.load_transform(sd.sheet, sd.series)
+        shape = (sd.height, sd.width)
+        out.append(dataclasses.replace(
+            sd, world=data.placement_samples(tr, shape), ft_per_px=float(tr.median_scale_ft_per_px(shape))))
+    if skipped:
+        log.info("skipping %d unplaced sheet(s) without transform.json: %s", len(skipped), ", ".join(skipped))
+    if not out:
+        raise FileNotFoundError(f"no placed sheets found for {list(series_list)}")
+    return out
+
+
 def build_reader_text(device: str | None = None, recipe: train.Recipe | None = None, seed: int = SEED) -> dict:
     """Train the four detectors by `recipe` (None: `stage.DEFAULT_RECIPE`) on `device` (None: `train.default_device()`)
     and score every 2000 sheet with them (see the module).  Returns the steps, the device, the sheets trained on and
@@ -222,7 +242,7 @@ def build_reader_text(device: str | None = None, recipe: train.Recipe | None = N
     t0 = time.perf_counter()
     blocks = held_blocks()
     area = load_block_area(blocks)
-    sheets = data.load_sheets(paths.TEXT_TRAIN_SERIES, hold_out_validation=False)
+    sheets = _load_placed_sheets(paths.TEXT_TRAIN_SERIES)
     radius = measure_radius(sheets, (area,))
     sheets = [dataclasses.replace(sd, point_radius=radius["px"]) for sd in sheets]
     by_name = {sd.sheet: sd for sd in sheets if sd.series == paths.SERIES}

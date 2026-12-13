@@ -13,8 +13,7 @@ import numpy as np
 import pytest
 
 from sfzmaps import config
-from sfzmaps.place import streets as place_streets
-from sfzmaps.place.join import anchor, match, run, solve
+from sfzmaps.place import join as anchor, join as match, join as run, join as solve, streets as place_streets
 
 
 # ---------------------------------------------------------------- synthetic helpers
@@ -312,7 +311,9 @@ def test_solve_held_outlier_crossings_and_mixed_dpi():
 
 
 def test_sheet_neighbours_csv_integrity(monkeypatch):
-    """`inputs/sheet_neighbours.csv` covers all 22 series with valid, reciprocal, single-component graphs."""
+    """`inputs/sheet_neighbours.csv` covers all 22 series with valid, reciprocal, same-`map_type` layer graphs."""
+    from sfzmaps import inputs as sfz_inputs
+
     monkeypatch.setattr(config, "INPUTS_DIR", Path(__file__).resolve().parents[1] / "inputs")
     by_series: dict[str, list[dict[str, str]]] = {}
     with open(config.INPUTS_DIR / "sheet_neighbours.csv", newline="") as f:
@@ -328,19 +329,37 @@ def test_sheet_neighbours_csv_integrity(monkeypatch):
         "2000-digital-zoning", "2000-digital-height", "2000-digital-su",
     }
     assert expected.issubset(set(by_series))
+    # 1968 height has two geographically disconnected special-height regions (NE 1SH-2SH and West 4SH-5SH-13SH)
+    expected_layer_groups = {("1968", "height"): 2}
     for series, rows in by_series.items():
         valid_sheets = place_streets.series_sheets(series)
+        mt = sfz_inputs.map_types(series)
         seen_pairs: dict[tuple[str, str], str] = {}
         for row in rows:
             pair = (row["sheet"], row["neighbour"])
             assert pair not in seen_pairs
+            assert mt[row["sheet"]] == mt[row["neighbour"]], f"{series}: cross-layer edge {pair}"
             seen_pairs[pair] = row["side"]
         for (a, b), sa in seen_pairs.items():
             assert (b, a) in seen_pairs
             if series not in {"1921", "1929", "1935", "1948"}:
                 assert seen_pairs[(b, a)] == match.OPP[sa]
         edges = run.neighbour_edges(series, valid_sheets)
-        assert len(run.groups([s for s in valid_sheets if s in {x for e in edges for x in e[:2]}], edges)) == 1
+        by_type: dict[str, list] = {}
+        for e in edges:
+            by_type.setdefault(mt[e[0]], []).append(e)
+        for layer, layer_edges in by_type.items():
+            layer_sheets = [s for s in valid_sheets if s in {x for e in layer_edges for x in e[:2]}]
+            want = expected_layer_groups.get((series, layer), 1)
+            assert len(run.groups(layer_sheets, layer_edges)) == want, (series, layer)
+        singletons, reasons = run.singleton_sheets(series, valid_sheets, {x for e in edges for x in e[:2]})
+        if series == "1964":
+            assert singletons == ["20180102105639444-p15"]
+        elif series == "1968":
+            assert singletons == ["20180102110513967-p16"]
+            assert "multi-map" in reasons["20180102110513967-p15"]
+        else:
+            assert singletons == [], (series, singletons)
 
 
 # ---------------------------------------------------------------- today.npz coarse prior tests
