@@ -27,7 +27,7 @@ import numpy as np
 import torch
 
 from sfzmaps.find import model
-from sfzmaps.solver.textread.store import save_npz
+from sfzmaps.find.store import save_npz
 
 TILE = 1024                 # engineering setting: the side of the square read at once, px (memory only)
 CONTEXT = math.ceil(model.REACH / model.MULTIPLE) * model.MULTIPLE     # px of page seen round each square (128)

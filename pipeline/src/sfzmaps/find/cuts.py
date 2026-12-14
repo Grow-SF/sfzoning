@@ -22,7 +22,7 @@ from scipy.ndimage import map_coordinates
 
 from sfzmaps.find import lotlabels, pagegrid
 from sfzmaps.find.pages import SheetId
-from sfzmaps.solver import grid
+from sfzmaps.zonereader import grid
 
 REACH_SIGMAS = 4.0                  # a cut runs this many sigma past where the line can be: numerics only, the prior
                                     # there is 3e-4 of its peak

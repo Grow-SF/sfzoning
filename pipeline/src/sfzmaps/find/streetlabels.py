@@ -17,7 +17,7 @@ import pandas as pd
 import shapely
 from scipy import ndimage
 
-from sfzmaps.solver import grid
+from sfzmaps.zonereader import grid
 
 UNKNOWN = 255                           # `block` where the place is not this sheet's to label
 ROWS = 512                              # page rows laid at once (memory only: the result doesn't depend on it)

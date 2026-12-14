@@ -13,7 +13,7 @@ from find_fixtures import (EAST, GRID_COLS, GRID_ROWS, ROWS, SHAPE, SPLIT, STREE
                            lines_world, lots_world)
 from sfzmaps.find import cuts, drawn, lotlabels, pages
 from sfzmaps.frame import data as fdata
-from sfzmaps.solver import grid
+from sfzmaps.zonereader import grid
 
 CHECKED_IN = Path(__file__).parents[1] / "inputs" / "find" / "label_sources.csv"
 FT_PER_PX = 2.0                                     # two page px to a grid px each way

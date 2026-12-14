@@ -16,7 +16,7 @@ import numpy as np
 import shapely
 
 from sfzmaps.find import streetlabels
-from sfzmaps.solver import grid
+from sfzmaps.zonereader import grid
 
 SHAPE = (60, 80)                          # grid rows, columns
 WEST, STREET, EAST = (20, 36), (36, 40), (40, 56)     # grid columns (ends exclusive)

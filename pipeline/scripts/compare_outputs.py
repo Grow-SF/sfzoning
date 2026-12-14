@@ -10,10 +10,11 @@ differences; exits 1 only for `differs`. With --use-reference, replaces NEW's ou
 Rules:
   * every file is compared byte for byte; if the bytes differ, an .npz is compared by its arrays' content, a
     .parquet by pandas `equals`, a .png by its decoded pixels (equal content still counts as identical);
-  * the text detector's stage (solver-text): chance/*.png may differ by at most 2 counts (0.01 x 255) at any px
-    (within epsilon); model.pt is not compared; .json numbers compare within 1% (a retrained model's scores move a
-    little);
-  * solver-text-scores: .json numbers within 1% (relative, or 1e-4 absolute near zero).
+  * the text detector's model stage (zonereader-text): model.pt must be present and non-empty on both sides (weights
+    aren't compared byte-for-byte; downstream chance maps and test scores test its behavior);
+  * the text-chance stage (zonereader-text-chance-2000-digital-zoning): chance/*.png may differ by at most 2 counts
+    (0.01 x 255) at any px (within epsilon);
+  * zonereader-text-scores: .json numbers within 1% (relative, or 1e-4 absolute near zero).
 """
 from __future__ import annotations
 
@@ -33,29 +34,32 @@ IGNORED = {".DS_Store"}
 
 STAGE_DIRS = {
     "warp-2000-digital-zoning": "data/warp/2000-digital-zoning",
-    "solver-page": "data/solver/page",
-    "solver-lots": "data/solver/lots",
-    "solver-prints": "data/solver/prints",
-    "solver-text": "data/solver/text",
-    "solver-text-scores": "data/solver/text-scores",
-    "solver-labels": "data/solver/labels",
-    "solver-walls": "data/solver/walls",
-    "solver-solve": "data/solver/solve",
+    "zonereader-page-2000-digital-zoning": "data/zonereader/2000-digital-zoning/page",
+    "zonereader-lots-2000-digital-zoning": "data/zonereader/2000-digital-zoning/lots",
+    "zonereader-prints-2000-digital-zoning": "data/zonereader/2000-digital-zoning/prints",
+    "zonereader-text": "data/zonereader/text",
+    "zonereader-text-chance-2000-digital-zoning": "data/zonereader/2000-digital-zoning/text",
+    "zonereader-text-scores": "data/zonereader/text-scores",
+    "zonereader-labels-2000-digital-zoning": "data/zonereader/2000-digital-zoning/labels",
+    "zonereader-walls-2000-digital-zoning": "data/zonereader/2000-digital-zoning/walls",
+    "zonereader-solve-2000-digital-zoning": "data/zonereader/2000-digital-zoning/solve",
 }
 # what each stage must have made, on both sides (patterns under its folder): a pass needs these present
 REQUIRED = {
     "warp-2000-digital-zoning": ["*/transform.json", "*/warped.tif"],
-    "solver-page": ["ink.png", "sheets.png", "frames.json"],
-    "solver-lots": ["lots.npz", "table.parquet"],
-    "solver-prints": ["prints.parquet", "summary.json", "terra_boxes.json"],
-    "solver-text": ["chance/*.png"],
-    "solver-text-scores": ["scores.json"],
-    "solver-labels": ["readings_*.npz", "strokes.npz", "trust.json"],
-    "solver-walls": ["walls_*.npz"],
-    "solver-solve": ["runs/final.npz", "report.json"],
+    "zonereader-page-2000-digital-zoning": ["ink.png", "sheets.png", "frames.json"],
+    "zonereader-lots-2000-digital-zoning": ["lots.npz", "table.parquet"],
+    "zonereader-prints-2000-digital-zoning": ["prints.parquet", "summary.json", "terra_boxes.json"],
+    "zonereader-text": ["model.pt"],
+    "zonereader-text-chance-2000-digital-zoning": ["chance/*.png"],
+    "zonereader-text-scores": ["scores.json"],
+    "zonereader-labels-2000-digital-zoning": ["readings_*.npz", "strokes.npz", "trust.json"],
+    "zonereader-walls-2000-digital-zoning": ["walls_*.npz"],
+    "zonereader-solve-2000-digital-zoning": ["runs/final.npz", "report.json"],
 }
-TEXT_STAGES = {"solver-text"}
-LOOSE_JSON = {"solver-text-scores"}     # the text stage writes no JSON (its model and chances)
+TEXT_MODEL_STAGES = {"zonereader-text"}
+TEXT_CHANCE_STAGES = {"zonereader-text-chance-2000-digital-zoning"}
+LOOSE_JSON = {"zonereader-text-scores"}     # the text stages write no JSON
 
 
 @dataclass
@@ -130,6 +134,10 @@ def compare_file(rel: Path, new: Path, ref: Path, stage: str) -> tuple[str, str]
         import pandas as pd
         same = pd.read_parquet(new).equals(pd.read_parquet(ref))
         return ("identical", "") if same else ("differs", "table differs")
+    if stage in TEXT_MODEL_STAGES and rel.name == "model.pt":
+        if new.stat().st_size > 0 and ref.stat().st_size > 0:
+            return "within", "weights not byte-compared"
+        return "differs", "empty model.pt"
     if suf == ".png":
         a, b = _png(new), _png(ref)
         if a.shape != b.shape:
@@ -139,7 +147,7 @@ def compare_file(rel: Path, new: Path, ref: Path, stage: str) -> tuple[str, str]
         worst = int(np.abs(a.astype(np.int32) - b.astype(np.int32)).max()) if a.size else 0
         if worst == 0:
             return "identical", ""
-        if stage in TEXT_STAGES and rel.parts[0] == "chance" and worst <= PNG_EPS:
+        if stage in TEXT_CHANCE_STAGES and rel.parts[0] == "chance" and worst <= PNG_EPS:
             return "within", f"max diff {worst} counts"
         return "differs", f"max diff {worst} counts"
     if suf == ".json" and stage in LOOSE_JSON:
@@ -153,8 +161,6 @@ def _files(root: Path, stage: str) -> dict[Path, Path]:
     for p in sorted(root.rglob("*")):
         if p.is_file() and p.name not in IGNORED and "__pycache__" not in p.parts:
             rel = p.relative_to(root)
-            if stage in TEXT_STAGES and rel.name == "model.pt":
-                continue
             out[rel] = p
     return out
 

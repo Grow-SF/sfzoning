@@ -22,12 +22,12 @@ into one tracked folder, and a height series' districts write into its zoning se
   warp-<S>      coupled crossing-TPS placement and warp of one series (sfzmaps place series S), into
                 data/warp/<S> and data/stitch/<S>
   publish-<S>   a series' paper and ink tiles, manifest and review page, from its placement in data/warp
-                (sfzmaps tiles --year S --with-paper), after warp-<S> (and solver-publish* when solved)
-  solver-<part> one of the 2000 solver's inputs (sfzmaps solver <part>), after the 2000 warp
-  solver-publish  the 2000 map's zoning from the solve (sfzmaps solver publish): the published files of
+                (sfzmaps tiles --year S --with-paper), after warp-<S> (and zonereader-publish* when solved)
+  zonereader-<part> one of the 2000 solver's inputs (sfzmaps zonereader <part>), after the 2000 warp
+  zonereader-publish  the 2000 map's zoning from the solve (sfzmaps zonereader publish): the published files of
                 out/2000-digital-zoning/districts/, which its period's stage leaves to it
-  solver-publish-<S>  the same for each other series published from its solve (districts.solved.SOLVED;
-                sfzmaps solver publish --series S), after its edition or period and the stages writing its solve
+  zonereader-publish-<S>  the same for each other series published from its solve (districts.solved.SOLVED;
+                sfzmaps zonereader publish --series S), after its edition or period and the stages writing its solve
 
 The old pipeline's stages (edition-*, period-*, today, shared) are frozen: the placement and solver
 stages replace them (`build --force NAME` still runs an old one). The recorded models (frame-model,
@@ -62,8 +62,8 @@ DVC = ["uv", "tool", "run", "--from", "dvc==3.67.1", "dvc"]
 # Code that can't change a build output: the build driver, bundling, shipping (ship, cachepack, datapack,
 # release), the toolchain check, the GIS downloads and the GPU's turns.
 CODE_EXCLUDE = {"build.py", "share.py", "ship.py", "cachepack.py",
-                "datapack.py", "release.py", "toolchain.py", "downloads", "savedreads.py", "solver", "gpu.py",
-                "place", "frame", "find", "__pycache__"}
+                "datapack.py", "release.py", "toolchain.py", "downloads", "savedreads.py", "zonereader", "gpu.py",
+                "threads.py", "place", "frame", "find", "__pycache__"}
 # (solver: the 2000 solver's stages name their own code, as an import closure.  place, frame, find: the placement's
 # stages (`frame`, `streets-<S>`, `place-reference`, a switched series' `warp-<S>`) likewise name theirs.)
 # Modules a command stage imports that can't change its output, left out of its code deps (`Stage.cut`): the GPU's
@@ -146,135 +146,75 @@ def stages() -> dict[str, Stage]:
     old = tuple(n for n in out if n != "saved-reads")
     owner = {s: n for n, st in out.items() for s in st.series}
     out.update(_placement_stages(owner))
-    # The 2000 solver's inputs: command stages, each naming its code, its reads and its writes.
-    # Of a checked-in inputs folder, only the file read: its README or PROVENANCE.md never rerun the chain, and the
-    # table's by-eye corrections (read only in scoring) rerun only the solve.
-    out["solver-page"] = Stage("solver-page", (), (), ("frame", "warp-2000-digital-zoning"), command=("solver", "page"),
-                               reads=("data/warp/2000-digital-zoning", "data/work/2000-digital-zoning",
-                                      "data/frame/2000-digital-zoning", "inputs/merged-page/2000-digital-zoning.json"),
-                               writes=("data/solver/page",), code=("sfzmaps.solver.page",))
-    out["solver-lots"] = Stage("solver-lots", (), (), ("solver-page",), command=("solver", "lots"),
-                               reads=("inputs/zoning-2000/april2000.geojson.gz", "data/solver/page"),
-                               writes=("data/solver/lots",), code=("sfzmaps.solver.lots",))
-    out["solver-prints"] = Stage("solver-prints", (), (), ("solver-lots",), command=("solver", "prints"),
-                                 reads=("saved-reads/answers", "data/work/2000-digital-zoning",
-                                        "data/warp/2000-digital-zoning", "data/solver/lots", "data/solver/page"),
-                                 writes=("data/solver/prints",), code=("sfzmaps.solver.prints",))
-    # The text detector: one model (`sfzmaps solver text`), trained on every sheet Terra read of the training maps
-    # (`paths.TEXT_SHEETS`, fixed lists, so dvc.yaml doesn't depend on what data is there), file by file: of each
-    # sheet only its page and Sol's label points, and of the saved answers Terra's boxes and the 2000 sheets' other
-    # text passes.  Trained on the whole of each map, it reads no placement, so a warp retrains nothing; the 2000
-    # pages it scores are among those it reads.  Its scores (`sfzmaps solver text-scores`) read its model and the test
-    # drawings' sheets, with their placements (the long lines are measured in each sheet's feet).  Both cut `runs`
-    # too: they take only its folder swap, which decides how their outputs are put in place, never what they are.  The
-    # detector's stage also cuts the placements' code (`sfzmaps.transform`, which changes often): it reads no
-    # placement, so that code never runs in it, and a change there must not retrain the detector.
-    from sfzmaps.solver import paths
-    text_cut = (*OUTPUT_NEUTRAL, "sfzmaps.solver.runs")
+    # The zone reader's shared text model and per-series stages for the currently-published series
+    # (`paths.PUBLISHED_SERIES`: 2000 plus the 3 transfer series in `districts.solved.SOLVED`), using uniform
+    # `data/zonereader/<series>/` paths, `data/frame/<series>` cuts, and `zonereader-<part>-<series>` stage names.
+    from sfzmaps.zonereader import paths
+    s2000 = paths.SERIES_2000
+    r2000 = f"data/zonereader/{s2000}"
+    text_cut = (*OUTPUT_NEUTRAL, "sfzmaps.zonereader.runs")
     terra = "saved-reads/answers/text-on-every-sheet.jsonl.gz"
-    out["solver-text"] = Stage(
-        "solver-text", (), (), tuple(dict.fromkeys(owner[s] for s in paths.TEXT_TRAIN_SERIES)),
-        command=("solver", "text"),
+
+    # Shared cross-series text detector model (`data/zonereader/text/model.pt`) and test-set scores.
+    out["zonereader-text"] = Stage(
+        "zonereader-text", (), (), tuple(dict.fromkeys(owner[s] for s in paths.TEXT_TRAIN_SERIES)),
+        command=("zonereader", "text"),
         reads=(*_text_sheet_files("data/work", paths.TEXT_TRAIN_SERIES, ("page.png", "district_labels.json")), terra,
                "saved-reads/answers/experiments-2000/text-positions"),
-        writes=("data/solver/text",), code=("sfzmaps.solver.textnet.stage",), cut=(*text_cut, "sfzmaps.transform"))
-    out["solver-text-scores"] = Stage(
-        "solver-text-scores", (), (), ("solver-text", *(f"warp-{s}" for s in paths.TEXT_TEST_SERIES)),
-        command=("solver", "text-scores"),
-        reads=("data/solver/text/model.pt",
+        writes=("data/zonereader/text",), code=("sfzmaps.zonereader.textnet.stage",),
+        cut=(*text_cut, "sfzmaps.transform"))
+    out["zonereader-text-scores"] = Stage(
+        "zonereader-text-scores", (), (), ("zonereader-text", *(f"warp-{s}" for s in paths.TEXT_TEST_SERIES)),
+        command=("zonereader", "text-scores"),
+        reads=("data/zonereader/text/model.pt",
                *_text_sheet_files("data/work", paths.TEXT_TEST_SERIES, ("page.png", "district_labels.json")),
                *(f"data/warp/{s}" for s in paths.TEXT_TEST_SERIES), terra),
-        writes=("data/solver/text-scores",), code=("sfzmaps.solver.textnet.score_stage",), cut=text_cut)
-    # The code reader's detectors (`sfzmaps solver text-reader`): four, each with a quarter of the city and the
-    # answered blocks held out on every training map, by map area.  So they read, beside what the detector's stage
-    # reads, each training map's warp directory (skipping unplaced duplicate/maps=2/ssd sheets), and for the
-    # answered blocks what `codereader.labels.load_labels` reads: the prints (prints.parquet and the Terra boxes), the
-    # lots (each grid px's nearest lot and each lot's block) and the owner's answers (the code-check cases).
-    code_check = "inputs/code-check-2000"
-    out["solver-text-reader"] = Stage(
-        "solver-text-reader", (), (), ("solver-lots", "solver-prints", *(f"warp-{s}" for s in paths.TEXT_TRAIN_SERIES)),
-        command=("solver", "text-reader"),
-        reads=(*_text_sheet_files("data/work", paths.TEXT_TRAIN_SERIES, ("page.png", "district_labels.json")),
-               *(f"data/warp/{s}" for s in paths.TEXT_TRAIN_SERIES), terra,
-               "saved-reads/answers/experiments-2000/text-positions", "data/solver/prints/prints.parquet",
-               "data/solver/prints/terra_boxes.json", "data/solver/lots/lots.npz", "data/solver/lots/table.parquet",
-               f"{code_check}/codecheck_cases_published.json", f"{code_check}/codecheck_answers.json"),
-        writes=("data/solver/text-reader",), code=("sfzmaps.solver.textnet.reader_stage",), cut=text_cut)
-    # the word boxes (`solver/wordboxes.py`): grouped from the held-out detectors' chance and kind (each sheet's
-    # chance.png and kind.npz) on the sheets' pages, placed through the warp's placements, the lots and the mapped
-    # area.  The level is chosen and scored on Terra's boxes (so they are read, never as input to the boxes) and the
-    # owner's answers are counted (through `codereader.labels.load_labels`, as the reader's stage reads them).
-    out["solver-boxes"] = Stage(
-        "solver-boxes", (), (), ("solver-lots", "solver-prints", "solver-page", "solver-text-reader"),
-        command=("solver", "boxes"),
-        reads=(*(f"data/solver/text-reader/{s}/{n}" for s in paths.SHEETS_2000 for n in ("chance.png", "kind.npz")),
-               *_text_sheet_files("data/work", (paths.SERIES_2000,), ("page.png",)),
-               *_text_sheet_files("data/warp", (paths.SERIES_2000,), ("transform.json", "correction.npz",
-                                                                  "warped.footprint.geojson")),
-               terra, "data/solver/page/sheets.png", "data/solver/prints/prints.parquet",
-               "data/solver/prints/terra_boxes.json",
-               "data/solver/lots/lots.npz", "data/solver/lots/table.parquet",
-               f"{code_check}/codecheck_cases_published.json", f"{code_check}/codecheck_answers.json"),
-        writes=("data/solver/boxes",), code=("sfzmaps.solver.wordboxes",), cut=text_cut)
-    # The text reader (`solver/textread/`).  Its inputs (`sfzmaps solver text-crops`): crops at Terra's words and
-    # non-text windows on the 2000 drawing's three scans (their pages, Sol's points and placements, file by file;
-    # Terra's boxes and the other passes' boxes), each with the quarters and the answered blocks it touches (the
-    # answered blocks through `codereader.labels.load_labels`, as the code reader's detectors' stage reads them, checked
-    # against its held.json, whose unknown radius it takes); the template reader's font and prior learned from the
-    # training labels; each quarter's synthetic code crops.  Its training (`text-train`) reads those alone, so a change
-    # to the boxes never retrains it.  Its reading (`text-read`) reads them, the networks, the word boxes and the pages.
-    reader_maps = ("2000-digital-zoning", "1980-1990-zoning", "1990-1996-zoning")
-    out["solver-text-crops"] = Stage(
-        "solver-text-crops", (), (), ("solver-lots", "solver-prints", "solver-text-reader",
-                                      *(f"warp-{s}" for s in reader_maps)),
-        command=("solver", "text-crops"),
-        reads=(*_text_sheet_files("data/work", reader_maps, ("page.png", "district_labels.json")),
-               *_text_sheet_files("data/warp", reader_maps, ("transform.json", "correction.npz")), terra,
-               "saved-reads/answers/experiments-2000/text-positions", "data/solver/prints/prints.parquet",
-               "data/solver/prints/terra_boxes.json", "data/solver/lots/lots.npz", "data/solver/lots/table.parquet",
-               "data/solver/text-reader/held.json",
-               f"{code_check}/codecheck_cases_published.json", f"{code_check}/codecheck_answers.json"),
-        writes=("data/solver/text-crops",), code=("sfzmaps.solver.textread.inputs",), cut=text_cut)
-    out["solver-text-train"] = Stage(
-        "solver-text-train", (), (), ("solver-text-crops",), command=("solver", "text-train"),
-        reads=("data/solver/text-crops",), writes=("data/solver/text-train",),
-        code=("sfzmaps.solver.textread.train",), cut=text_cut)
-    out["solver-text-read"] = Stage(
-        "solver-text-read", (), (), ("solver-text-crops", "solver-text-train", "solver-boxes"),
-        command=("solver", "text-read"),
-        reads=(*(f"data/solver/text-crops/{n}" for n in ("crops.npz", "crops.parquet", "answered.npz",
-                                                         "answered.parquet", "prior.json")),
-               "data/solver/text-train", "data/solver/boxes/boxes.parquet",
-               *_text_sheet_files("data/work", (paths.SERIES_2000,), ("page.png",))),
-        writes=("data/solver/text-read",), code=("sfzmaps.solver.textread.read",), cut=text_cut)
-    out["solver-labels"] = Stage("solver-labels", (), (), ("solver-prints",), command=("solver", "labels"),
-                                 # of the prints, only prints.parquet: the Terra boxes and the summary aren't read
-                                 reads=("data/solver/prints/prints.parquet", "data/solver/lots", "data/solver/page",
-                                        "data/ref"),
-                                 writes=("data/solver/labels",), code=("sfzmaps.solver.labels_stage",))
-    # the walls read what `walls.build_walls` reads: the merged page (its frames and saved crops), the lots, the
-    # strokes, the Terra boxes, the warp's placements, and for the text discount the detector's chance (stage
-    # solver-text's, the default `textgrid` source) and the sheets' pages it is read on.  (The held-out detectors'
-    # chance is an experiment's, `walls --chance held-out`, never the stage's.)
-    out["solver-walls"] = Stage("solver-walls", (), (), ("solver-labels", "solver-text"),
-                                command=("solver", "walls"),
-                                reads=("data/solver/page",
-                                       "data/solver/lots", "data/solver/labels/strokes.npz",
-                                       "data/solver/prints/terra_boxes.json", "data/solver/text/chance",
-                                       "data/work/2000-digital-zoning", "data/warp/2000-digital-zoning"),
-                                writes=("data/solver/walls",), code=("sfzmaps.solver.walls",))
-    # the solve: the placement, the four held-out solves, the join, the data errors and the report.  Of the inputs
-    # folders the hand leader moves and the by-eye corrections the score counts against; the table itself reaches it
-    # as the lots' table.parquet
-    out["solver-solve"] = Stage("solver-solve", (), (), ("solver-walls",), command=("solver", "solve", "final"),
-                                reads=("data/solver/lots", "data/solver/page/ink.png",
-                                       "data/solver/prints/prints.parquet", "data/solver/labels", "data/solver/walls",
-                                       "data/warp/2000-digital-zoning", "inputs/hand-labels-2000/label_fixes.csv",
-                                       "inputs/zoning-2000/table-corrections.csv"),
-                                writes=("data/solver/solve",), code=("sfzmaps.solver.solve",),
-                                # the 2000 models applied to another series (`transfer`) are another series' alone
-                                cut=(*OUTPUT_NEUTRAL, "sfzmaps.solver.transfer"))
-    out.update(_all_years_stages(owner))
+        writes=("data/zonereader/text-scores",), code=("sfzmaps.zonereader.textnet.score_stage",), cut=text_cut)
+
+    # 2000-digital-zoning per-series stages (fits the base wall/label models).
+    out[f"zonereader-page-{s2000}"] = Stage(
+        f"zonereader-page-{s2000}", (), (), ("frame", f"warp-{s2000}"),
+        command=("zonereader", "--series", s2000, "page"),
+        reads=(f"data/warp/{s2000}", f"data/work/{s2000}", f"data/frame/{s2000}"),
+        writes=(f"{r2000}/page",), code=("sfzmaps.zonereader.page",))
+    out[f"zonereader-lots-{s2000}"] = Stage(
+        f"zonereader-lots-{s2000}", (), (), (f"zonereader-page-{s2000}",),
+        command=("zonereader", "--series", s2000, "lots"),
+        reads=("inputs/zoning-2000/april2000.geojson.gz", f"{r2000}/page"),
+        writes=(f"{r2000}/lots",), code=("sfzmaps.zonereader.lots",))
+    out[f"zonereader-prints-{s2000}"] = Stage(
+        f"zonereader-prints-{s2000}", (), (), (f"zonereader-lots-{s2000}",),
+        command=("zonereader", "--series", s2000, "prints"),
+        reads=("saved-reads/answers", f"data/work/{s2000}", f"data/warp/{s2000}", f"{r2000}/lots", f"{r2000}/page"),
+        writes=(f"{r2000}/prints",), code=("sfzmaps.zonereader.prints",))
+    out[f"zonereader-text-chance-{s2000}"] = Stage(
+        f"zonereader-text-chance-{s2000}", (), (), ("zonereader-text", f"warp-{s2000}"),
+        command=("zonereader", "--series", s2000, "text-chance"),
+        reads=("data/zonereader/text/model.pt", f"data/work/{s2000}", f"data/warp/{s2000}"),
+        writes=(f"{r2000}/text",), code=("sfzmaps.zonereader.textnet.chance_stage",),
+        cut=(*text_cut, "sfzmaps.transform"))
+    out[f"zonereader-labels-{s2000}"] = Stage(
+        f"zonereader-labels-{s2000}", (), (), (f"zonereader-prints-{s2000}",),
+        command=("zonereader", "--series", s2000, "labels"),
+        reads=(f"{r2000}/prints/prints.parquet", f"{r2000}/lots", f"{r2000}/page", "data/ref"),
+        writes=(f"{r2000}/labels",), code=("sfzmaps.zonereader.labels_stage",))
+    out[f"zonereader-walls-{s2000}"] = Stage(
+        f"zonereader-walls-{s2000}", (), (),
+        (f"zonereader-labels-{s2000}", f"zonereader-text-chance-{s2000}", "frame"),
+        command=("zonereader", "--series", s2000, "walls"),
+        reads=(f"{r2000}/page", f"data/frame/{s2000}", f"{r2000}/lots", f"{r2000}/labels/strokes.npz",
+               f"{r2000}/prints/terra_boxes.json", f"{r2000}/text/chance",
+               f"data/work/{s2000}", f"data/warp/{s2000}"),
+        writes=(f"{r2000}/walls",), code=("sfzmaps.zonereader.walls",))
+    out[f"zonereader-solve-{s2000}"] = Stage(
+        f"zonereader-solve-{s2000}", (), (), (f"zonereader-walls-{s2000}",),
+        command=("zonereader", "--series", s2000, "solve", "final"),
+        reads=(f"{r2000}/lots", f"{r2000}/page/ink.png", f"{r2000}/prints/prints.parquet", f"{r2000}/labels",
+               f"{r2000}/walls", f"data/warp/{s2000}", "inputs/hand-labels-2000/label_fixes.csv",
+               "inputs/zoning-2000/table-corrections.csv"),
+        writes=(f"{r2000}/solve",), code=("sfzmaps.zonereader.solve",),
+        cut=(*OUTPUT_NEUTRAL, "sfzmaps.zonereader.transfer"))
+    out.update(_transfer_stages(owner))
     # Each map published from its solve (`districts/solved.py`, the series of `solved.SOLVED`): the read's lots with
     # the solve's codes, then unzoned blocks, overrides, heights and parks as for every series.  Not in the edition's or
     # period's stage, which makes the sheets the solver reads (a cycle): that stage reads the zoning (and the heights),
@@ -350,7 +290,7 @@ def _placement_stages(owner: dict[str, str]) -> dict[str, Stage]:
 def publish_tiles_stage(s: str, owner: dict[str, str]) -> Stage:
     """`publish-<S>`: a series' ink and paper layers, manifest and review page (`sfzmaps tiles --year S
     --with-paper`), the files its edition or period stage leaves to it (`_tile_files`).  Runs after
-    `warp-<S>`, its edition or period stage, and `solver-publish*` when `s in solved.SOLVED`."""
+    `warp-<S>`, its edition or period stage, and `zonereader-publish*` when `s in solved.SOLVED`."""
     from sfzmaps.districts import solved
     from sfzmaps.districts.series import SERIES
 
@@ -370,56 +310,53 @@ def publish_tiles_stage(s: str, owner: dict[str, str]) -> Stage:
 ALL_YEARS_WALL_WORKERS = 2      # processes for a series' closing paths: several series' walls run at once
 
 
-def _all_years_stages(owner: dict[str, str]) -> dict[str, Stage]:
-    """Every other series' solver, 2000's chain per series (`sfzmaps solver --series S <part>`), into data/solver/<S>
-    (`paths.solver_dir`), and the 2000 map's models they are solved with (`solver-transfer`: data/solver/models-2000,
-    from the 2000 stages' outputs).  Per series: the merged page, the table's lots (no codes), the prints (its saved
-    reads, or a pattern map's lot reads), the one detector's chance of text on its sheets, the labels and the walls by
-    the 2000 models, and the solve.  The solve reads the series' code list from its read (`transfer.series_vocabulary`:
-    districts_raw.parquet, or a height map's period's published heights)."""
-    from sfzmaps.districts.series import SERIES as INFO
-    from sfzmaps.solver import paths
+def _transfer_stages(owner: dict[str, str]) -> dict[str, Stage]:
+    """Transfer stages for the currently-published non-2000 series (`paths.TRANSFER_SERIES`, in `districts.solved.SOLVED`),
+    and the 2000 models they read (`zonereader-transfer`: `data/zonereader/models-2000`).  Other series wait for the new
+    native-resolution zone readers instead of running broken 4 ft/px 2000 transfer builds."""
+    from sfzmaps.zonereader import paths
+    s2000 = paths.SERIES_2000
+    r2000 = f"data/zonereader/{s2000}"
+    text_cut = (*OUTPUT_NEUTRAL, "sfzmaps.zonereader.runs")
     out = {}
-    models = "data/solver/models-2000"
-    out["solver-transfer"] = Stage(
-        "solver-transfer", (), (), ("solver-labels", "solver-walls", "solver-text"), command=("solver", "transfer-models"),
-        reads=("data/solver/lots", "data/solver/prints/prints.parquet", "data/solver/labels", "data/solver/walls",
-               "data/solver/page", "data/solver/text/chance", "data/work/2000-digital-zoning",
-               "data/warp/2000-digital-zoning", "inputs/hand-labels-2000/label_fixes.csv"),
-        writes=(models,), code=("sfzmaps.solver.transfer",))
-    for s in paths.ALL_YEARS:
-        root = f"data/solver/{s}"
+    models = "data/zonereader/models-2000"
+    out["zonereader-transfer"] = Stage(
+        "zonereader-transfer", (), (),
+        (f"zonereader-labels-{s2000}", f"zonereader-walls-{s2000}", f"zonereader-text-chance-{s2000}", "frame"),
+        command=("zonereader", "transfer-models"),
+        reads=(f"{r2000}/lots", f"{r2000}/prints/prints.parquet", f"{r2000}/labels", f"{r2000}/walls",
+               f"{r2000}/page", f"data/frame/{s2000}", f"{r2000}/text/chance", f"data/work/{s2000}",
+               f"data/warp/{s2000}", "inputs/hand-labels-2000/label_fixes.csv"),
+        writes=(models,), code=("sfzmaps.zonereader.transfer",))
+    for s in paths.TRANSFER_SERIES:
+        root = f"data/zonereader/{s}"
 
-        def stage(part, upstream, reads, code, extra=()):
-            name = f"solver-{part}-{s}"
-            out[name] = Stage(name, (), (), upstream, command=("solver", "--series", s, part, *extra), reads=reads,
+        def stage(part, upstream, reads, code, extra=(), cut=OUTPUT_NEUTRAL):
+            name = f"zonereader-{part}-{s}"
+            out[name] = Stage(name, (), (), upstream, command=("zonereader", "--series", s, part, *extra), reads=reads,
                               writes=(f"{root}/{'text' if part == 'text-chance' else part}",),
-                              code=code if isinstance(code, tuple) else (code,))
-        stage("page", ("frame", f"warp-{s}"),
-              (f"data/warp/{s}", f"data/work/{s}", f"data/frame/{s}", *_present(f"inputs/merged-page/{s}.json")),
-              "sfzmaps.solver.page")
-        stage("lots", (f"solver-page-{s}",), ("inputs/zoning-2000/april2000.geojson.gz", f"{root}/page"),
-              "sfzmaps.solver.lots")
-        stage("prints", (f"solver-lots-{s}",), ("saved-reads/answers", f"data/work/{s}", f"data/warp/{s}",
-                                                f"{root}/lots", f"{root}/page"), "sfzmaps.solver.prints")
-        stage("text-chance", ("solver-text", owner[s]), ("data/solver/text/model.pt", f"data/work/{s}"),
-              "sfzmaps.solver.transfer")
-        stage("labels", (f"solver-prints-{s}", "solver-transfer"),
+                              code=code if isinstance(code, tuple) else (code,), cut=cut)
+        stage("page", ("frame", f"warp-{s}"), (f"data/warp/{s}", f"data/work/{s}", f"data/frame/{s}"),
+              "sfzmaps.zonereader.page")
+        stage("lots", (f"zonereader-page-{s}",), ("inputs/zoning-2000/april2000.geojson.gz", f"{root}/page"),
+              "sfzmaps.zonereader.lots")
+        stage("prints", (f"zonereader-lots-{s}",), ("saved-reads/answers", f"data/work/{s}", f"data/warp/{s}",
+                                                f"{root}/lots", f"{root}/page"), "sfzmaps.zonereader.prints")
+        stage("text-chance", ("zonereader-text", f"warp-{s}"),
+              ("data/zonereader/text/model.pt", f"data/work/{s}", f"data/warp/{s}"),
+              "sfzmaps.zonereader.textnet.chance_stage", cut=(*text_cut, "sfzmaps.transform"))
+        stage("labels", (f"zonereader-prints-{s}", "zonereader-transfer"),
               (f"{root}/prints/prints.parquet", f"{root}/lots", f"{root}/page", "data/ref", models),
-              "sfzmaps.solver.transfer")
-        stage("walls", (f"solver-labels-{s}", f"solver-text-chance-{s}", "solver-transfer"),
-              (f"{root}/page", f"{root}/lots", f"{root}/labels/strokes.npz", f"{root}/text/chance", f"data/work/{s}",
-               f"data/warp/{s}", models, "data/solver/labels/strokes.npz"),
-              "sfzmaps.solver.transfer", ("--workers", str(ALL_YEARS_WALL_WORKERS)))
-        info = INFO[s]
-        vocabulary = (f"data/out/{info.period}-zoning/districts/height.parquet",) if info.role == "height" else \
-            (f"data/work/{s}/districts_raw.parquet",)
-        stage("solve", (f"solver-walls-{s}", owner[s] if info.role != "height" else owner[f"{info.period}-zoning"]),
+              "sfzmaps.zonereader.transfer")
+        stage("walls", (f"zonereader-labels-{s}", f"zonereader-text-chance-{s}", "zonereader-transfer", "frame"),
+              (f"{root}/page", f"data/frame/{s}", f"{root}/lots", f"{root}/labels/strokes.npz",
+               f"{root}/text/chance", f"data/work/{s}", f"data/warp/{s}", models, f"{r2000}/labels/strokes.npz"),
+              "sfzmaps.zonereader.transfer", ("--workers", str(ALL_YEARS_WALL_WORKERS)))
+        stage("solve", (f"zonereader-walls-{s}", owner[s]),
               (f"{root}/lots", f"{root}/page/ink.png", f"{root}/prints/prints.parquet", f"{root}/labels",
-               f"{root}/walls", models, *vocabulary), "sfzmaps.solver.solve", ())
-        st = out[f"solver-solve-{s}"]
-        out[st.name] = Stage(st.name, (), (), st.upstream, command=("solver", "--series", s, "solve", "final"),
-                             reads=st.reads, writes=st.writes, code=st.code)
+               f"{root}/walls", models, f"data/work/{s}/districts_raw.parquet",
+               "../docs/research/zoning-districts.csv"),
+              "sfzmaps.zonereader.solve", ("final",))
     return out
 
 
@@ -432,7 +369,7 @@ def _height_series(series: str) -> str | None:
 
 
 def publish_stage(series: str, table: dict[str, Stage], owner: dict[str, str]) -> Stage:
-    """The stage publishing `series` from its solve (`sfzmaps solver publish --series S`; 2000's, `solver-publish`,
+    """The stage publishing `series` from its solve (`sfzmaps zonereader publish --series S`; 2000's, `zonereader-publish`,
     without --series).  It reads what its edition's or period's stage read (districts_raw) and, in a period, the
     heights; the series' overrides; the parks, the parcels and the research table's categories; and the solve's files
     under the series' root (`solved.solve_of`).  Its upstream: refdata, that stage, and every command stage writing one
@@ -459,7 +396,7 @@ def publish_stage(series: str, table: dict[str, Stage], owner: dict[str, str]) -
         raise ValueError(f"{s} is in districts.solved.SOLVED but no stage writes {', '.join(missing)}: add its "
                          "solver's stages first (they write under solved.default_root)")
     return Stage(solved.stage_name(s), (), (), ("refdata", owner[s], *writers),
-                 command=("solver", "publish") if s == solved.SERIES else ("solver", "publish", "--series", s),
+                 command=("zonereader", "publish", "--series", s),
                  reads=reads, writes=tuple(f"data/out/{s}/districts/{n}" for n in solved.PUBLISHED),
                  code=("sfzmaps.districts.solved",))
 
@@ -472,7 +409,7 @@ def _overlaps(a: str, b: str) -> bool:
 def _height_district_files(series: str) -> tuple[str, ...]:
     """What a period's stage writes in out/<series>/districts/ for a zoning series published from its solve
     (districts.solved.SOLVED): the read of its heights (tiles belong to publish-<S>; the rest of districts/
-    belongs to solver-publish*)."""
+    belongs to zonereader-publish*)."""
     return ("districts/height.json", "districts/height.parquet", "districts/height.parquet.answers",
             "districts/height.parquet.inputs.json") if _height_series(series) else ()
 
@@ -508,7 +445,7 @@ def _review_page_of(series: str) -> str:
 def _text_sheet_files(root: str, series_list, names: tuple[str, ...]) -> tuple[str, ...]:
     """`root`/<series>/<sheet>/<name> for each series of `series_list`, each sheet Terra read of it
     (`paths.TEXT_SHEETS`) and each of `names`: by series, then by sheet."""
-    from sfzmaps.solver import paths
+    from sfzmaps.zonereader import paths
     return tuple(f"{root}/{s}/{sheet}/{name}" for s in series_list for sheet in paths.TEXT_SHEETS[s] for name in names)
 
 
@@ -613,7 +550,7 @@ def stage_outs(st: Stage) -> list[str]:
             return [f"data/work/{s}", f"data/out/{s}"]
         if SERIES[s].role != "use":         # height / su: tiles are publish-<S>'s, no districts/
             return [f"data/work/{s}"]
-        if s in solved.SOLVED:              # tiles are publish-<S>'s; published districts are solver-publish*'s
+        if s in solved.SOLVED:              # tiles are publish-<S>'s; published districts are zonereader-publish*'s
             return [f"data/work/{s}", *(f"data/out/{s}/{f}" for f in _height_district_files(s))]
         return [f"data/work/{s}", f"data/out/{s}/districts"]
     return [o for s in names for o in outs(s)]
@@ -629,8 +566,9 @@ def dvc_yaml() -> str:
         lines += [f"  {st.name}:", f"    cmd: uv run --frozen sfzmaps stage {st.name}"]
         if st.frozen:
             lines += ["    frozen: true"]
-        if stage_deps(st):
-            lines += ["    deps:"] + [f"      - {d}" for d in stage_deps(st)]
+        deps = stage_deps(st)
+        if deps:
+            lines += ["    deps:"] + [f"      - {d}" for d in deps]
         lines += ["    outs:"]
         for o in stage_outs(st):
             # persist: DVC must never delete a stage's outputs before running it (they are

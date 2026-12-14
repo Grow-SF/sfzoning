@@ -149,7 +149,7 @@ def publish_series(series: str, *, paper: bool = False, min_zoom: int | None = N
     The CLI's `run`, `tiles` and `crossref` publish through it (stage `publish-<S>` is `tiles --with-paper`).  It lives
     here, not in stitch.py, because this module is tracked by the stages that publish (every old-style stage's code;
     `publish-<S>`'s import closure) and by no other stage: in stitch.py the review page's import would put this module
-    into the solver-publish stages' code."""
+    into the zonereader-publish stages' code."""
     from sfzmaps import manifest, stitch
 
     lo = stitch.MIN_ZOOM if min_zoom is None else min_zoom

@@ -118,7 +118,7 @@ whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, 
   <series>`, into `data/find/runs/all-pieces/sheets/<series>/` and `data/streets/<series>/`); `place-reference`
   builds `data/placeref/today.npz` from `data/ref/streets.parquet` (`sfzmaps place reference`). `frame` and `streets-*`
   take the GPU alone, and `warp-*` uses all CPU cores for parallel `gdalwarp`, so a build runs each of them with no
-  other stage beside it. After `warp-<series>` (and `solver-publish*` for solved series), `publish-<series>`
+  other stage beside it. After `warp-<series>` (and `zonereader-publish*` for solved series), `publish-<series>`
   publishes the series' ink and paper tiles, manifest and review page from `data/warp/<series>/` (`sfzmaps tiles --year
   <series> --with-paper`, into `data/out/<series>/`; it never re-warps a sheet). Each edition or period stage keeps
   `data/work/<series>` (the old sheets that the district readers still read) and runs `sfzmaps run --no-publish` and
@@ -177,7 +177,7 @@ Blob store.
 ## Shipping the cache (retired)
 
 We no longer ship DVC build caches (`sfzmaps ship`) or gate PRs on `Cache shipped`: all active
-placement, warp, solver, and tiling stages run locally at `$0` via `uv run sfzmaps build`, and
+placement, warp, zone-reader, and tiling stages run locally at `$0` via `uv run sfzmaps build`, and
 only final site tiles and `/data` downloads are uploaded to Vercel Blob on release. Historical
 paid vision-answer packs remain in `pipeline/cache-packs/` and can still be restored with
 `uv run sfzmaps pull`.
@@ -295,66 +295,54 @@ Each finished sheet under `pipeline/data/warp/<series>/<sheet>/` holds:
 | `scores.json` | coupled world/seam residuals, pad/edge shifts, and series summary |
 | `warped.tif`, `warped_paper.tif` | the warped ink and opaque-paper GeoTIFFs, each with its `.footprint.geojson` |
 
-## The 2000 solver (`sfzmaps solver`)
+## The zone reader (`sfzmaps zonereader`)
 
-The inputs of the 2000 joint solver are made by `sfzmaps solver <part>` commands, each one a stage of
-`sfzmaps build` (a "command stage": a `Stage` with `command`, `reads`, `writes` and `code`). A command stage's
-dependencies are the source files in the import closure of its `code` modules, `pyproject.toml`, `uv.lock` and its
-`reads`; it recomputes its whole output when any of them changes, and needs no `prepare()`. Of a checked-in inputs
-folder a stage reads only the file it uses, so a README or `PROVENANCE.md` reruns nothing, and
-`table-corrections.csv` (read only in scoring) reruns only the solve. A stage's code deps leave out the modules of its
-`cut` (`build.OUTPUT_NEUTRAL`: `sfzmaps.gpu`, whose turns decide when a stage computes on the GPU, never what; the
-text detector's two stages also cut `sfzmaps.solver.runs`, of which they take only the folder swap that puts their
-outputs in place), and the two package `__init__.py` files are one line each, so an edit to the GPU's turns or to the
-module list below reruns nothing. Outputs go under `data/solver/`: `sfzmaps.solver.paths` names where the earlier
-stages and the text detector read and write, and `sfzmaps.solver.runs` the walls' and the solve's folders, so a
-change to the latter reruns neither the detector nor the stages before it.
+The zone reader's per-series stages (`sfzmaps zonereader --series S <part>`) write uniformly under
+`data/zonereader/<series>/`, with shared models (`text/model.pt`, `text-scores/`, `models-2000/`) under
+`data/zonereader/`. Currently wired in `dvc.yaml` for the 4 published series (`2000-digital-zoning`,
+`1996-2000-zoning`, `1990-1996-zoning`, `1980-1990-zoning`) while native-resolution readers replace the 4 ft/px
+pipeline.
 
-The modules (`src/sfzmaps/solver/`):
+The modules (`src/sfzmaps/zonereader/`):
 
-- `paths`, `runs`: the locations above; `threads`: one thread for the maths libraries where the walls, the
-  placement, the report and the solve compute;
-- `grid`: the raster over the city that the page, the lots and the walls share; `codes`: zoning codes in one spelling;
-- `frame`, `page`: a scanned 2000 page's printed frame, measured, and the merged page (`sfzmaps solver page`);
-- `table`, `lots`: the April 2000 table and its lots on the grid (`sfzmaps solver lots`);
-- `saved`, `prints`: the saved vision answers, read by file, sheet or cache key (nothing asks a model), and every
-  printed zoning code with its saved reads (`sfzmaps solver prints`);
-- `textnet/`: the text detector (`boxes`, `data`, `model`, `train`, `predict`, `stage`: `sfzmaps solver text`), its
-  scores (`scores`: the one measure on the validation area and the test drawings; `score_stage`:
-  `sfzmaps solver text-scores`), its trials (`trial`: `sfzmaps solver text-trial`) and the code reader's four
-  detectors, one per held-out quarter (`reader_stage`: `sfzmaps solver text-reader`);
-- `labels_stage` with `trust`, `streetside`, `lotsize`, `strokes`: what the solver knows about the labels and the ink
-  (`sfzmaps solver labels`);
-- `textgrid`, `wallevidence`, `walls`: the detector's chance of text on the grid, and the wall odds
-  between neighbouring lots (`sfzmaps solver walls`);
-- `city`, `labels`, `placement`, `energy`, `search`, `solve`: the city as the solve reads it, each quarter's readings
-  of the labels, where each label belongs (`sfzmaps solver placement`), the energy over every lot's code, its
-  search, and the four held-out solves (`sfzmaps solver solve`);
-- `borders`, `measures`, `holes`, `published`, `report`: scoring a run against the table (`sfzmaps solver score`,
-  `holes`, `published`) and the solve's report against J7's.
+- `paths`, `runs`: the per-series and shared locations (`sfzmaps.threads` pins BLAS/OpenMP to one thread for
+  reproducible wall/placement/solve fits);
+- `grid`: the raster over the city that the page, the lots and the walls share; `codes`: era-aware canonical zoning
+  codes (`canon_for_series`);
+- `page`: the merged page cropped uniformly from `data/frame/<series>/<sheet>/outside.png` (`sfzmaps zonereader page`);
+- `table`, `lots`: the April 2000 table and its lots on the grid (`sfzmaps zonereader lots`);
+- `saved`, `prints`: the saved vision answers and printed zoning codes (`sfzmaps zonereader prints`);
+- `textnet/`: the shared text detector (`boxes`, `data`, `model`, `train`, `predict`, `stage`: `sfzmaps zonereader text`),
+  per-series text-chance maps (`chance_stage`: `sfzmaps zonereader --series S text-chance`), and held-out test-set
+  scores (`scores`, `score_stage`: `sfzmaps zonereader text-scores`);
+- `labels_stage` with `trust`, `streetside`, `lotsize`, `strokes`: label trust, street sides, lot sizes and ink strokes
+  (`sfzmaps zonereader labels`);
+- `textgrid`, `wallevidence`, `walls`: the detector's chance of text on the grid and wall odds between neighbouring lots
+  (`sfzmaps zonereader walls`);
+- `city`, `labels`, `placement`, `energy`, `search`, `solve`: the city graph, label readings/placement, MRF energy and
+  graph-cut solve (`sfzmaps zonereader solve`);
+- `borders`, `measures`, `holes`, `published`, `report`, `benchmark`: April 2000 table scoring (`sfzmaps zonereader score`,
+  `holes`, `published`) and owner ground-truth benchmark (`sfzmaps zonereader benchmark` on `1921`, `1960`,
+  `1996-2000-zoning`, `2000-digital-zoning`).
 
 Hand-made and downloaded inputs are in `inputs/zoning-2000/` (see its README): the April 2000 table
-(`april2000.geojson.gz`, downloaded from DataSF by `sfzmaps solver fetch-table`, with `PROVENANCE.md`) and
-`table-corrections.csv`, which is used only in scoring. The lot index is the row order of the table file.
+(`april2000.geojson.gz`, downloaded from DataSF by `sfzmaps zonereader fetch-table`, with `PROVENANCE.md`) and
+`table-corrections.csv`, which is used only in scoring. Owner ground-truth answers live in `inputs/code-check-1921*`
+and `inputs/code-check-1960-lots`.
 
-The solver's grid (`sfzmaps.solver.grid`) is one raster over the city in EPSG:2227 feet, 4 ft per px, 11,900 ×
+The zone reader's grid (`sfzmaps.zonereader.grid`) is one raster over the city in EPSG:2227 feet, 4 ft per px, 11,900 ×
 9,825 px, north up, its top-left corner at (5979300, 2124100): col = (x − 5979300) / 4, row = (2124100 − y) / 4. The
 merged page, the lots and the walls all sit on it. The grid module also holds what every part reads alike: a page px
 is ink below 128 (`INK_BELOW`), and the city's four quarters, which the fits hold out in turn, split at
 `QUARTER_SPLIT` (`quarter_of`: nw 0, ne 1, sw 2, se 3).
 
-**The merged page** (`sfzmaps solver page`, stage `solver-page`, after `frame` and `warp-2000-digital-zoning`) lays every warped
-2000 zoning sheet onto the grid as one picture of the printed ink. Each sheet's crop is the frame finder's cut
-(`data/frame/<series>/<sheet>/outside.png == 0`), minus any checked-in cut boxes in `inputs/merged-page/` (floating
-bay notes on 2000 that the frame finder keeps). The sheet's corrected placement
-(`data/warp/2000-digital-zoning/<sheet>/transform.json`) is evaluated every 8 grid px, read bilinearly between, and
-each grid px takes the nearest page px: the only resampling, so the 1-bit scans stay 1-bit. A grid px is ink where
-any sheet shows ink (page < 128) inside its crop. It writes `data/solver/page/ink.png` (0 = ink, 255 = paper),
-`sheets.png` (how many sheets' crops cover each px; 0 = not mapped), `frames.json` (each sheet's crop bounding quad,
-page px), and `crops/<sheet>.png` (the pixel-exact crop read by walls, textgrid and linegate). The same inputs give
-the same bytes.
+**The merged page** (`sfzmaps zonereader --series S page`, stage `zonereader-page-<S>`, after `frame` and `warp-<S>`)
+lays every warped sheet onto the grid as one picture of the printed ink. Each sheet's crop is the frame finder's cut
+(`data/frame/<series>/<sheet>/outside.png == 0`) with no per-series fallback or cut-box overrides. It writes
+`data/zonereader/<S>/page/ink.png` (0 = ink, 255 = paper), `sheets.png` (how many sheets' crops cover each px; 0 = not
+mapped), and `frames.json` (each sheet's crop bounding quad, page px).
 
-**The lots** (`sfzmaps solver lots`, stage `solver-lots`, after `solver-page`) paint the table's lots on the same
+**The lots** (`sfzmaps zonereader lots`, stage `zonereader-lots`, after `zonereader-page`) paint the table's lots on the same
 grid. Each polygon's exterior is filled with `cv2.fillPoly`, largest lot first, with its corners at `to_grid - 0.5`
 to 1/16 px (fillPoly takes integer coordinates as px centres), so a lot's px are the grid px whose centres are
 inside it and line up with `ink.png`. `grown` gives every px its nearest lot (`distance_transform_edt`), so lots
@@ -363,13 +351,13 @@ facing each other across a street are neighbours. `pairs` holds each two lots wh
 pair's border is (touching + street) × 4 ft. A lot is **scored** when its code is known (one district, not blank)
 and more than half of its px are on the mapped area (`sheets.png > 0`). `quarter` (nw 0, ne 1, sw 2, se 3) comes
 from the lot's centroid and `QUARTER_SPLIT`, the median centroid of the first run's scored lots, kept so held-out
-numbers compare with it. It writes `data/solver/lots/lots.npz` (`lot`, `grown`, `pairs`, `scored`, `known`,
+numbers compare with it. It writes `data/zonereader/lots/lots.npz` (`lot`, `grown`, `pairs`, `scored`, `known`,
 `quarter`, `table`: each lot's code, as `known_and_codes`) and `table.parquet` (the loaded table, in lot order).
-The same inputs give the same bytes; `sfzmaps.solver.lots.load_lots()` reads it back.
+The same inputs give the same bytes; `sfzmaps.zonereader.lots.load_lots()` reads it back.
 
-**The prints** (`sfzmaps solver prints`, stage `solver-prints`, after `solver-lots`) are the zoning codes printed on
+**The prints** (`sfzmaps zonereader prints`, stage `zonereader-prints`, after `zonereader-lots`) are the zoning codes printed on
 the sheets, each with every saved read of it. Nothing asks a model: every answer comes from `saved-reads/answers/`
-(`sfzmaps.solver.saved`). Terra's text boxes (`text-on-every-sheet`) are decoded (`solver/textnet/boxes.py`, which
+(`sfzmaps.zonereader.saved`). Terra's text boxes (`text-on-every-sheet`) are decoded (`zonereader/textnet/boxes.py`, which
 the text detector reads them through too) as the script that asked them did (each tile's items moved by its
 `page_box`; the copy farthest from its tile's edge kept, tiles taken row by row; a word inside a longer label that
 holds it dropped). A zoning-code box with Sol's label points (`district_labels.json`,
@@ -384,14 +372,14 @@ reads on a print) is a print of its own (kind 3). The third read and its turned 
 each print's crop and question are made again as `read3.py` and `read3r.py` made them, and the answer is found by its
 cache key (`llm._key`; the answer formats keep the scripts' class names and fields, and no docstrings, since the JSON
 schema is in the key). The keys are made with the model, picture limit and point-box size the reads were asked with
-(Sol at low effort, 2,048 px, 64 px; pinned in `solver/prints.py`), never the pipeline's settings of today. A key not found is counted, and that print has no such read; with fewer than 95% of a read's
-keys found the stage stops. It writes `data/solver/prints/prints.parquet` (one row per print; the columns are listed
-in `solver/prints.py`), `terra_boxes.json` (every sheet's decoded Terra boxes, every kind, page px) and
+(Sol at low effort, 2,048 px, 64 px; pinned in `zonereader/prints.py`), never the pipeline's settings of today. A key not found is counted, and that print has no such read; with fewer than 95% of a read's
+keys found the stage stops. It writes `data/zonereader/prints/prints.parquet` (one row per print; the columns are listed
+in `zonereader/prints.py`), `terra_boxes.json` (every sheet's decoded Terra boxes, every kind, page px) and
 `summary.json` (prints by kind; keys asked, found and missing per read). The same inputs give the same bytes.
 
 **The text detector** scores every px of a sheet's page as printed text or not, so the walls can weigh ink by how
 likely it is to be a district line rather than lettering. It is one detector for both lettering styles: a small U-Net
-(`solver/textnet/`: width 24, 5 levels, 7 outputs: text, 4 kinds, the reading direction's cosine and sine) over the
+(`zonereader/textnet/`: width 24, 5 levels, 7 outputs: text, 4 kinds, the reading direction's cosine and sine) over the
 ink mask (`page.png` < 128) of each sheet's own page, unwarped.
 
 - **The maps.** It trains on six maps, every sheet Terra read of them (87 sheets): the 2000 drawing
@@ -402,7 +390,7 @@ ink mask (`page.png` < 128) of each sheet's own page, unwarped.
   `dvc.yaml` is the same in a fresh clone before anything is pulled; reading them stops when the saved answers name
   other sheets (`textnet.boxes.check_text_sheets`).
 - **What it learns.** Only where text is printed, from Terra's boxes (`saved-reads/answers/text-on-every-sheet`,
-  decoded by `solver/textnet/boxes.py`, every kind, each drawn as the word's rotated rectangle in page px); never the
+  decoded by `zonereader/textnet/boxes.py`, every kind, each drawn as the word's rotated rectangle in page px); never the
   zoning table. Text Terra may have missed is taught neither way: 30-px discs at Sol's label points
   (`district_labels.json`) and, on the 2000 sheets, the boxes of the other text passes
   (`saved-reads/answers/experiments-2000/text-positions/`), outside every Terra box. A sheet is kept compact
@@ -429,11 +417,11 @@ ink mask (`page.png` < 128) of each sheet's own page, unwarped.
   the batches drawn ahead; the rest as `Recipe()`, in float32. Every draw comes from one seeded numpy generator and
   the weights from seeded torch, with deterministic algorithms on 4 threads.
 
-**The detector's stage** (`sfzmaps solver text [--device cpu|mps]`, stage `solver-text`, `solver/textnet/stage.py`)
+**The detector's stage** (`sfzmaps zonereader text [--device cpu|mps]`, stage `zonereader-text`, `zonereader/textnet/stage.py`)
 trains `DEFAULT_RECIPE` on all 87 training sheets with the validation area included (the recipe was already chosen
 with it held out), then scores every 2000 sheet's page (`paths.SHEETS`, the ones the walls read) in 1,024-px tiles
 seen with 64 px of context, training and scoring in one exclusive turn on the GPU. It writes only
-`data/solver/text/model.pt` (the weights, with the recipe that made them, the iterations, device and seed) and
+`data/zonereader/text/model.pt` (the weights, with the recipe that made them, the iterations, device and seed) and
 `chance/<sheet>.png` (uint8, the chance of text × 255, page px), built in a folder beside it and renamed into place.
 Its reads are named file by file: each training sheet's `page.png` and `district_labels.json` in
 `data/work/<series>/<sheet>/`, Terra's saved answers and the other passes' folder. Trained on every px, it needs no
@@ -441,10 +429,10 @@ placement, so it reads none and no warp retrains it. Its code is the detector's 
 merged page, the scores, the trials, the placements' code (`transform.py`, which it never runs), the walls' and the
 solve's folders and the GPU's turns are not in it.
 
-**The text scores** (`sfzmaps solver text-scores [--device cpu|mps]`, stage `solver-text-scores`, after `solver-text`
-and the test maps' warps; `solver/textnet/score_stage.py`) score the stage's `model.pt` on every px of every sheet of
+**The text scores** (`sfzmaps zonereader text-scores [--device cpu|mps]`, stage `zonereader-text-scores`, after `zonereader-text`
+and the test maps' warps; `zonereader/textnet/score_stage.py`) score the stage's `model.pt` on every px of every sheet of
 the test drawings (`textnet.scores.score_sheets`, "whole"), predicting them in one exclusive turn on the GPU. It
-writes `data/solver/text-scores/scores.json`, per map and over all, on the ink px (Sol's discs left out): AUC and log
+writes `data/zonereader/text-scores/scores.json`, per map and over all, on the ink px (Sol's discs left out): AUC and log
 loss of text against other ink; the share of text ink called text (a chance of 0.5 or more); Terra's words found by
 kind (the mean chance over a word's ink at least 0.5); the share of the ink outside every box called text; and the
 share of the ink on long straight lines called text (strokes at least 200 ft long and at most 48 ft wide, in each
@@ -452,114 +440,9 @@ sheet's own feet: a stand-in for district-line ink called text, which needs the 
 of each test sheet, `page.png`, `district_labels.json`, `transform.json` and `correction.npz` (for the sheet's
 scale), file by file. Nothing in it is a time: the same chances give the same bytes.
 
-**The code reader's detectors** (`sfzmaps solver text-reader [--device cpu|mps]`, stage `solver-text-reader`, after
-`solver-lots`, `solver-prints` and the training maps' warps; `solver/textnet/reader_stage.py`) are four more
-detectors, one per quarter of the city, for the code reader alone (`solver/codereader/`): the walls' detector trained
-on every px, so at each label its kind and direction are fitted to Terra's box, not predicted. Each is trained by the
-stage's recipe (`stage.DEFAULT_RECIPE`, seed 0) on all 87 training sheets with its quarter held out (`grid.quarter_of`,
-the solve's split), and the answered blocks held out of all four (every block the owner's code-check answers reach,
-`codereader.labels.held_out_blocks`; a px is in one when the nearest lot, `lots.npz` `grown`, of the grid px holding its
-map point is). Both are held out by map area on every training map at once, through each px's map point, as a trial
-holds the validation area out (`data.SheetData.held`). Around each of Sol's points the unknown disc reaches the longest
-printed code word, not 30 px, so a point label's whole word is taught neither way: the longest of the training maps'
-Terra words of kind "zoning code" whose centre is in no answered block, in page px, rounded up, one radius for every
-map. Then every 2000 sheet is scored, each px by the detector whose held-out quarter holds it (`predict.outputs`). It
-writes `data/solver/text-reader/`: `models/<q>.pt`; per sheet `<sheet>/chance.png` (uint8, the chance × 255),
-`kind.npz` (`kind`, the most likely kind, uint8; `p`, the four kinds' probabilities, float16 (4, h, w)) and
-`direction.npz` (`direction`, the reading direction's cosine and sine, float16 (2, h, w), unit length); `held.json`
-(the quarters, the answered blocks, the radius and the word that set it, the recipe and the seed); and `scores.json`
-(each detector on its own quarter of the 2000 sheets: words found by kind and the ink px's scores, as
-`textnet.scores` counts them, the long lines aside). The four trainings and the scoring run in one exclusive turn on
-the GPU. Its reads are each training sheet's page, Sol's points and placement (`transform.json`, `correction.npz`),
-Terra's boxes and the other passes, and for the answered blocks the prints (`prints.parquet`, `terra_boxes.json`), the
-lots (`lots.npz`, `table.parquet`) and the code-check cases and answers. The same inputs give the same bytes (the
-`.npz` files are written with a fixed date).
-
-**The word boxes** (`sfzmaps solver boxes [--workers N]`, stage `solver-boxes`, after `solver-text-reader` and the
-prints and lots; `solver/wordboxes.py`) find the printed words on every 2000 sheet from our own detector's chance, with
-no outside input: a box is a connected component (8-connectivity) of the px whose chance (the held-out detectors',
-`text-reader/<sheet>/chance.png`) is at the level and within 4 px of ink, with at least 20 ink px. Its axis is the
-major axis of its px weighted by chance (degrees counter-clockwise from left-to-right, modulo 180); beside the grouped
-box it records the box trimmed to the ink inside it (the chance spreads a few px past the glyphs), the kinds'
-mean probabilities over its ink px, its quarter, and its map place as the prints have it (`prints._place`: `x`, `y`,
-`lab_lot`, `street`; a box off the sheet's footprint or the mapped area is dropped and counted). The level is chosen per quarter
-from 0.5 to 1.0 by the share of Terra's zoning-code words found (IoU 0.3) on the other three quarters; Terra's boxes
-choose the level and score it, and are not input to any box. It writes `data/solver/boxes/`: `boxes.parquet` (one row per
-box: `sheet`, `i`, `level`, `quarter`, page centre `page_x`/`page_y`, `axis`, grouped `length`/`height`, ink-trimmed
-`t_length`/`t_height`, `mean_chance`, `ink_px`, `p_zoning`/`p_block`/`p_street`/`p_other`, `x`, `y`, `lab_lot`, `street`,
-and the corners `g<i>x`/`g<i>y` (grouped) and `t<i>x`/`t<i>y` (trimmed), page px), `levels.json` (the chosen levels and
-the recall on the other quarters at each level) and `summary.json` (per quarter the zoning-code words found, found
-with the axis within 10 degrees, found by the trimmed box, and how many of the owner's answered labels get a box).
-Nothing in it is a time.
-
-**The text reader's inputs** (`sfzmaps solver text-crops [--workers N]`, stage `solver-text-crops`, after
-`solver-text-reader`, the prints, the lots and the warps of the 2000 drawing's three scans; `solver/textread/crops.py`,
-`synth.py`, `inputs.py`) are what the text reader (spike S2's reader C: a CTC recogniser in plain torch) learns from
-and is scored on, all from primary sources. The real crops: every word Terra boxed on the three scans (2000, 1980-1990,
-1990-1996), rectified along Terra's angle and cut 32 px tall with 0.4 / 0.2 word heights of page around it (a slanted
-word's height floored at its kind's 10% quantile of the quarter-turn words), and windows of non-text on ink (target
-"", weighted 1 − Terra's miss rate). Each records the quarters and the answered blocks its page footprint touches,
-through each px's map point (the answered blocks and the unknown radius as `solver-text-reader` holds them); a
-quarter's reader trains only on crops touching neither. The owner's answered labels are cropped at Terra's box for
-scoring only. The template reader's font (`codereader.glyphs.learn_font`) and prior (`codereader.posterior.Prior.learn`:
-the code list's printed forms from the table's code names, the aliases and the training reads; p(code); the pose prior)
-are learned from the training labels outside the answered blocks, one for the whole map. Each quarter's reader gets
-50,000 synthetic code crops drawn with them (S2's recipe; the heights, the line share and the line windows from that
-reader's own training crops; seeded per quarter). It writes `data/solver/text-crops/`: `crops.npz` / `crops.parquet`,
-`answered.npz` / `answered.parquet`, `font.npz`, `prior.json`, `synth_<q>.npz` / `.parquet` and `summary.json`.
-
-**The text reader** (`sfzmaps solver text-train [--device cpu|mps]`, stage `solver-text-train`, after
-`solver-text-crops`; `solver/textread/model.py`, `train.py`) trains, for each quarter, a recogniser
-(MobileNetV3-small features with strides (2, 1) at layers 2, 4 and 9, a 2-layer BiLSTM of 128, a linear layer to the 45
-characters and the CTC blank; docTR's `crnn_mobilenet_v3_small` re-expressed with its parameter names, so spike S2's
-weights load and give its outputs) and a 0/180 classifier, each on the crops touching neither its quarter nor an
-answered block: reader C's recipe (12,000 steps, batch 64, AdamW at a one-cycle peak of 1.5e-3, 40% synthetic) and
-classifier D's (3,000 steps), seed 0, each in its own exclusive GPU turn. It writes `data/solver/text-train/`:
-`<q>.pt`, `<q>_direction.pt`, `held.json` (the counts, recipes and seeds) and `log.json` (the losses, the held-out
-quarter's character error, logged only, and the times). The reading maths is not in its code, so a change to how the
-readers are read never retrains them.
-
-**The text reader's readings** (`sfzmaps solver text-read [--workers N]`, stage `solver-text-read`, after
-`solver-text-train` and `solver-boxes`; `solver/textread/ctc.py`, `read.py`) read every word box with its quarter's
-reader, cut at its ink-trimmed box along its axis and read both ways (0 and 180 degrees). Each read gives, by CTC's
-exact forward sum, p(form | crop) for every printed form of the code list (`prior.json`'s `forms`), p(none) (the
-all-blank path) and p(other) (the rest). The reading is the mixture (1 − q) · read(0) + q · read(180), q the quarter's
-0/180 classifier's probability that the 0-degree crop is upside down. One crop at a time on the CPU, one thread a
-process. It writes `data/solver/text-read/`: `reads.npz` (by row of `boxes.parquet`: both reads' log p of each form and
-of none, p(other), the classifier's probability q, the mixture over the forms, other and none, and the closed
-posterior over the codes), `reads.parquet` (one summary row per box), `answered.parquet` and `measures.json`: on the
-owner's answers, top-1, top-3 and −log p (closed list and open) at Terra's boxes (S2's crop) and at our boxes (the box
-holding the label's point; box-found and box-missed apart), per quarter and in all, and each reader on its own
-quarter's words at Terra's boxes by kind (the mass of the codes, "other" and "none").
-
-Measured (2026-11-17; 719 answered labels with a code or "no code" answer, each read by the reader that never saw
-its quarter): at Terra's boxes (662), closed top-1 0.961 [0.944, 0.974], −log p 0.143 (nw .984, ne .947, sw .966, se
-.952; unflagged 0.979), as spike S2's reader C was on the se quarter alone (0.956-0.973 over three seeds); reading by
-the axis alone, with the direction from the classifier, scores the same as Terra's direction. At our boxes: 633
-labels found (a box holds the point), 86 missed; on the found, closed top-1 0.462 [0.424, 0.501]; on the 595 with both
-boxes, 0.963 at Terra's against 0.477 at ours. The loss is the boxes': where our box's axis and size agree
-with Terra's word (174 labels) it reads 0.851; boxes merged with linework read 0.185.
-
-**Trying recipes** (`sfzmaps solver text-trial [--set NAME=VALUE ...] [--recipe "NAME=VALUE ..." ...] [--seed N]
-[--reuse] [--train-series MAP,...] [--test-series MAP,...] [--device cpu|mps]`, `solver/textnet/trial.py`) is how the
-recipe is chosen; it is no stage. `--set` (repeatable) makes one recipe from settings over the old recipe (the quarter models', `Recipe()`), and each
-`--recipe` another (its settings apart by spaces; `default` for the old recipe; `stage`, alone or first, starts from the
-stage's recipe instead, as in `"stage iterations=2000"`); with neither, the old recipe. Two that are one
-recipe (prefetch aside) are a usage error: they would write one folder. The training sheets are read once with the
-validation area held out; then each recipe in turn trains and predicts in its own exclusive GPU turn (only the tiles
-holding validation px) and is scored on the validation area (the long lines found once per sheet for all of them).
-Each writes `data/solver/experiments/text-<Recipe.name()>/` (`-train=<maps>` after it when `--train-series` names
-some of the training maps only, `-seed=N` for a seed other than 0): `model.pt`, `recipe.json`, `scores.json` (the
-validation area's, as above), with `--test-series` `test_scores.json` (every px of those test drawings, as the
-scores stage takes them), and `minutes.json` (load, train, predict, score and test, under `plain` or, for a run
-with `prefetch`, `prefetch`: the two train the same weights into one folder, so both runs' minutes are kept).
-`Recipe.name()` lists the settings that differ from the old recipe's, sorted (`default` for none), without `prefetch`, which
-never changes the weights. `--reuse` scores the `model.pt` already in each recipe's folder (that recipe's and seed's)
-instead of training, keeping the training minutes its `minutes.json` had. Each scored sheet's long-line ink takes
-seconds to find, about 4 minutes for the validation sheets, so the trials keep it in
-`data/solver/experiments/line-masks/<series>/<sheet>-<digest>.npz` (packed bits, labelled with the sheet's scale, a
-digest of its ink, the two constants and a digest of the code and libraries that find the lines) and read it back
-when the label matches. The scores stage finds the lines afresh.
+**Per-series text chance** (`sfzmaps zonereader --series S text-chance [--device cpu|mps]`, stage
+`zonereader-text-chance-<S>`) scores every warped sheet of series `S` with the shared `data/zonereader/text/model.pt`
+into `data/zonereader/<S>/text/chance/<sheet>.png`.
 
 **How the stage's recipe was chosen.** Each trial trained a recipe on the six maps with the validation area held out
 and scored it there (seed 0 unless a seed is named). A candidate was kept only if it was no worse than the best so far,
@@ -664,7 +547,7 @@ it, so the batch is held with an event recorded after its copy and let go two st
 On `mps` it trained the same weights bit for bit as waiting copies, about 2% faster (300-step runs alternated
 four times each way).
 
-**The trust of each reading** (`solver/trust.py`, run by the `solver-labels` stage) is the chance that a code read
+**The trust of each reading** (`zonereader/trust.py`, run by the `zonereader-labels` stage) is the chance that a code read
 on a print is the district printed there. Each different code among a print's five reads (Sol, Terra, the third
 read, the re-check, the turned pass) is one reading. One logistic regression on 23 features (listed in
 `trust.FEATURES`: which reads name the code, Sol's and the third read's confidence as −log(max(1 − c, 0.001)), the
@@ -674,15 +557,15 @@ street, a single letter) gives each reading its trust. The target is that the co
 under the print. The fit is Newton's method from zero (at most 200 steps, stopping when no weight moves 1e-8), with a
 ridge of 1e-3 on each weight and 1,000 on the turned-pass-only distance and street weights. There is one fit per
 quarter, trained only on readings whose lot (the lot under the print's text) has a known code in the uncorrected
-table and lies outside that quarter, by the lot's quarter, not the print's position. It writes `data/solver/labels/readings_<Q>.npz` (`names`, and per reading `print_index` into `prints.parquet`,
+table and lies outside that quarter, by the lot's quarter, not the print's position. It writes `data/zonereader/labels/readings_<Q>.npz` (`names`, and per reading `print_index` into `prints.parquet`,
 `code_index` into `names` and `trust`) and `trust.json` (each fit's weights and held-out log loss). The same inputs
 give the same bytes.
 
-**The labels** (`sfzmaps solver labels`, stage `solver-labels`, after `solver-prints`) are everything the solver
-knows about the prints and the ink around them, in `data/solver/labels/`: the trust above, then the street sides, the
-lot sizes and the strokes (`solver/labels_stage.py`). Nothing asks a model, and the same inputs give the same bytes.
+**The labels** (`sfzmaps zonereader labels`, stage `zonereader-labels`, after `zonereader-prints`) are everything the solver
+knows about the prints and the ink around them, in `data/zonereader/labels/`: the trust above, then the street sides, the
+lot sizes and the strokes (`zonereader/labels_stage.py`). Nothing asks a model, and the same inputs give the same bytes.
 
-- **Street sides** (`solver/streetside.py`): a code printed on street ground also speaks, at a lower trust, for the
+- **Street sides** (`zonereader/streetside.py`): a code printed on street ground also speaks, at a lower trust, for the
   lot across the street. For each print with a lot under its text (side A), the nearest street centreline in
   `data/ref/streets.parquet` gives the sides: a lot's side is where its nearest point to the print falls along the
   centreline's normal (its direction from 5 ft before the print's foot to 5 ft after). Side B is the nearest lot
@@ -693,22 +576,22 @@ lot sizes and the strokes (`solver/labels_stage.py`). Nothing asks a model, and 
   ordinary streets (`rA_st`, `rB_st`) and freeways (`rA_fw`, `rB_fw`). A print counts for a side when it is on street
   ground and that side's lot has a known code outside the quarter, so no fit reads a code of its own quarter. It
   writes `streetside_<Q>.npz` (per print `lotB`, `onst`, `isfw`, and the four rates).
-- **Lot size** (`solver/lotsize.py`): what a lot's size says about its code. Lots are binned by log area at
+- **Lot size** (`zonereader/lotsize.py`): what a lot's size says about its code. Lots are binned by log area at
   `arange(5, 14.01, 0.25)` (36 bins; smaller and larger lots join the end bins). Per code, each bin's count is
   blended with half of each neighbour's (no wraparound), smoothed toward the overall size distribution with 36
   pseudo-lots, and turned into log p(bin | code) − log p(bin): a code with no training lots carries no evidence. One
   fit per held-out quarter, on the scored lots outside it with a known code in the uncorrected table. It writes
   `lotsize.npz` (`codes`, `edges`, `PMI` [quarter, code, bin]).
-- **Strokes** (`solver/strokes.py`): the merged `ink.png`, raw (text and lines alike), thinned to centre lines
+- **Strokes** (`zonereader/strokes.py`): the merged `ink.png`, raw (text and lines alike), thinned to centre lines
   (`skeletonize`). Nodes are runs of centre-line px with other than two neighbours (ends and junctions); a stroke runs
   between two nodes, or round a closed loop. Each keeps its path (map ft, at grid px centres), its width (twice the
   distance to the paper, × 4 ft), its length and its end nodes' degree; a dead end shorter than its median width is
   tagged a spur. It writes `strokes.npz` (`xy`, `w`, `off`, and per stroke `a`, `b`, `length`, `wmed`, `wiqr`,
   `spur`, `dega`, `degb`). On the 2000 page: about 172,000 strokes and 3,240 miles, in about 25 s and 3 GB.
 
-**The walls** (`sfzmaps solver walls [--workers N] [--candidates A,B] [--evaluate A,B ...] [--chance
-all-sheets|held-out]`, stage `solver-walls`, after `solver-labels` and `solver-text`; `solver/wallevidence.py` and
-`solver/walls.py`) give every pair of neighbouring lots (each row of `lots.npz` `pairs`) the log odds that a printed
+**The walls** (`sfzmaps zonereader walls [--workers N] [--candidates A,B] [--evaluate A,B ...] [--chance
+all-sheets|held-out]`, stage `zonereader-walls`, after `zonereader-labels` and `zonereader-text`; `zonereader/wallevidence.py` and
+`zonereader/walls.py`) give every pair of neighbouring lots (each row of `lots.npz` `pairs`) the log odds that a printed
 district line runs between them. The stage reads what they read: the merged page (with `frames.json` and `crops/`),
 the lots, `strokes.npz`, `terra_boxes.json` and the warp's placements, and for the text discount the detector's
 `chance/` and the sheets' pages (`data/work/2000-digital-zoning`) it is read on.
@@ -744,9 +627,9 @@ the difference of their log areas, that times across a street, and hats of the s
 logistic regression (ridge 0.1, Newton's method from zero) per quarter, trained on the pairs with both lots known and
 both outside the quarter; the target is that the two lots' codes in the table as downloaded differ. There is no
 whole-wall stage: how a line holds together along its length is left to the solve's energy. It writes
-`data/solver/walls/walls_<Q>.npz` (`lo_ab`, float32 per pair row, the odds of the fit without quarter Q) and
+`data/zonereader/walls/walls_<Q>.npz` (`lo_ab`, float32 per pair row, the odds of the fit without quarter Q) and
 `evaluation.json` (per quarter the log loss on the held-out pairs, both lots known and in the quarter, and their
-number). It writes them into a fresh folder beside `data/solver/walls` and renames that into its place, so nothing of
+number). It writes them into a fresh folder beside `data/zonereader/walls` and renames that into its place, so nothing of
 an earlier fit (a `text_chance.png` its candidates no longer read) is left. The closing paths run on `--workers`
 processes in bands of grid rows; the result is the same for any number, and the same inputs give the same odds. On
 the 2000 page: 437,000 pairs over 16.3 million border px, 60,716 closing paths from 68,363 loose ends, in about 4
@@ -755,17 +638,17 @@ minutes and 12 GB with 6 workers.
 **Candidate wall features** (`walls.CANDIDATES`). Each is tried against the set above and kept only if it lowers the
 held-out log loss in at least three quarters; the stage fits with those kept, `walls.DEFAULT_CANDIDATES` in code
 (`street_crossing` and `context`, below). `--candidates A,B` fits with others as an experiment: into
-`data/solver/experiments/walls-<the names sorted, joined by +>/` (`runs.walls_experiment_dir`), for a solve to read
+`data/zonereader/experiments/walls-<the names sorted, joined by +>/` (`runs.walls_experiment_dir`), for a solve to read
 with `--walls DIR`, never over the stage's walls. `--evaluate A,B` (repeatable, `none` for the set above;
 `walls.evaluate_candidates`) scores several configurations from inputs read once and writes nothing. Most candidates
-read the text detector's chance of text on the grid (`solver/textgrid.py`, computed afresh each time; a fit writes the
+read the text detector's chance of text on the grid (`zonereader/textgrid.py`, computed afresh each time; a fit writes the
 one it fitted with to its folder's `text_chance.png`, never read back).
 Each sheet's chance is read through its corrected placement at the same page px as the merged page reads its ink
 (`page.sheet_px`, the same crop); a grid px takes the largest chance among the sheets that inked it, 0 where none did.
 The detector trained on all of every map, these sheets too: it learns only where text is printed, from Terra's boxes,
 never the table's codes, so it carries nothing of a held-out quarter's codes into the walls' fits. `--chance
-held-out` reads instead the four held-out detectors' chance (stage `solver-text-reader`, each sheet's
-`data/solver/text-reader/<sheet>/chance.png`): each page px comes from the detector that never saw its quarter of the
+held-out` reads instead the four held-out detectors' chance (stage `zonereader-text-reader`, each sheet's
+`data/zonereader/text-reader/<sheet>/chance.png`): each page px comes from the detector that never saw its quarter of the
 city or the answered blocks. A fit on it is an experiment, into `walls-<the names>-held-out/` (the stage's candidates
 when `--candidates` is not given).
 
@@ -802,7 +685,7 @@ honest chance, weaker than the in-sample one, so the held-out log loss is worse 
 (and than none of the candidates in the northeast, southwest and southeast). The solve on them (every-lot column,
 against the stage's walls): labels right 94.05% against 94.79%, incidents 921 against 862, wrong lots 7,001 against
 4,543, table lines drawn 95.69% against 96.43%. The 2000 map ships on the saved reads (2026-11-18), so the stage went
-back to `street_crossing` and `context` with Terra's letter share; T1's walls are the experiment `sfzmaps solver walls
+back to `street_crossing` and `context` with Terra's letter share; T1's walls are the experiment `sfzmaps zonereader walls
 --candidates text_weighted,street_crossing,context --chance held-out`.
 
 The solve on these walls, against the solve on the default (none) walls, every-lot column: table lines drawn 96.3%
@@ -811,16 +694,16 @@ against 52, wrong-lot incidents 868 against 884, but wrong lots 7,100 against 6,
 district printed across the whole Junipero Serra roadway whose table line runs mid-road, and a placement near-tie on
 California St), neither a wall moving the wrong way.
 
-**The solve** (`solver/city.py`, `labels.py`, `placement.py`, `energy.py`, `search.py`, `solve.py`) reads the
+**The solve** (`zonereader/city.py`, `labels.py`, `placement.py`, `energy.py`, `search.py`, `solve.py`) reads the
 district of every lot from the page: one energy over every lot's code, minimised for the whole city and held out by
-quarter. How it works and how well it did as R&D (run J7) is written up in `docs/research/joint-solver/`, with the
+quarter. How it works and how well it did as R&D (run J7) is written up in `docs/research/joint-zonereader/`, with the
 R&D notes behind it. What it reads:
 
 - **The lots** (`city.City`): `lots.npz` and `table.parquet`. Scores count against the table with its by-eye
   corrections (`City.table`, from `table.corrected_codes`); every fit learns from the table as downloaded
   (`City.table_raw`). The true borders of the ceiling check and the table's answer the log prices use the scoring
   table.
-- **The walls**: `data/solver/walls/walls_<Q>.npz` `lo_ab`, one log odds per row of `lots.npz` `pairs` that a printed
+- **The walls**: `data/zonereader/walls/walls_<Q>.npz` `lo_ab`, one log odds per row of `lots.npz` `pairs` that a printed
   district line runs between the two lots, fitted without quarter Q (`city.wall_odds`; NaN is read as 10, a line).
   `--walls DIR` reads them from another folder.
 - **The labels** (`labels.readings(Q)`): each reading of `readings_<Q>.npz` speaks for the lot under its print's text
@@ -828,23 +711,23 @@ R&D notes behind it. What it reads:
   freeway, a lot across) also speaks for the lot across at trust × min(`rB_st` / `rA_st`, 1). Overlay (SUD) names and
   names of no table code are dropped.
 
-**Runs and their folders** (`runs.solve_dir`). The `solver-solve` stage's run is `final`, in `data/solver/solve/`
-(shipped). Every other run is an experiment, in its own `data/solver/experiments/RUN/` (no stage's output, never
+**Runs and their folders** (`runs.solve_dir`). The `zonereader-solve` stage's run is `final`, in `data/zonereader/solve/`
+(shipped). Every other run is an experiment, in its own `data/zonereader/experiments/RUN/` (no stage's output, never
 shipped), with its own placement, runs, data errors and report; a run's name can't start with `walls-` (those folders
 hold the walls of `walls --candidates`). `final` is refused with `--walls` or `--true-borders`, and `placement` and
 `holes --save-data-errors` never write into it. A solve builds its run's folder afresh beside it (`.NAME.part`) and
 renames it into place, so nothing of an earlier solve is left, and nothing it writes holds a time.
 
-**One thread for the maths libraries** (`solver/threads.py`). The walls' fit, the placement, the report and each
+**One thread for the maths libraries** (`zonereader/threads.py`). The walls' fit, the placement, the report and each
 quarter's solve compute in processes whose BLAS and OpenMP run one thread (`OMP_NUM_THREADS`,
 `OPENBLAS_NUM_THREADS`, `VECLIB_MAXIMUM_THREADS` and `MKL_NUM_THREADS` = 1), so their numbers don't depend on how many
-cores the machine has. The libraries read these only as they load, before any command runs, so `sfzmaps solver
+cores the machine has. The libraries read these only as they load, before any command runs, so `sfzmaps zonereader
 walls`, `placement` and `solve` start themselves again in such a process when theirs isn't one, and the solve starts
 its quarters' processes so.
 
 The commands, run from `pipeline/`:
 
-- `sfzmaps solver placement RUN [--walls DIR]` fits where each label belongs (`solver/placement.py`): under its text, or
+- `sfzmaps zonereader placement RUN [--walls DIR]` fits where each label belongs (`zonereader/placement.py`): under its text, or
   in a walled area within 500 ft (lots joined by borders with odds ≤ 0) that its leader points into. A conditional
   logit over each label's options (12 features: distance, area size, a stroke of `strokes.npz` from the text into
   the area and its width, labels already there, how well the area's lot sizes fit the code by `lotsize.npz`, …),
@@ -855,25 +738,25 @@ The commands, run from `pipeline/`:
   `placement.npz` into the experiment's folder (with `walls`, the digest of the walls it was fitted with:
   `city.walls_digest`, of every quarter's odds) and prints each model's held-out hit rate, the hand moves' among
   them. A solve refuses a placement fitted on other walls.
-- `sfzmaps solver solve RUN [--walls DIR] [--true-borders]` (stage `solver-solve`, after `solver-walls`, runs
+- `sfzmaps zonereader solve RUN [--walls DIR] [--true-borders]` (stage `zonereader-solve`, after `zonereader-walls`, runs
   `solve final`) fits the placement as above, solves the city, lists the data errors among the run's holes and writes
-  the report. The solve runs four times side by side, one `sfzmaps solver solve-quarter RUN Q [--keep-costs]` process
+  the report. The solve runs four times side by side, one `sfzmaps zonereader solve-quarter RUN Q [--keep-costs]` process
   per held-out quarter (one BLAS thread each), each with that quarter's walls, readings and placement model; every lot
   then takes its code from the solve that held its quarter out. The energy charges each label once over the lots it
   may stand for (its top reading's trust calibrated: logit = 0.128 + 1.085 logit(trust), `energy.TOP_READING_FIT`), a
   different code across a border with odds < 0 its −odds, and the same code across a border with odds > 0 its odds;
   a tiny tie-break (1e-4 × the cheapest path from each code's labels) settles lots no label reaches. The search runs
-  graph-cut expansion moves (a minimum cut, `solver/mincut.py`), then region moves, compound moves, compound fusion
-  moves (`search.compound_fusion_moves`, solved by roof duality, `solver/qpbo.py`) and expansion again until the energy
+  graph-cut expansion moves (a minimum cut, `zonereader/mincut.py`), then region moves, compound moves, compound fusion
+  moves (`search.compound_fusion_moves`, solved by roof duality, `zonereader/qpbo.py`) and expansion again until the energy
   stops falling (at most 8 rounds); a move is kept only if the exact energy falls. The compound fusion move is on by
-  default and in the stage (the owner's ruling, 2026-11-16); `sfzmaps solver solve RUN --no-compound-fusion` turns it
+  default and in the stage (the owner's ruling, 2026-11-16); `sfzmaps zonereader solve RUN --no-compound-fusion` turns it
   off for an experiment's comparison, and `final` refuses that. On the 2000 page it takes the stage's every-lot wrong
   lots from 7,100 to 4,543, incidents 868 to 862, labels right 94.47% to 94.79%. It is discrete: every lot gets the same code every run. Into
   the run's folder it writes `placement.npz`, `runs/RUN-<Q>.npz`, `.log` (the quarter's log: what its process
   prints, with no times; each solve's time and anything a process writes to stderr, a library's warning or a
   traceback, go to the console only) and each solve's costs (`RUN-<Q>-costs.npz`, for `holes`), the join
   `runs/RUN.npz`, the data errors (`data_errors.npz` and `data-errors-2000-digital.csv`, as `holes
-  --save-data-errors`) and the report (`solver/report.py`, `report.json` and `report.md`): the six measures (below)
+  --save-data-errors`) and the report (`zonereader/report.py`, `report.json` and `report.md`): the six measures (below)
   against J7's, with the data-error parcels left out and with every lot; wrong lots by quarter, the largest
   incidents, the holes by cause, the walls' held-out log loss per quarter (against the scoring table, beside J7's
   quoted numbers, and against the table as downloaded, from their `evaluation.json`), the placement's hit rates; a
@@ -888,23 +771,23 @@ The commands, run from `pipeline/`:
   `table-corrections.csv`. On the 2000
   page it takes about 6 minutes with the compound fusion move (the four solves side by side), up to 17 GB in one process, and
   writes about 110 MB, most of it the solves' costs.
-- `sfzmaps solver score RUN... [--with-data-errors]` scores runs by their mistakes (`solver/measures.py`): the share
+- `sfzmaps zonereader score RUN... [--with-data-errors]` scores runs by their mistakes (`zonereader/measures.py`): the share
   of the table's district lines the run draws and of the lines it draws that are table lines (by count and length),
   the share of zoning labels whose district comes out right, holes (missed runs of table line up to 100 ft that meet
   found line at two or more places), and wrong lots grouped into incidents. Each run's own data-error parcels are
   left out (none for a run that wrote no list, such as `published`).
-- `sfzmaps solver holes RUN [--picture PNG] [--save-data-errors]` gives each hole its cause (`solver/holes.py`,
-  `solver/borders.py`); `--save-data-errors` writes the parcels where the printed line is drawn over the parcel and
+- `sfzmaps zonereader holes RUN [--picture PNG] [--save-data-errors]` gives each hole its cause (`zonereader/holes.py`,
+  `zonereader/borders.py`); `--save-data-errors` writes the parcels where the printed line is drawn over the parcel and
   the table puts it on the other side into the run's folder (`data_errors.npz` and `data-errors-2000-digital.csv`;
   not for `final`, whose solve writes its own).
-- `sfzmaps solver published [--districts PATH]` scores the pipeline's published 2000 map
+- `sfzmaps zonereader published [--districts PATH]` scores the pipeline's published 2000 map
   (`data/work/2000-digital-zoning/districts_raw.parquet`) the same way, as the run `published`.
-- `sfzmaps solver publish [--force]` (stage `solver-publish`, after `solver-solve` and `period-2000-digital`)
+- `sfzmaps zonereader publish [--force]` (stage `zonereader-publish`, after `zonereader-solve` and `period-2000-digital`)
   publishes the 2000 map's zoning from the solve (`districts/solved.py`) into `data/out/2000-digital-zoning/districts/`.
   Each lot of the read (`districts_raw.parquet`, DataSF's lots of 2000) takes the code of the table lots covering most
   of its area, their overlaps summed per code; the table's rows are never looked up by blklot, so the 45 rows that
   share a blklot with another row keep their own codes, and a lot no table lot overlaps takes the nearest one's. Codes
-  are in the one spelling (`solver/codes.canon`) with " NCD" put back on the 16 named districts, so every code has a
+  are in the one spelling (`zonereader/codes.canon`) with " NCD" put back on the 16 named districts, so every code has a
   category (`unknown_codes.json` stays empty; a code with none stops the publish). Then unzoned blocks, overrides,
   heights and parks apply as for every series. A lot's confidence is the solve's share of scored lots right (every
   lot). The period's stage still reads the zoning and the heights but no longer publishes them: it makes the sheets
@@ -912,9 +795,9 @@ The commands, run from `pipeline/`:
   outputs in `data/out/2000-digital-zoning/` are listed file by file (`build._period_out_files`) and the published
   files of `districts/` (`solved.PUBLISHED`) are this stage's. `districts --republish --series 2000-digital-zoning`
   publishes from the solve too.
-- `sfzmaps solver publish --series S [--root DIR] [--page DIR [--published shared|PARCELS.fgb]] [--force]` does the
+- `sfzmaps zonereader publish --series S [--root DIR] [--page DIR [--published shared|PARCELS.fgb]] [--force]` does the
   same for any zoning series S from its solve under DIR, in 2000's layout (`solve/runs/final.npz`, `solve/report.json`,
-  `lots/table.parquet`, `lots/lots.npz`; default `data/solver/<S>`, `solved.default_root`). Codes are spelled and
+  `lots/table.parquet`, `lots/lots.npz`; default `data/zonereader/<S>`, `solved.default_root`). Codes are spelled and
   categorised in the series' era (`categories.category_for` at its year, as the old reader's codes are; a code written
   with " NCD" keeps it), so `unknown_codes.json` stays empty or the publish stops. A lot's confidence
   (`solved.confidence_source`): the solve's measured share right where its report scores it (every-lot wrong lots over
@@ -926,17 +809,17 @@ The commands, run from `pipeline/`:
   yet in `solved.SOLVED`, it writes `data/out/<S>/districts/` that its edition's stage still owns; a build records it
   only once the series is wired:
 - Wiring a series' publish into the build: add it to `districts.solved.SOLVED` once its solver's stages write its
-  root, then `sfzmaps build --write-dvc-yaml`. `build.publish_stage` makes `solver-publish-<S>` (`sfzmaps solver
+  root, then `sfzmaps build --write-dvc-yaml`. `build.publish_stage` makes `zonereader-publish-<S>` (`sfzmaps zonereader
   publish --series S`): it reads the series' read (and in a period its heights), its inputs folder (its overrides),
   the parks, the parcels, the research table and the solve's four files, and comes after refdata, its edition or
   period and every stage writing those files (`build.stages` stops if none does). Its edition's or period's stage then
   hands over as 2000's did: it still reads the zoning (and the heights) but lists its outputs in `data/out/<S>/` file by
-  file (`build._period_out_files`), leaving the published files of `districts/` to `solver-publish-<S>`; that stage's
+  file (`build._period_out_files`), leaving the published files of `districts/` to `zonereader-publish-<S>`; that stage's
   lock entry changes, so run it once with `sfzmaps build --force <edition-or-period>` ($0, every read from the cache).
   `shared` comes after every publish stage.
-- The page of differences (`solver/differences.py`; `scripts/incidents/ship_differences.py --series S [--root DIR]
+- The page of differences (`zonereader/differences.py`; `scripts/incidents/ship_differences.py --series S [--root DIR]
   [--published ...] [--page-dir DIR]` publishes the new map the stage's way into
-  `data/solver/experiments/ship[-<S>]/new-map/`, never `data/out`): the new map against the site's (by default the
+  `data/zonereader/experiments/ship[-<S>]/new-map/`, never `data/out`): the new map against the site's (by default the
   series' era in the site's archive, `data/out/shared/districts.json`'s lot cards; or a `parcels.fgb`), every area of
   differing lots largest first (lots with the same pair of codes over the same or neighbouring solve lots), each with
   the scan around it from `<root>/page/ink.png` at 4 ft per pixel, both codes, the ground truth and the lots. The
@@ -946,20 +829,20 @@ The commands, run from `pipeline/`:
   give a code (placed through each sheet's warp). Writes `compare.json`, `areas.csv`, `areas.json` and `lots.parquet`
   beside the new map, and the page (`index.html`, `crops/`) into the page folder.
 
-Dependency notes: the max-flow cuts use OR-Tools' `SimpleMaxFlow` (Apache-2.0) through `solver/mincut.py`, which scales
+Dependency notes: the max-flow cuts use OR-Tools' `SimpleMaxFlow` (Apache-2.0) through `zonereader/mincut.py`, which scales
 the capacities to whole numbers and reports the bound on the rounding's effect on a cut's cost.
 
 **The fresh-clone check** (`scripts/fresh_clone_check.sh [--clone DIR] [--dry-run] [STAGE...]`) shows the stages
 rebuild from a clone. Push the branch first; it clones `origin`'s copy of it into `data/fresh-clone/` (git-ignored; the
 folder must be empty), runs `pixi install`, `uv sync --frozen` and `sfzmaps pull`, builds
-`warp-2000-digital-zoning` if the pull did not bring it, then runs each stage (default `solver-page solver-lots
-solver-prints solver-text solver-labels solver-walls solver-solve`) and compares its outputs with this checkout's
+`warp-2000-digital-zoning` if the pull did not bring it, then runs each stage (default `zonereader-page zonereader-lots
+zonereader-prints zonereader-text zonereader-labels zonereader-walls zonereader-solve`) and compares its outputs with this checkout's
 (`scripts/compare_outputs.py`, tested in `tests/test_compare_outputs.py`). Each stage is held to its own epsilon on the
 same upstream outputs, not chained end to end: after each stage is compared (or fails), its outputs in the clone are
 replaced by this checkout's (`compare_outputs.py --use-reference`), so the next stage runs on exactly the inputs this
 checkout's run of it had, and the summary says so. The warp, page, lots, prints, labels, walls and solve must be
 byte-identical (an `.npz` by its arrays, a `.parquet` by its table); the detector's `chance/*.png` may differ by
-0.01 × 255 (2 counts), and `model.pt` is not compared; `solver-text-scores` numbers match within 1%. The detector
+0.01 × 255 (2 counts), and `model.pt` is not compared; `zonereader-text-scores` numbers match within 1%. The detector
 trains on the GPU, so run the check when the GPU is free. It runs each stage with `sfzmaps stage`, not
 `sfzmaps build --force`: a build also plans every stale upstream stage, and until `sfzmaps ship` has recorded the
 solver stages in `dvc.lock` that would run every stage above the one named. It prints a table (identical, within

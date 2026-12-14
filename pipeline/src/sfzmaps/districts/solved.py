@@ -1,10 +1,10 @@
-"""A zoning map's published codes from its series' solver solve (the `solver-publish*` stages, `sfzmaps solver publish
+"""A zoning map's published codes from its series' solver solve (the `zonereader-publish*` stages, `sfzmaps zonereader publish
 --series S`).
 
 A series' solve sits under its root, in the 2000 solver's layout (`Solve`): its code for each of its lots
 (<root>/solve/runs/final.npz, in the row order of <root>/lots/table.parquet), its report (<root>/solve/report.json) and
-its lots' facts (<root>/lots/lots.npz).  2000's root is data/solver, its lots the April 2000 table's; another series'
-is data/solver/<series> (`default_root`), or any folder given with `--root`.  The map is published on DataSF's lots of
+its lots' facts (<root>/lots/lots.npz).  Every series' default root is data/zonereader/<series> (`default_root`), or
+any folder given with `--root`.  The map is published on DataSF's lots of
 the series' year (`read.load_parcels`), the lots its district read covers (districts_raw.parquet).  Each of those lots
 takes:
 
@@ -12,7 +12,7 @@ takes:
     lots are taken row by row, never looked up by blklot: the 45 rows of the 2000 table whose blklot another row also
     has are each their own polygon with their own solved code;
   - where no solve lot overlaps it (vacated streets, Mission Bay's new lots), the code of the nearest one;
-  - in the one spelling (`solver.codes.canon`), with " NCD" put back on a named Neighborhood Commercial District (the
+  - in the one spelling (`zonereader.codes.canon`), with " NCD" put back on a named Neighborhood Commercial District (the
     2000 table writes 'UPR MARKET', the research table knows 'UPPER MARKET NCD'; a solve that writes 'NOE VALLEY NCD'
     keeps it), so every code has its category in the series' era (`categories.category_for` at the series' year, as
     the old reader's codes get theirs) and unknown_codes.json stays empty.  A code with no category stops the 2000
@@ -42,10 +42,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from sfzmaps.solver import paths, runs
-from sfzmaps.solver.codes import canon
+from sfzmaps.zonereader import paths, runs
+from sfzmaps.zonereader.codes import canon
 
-SERIES = "2000-digital-zoning"     # the first series published from a solve, and `solver publish`'s default
+SERIES = "2000-digital-zoning"     # the first series published from a solve, and `zonereader publish`'s default
 # The zoning series published from a solve.  Each has a publish stage (`stage_name`) and its edition or period stage
 # hands its zoning publish over to it (build.stages).  Add a series once its solver's stages write its root
 # (`default_root`), then `sfzmaps build --write-dvc-yaml`; the build's tests check the wiring.
@@ -65,13 +65,13 @@ _ROOTS: dict[str, Path | None] = {}       # `rooted`: series published from a so
 
 
 def stage_name(series: str) -> str:
-    """The publish stage of a series of SOLVED: 2000's is `solver-publish`, any other's `solver-publish-<series>`."""
-    return "solver-publish" if series == SERIES else f"solver-publish-{series}"
+    """The publish stage of a series of SOLVED: uniformly `zonereader-publish-<series>`."""
+    return f"zonereader-publish-{series}"
 
 
 def default_root(series: str) -> Path:
-    """Where a series' solver writes, in 2000's layout: data/solver for 2000, data/solver/<series> for another."""
-    return paths.SOLVER_DIR if series == SERIES else paths.SOLVER_DIR / series
+    """Where a series' zone reader writes: uniformly `data/zonereader/<series>`."""
+    return paths.zonereader_dir(series)
 
 
 @dataclass(frozen=True)
@@ -99,14 +99,10 @@ class Solve:
 
 
 def solve_of(series: str = SERIES, root: Path | str | None = None) -> Solve:
-    """A series' solve: under `root` if given (or set by `rooted`), else 2000's stage folders (runs.SOLVE_DIR,
-    paths.LOTS_DIR) for 2000 and `default_root` for any other series."""
+    """A series' solve: under `root` if given (or set by `rooted`), else `default_root(series)`
+    (`data/zonereader/<series>/{solve,lots}`)."""
     root = root if root is not None else _ROOTS.get(series)
-    if root is not None:
-        return Solve(series, Path(root) / "solve", Path(root) / "lots")
-    if series == SERIES:
-        return Solve(series, runs.SOLVE_DIR, paths.LOTS_DIR)
-    r = default_root(series)
+    r = Path(root) if root is not None else default_root(series)
     return Solve(series, r / "solve", r / "lots")
 
 
@@ -118,7 +114,7 @@ def is_solved(series: str) -> bool:
 @contextmanager
 def rooted(series: str, root: Path | str | None = None):
     """For the length of the block, publish `series` from the solve under `root` (its default when None), whether or
-    not it is one of SOLVED: `sfzmaps solver publish --series S [--root DIR]` by hand, and the page of differences."""
+    not it is one of SOLVED: `sfzmaps zonereader publish --series S [--root DIR]` by hand, and the page of differences."""
     had, old = series in _ROOTS, _ROOTS.get(series)
     _ROOTS[series] = Path(root) if root is not None else None
     try:
@@ -208,7 +204,7 @@ def provenance(series: str = SERIES) -> dict:
     score's share right; or that it is the posterior per lot, and its mean over the solve's coded lots)."""
     from sfzmaps import fresh
 
-    out = {"source": f"the {LABELS.get(series, series)} solver's run {runs.FINAL_RUN}",
+    out = {"source": f"the {LABELS.get(series, series)} zone reader's run {runs.FINAL_RUN}",
            "run_sha256": fresh.sha256(run_file(series))}
     if confidence_source(series) == "score":
         out["confidence"] = score(series)
@@ -226,7 +222,7 @@ def published_code(name: str, year: int, *, strict: bool = True) -> str | None:
     it is published as it is and lands in unknown_codes.json with category unknown, as the old reader's publish does
     (the published 1996-2000 map itself carries MB-CF so)."""
     from sfzmaps.districts.categories import category_for
-    from sfzmaps.solver.codes import tidy
+    from sfzmaps.zonereader.codes import tidy
 
     c = canon(name)
     if not c:
@@ -310,7 +306,7 @@ def solved_read(raw: pd.DataFrame, parcels, year: int, series: str = SERIES) -> 
     table = gpd.read_parquet(s.table_file())
     codes = solved_codes(series)
     if len(codes) != len(table):
-        how = ("`sfzmaps solver solve final` after `sfzmaps solver lots`" if series == SERIES else
+        how = ("`sfzmaps zonereader solve final` after `sfzmaps zonereader lots`" if series == SERIES else
                f"{series}'s solve after its lots")
         raise ValueError(f"{s.run_file()} codes {len(codes):,} lots and {s.table_file()} has {len(table):,}: rerun "
                          f"{how}")
