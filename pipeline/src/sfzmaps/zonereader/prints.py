@@ -53,8 +53,7 @@ import shapely
 from pydantic import BaseModel
 
 from sfzmaps import config, llm
-from sfzmaps.zonereader import codes, grid, lots, page, paths, saved
-from sfzmaps.zonereader.textnet import boxes as textboxes
+from sfzmaps.zonereader import codes, grid, lots, page, paths, saved, textboxes
 from sfzmaps.transform import SheetTransform
 
 TERRA_READ = textboxes.TERRA_READ
@@ -77,7 +76,7 @@ THIRD_READ_MAX_EDGE = 2048
 POINT_CODE_SIZE = 64.0
 
 
-# The answer format, copied from the scripts that asked (Terra's is `textnet.boxes.TextItems`).  A docstring would
+# The answer format, copied from the scripts that asked (Terra's is `textboxes.TextItems`).  A docstring would
 # enter the JSON schema (as its "description") and so the cache key: this class keeps the scripts' name and fields,
 # and no docstring.
 class CodeRead(BaseModel):    # the third read's answer (third-code-read and its re-check)
@@ -96,7 +95,7 @@ COLUMNS = ["sheet", "page_x", "page_y", "x", "y", "kind", "box_x0", "box_y0", "b
 
 
 def terra_boxes(sheet: str, records: list[dict] | None = None) -> list[dict]:
-    """A 2000 sheet's Terra text boxes, every kind, in page px, decoded as `textnet.boxes.terra_boxes` decodes any
+    """A 2000 sheet's Terra text boxes, every kind, in page px, decoded as `textboxes.terra_boxes` decodes any
     sheet's.  `records`: the lines of `text-on-every-sheet` (read from disk when None)."""
     return textboxes.terra_boxes(paths.SERIES, sheet, records)
 

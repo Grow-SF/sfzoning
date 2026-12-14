@@ -132,9 +132,9 @@ class Lots:
         return (self.touching + self.street) * grid.FT_PER_PX
 
 
-def load_lots() -> Lots:
-    """Read lots.npz."""
-    f = paths.LOTS_DIR / "lots.npz"
+def load_lots(folder=None) -> Lots:
+    """Read lots.npz from `folder` (default `paths.LOTS_DIR`)."""
+    f = (paths.LOTS_DIR if folder is None else folder) / "lots.npz"
     if not f.is_file():
         raise FileNotFoundError(f"can't read {f}: run `sfzmaps zonereader lots`")
     z = np.load(f)

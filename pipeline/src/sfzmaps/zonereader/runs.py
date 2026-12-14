@@ -1,7 +1,7 @@
 """Where the walls and the solve read and write: the stages' folders, the experiments' (each in its own folder, never
-a stage's output), where the solve and the score read their printed labels, the hand leader moves the placement learns from, and building a folder afresh.  Kept apart from
-`paths` (what the earlier stages and the text detector read) so that a change here reruns only the walls and the
-solve."""
+a stage's output), where the solve and the score read their printed labels, the hand leader moves the placement learns
+from, and building a folder afresh.  Kept apart from `paths` (what the earlier stages read) so that a change here
+reruns only the walls and the solve."""
 import os
 import shutil
 from pathlib import Path
@@ -13,7 +13,7 @@ WALLS_DIR = paths.ZONEREADER_DIR / "walls"
 SOLVE_DIR = paths.ZONEREADER_DIR / "solve"     # the stage's run: placement.npz, runs/, the data-error list, the report
 EXPERIMENTS_DIR = paths.ZONEREADER_DIR / "experiments"     # every other run and fit, one folder each (never shipped)
 FINAL_RUN = "final"                        # the `zonereader-solve` stage's run
-WALLS_PREFIX = "walls-"                    # an experiment folder of walls (`walls_experiment_dir`), never a solve's
+WALLS_PREFIX = "walls-"                    # reserved prefix for custom walls experiment folders, never a solve's
 
 # Where the printed labels come from.  Two uses, kept apart so that the labels the solve reads can change without
 # changing what "labels right" means.
@@ -40,15 +40,6 @@ def solve_dir(run: str) -> Path:
     if run.startswith(WALLS_PREFIX):
         raise ValueError(f"{run!r} is not a run name: {WALLS_PREFIX}* folders hold experiments' walls")
     return SOLVE_DIR if run == FINAL_RUN else EXPERIMENTS_DIR / run
-
-
-def walls_experiment_dir(candidates, chance: str | None = None) -> Path:
-    """The folder of walls fitted with the candidate features `candidates` as an experiment (`sfzmaps zonereader walls
-    --candidates`): EXPERIMENTS_DIR/walls-<the names sorted, joined by "+"; "none" for none>, then "-<chance>" when
-    fitted on a text chance other than the default (`--chance`, `textgrid.SOURCES`).  A solve reads them with
-    `--walls`."""
-    names = sorted(candidates)
-    return EXPERIMENTS_DIR / f"{WALLS_PREFIX}{'+'.join(names) or 'none'}{f'-{chance}' if chance else ''}"
 
 
 def check_final(run: str, walls_dir=None, true_borders: bool = False) -> None:

@@ -75,7 +75,7 @@ def test_plan_adds_downstream_and_limits_to_targets():
     assert build.plan_run({"warp-1948"}, None, t) == ["warp-1948", "publish-1948"]
     assert build.plan_run({"warp-1990-1996-zoning"}, None, t) == [
         "warp-1990-1996-zoning",
-        *(f"zonereader-{p}-1990-1996-zoning" for p in ("page", "lots", "prints", "text-chance", "labels", "walls",
+        *(f"zonereader-{p}-1990-1996-zoning" for p in ("page", "lots", "prints", "labels", "walls",
                                                        "solve", "publish")),
         "publish-1990-1996-zoning"]
     with pytest.raises(ValueError):
@@ -399,22 +399,22 @@ def test_a_command_stage_depends_on_its_import_closure_and_reads(monkeypatch):
 
 def test_the_gpus_turns_are_in_no_command_stages_code_deps():
     from sfzmaps import fresh
-    # the detector's stage imports sfzmaps.gpu (its training takes a turn on the GPU) ...
-    assert any(p.name == "gpu.py" for p in fresh.code_files(["sfzmaps.zonereader.textnet.stage"]))
+    # the boundary detector's stage imports sfzmaps.gpu (its training takes a turn on the GPU) ...
+    assert any(p.name == "gpu.py" for p in fresh.code_files(["sfzmaps.zonereader.boundary.train"]))
     # ... but the turns decide when it computes, never what: an edit to gpu.py reruns no stage
     for name, st in build.stages().items():
         if st.command:
             assert "sfzmaps.gpu" in st.cut and "src/sfzmaps/gpu.py" not in build.stage_deps(st), name
     # a stage that cuts nothing has it
-    st = build.Stage("x", (), (), command=("zonereader", "text"), code=("sfzmaps.zonereader.textnet.stage",), cut=())
+    st = build.Stage("x", (), (), command=("zonereader", "boundary"), code=("sfzmaps.zonereader.boundary.train",), cut=())
     assert "src/sfzmaps/gpu.py" in build.stage_deps(st)
 
 
 def test_the_solver_packages_hold_no_module_list():
-    # every solver stage imports both packages: an edit to their docstrings would rerun all of them (the detector's
-    # training too), so they are one line each and the module list is in the README
+    # every zonereader stage imports these packages: an edit to their docstrings would rerun all of them
+    # (the boundary CNN's training too), so they are one line each and the module list is in the README
     from sfzmaps import config
-    for init in ("zonereader/__init__.py", "zonereader/textnet/__init__.py"):
+    for init in ("zonereader/__init__.py", "zonereader/boundary/__init__.py"):
         text = (config.PIPELINE_DIR / "src" / "sfzmaps" / init).read_text()
         assert len(text.splitlines()) == 1 and text.startswith('"""'), init
 
@@ -434,28 +434,25 @@ def test_the_page_and_the_lots_read_only_the_inputs_file_they_use():
                        for d in deps)
 
 
-def test_the_walls_read_what_build_walls_reads_and_follow_the_one_detector():
+def test_the_walls_read_what_build_walls_reads_and_follow_the_boundary_detector():
     from sfzmaps.zonereader import paths
     t = build.stages()
     s2000 = paths.SERIES_2000
     r2000 = f"data/zonereader/{s2000}"
     st = t[f"zonereader-walls-{s2000}"]
     assert build.stage_commands(f"zonereader-walls-{s2000}") == [["zonereader", "--series", s2000, "walls"]]
-    assert set(st.upstream) == {f"zonereader-labels-{s2000}", f"zonereader-text-chance-{s2000}", "frame"}
+    assert set(st.upstream) == {"zonereader-boundary", f"zonereader-lots-{s2000}", f"streets-{s2000}",
+                                f"warp-{s2000}", "frame"}
     deps = build.stage_deps(st)
-    for d in (f"{r2000}/page", f"data/frame/{s2000}", f"{r2000}/lots", f"{r2000}/labels/strokes.npz",
-              f"{r2000}/prints/terra_boxes.json", f"{r2000}/text/chance",
+    for d in ("data/zonereader/boundary", f"data/frame/{s2000}", f"{r2000}/lots",
               f"data/work/{s2000}", f"data/warp/{s2000}",
-              "src/sfzmaps/zonereader/walls.py", "src/sfzmaps/zonereader/wallevidence.py",
-              "src/sfzmaps/zonereader/textgrid.py"):
+              f"data/find/runs/all-pieces/sheets/{s2000}",
+              "src/sfzmaps/zonereader/walls.py", "src/sfzmaps/zonereader/boundary/features.py",
+              "src/sfzmaps/zonereader/boundary/model.py", "src/sfzmaps/zonereader/boundary/cuts.py"):
         assert d in deps, d
     assert [d for d in deps if d.startswith("inputs/")] == []
-    assert [d for d in deps if d.startswith(f"{r2000}/text")] == [f"{r2000}/text/chance"]
-    assert not any(d.endswith(("textnet/stage.py", "textnet/train.py", "textnet/predict.py", "textnet/model.py",
-                               "textnet/scores.py", "textnet/score_stage.py", "textnet/data.py")) for d in deps)
-    assert [d for d in deps if "/textnet/" in d] == ["src/sfzmaps/zonereader/textnet/boxes.py"]
-    assert not any(d in (f"{r2000}/prints", f"{r2000}/prints/prints.parquet", f"{r2000}/labels")
-                   or d.endswith(("zonereader/solve.py", "zonereader/placement.py", "zonereader/search.py")) for d in deps)
+    assert not any(d.endswith(("boundary/train.py", "zonereader/solve.py",
+                               "zonereader/placement.py", "zonereader/search.py")) for d in deps)
     assert build.stage_outs(st) == [f"{r2000}/walls"]
 
 
@@ -475,8 +472,8 @@ def test_the_solve_reads_what_the_solve_and_its_report_read():
         assert d in deps, d
     assert [d for d in deps if d.startswith("inputs/")] == ["inputs/hand-labels-2000/label_fixes.csv",
                                                             "inputs/zoning-2000/table-corrections.csv"]
-    assert not any(d.endswith(("zonereader/walls.py", "zonereader/wallevidence.py", "zonereader/textgrid.py"))
-                   or "/textnet/" in d or d.startswith(("data/zonereader/text-", "data/work/")) for d in deps)
+    assert not any(d.endswith("zonereader/walls.py") or "/boundary/" in d
+                   or d.startswith(("data/zonereader/boundary", "data/work/")) for d in deps)
     assert build.stage_outs(st) == [f"{r2000}/solve"]
 
 

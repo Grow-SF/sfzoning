@@ -10,11 +10,8 @@ def test_zonereader_folders_are_uniform_per_series_with_shared_models_under_root
     assert paths.zonereader_dir("1960") == paths.ZONEREADER_ROOT / "1960"
     assert paths.ZONEREADER_DIR == paths.ZONEREADER_ROOT / paths.SERIES
     assert paths.PAGE_DIR == paths.ZONEREADER_DIR / "page"
-    assert paths.TEXT_DIR == paths.ZONEREADER_DIR / "text"
-    assert paths.TEXT_CHANCE_DIR == paths.TEXT_DIR / "chance"
-    assert paths.TEXT_MODEL_DIR == paths.ZONEREADER_ROOT / "text"
-    assert paths.TEXT_MODEL == paths.TEXT_MODEL_DIR / "model.pt"
-    assert paths.TEXT_SCORES_DIR == paths.ZONEREADER_ROOT / "text-scores"
+    assert paths.BOUNDARY_MODEL_DIR == paths.ZONEREADER_ROOT / "boundary"
+    assert paths.BOUNDARY_MAPS_DIR == paths.ZONEREADER_DIR / "boundary"
     assert runs.WALLS_DIR == paths.ZONEREADER_DIR / "walls" and runs.SOLVE_DIR == paths.ZONEREADER_DIR / "solve"
 
 
@@ -70,16 +67,9 @@ def test_the_stage_run_is_the_solve_folder_and_every_other_run_an_experiment():
             runs.solve_dir(name)
 
 
-def test_a_solve_never_takes_the_folder_of_walls_fitted_as_an_experiment():
-    walls = runs.walls_experiment_dir(["street_crossing", "context"])
-    assert walls == runs.EXPERIMENTS_DIR / "walls-context+street_crossing"
-    assert runs.walls_experiment_dir(["context", "street_crossing"]) == walls
-    assert runs.walls_experiment_dir([]) == runs.EXPERIMENTS_DIR / "walls-none"
-    held_out = runs.walls_experiment_dir(["street_crossing", "context"], "held-out")
-    assert held_out == runs.EXPERIMENTS_DIR / "walls-context+street_crossing-held-out"
-    for folder in (walls, held_out):
-        with pytest.raises(ValueError, match="walls"):
-            runs.solve_dir(folder.name)
+def test_a_solve_refuses_reserved_walls_prefix():
+    with pytest.raises(ValueError, match="walls"):
+        runs.solve_dir(f"{runs.WALLS_PREFIX}custom")
 
 
 def test_a_folder_built_afresh_replaces_the_old_one_whole(tmp_path):
@@ -99,22 +89,33 @@ def test_a_folder_built_afresh_replaces_the_old_one_whole(tmp_path):
     assert (tmp_path / "solve").is_dir()
 
 
-def test_a_default_wall_fit_leaves_no_text_chance_of_an_earlier_candidates_fit(tmp_path, monkeypatch):
+def test_build_walls_replaces_stale_files_atomically(tmp_path, monkeypatch):
+    import types
+
     import numpy as np
 
     from sfzmaps.zonereader import walls
+    from sfzmaps.zonereader.boundary import features as bfeat
+
     monkeypatch.setattr(runs, "WALLS_DIR", tmp_path / "walls")
     runs.WALLS_DIR.mkdir()
-    (runs.WALLS_DIR / "text_chance.png").write_bytes(b"chance read by text_weighted")
-    inputs = walls.Inputs(lots=None, mapped=None, strokes={}, log_area=None, geometries=None, letter=None, text=None,
-                          ink=None)
-    monkeypatch.setattr(walls, "load_inputs", lambda configs, chance=None: inputs)
-    monkeypatch.setattr(walls, "candidate_design", lambda inputs, candidates, workers: np.zeros((1, 1)))
-    monkeypatch.setattr(walls, "fit_walls", lambda X, lots_: ({q: np.zeros(1) for q in paths.QUARTERS},
-                                                             {"pairs": 1, "features": 1, "quarters": {}}))
-    walls.build_walls(workers=1)
+    (runs.WALLS_DIR / "stale.png").write_bytes(b"stale")
+    fake_lots = types.SimpleNamespace(
+        a=np.array([0, 1]), b=np.array([1, 2]),
+        touching=np.array([1, 0], dtype=np.uint8),
+        known=np.array([True, True, True]),
+        quarter=np.array([0, 0, 1], dtype=np.int8),
+        codes=np.array([0, 1, 1]),
+    )
+    monkeypatch.setattr(walls.lots_mod, "load_lots", lambda: fake_lots)
+    monkeypatch.setattr(walls, "parcel_geometry_features",
+                        lambda _l: (np.zeros(3), np.zeros((2, 1), dtype=np.float32)))
+    monkeypatch.setattr(bfeat, "extract_pair_crossings", lambda _l: {})
+    monkeypatch.setattr(bfeat, "infer_series_maps", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(bfeat, "extract_all_cnn_features", lambda *a, **k: np.ones((2, 2), dtype=np.float32))
+    walls.build_walls(device="cpu")
     assert sorted(p.name for p in runs.WALLS_DIR.iterdir()) == [
-        "evaluation.json", "walls_ne.npz", "walls_nw.npz", "walls_se.npz", "walls_sw.npz"]
+        "evaluation.json", "walls_ne.npz", "walls_nw.npz", "walls_se.npz", "walls_sw.npz", "weights.npz"]
     assert sorted(p.name for p in tmp_path.iterdir()) == ["walls"]
 
 
@@ -135,54 +136,10 @@ def test_canon_for_series_normalises_across_all_zoning_eras_while_preserving_nam
     assert codes.canon_for_series("40-X", "2000-digital-height") == "40-X"
 
 
-def test_width_scale_applies_deadband_for_same_pen_scans_and_scales_different_pens(tmp_path, monkeypatch):
-    import numpy as np
-
-    from sfzmaps.zonereader import transfer
-
-    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path / "zonereader")
-    monkeypatch.delenv(transfer.WIDTH_SCALE_ENV, raising=False)
-    ref_dir = paths.zonereader_dir(paths.SERIES_2000) / "labels"
-    ref_dir.mkdir(parents=True)
-    np.savez_compressed(ref_dir / "strokes.npz", wmed=np.array([16.0, 16.0]), length=np.array([10.0, 10.0]))
-
-    # Within deadband (1.05x, like 1996-2000-zoning) snaps to 1.0
-    assert transfer.width_scale({"wmed": np.array([15.25]), "length": np.array([10.0])}) == 1.0
-    # Outside deadband (1.3333x, like 1960) scales by ratio
-    assert transfer.width_scale({"wmed": np.array([12.0]), "length": np.array([10.0])}) == 1.3333
-    # Explicit env override wins even inside deadband
-    monkeypatch.setenv(transfer.WIDTH_SCALE_ENV, "1.05")
-    assert transfer.width_scale({"wmed": np.array([15.25]), "length": np.array([10.0])}) == 1.05
-
-
-def test_build_text_chance_writes_atomically_and_stage_deps_stay_narrow(tmp_path, monkeypatch):
-    import cv2
-    import numpy as np
-
+def test_boundary_stage_deps_stay_narrow():
     from sfzmaps import build, fresh
-    from sfzmaps.zonereader.textnet import chance_stage, data, predict
 
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(paths, "TEXT_DIR", tmp_path / "out" / "text")
-    monkeypatch.setattr(paths, "TEXT_CHANCE_DIR", tmp_path / "out" / "text" / "chance")
-    monkeypatch.setattr(paths, "TEXT_MODEL", tmp_path / "model.pt")
-    monkeypatch.setattr(paths, "SHEETS", None)
-    _warp(tmp_path / "data", ["s1", "s2"])
-    # Stale output in TEXT_DIR should be replaced atomically
-    (paths.TEXT_CHANCE_DIR).mkdir(parents=True)
-    (paths.TEXT_CHANCE_DIR / "stale.png").write_bytes(b"old")
-
-    monkeypatch.setattr(predict, "load_model", lambda p, d: object())
-    monkeypatch.setattr(data, "load_page", lambda name: np.full((8, 8), 255, np.uint8))
-    monkeypatch.setattr(predict, "chance", lambda net, ink, device: np.full(ink.shape, 42, np.uint8))
-
-    res = chance_stage.build_text_chance(device="cpu")
-    assert res["sheets"] == 2 and res["device"] == "cpu"
-    assert sorted(p.name for p in paths.TEXT_CHANCE_DIR.iterdir()) == ["s1.png", "s2.png"]
-    assert cv2.imread(str(paths.TEXT_CHANCE_DIR / "s1.png"), cv2.IMREAD_GRAYSCALE).mean() == 42
-
-    # Stage code deps must NOT pull walls/lots/placement/rules
-    st = build.stages()[f"zonereader-text-chance-{paths.SERIES_2000}"]
+    st = build.stages()["zonereader-boundary"]
     deps = {p.name for p in fresh.code_files(st.code, cut=st.cut)}
-    assert "chance_stage.py" in deps
-    assert not (deps & {"walls.py", "lots.py", "placement.py", "transfer.py", "rules.py"})
+    assert {"train.py", "model.py", "cuts.py"} <= deps
+    assert not (deps & {"walls.py", "placement.py", "transfer.py", "solve.py", "prints.py"})

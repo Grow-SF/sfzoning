@@ -45,39 +45,18 @@ def zonereader_dir(series: str):
     return ZONEREADER_ROOT / series
 
 
-def _pages(prefix: str, numbers) -> tuple[str, ...]:
-    return tuple(f"{prefix}{i:02d}" for i in numbers)
-
-
-# The text detector's training and test maps (fixed sheet lists match saved Terra reads so dvc.yaml is data-free).
-TEXT_TRAIN_SERIES = ("2000-digital-zoning", "1980-1990-zoning", "1990-1996-zoning", "1960", "1964", "1968")
-TEXT_TEST_SERIES = ("1980", "1972", "1975")
-TEXT_SHEETS: dict[str, tuple[str, ...]] = {
-    "2000-digital-zoning": _pages("2000-digital-zoning-p", range(1, 14)),
-    "1980-1990-zoning": _pages("1980-1990-zoning-p", range(1, 14)),
-    "1990-1996-zoning": _pages("1990-1996-zoning-p", range(22, 34)),     # 12 of its 33 pages
-    "1960": tuple(str(i) for i in range(1, 14)),
-    "1964": _pages("20180102105639444-p", range(2, 18)),
-    "1968": _pages("20180102110513967-p", range(2, 22)),
-    "1980": _pages("20180102115319417-p", [*range(2, 32), 33, 34]),
-    "1972": _pages("20180102113004574-p", [*range(1, 30), 31]),
-    "1975": _pages("20180102114142444-p", [*range(2, 31), 32]),
-}
-
 # Per-series directories (identical layout for every series, including 2000-digital-zoning).
 ZONEREADER_DIR = zonereader_dir(SERIES)
 PAGE_DIR = ZONEREADER_DIR / "page"
 LOTS_DIR = ZONEREADER_DIR / "lots"
 PRINTS_DIR = ZONEREADER_DIR / "prints"
-TEXT_DIR = ZONEREADER_DIR / "text"
-TEXT_CHANCE_DIR = TEXT_DIR / "chance"
 LABELS_DIR = ZONEREADER_DIR / "labels"
+BOUNDARY_MAPS_DIR = ZONEREADER_DIR / "boundary"
 
-# Shared cross-series model and evaluation directories under ZONEREADER_ROOT.
-TEXT_MODEL_DIR = ZONEREADER_ROOT / "text"
-TEXT_MODEL = TEXT_MODEL_DIR / "model.pt"
-TEXT_SCORES_DIR = ZONEREADER_ROOT / "text-scores"
+# Shared cross-series model directories under ZONEREADER_ROOT and finder reads.
+BOUNDARY_MODEL_DIR = ZONEREADER_ROOT / "boundary"
 TRANSFER_DIR = ZONEREADER_ROOT / "models-2000"
+FIND_SHEETS_DIR = config.DATA_DIR / "find" / "runs" / "all-pieces" / "sheets"
 
 TABLE_DIR = config.INPUTS_DIR / "zoning-2000"
 SAVED_ANSWERS = config.PIPELINE_DIR / "saved-reads" / "answers"

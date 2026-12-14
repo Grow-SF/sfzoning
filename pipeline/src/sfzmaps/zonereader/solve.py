@@ -33,6 +33,8 @@ from sfzmaps.zonereader.placement import load_options
 TRUE_BORDER_ODDS = 6.0      # the ceiling check: the table's own borders as near-certain walls (+) or none (-)
 ROUNDS = 4                  # the search's loop of region, compound and expansion moves: rounds at most
 COMPOUND_FUSION_ROUNDS = 8  #   and with the compound fusion move in it (solve_joint's compound_fusion)
+SAME_WEIGHT = 0.25          # unified energy: mild wall repulsion (avoids inventing distant codes on sparse maps)
+PATH_COST_WEIGHT = 1.0      # unified energy: per-lot wall-crossing distance to nearest printed label of each code
 
 
 def check_run(run: str, walls_dir: Path | None = None, true_borders: bool = False,
@@ -46,7 +48,7 @@ def check_run(run: str, walls_dir: Path | None = None, true_borders: bool = Fals
                          "move (the default; not --no-compound-fusion), or give the experiment another name")
 
 
-def costs(n_lots, a, b, odds, rd, options=None, label_weight=1.0, tie_break=1e-4):
+def costs(n_lots, a, b, odds, rd, options=None, label_weight=1.0, tie_break=PATH_COST_WEIGHT):
     """(U, labels, label terms): U[lot, code], the label costs (energy.label_costs) plus tie_break x each code's
     cheapest-path cost (energy.path_costs), less each lot's row minimum: the costs solve_joint minimises"""
     K = len(rd.names)
@@ -72,8 +74,8 @@ def polish(U, a, b, odds, same, p, compound_fusion=False, steps=None):
     return p
 
 
-def solve_joint(n_lots, a, b, odds, rd, options=None, label_weight=1.0, wall_weight=1.0, same_weight=1.0,
-                tie_break=1e-4, table_codes=None, log=print, compound_fusion=True):
+def solve_joint(n_lots, a, b, odds, rd, options=None, label_weight=1.0, wall_weight=1.0, same_weight=SAME_WEIGHT,
+                tie_break=PATH_COST_WEIGHT, table_codes=None, log=print, compound_fusion=True):
     """the lowest-energy code per lot (an index into rd.names).
     tie_break x each code's cheapest-path cost only breaks ties in areas no label stands for; it must stay tiny, as
     it is charged per lot.  table_codes (index per lot, -1 unknown): also report the energy of the table's answer

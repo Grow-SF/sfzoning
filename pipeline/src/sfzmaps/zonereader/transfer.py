@@ -1,21 +1,18 @@
-"""The 2000 map's fitted models, applied to another series: one model learned from the April 2000 table, used on
-every year (the owner's design).  Another series has no table to fit on (the 1996-2000 scan is scored on the 2000
-table, so fitting on it would read the answers), so each of its fits takes the 2000 map's instead:
+"""The 2000 map's fitted models applied to another series: one model learned from the April 2000 table, used on
+every line-map series.
 
-  walls      the ridge logistic weights of each held-out quarter, fitted on the 2000 page with TRANSFER_WALLS: the
-             detector's chance of text in place of Terra's letter share (`wallevidence.TEXT_WEIGHTED`), so a series
-             no Terra read gets the same features; applied to the series' own border features
-  trust      the trust of each reading, fitted on the 2000 prints with only the reads the series has (READ_SETS:
-             Sol's alone, or Sol's and Terra's; the third read, its re-check and the turned pass were asked of the
-             2000 sheets only), applied to the series' readings
+  walls      the 4 quarter calibration weight vectors from 2000's `BoundaryNet` walls (`walls/weights.npz`),
+             applied directly to the series' own native-resolution `BoundaryNet` probability maps
+  trust      the trust of each reading, fitted on the 2000 prints with only the reads the series has (READ_SETS)
   streetside the four rates of each held-out quarter, from the same masked 2000 readings
   lotsize    the 2000 table's lot-size evidence (a code of another era carries none)
   placement  the four held-out conditional logits, fitted on the 2000 labels (`placement.fit_model`)
 
-`build_models` (run on the 2000 map: `sfzmaps zonereader transfer-models`) writes them into paths.TRANSFER_DIR; the
-series' stages read them (`sfzmaps zonereader --series S labels`, `walls`, `solve`)."""
+`build_models` (`sfzmaps zonereader transfer-models`) writes them into `paths.TRANSFER_DIR`; transfer series
+read them via `sfzmaps zonereader --series S labels`, `walls`, `solve`."""
+from __future__ import annotations
+
 import json
-import os
 import logging
 import shutil
 import time
@@ -26,14 +23,11 @@ from sfzmaps.zonereader import paths
 
 log = logging.getLogger(__name__)
 
-TRANSFER_WALLS = ("text_weighted", "street_crossing", "context")
 READ_SETS = {"sol": ("sol_code",), "sol+terra": ("sol_code", "terra_code")}
 
 
 def mask_reads(prints, reads):
-    """The prints as a series with only the reads `reads` (columns of trust.READS) would have them: every other read
-    blank (with its confidence, found and leader flags), Terra's box gone without Terra, and the prints left with no
-    read dropped.  Returns the masked prints and the kept rows' positions in `prints`."""
+    """The prints as a series with only `reads` (columns of trust.READS) would have them."""
     from sfzmaps.zonereader import trust
     p = prints.copy()
     for col in trust.READS:
@@ -65,8 +59,7 @@ def read_set(prints) -> str:
 
 
 def _trust_models(lots_) -> dict:
-    """Per READ_SETS name: the four quarters' trust weights fitted on the masked 2000 prints, their held-out log loss,
-    and the street-side rates of the same readings."""
+    """Per READ_SETS name: the four quarters' trust weights fitted on masked 2000 prints and street-side rates."""
     from sfzmaps.zonereader import streetside, trust
     prints = trust.load_prints()
     sides = {q: np.load(paths.LABELS_DIR / f"streetside_{q}.npz") for q in paths.QUARTERS}
@@ -92,17 +85,20 @@ def _trust_models(lots_) -> dict:
     return out
 
 
-def build_models(workers: int = 2) -> dict:
-    """Fit the 2000 map's models for every other series (see the module) and write them into paths.TRANSFER_DIR:
-    walls.npz, trust_<read set>.npz, lotsize.npz, placement.npz and models.json.  Runs on the 2000 map's stages'
-    outputs (its lots, prints, labels, walls and text chance)."""
-    from sfzmaps.zonereader import lots, placement, walls
+def build_models() -> dict:
+    """Package the 2000 map's models for every other series into `paths.TRANSFER_DIR`:
+    `walls.npz`, `trust_<read set>.npz`, `lotsize.npz`, `placement.npz`, and `models.json`."""
+    from sfzmaps.zonereader import lots, placement, runs
     if not paths.is_2000():
         raise ValueError("the transfer models are fitted on the 2000 map: run without --series")
     t0 = time.perf_counter()
+    walls_weights = runs.WALLS_DIR / "weights.npz"
+    if not walls_weights.is_file():
+        raise FileNotFoundError(f"missing {walls_weights}: run `sfzmaps zonereader walls` on 2000 first")
+
     out = paths.TRANSFER_DIR
     out.mkdir(parents=True, exist_ok=True)
-    summary = {}
+    summary: dict = {}
     lots_ = lots.load_lots()
     for name, m in _trust_models(lots_).items():
         np.savez_compressed(out / f"trust_{name}.npz", weights=m["weights"], rates=m["rates"])
@@ -113,24 +109,17 @@ def build_models(workers: int = 2) -> dict:
     np.savez_compressed(out / "placement.npz", mu=np.array([m[0] for m in models]),
                         sd=np.array([m[1] for m in models]), w=np.array([m[2] for m in models]))
     summary["placement"] = {"labels": len(rows)}
-    log.info("placement models fitted (%.0f s)", time.perf_counter() - t0)
-    inputs = walls.load_inputs([list(TRANSFER_WALLS)])
-    X = walls.candidate_design(inputs, list(TRANSFER_WALLS), workers)
-    y = walls.table_lines(inputs.lots)
-    W, quarters = [], {}
-    for qi, q in enumerate(paths.QUARTERS):
-        train, held = walls.training_pairs(inputs.lots, qi), walls.held_out_pairs(inputs.lots, qi)
-        w = walls.fit_quarter(X, y, train)
-        lo = X @ w
-        quarters[q] = {"held_out_log_loss": round(walls.log_loss(lo[held], y[held]), 6),
-                       "held_out_pairs": int(held.sum())}
-        W.append(w)
-    np.savez_compressed(out / "walls.npz", weights=np.array(W), candidates=np.array(TRANSFER_WALLS))
-    summary["walls"] = {"candidates": list(TRANSFER_WALLS), "features": int(X.shape[1]), "quarters": quarters}
-    # No run time in the file: a stage's output must be the same every run, or every series downstream goes stale
+
+    shutil.copyfile(walls_weights, out / "walls.npz")
+    wall_eval = json.loads((runs.WALLS_DIR / "evaluation.json").read_text())
+    summary["walls"] = {
+        "model": wall_eval.get("model", "BoundaryNet"),
+        "features": wall_eval["features"],
+        "quarters": wall_eval["quarters"],
+    }
     (out / "models.json").write_text(json.dumps(summary, indent=1) + "\n")
     seconds = round(time.perf_counter() - t0, 1)
-    log.info("transfer models written (%.0f s)", seconds)
+    log.info("transfer models written (%.1f s)", seconds)
     return {**summary, "seconds": seconds}
 
 
@@ -148,11 +137,9 @@ def placement_models() -> list:
 
 
 def build_labels() -> dict:
-    """A series' labels from the 2000 map's models (the `labels` stage of a series other than 2000): each reading's
-    trust (readings_{q}.npz, trust.json), the street sides (the series' far-side lots, the 2000 rates), the lot-size
-    evidence (2000's) and the strokes of the series' own ink, into LABELS_DIR."""
-    from sfzmaps.zonereader import lots, strokes, streetside, trust
+    """A transfer series' labels from the 2000 map's models, plus ink strokes for leader-line placement."""
     import geopandas as gpd
+    from sfzmaps.zonereader import lots, page, streetside, strokes, trust
     t0 = time.perf_counter()
     prints = trust.load_prints()
     lots_ = lots.load_lots()
@@ -181,67 +168,63 @@ def build_labels() -> dict:
         rates = dict(zip(("rA_st", "rB_st", "rA_fw", "rB_fw"), map(float, T["rates"][qi])))
         np.savez_compressed(paths.LABELS_DIR / f"streetside_{q}.npz", lotB=far, onst=street, isfw=freeway, **rates)
     shutil.copyfile(paths.TRANSFER_DIR / "lotsize.npz", paths.LABELS_DIR / "lotsize.npz")
-    s = strokes.strokes(__import__("sfzmaps.zonereader.page", fromlist=["load_ink"]).load_ink())
+    s = strokes.strokes(page.load_ink())
     np.savez_compressed(paths.LABELS_DIR / "strokes.npz", **s)
     summary["strokes"] = int(len(s["length"]))
     summary["seconds"] = round(time.perf_counter() - t0, 1)
     return summary
 
 
-def build_walls(workers: int = 2) -> dict:
-    """A series' wall odds from the 2000 map's weights (the `walls` stage of a series other than 2000): the series'
-    border features under TRANSFER_WALLS, each quarter's odds by the weights 2000 fitted without that quarter, into
-    WALLS_DIR (walls_{q}.npz, evaluation.json: on a series with the table, the held-out log loss against it), with
-    the text chance it read (text_chance.png)."""
-    from sfzmaps.zonereader import runs, textgrid, walls
+def build_walls(device: str | None = None, overwrite_maps: bool = False, maps_dir=None) -> dict:
+    """Apply the 2000 `BoundaryNet` + calibration weights zero-shot to another line-map series."""
+    import tempfile
+    from pathlib import Path
+    from sfzmaps import threads
+    from sfzmaps.zonereader import lots as lots_mod, runs, walls
+    from sfzmaps.zonereader.boundary import features as bfeat
+
+    threads.limit_pools()
     t0 = time.perf_counter()
-    inputs = walls.load_inputs([list(TRANSFER_WALLS)])
-    scale = width_scale(inputs.strokes)
-    if scale != 1.0:                                 # the drawing's pen widths on the 2000 drawing's scale
-        for k in ("w", "wmed", "wiqr"):
-            inputs.strokes[k] = (inputs.strokes[k].astype(np.float64) * scale).astype(inputs.strokes[k].dtype)
-    X = walls.candidate_design(inputs, list(TRANSFER_WALLS), workers)
-    W = _models("walls.npz")
-    if tuple(W["candidates"].astype(str)) != TRANSFER_WALLS:
-        raise ValueError("the 2000 walls model was fitted with other candidates: rerun `sfzmaps zonereader transfer-models`")
-    if X.shape[1] != W["weights"].shape[1]:
-        raise ValueError(f"{X.shape[1]} wall features, the 2000 model has {W['weights'].shape[1]}")
-    y = walls.table_lines(inputs.lots)
-    odds, quarters = {}, {}
-    for qi, q in enumerate(paths.QUARTERS):
-        lo = X @ W["weights"][qi]
-        odds[q] = lo.astype(np.float32)
-        held = walls.held_out_pairs(inputs.lots, qi)
-        quarters[q] = {"held_out_log_loss": round(walls.log_loss(lo[held], y[held]), 6) if held.any() else None,
-                       "held_out_pairs": int(held.sum())}
-    evaluation = {"pairs": len(y), "features": int(X.shape[1]), "quarters": quarters,
-                  "candidates": list(TRANSFER_WALLS), "weights": "2000 (transfer)", "width_scale": scale}
-    folder = runs.fresh_folder(runs.WALLS_DIR)
-    walls.write_walls(folder, odds, evaluation)
-    textgrid.write_text_chance(folder, inputs.text)
-    runs.replace_folder(folder, runs.WALLS_DIR)
-    return {**evaluation, "seconds": round(time.perf_counter() - t0, 1)}
+    W = _models("walls.npz")["weights"]
+    lots_ = lots_mod.load_lots()
+    log_area, ctx = walls.parcel_geometry_features(lots_)
+    crossings = bfeat.extract_pair_crossings(lots_)
+    y = walls.table_lines(lots_)
 
+    odds: dict[str, np.ndarray] = {}
+    quarters: dict[str, dict] = {}
+    n_features = 0
+    with tempfile.TemporaryDirectory(prefix="boundary_maps_") as tmp:
+        root_maps = Path(maps_dir) if maps_dir is not None else Path(tmp)
+        for qi, q in enumerate(paths.QUARTERS):
+            q_maps = bfeat.infer_series_maps(
+                paths.SERIES, q, paths.BOUNDARY_MODEL_DIR, root_maps,
+                device=device, overwrite=overwrite_maps,
+            )
+            cnn_f = bfeat.extract_all_cnn_features(paths.SERIES, q_maps, lots_, crossings)
+            X = walls.design(cnn_f, lots_, log_area, ctx)
+            n_features = int(X.shape[1])
+            if n_features != W.shape[1]:
+                raise ValueError(f"{n_features} wall features, the 2000 model has {W.shape[1]}")
+            lo = X @ W[qi]
+            odds[q] = lo.astype(np.float32)
+            held = walls.held_out_pairs(lots_, qi)
+            quarters[q] = {
+                "held_out_log_loss": round(walls.log_loss(lo[held], y[held]), 6) if held.any() else None,
+                "held_out_pairs": int(held.sum()),
+            }
 
-WIDTH_SCALE_ENV = "SFZMAPS_WALL_WIDTH_SCALE"
-WIDTH_SCALE_DEADBAND = 0.10      # ignore <10% pen-width drift so quantized 4 ft/px widths don't cross step thresholds
-
-
-def width_scale(strokes) -> float:
-    """How much wider the 2000 drawing's pen is than the series' (`WIDTH_SCALE_ENV`: "auto" for the ratio of the two
-    pages' length-weighted mean stroke widths, measured on the ink alone; a number for that; "1" for none).  Default is
-    "auto" uniformly for every series (no per-series list); ratios within `WIDTH_SCALE_DEADBAND` of 1.0 snap to 1.0 so
-    same-pen scans (like 1996-2000-zoning at ~1.05) aren't nudged across discrete width thresholds."""
-    v = os.environ.get(WIDTH_SCALE_ENV) or "auto"
-    if v != "auto":
-        return float(v)
-    ref = np.load(paths.zonereader_dir(paths.SERIES_2000) / "labels" / "strokes.npz")
-
-    def mean(s):
-        w, L = s["wmed"].astype(float), s["length"].astype(float)
-        return float((w * L).sum() / L.sum())
-    ratio = mean(ref) / mean(strokes)
-    return 1.0 if abs(ratio - 1.0) < WIDTH_SCALE_DEADBAND else round(ratio, 4)
+    evaluation = {
+        "pairs": len(y),
+        "features": n_features,
+        "model": "BoundaryNet",
+        "weights": "2000 (transfer)",
+        "quarters": quarters,
+    }
+    part = runs.fresh_folder(runs.WALLS_DIR)
+    walls.write_walls(part, odds, evaluation)
+    runs.replace_folder(part, runs.WALLS_DIR)
+    return {**evaluation, "folder": str(runs.WALLS_DIR), "seconds": round(time.perf_counter() - t0, 1)}
 
 
 def era_canon(code: str) -> str:

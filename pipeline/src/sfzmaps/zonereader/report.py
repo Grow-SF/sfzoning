@@ -50,9 +50,9 @@ DEFINITION_CHANGES = (
     "(the place answers), all zero.",
     "Strokes from the raw page: the strokes the placement reads for leader lines are the merged page's ink thinned, "
     "text and lines alike; J7's came from a cleaned page with the letters erased.",
-    "The walls' feature set: the walls read the raw page's strokes (`wallevidence`), with the candidate features "
-    "their evaluation.json names, in one ridge logistic regression per quarter; J7's walls came from its cleaned page "
-    "and its chain of graph steps.",
+    "The walls' feature set: the walls read the native-resolution zoning-boundary CNN (`boundary.BoundaryNet`) "
+    "over [luminance, find.street, find.edge], aggregated via multi-radius border crossings and CNN-map enclosure, "
+    "calibrated by one ridge logistic regression per quarter; J7's walls came from its cleaned page and graph steps.",
     "Unchanged, and named here: the placement's training answers from the table (stay when the lot under the text has "
     "the label's code, else the nearest walled area whose lots mostly have it) count an area's lots across the quarter "
     "split, as J7's did, so a label near the split can learn from table codes of the quarter its model is scored on.",

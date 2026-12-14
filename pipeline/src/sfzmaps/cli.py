@@ -772,7 +772,7 @@ def frame(
     from sfzmaps.frame import data as fd
     from sfzmaps.frame import look
     from sfzmaps.frame import run as fr
-    from sfzmaps.zonereader.textnet.train import default_device
+    from sfzmaps.find.device import default_device
 
     if dev + test + predict_only > 1:
         raise typer.BadParameter("--dev, --test and --predict-only exclude each other")
@@ -1064,44 +1064,22 @@ def _check_device(device: str | None) -> None:
         raise typer.BadParameter("cpu or mps", param_hint="--device")
 
 
-@zonereader_app.command("text")
-def zonereader_text(device: str = _DEVICE_OPTION) -> None:
-    """Train the shared text detector on every sheet Terra read of the training maps: data/zonereader/text/model.pt."""
+@zonereader_app.command("boundary")
+def zonereader_boundary(
+    device: str = _DEVICE_OPTION,
+    steps: int = typer.Option(1250, "--steps", help="Training steps per quarter fold."),
+) -> None:
+    """Train the four quarter-held-out native-resolution zoning-boundary CNNs on 2000-digital-zoning:
+    data/zonereader/boundary/boundary_<q>.pt and training.json."""
     import logging
 
-    from sfzmaps.zonereader.textnet import stage
+    from sfzmaps.zonereader.boundary import train as btrain
     _check_device(device)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    s = stage.build_text(device=device)
-    typer.echo(f"{s['iterations']:,} steps on {s['device']} over {s['trained_on']} sheets")
-    typer.echo("seconds: " + ", ".join(f"{k} {v:.0f}" for k, v in s["seconds"].items()))
-
-
-def _scores_line(s: dict) -> str:
-    """One line of a detector's scores (`scores.score_sheets`' "all", or one map's)."""
-    def pc(v, digits=1):
-        return "-" if v is None else f"{v:.{digits}%}"
-
-    words = "; ".join(f"{k} {v['found']:,}/{v['of']:,}" for k, v in s["words"].items())
-    auc = "-" if s["auc"] is None else f"{s['auc']:.4f}"
-    return (f"AUC {auc}, words found {pc(s['words_found'])} ({words}), text ink found {pc(s['text_ink_found'])}, "
-            f"ink outside boxes called text {pc(s['ink_outside_boxes_called_text'], 2)}, long-line ink called text "
-            f"{pc(s['long_lines']['called_text'], 2)} (of {s['long_lines']['ink_px']:,} px)")
-
-
-@zonereader_app.command("text-scores")
-def zonereader_text_scores(device: str = _DEVICE_OPTION) -> None:
-    """Score the text detector (data/zonereader/text/model.pt) on the test drawings, every px of every sheet Terra read
-    of them: data/zonereader/text-scores/scores.json."""
-    import logging
-
-    from sfzmaps.zonereader.textnet import score_stage
-    _check_device(device)
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    s = score_stage.build_scores(device)
-    for name, v in [*s["scores"]["series"].items(), ("all", s["scores"]["all"])]:
-        typer.echo(f"{name}: {_scores_line(v)}")
-    typer.echo("seconds: " + ", ".join(f"{k} {v:.0f}" for k, v in s["seconds"].items()))
+    s = btrain.build_boundary_models(device=device, steps=steps)
+    typer.echo(f"trained 4 BoundaryNet folds ({s['steps']} steps each on {s['device']}) in {s['seconds']} s")
+    for q, m in s["quarters"].items():
+        typer.echo(f"  {q}: val_nll={m['val_nll']:.4f} pos_acc={m['pos_acc']:.1%} neg_acc={m['neg_acc']:.1%}")
 
 
 def _in_one_thread(argv: list[str]) -> None:
@@ -1116,51 +1094,25 @@ def _in_one_thread(argv: list[str]) -> None:
 
 @zonereader_app.command("walls")
 def zonereader_walls(
-    workers: int = typer.Option(None, "--workers", help="Processes for the closing paths (default half the CPUs)."),
-    candidates: str = typer.Option(None, "--candidates",
-                                   help="Fit with these candidate features (comma-separated, walls.CANDIDATES; 'none' "
-                                        "for none) as an experiment, into data/zonereader/<series>/experiments/walls-<names>/ "
-                                        "(for `solve RUN --walls`), never over the stage's walls."),
-    evaluate: list[str] = typer.Option(None, "--evaluate",
-                                       help="Only score a configuration (comma-separated candidates; 'none' for the "
-                                            "default set) and print its held-out log loss; repeat for several, all "
-                                            "fitted on inputs read once. Writes nothing."),
-    chance: str = typer.Option(None, "--chance",
-                               help="The text chance the candidates read: 'all-sheets' (the default, from "
-                                    "`zonereader-text-chance-<series>`)."),
+    device: str = _DEVICE_OPTION,
+    overwrite_maps: bool = typer.Option(False, "--overwrite-maps", help="Re-run BoundaryNet sheet inference even if cached."),
 ) -> None:
-    """Fit the wall odds, held out by quarter, from the raw page's strokes: the stage's walls, with
-    walls.DEFAULT_CANDIDATES (data/zonereader/<series>/walls/walls_<q>.npz and evaluation.json), or with --candidates
-    an experiment's."""
+    """Compute held-out parcel-pair wall log-odds from `BoundaryNet` native-resolution probability maps:
+    data/zonereader/<series>/walls/walls_<q>.npz and evaluation.json."""
     import logging
 
-    from sfzmaps.zonereader import textgrid, walls
-    textgrid.check_source(chance)
-    _in_one_thread(["zonereader", "walls", *(["--workers", str(workers)] if workers is not None else []),
-                    *(["--candidates", candidates] if candidates is not None else []),
-                    *[a for c in evaluate or [] for a in ("--evaluate", c)],
-                    *(["--chance", chance] if chance is not None else [])])
+    from sfzmaps.zonereader import paths, walls
+    _check_device(device)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-
-    def names(text: str) -> list[str]:
-        return [c.strip() for c in text.split(",") if c.strip() and c.strip() != "none"]
-
-    from sfzmaps.zonereader import paths
-    if not paths.is_2000():                     # another series: the 2000 map's weights on its own features
+    if not paths.is_2000():
         from sfzmaps.zonereader import transfer
-        typer.echo(json.dumps(transfer.build_walls(workers or 2), indent=1))
+        typer.echo(json.dumps(transfer.build_walls(device=device, overwrite_maps=overwrite_maps), indent=1))
         return
-    if evaluate:
-        results = walls.evaluate_candidates([names(c) for c in evaluate], workers, chance)
-    else:
-        results = [walls.build_walls(workers, None if candidates is None else names(candidates), chance)]
-    for s in results:
-        typer.echo(f"{', '.join(s['candidates']) or 'no candidates'}: {s['pairs']:,} pairs, {s['features']} "
-                   "features; held-out log loss "
-                   + ", ".join(f"{q} {v['held_out_log_loss']:.4f} ({v['held_out_pairs']:,} pairs)"
-                               for q, v in s["quarters"].items())
-                   + (f"; {s['seconds']} s" if "seconds" in s else "")
-                   + (f"; written to {s['folder']}" if "folder" in s else ""))
+    s = walls.build_walls(device=device, overwrite_maps=overwrite_maps)
+    typer.echo(f"BoundaryNet walls: {s['pairs']:,} pairs, {s['features']} features; held-out log loss "
+               + ", ".join(f"{q} {v['held_out_log_loss']:.4f} ({v['held_out_pairs']:,} pairs)"
+                           for q, v in s["quarters"].items())
+               + f"; {s['seconds']} s; written to {s['folder']}")
 
 
 _WALLS_OPTION = typer.Option(None, "--walls", help="The folder of walls_<q>.npz (default data/zonereader/<series>/walls).")
@@ -1225,29 +1177,16 @@ def zonereader_solve(
     typer.echo(report.markdown(found) if paths.is_2000() else json.dumps(found, indent=1))
 
 
-@zonereader_app.command("text-chance")
-def zonereader_text_chance(device: str = _DEVICE_OPTION) -> None:
-    """Score every sheet of the series with the one text detector (`zonereader-text`), in one exclusive GPU turn:
-    data/zonereader/<series>/text/chance/<sheet>.png."""
-    import logging
-
-    from sfzmaps.zonereader.textnet import chance_stage
-    _check_device(device)
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    typer.echo(json.dumps(chance_stage.build_text_chance(device)))
-
-
 @zonereader_app.command("transfer-models")
-def zonereader_transfer_models(
-        workers: int = typer.Option(2, "--workers", help="Processes for the walls' closing paths.")) -> None:
-    """Fit, on the 2000 map, the models every other series is solved with (walls, trust, street sides, lot sizes,
-    placement): data/zonereader/models-2000/."""
+def zonereader_transfer_models() -> None:
+    """Package the 2000 map's models for every other line-map series (walls calibration weights, trust, street
+    sides, lot sizes, placement): data/zonereader/models-2000/."""
     import logging
 
     from sfzmaps.zonereader import transfer
-    _in_one_thread(["zonereader", "transfer-models", "--workers", str(workers)])
+    _in_one_thread(["zonereader", "transfer-models"])
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    typer.echo(json.dumps(transfer.build_models(workers), indent=1))
+    typer.echo(json.dumps(transfer.build_models(), indent=1))
 
 
 @zonereader_app.command("solve-quarter")

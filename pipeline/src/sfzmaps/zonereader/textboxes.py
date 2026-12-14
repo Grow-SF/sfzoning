@@ -1,21 +1,18 @@
-"""Terra's text boxes on any sheet it read, and the sheets it read, from its saved answers (`text-on-every-sheet`).
+"""Terra's text boxes on any sheet it read, from its saved answers (`text-on-every-sheet`).
 
 Terra was shown each sheet's page in tiles (its script: `saved-reads/scripts_as_they_ran/textboxes.py`); each saved
 answer is one tile (`page_box`, page px) of one sheet (`series`, `sheet`: the sheet's folder in data/work/<series>),
 with every piece of text Terra saw in it, its box in the tile's px.  `terra_boxes` decodes a sheet's tiles into page
-px as that script did; the prints stage (`prints.terra_boxes`) and the text detector both read them through it.  Nothing
-here asks a model.
+px as that script did; the prints stage (`prints.terra_boxes`) reads them through it.  Nothing here asks a model.
 """
-import re
 from typing import Literal
 
 import numpy as np
 from pydantic import BaseModel
 
-from sfzmaps.zonereader import paths, saved
+from sfzmaps.zonereader import saved
 
 TERRA_READ = "text-on-every-sheet"
-TYPICAL_HEIGHT = 14.0     # px, the text height used when a slanted box's own shape cannot give it
 SAME_TEXT_IOU = 0.3       # a box overlapping a kept box by more is the same text, read again from another tile
 PART_OF_LABEL = 0.7       # a word with more of its box than this inside a longer label holding it is part of it
 
@@ -102,63 +99,3 @@ def terra_boxes(series: str, sheet: str, records: list[dict] | None = None) -> l
             dropped.add(a)
     out = [items[a] for a in kept if a not in dropped]
     return [k for k in out if k["box"][2] > wx0 and k["box"][3] > wy0 and k["box"][0] < wx1 and k["box"][1] < wy1]
-
-
-def sheet_order(name: str) -> tuple:
-    """The order of a series' sheets: by name, the numbers in it compared as numbers ("2" before "10")."""
-    return tuple((1, int(t), "") if t.isdigit() else (0, 0, t) for t in re.split(r"(\d+)", name) if t)
-
-
-def text_sheets(records: list[dict] | None = None) -> dict[str, tuple[str, ...]]:
-    """The sheets Terra read, by series (in the order the series first appear), each once, in `sheet_order`.
-    `records`: the lines of TERRA_READ (read from disk when None)."""
-    found: dict[str, set[str]] = {}
-    for r in terra_records() if records is None else records:
-        found.setdefault(r["series"], set()).add(r["sheet"])
-    return {s: tuple(sorted(names, key=sheet_order)) for s, names in found.items()}
-
-
-def check_text_sheets(records: list[dict] | None = None) -> None:
-    """Stop (ValueError) unless `paths.TEXT_SHEETS` names exactly the sheets Terra read (`text_sheets`): every series
-    and every sheet, in order.  The fixed lists in code then read every sheet with boxes, and none without."""
-    found, listed = text_sheets(records), paths.TEXT_SHEETS
-    problems = []
-    for s in [*listed, *(s for s in found if s not in listed)]:
-        have, want = listed.get(s, ()), found.get(s, ())
-        if have == want:
-            continue
-        extra, missing = [n for n in have if n not in want], [n for n in want if n not in have]
-        if s not in found:
-            problems.append(f"{s}: listed, but Terra read no sheet of it")
-        elif s not in listed:
-            problems.append(f"{s}: Terra read {len(want)} sheets of it, none listed")
-        elif extra or missing:
-            problems.append(f"{s}: listed but not read: {', '.join(extra) or 'none'}; read but not listed: "
-                            f"{', '.join(missing) or 'none'}")
-        else:
-            problems.append(f"{s}: listed out of order (`sheet_order`)")
-    if problems:
-        raise ValueError(f"sfzmaps.zonereader.paths.TEXT_SHEETS differs from the sheets of the saved answers of "
-                         f"{TERRA_READ}: {'; '.join(problems)}.  Change TEXT_SHEETS and `sfzmaps build "
-                         "--write-dvc-yaml`")
-
-
-def word_rect(box, angle_deg: float) -> np.ndarray:
-    """The rotated rectangle (4 page px corners, the first edge along the reading direction) of a word, from its axis
-    box (x0, y0, x1, y1) and reading angle (degrees, counter-clockwise from left-to-right)."""
-    x0, y0, x1, y1 = box
-    w, h = x1 - x0, y1 - y0
-    a = np.deg2rad(angle_deg)
-    c, s = abs(np.cos(a)), abs(np.sin(a))
-    det = c * c - s * s
-    if abs(det) > 0.25:
-        length, height = (c * w - s * h) / det, (c * h - s * w) / det
-    else:
-        height = TYPICAL_HEIGHT
-        length = (w - height * s) / c if c >= s else (h - height * c) / s
-    length, height = max(length, 2.0), max(height, 2.0)
-    v = np.array([np.cos(a), -np.sin(a)])                     # the reading direction, page coordinates (y down)
-    n = np.array([-v[1], v[0]])
-    ctr = np.array([(x0 + x1) / 2, (y0 + y1) / 2])
-    return np.array([ctr - v * length / 2 - n * height / 2, ctr + v * length / 2 - n * height / 2,
-                     ctr + v * length / 2 + n * height / 2, ctr - v * length / 2 + n * height / 2])
