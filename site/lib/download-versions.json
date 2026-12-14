@@ -8405,6 +8405,3597 @@
    "date": "2026-12-13",
    "bytes": 3450123,
    "sha256": "1aed33bce49328e1edad3b493d4bb8fa78178c5ee0f792ba84f26d82a29eb853"
+  },
+  {
+   "series": "1921",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1921-citywide-2026-12-13-f42fe935.tif",
+   "date": "2026-12-13",
+   "bytes": 149935680,
+   "sha256": "f42fe935edf78c1cf8c1f7e7e09b30881ff06b78c8e63c809e115c988ccfcfb0"
+  },
+  {
+   "series": "1929",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1929-citywide-2026-12-13-37fc5dae.tif",
+   "date": "2026-12-13",
+   "bytes": 172163182,
+   "sha256": "37fc5dae9374b42719354e589ea52562805119419d3db1b05e8502366bba9959"
+  },
+  {
+   "series": "1935",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1935-citywide-2026-12-13-71cb13a8.tif",
+   "date": "2026-12-13",
+   "bytes": 205262033,
+   "sha256": "71cb13a8d2d21165449971cb50786c0bd7adc035474e6b88da1f44ebdee6fb7e"
+  },
+  {
+   "series": "1948",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1948-citywide-2026-12-13-c75648a5.tif",
+   "date": "2026-12-13",
+   "bytes": 927488351,
+   "sha256": "c75648a5f0fa8a1efd8dd7ff75ec9a8d4eb035178389e1a9445597ef0ee539be"
+  },
+  {
+   "series": "1960",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1960-citywide-2026-12-13-38a14223.tif",
+   "date": "2026-12-13",
+   "bytes": 139880600,
+   "sha256": "38a14223caec0a26cfc53f875a244e9e9b264759fb5455f231145ba2f3833903"
+  },
+  {
+   "series": "1964-height",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1964-height-citywide-2026-12-13-13fd1b8e.tif",
+   "date": "2026-12-13",
+   "bytes": 24600454,
+   "sha256": "13fd1b8e4c7646f7c9be514d8735a74340107cdd192dfaa9d034452b62b61710"
+  },
+  {
+   "series": "1964-su",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1964-su-citywide-2026-12-13-53fe7514.tif",
+   "date": "2026-12-13",
+   "bytes": 13645504,
+   "sha256": "53fe7514a3dc520f3636e480e67608a3efe48333ee63c052508d5bb9a2a965d7"
+  },
+  {
+   "series": "1964",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1964-citywide-2026-12-13-82adc9ea.tif",
+   "date": "2026-12-13",
+   "bytes": 136773343,
+   "sha256": "82adc9ead0cdc665d7d345a31749c83a3dcb26c6f0989a18aac2827f0d6e5dec"
+  },
+  {
+   "series": "1968-height",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1968-height-citywide-2026-12-13-c31e6434.tif",
+   "date": "2026-12-13",
+   "bytes": 51366898,
+   "sha256": "c31e6434af86fbef921dea0ee5a2d3de098dbaafff0d619842abc0de49a3bf02"
+  },
+  {
+   "series": "1968-su",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1968-su-citywide-2026-12-13-e3599d1c.tif",
+   "date": "2026-12-13",
+   "bytes": 14374801,
+   "sha256": "e3599d1ce1177d635f5b1850a84e759a531c23e49bbf668f946f0c7926d05ac8"
+  },
+  {
+   "series": "1968",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1968-citywide-2026-12-13-a170a4af.tif",
+   "date": "2026-12-13",
+   "bytes": 140527260,
+   "sha256": "a170a4afb3896e7f873dc0358145a2d2d30452b88d1935314cc30adb888d7020"
+  },
+  {
+   "series": "1972-height",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1972-height-citywide-2026-12-13-aa8668f7.tif",
+   "date": "2026-12-13",
+   "bytes": 137593267,
+   "sha256": "aa8668f796ff4f2e2fc1f399e3e7bb226b08a8605f8ee51d67b02d8e87f8cc54"
+  },
+  {
+   "series": "1972-su",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1972-su-citywide-2026-12-13-94755e94.tif",
+   "date": "2026-12-13",
+   "bytes": 19398912,
+   "sha256": "94755e949d1cfd0663c23f20431d1f6e8e6233d8ba78ce1a23ebdb81d62856b1"
+  },
+  {
+   "series": "1972",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1972-citywide-2026-12-13-a9672279.tif",
+   "date": "2026-12-13",
+   "bytes": 140298101,
+   "sha256": "a9672279b8d83a300a777a2a3b19c0a24ff5a7a1ae6c8b1712b6bc59d583b7b7"
+  },
+  {
+   "series": "1975-height",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1975-height-citywide-2026-12-13-cb64f959.tif",
+   "date": "2026-12-13",
+   "bytes": 137791822,
+   "sha256": "cb64f9596c6dc23d28272a6e365406433b8d50b02dc84160382fb27c4a710459"
+  },
+  {
+   "series": "1975-su",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1975-su-citywide-2026-12-13-355de524.tif",
+   "date": "2026-12-13",
+   "bytes": 19622046,
+   "sha256": "355de5244f9aa896b16b97a89f48576826fd28df9f7dfd7a9bc1c1782b4595f3"
+  },
+  {
+   "series": "1975",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1975-citywide-2026-12-13-a02f5081.tif",
+   "date": "2026-12-13",
+   "bytes": 139044381,
+   "sha256": "a02f50818760e0365b3840393abb14ab35fcedf2b7591a6cbe07d4b001198301"
+  },
+  {
+   "series": "1980-1990-height",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-height-citywide-2026-12-13-84706cf9.tif",
+   "date": "2026-12-13",
+   "bytes": 88211355,
+   "sha256": "84706cf936e778e665e27ee82672d1a9de0b3412ddc7b739118aa4bdce9664f2"
+  },
+  {
+   "series": "1980-1990-su",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-su-citywide-2026-12-13-93953a89.tif",
+   "date": "2026-12-13",
+   "bytes": 20594760,
+   "sha256": "93953a89ac30d0f6b165fbed8cade75705fed9e65c2afa2dea78ba015fe3fd5c"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-zoning-citywide-2026-12-13-36ebe404.tif",
+   "date": "2026-12-13",
+   "bytes": 116074287,
+   "sha256": "36ebe4047f2d344506d0f91fbf3e3d8e92d52425b181e1a1b99db22844cdd450"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "districts",
+   "fmt": "geojson",
+   "name": "sfzoning-1980-1990-zoning-districts-2026-12-13-ff274339.geojson.zip",
+   "date": "2026-12-13",
+   "bytes": 2944790,
+   "sha256": "ff2743396a534a10fcc0354c9a9717a915ba2e4923fa935d8caaa6fab258d03a"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "districts",
+   "fmt": "gpkg",
+   "name": "sfzoning-1980-1990-zoning-districts-2026-12-13-0047d109.gpkg.zip",
+   "date": "2026-12-13",
+   "bytes": 15409801,
+   "sha256": "0047d1091d38ad6e71017d3d207faa05aa172f98043e7b72ddbfecdd21875471"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "districts",
+   "fmt": "shp",
+   "name": "sfzoning-1980-1990-zoning-districts-2026-12-13-c3d77f72.shp.zip",
+   "date": "2026-12-13",
+   "bytes": 7469468,
+   "sha256": "c3d77f72d70e3b4fea2ca1565071245058f61cb4f9ffe135234e2980361abeee"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "lots",
+   "fmt": "geojson",
+   "name": "sfzoning-1980-1990-zoning-lots-2026-12-13-81f1c271.geojson.zip",
+   "date": "2026-12-13",
+   "bytes": 6174337,
+   "sha256": "81f1c271ed0987cbea5f061b4d4198e130a9ccc2dc4dec376de52c6e092afd04"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "lots",
+   "fmt": "gpkg",
+   "name": "sfzoning-1980-1990-zoning-lots-2026-12-13-f9224015.gpkg.zip",
+   "date": "2026-12-13",
+   "bytes": 35011821,
+   "sha256": "f92240150e52a48d4ee6245b854b0a44639bc2cde40c1d3eaa5688d409ea37dc"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "lots",
+   "fmt": "shp",
+   "name": "sfzoning-1980-1990-zoning-lots-2026-12-13-45212bea.shp.zip",
+   "date": "2026-12-13",
+   "bytes": 14042668,
+   "sha256": "45212bea06a229e346a97d99ad3a5fa8e8d51d22d5202a08e9ac6d209389c874"
+  },
+  {
+   "series": "1980-height",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1980-height-citywide-2026-12-13-2e2f6b3f.tif",
+   "date": "2026-12-13",
+   "bytes": 106524226,
+   "sha256": "2e2f6b3f334e1ba920b47fd95cd3aa1ca9ae64ec941d634e8dfbc2f6287f2eaf"
+  },
+  {
+   "series": "1980-su",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1980-su-citywide-2026-12-13-82088af5.tif",
+   "date": "2026-12-13",
+   "bytes": 15117289,
+   "sha256": "82088af5325c43a6846a7d42935b29eb720ce4c6dc746403e6d9391f0d18394f"
+  },
+  {
+   "series": "1980",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1980-citywide-2026-12-13-c65d501c.tif",
+   "date": "2026-12-13",
+   "bytes": 138326070,
+   "sha256": "c65d501c82be4e95cc7e2c7d8364993edecb91f7bff9b0d2c1b8b29458467247"
+  },
+  {
+   "series": "1990-1996-height",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-height-citywide-2026-12-13-c538327a.tif",
+   "date": "2026-12-13",
+   "bytes": 82765045,
+   "sha256": "c538327a5035649e52bf7aecd9b15bde34ac65218d48161a4583e6a5835820d0"
+  },
+  {
+   "series": "1990-1996-su",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-su-citywide-2026-12-13-4a526f1b.tif",
+   "date": "2026-12-13",
+   "bytes": 63254725,
+   "sha256": "4a526f1b1e3144db84869c100cb52ee65dd5f55499d8cc9e217b957aab850a14"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-zoning-citywide-2026-12-13-fe90ebca.tif",
+   "date": "2026-12-13",
+   "bytes": 86032329,
+   "sha256": "fe90ebca996e2288fec07c7696d678021e8a3ff71df14b6e6594b40ff64c721f"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "districts",
+   "fmt": "geojson",
+   "name": "sfzoning-1990-1996-zoning-districts-2026-12-13-d0eb6bb1.geojson.zip",
+   "date": "2026-12-13",
+   "bytes": 2558210,
+   "sha256": "d0eb6bb1f2b7d8c2f2bef0a0092eaf8e91d3de3a8b44f6099ad20bce468fa35b"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "districts",
+   "fmt": "gpkg",
+   "name": "sfzoning-1990-1996-zoning-districts-2026-12-13-5d5b3845.gpkg.zip",
+   "date": "2026-12-13",
+   "bytes": 13287418,
+   "sha256": "5d5b3845daf6a42e4bb65c47a6abc25fa94ae6aaedfd511a7aa34b66fd8843c1"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "districts",
+   "fmt": "shp",
+   "name": "sfzoning-1990-1996-zoning-districts-2026-12-13-3df55cc3.shp.zip",
+   "date": "2026-12-13",
+   "bytes": 6435001,
+   "sha256": "3df55cc3b793164b2cecee02d2b34e69e4b320b566bbd03f4e990f893e445151"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "lots",
+   "fmt": "geojson",
+   "name": "sfzoning-1990-1996-zoning-lots-2026-12-13-cfa9e6e2.geojson.zip",
+   "date": "2026-12-13",
+   "bytes": 5508773,
+   "sha256": "cfa9e6e24453cb4245a564a32222f9cea94d5034324778fded2166aee2227c12"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "lots",
+   "fmt": "gpkg",
+   "name": "sfzoning-1990-1996-zoning-lots-2026-12-13-dbec92ff.gpkg.zip",
+   "date": "2026-12-13",
+   "bytes": 31224336,
+   "sha256": "dbec92ff491667b174b1f1d2718a955df1dab968cb3dda42efb7e41669bbdf67"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "lots",
+   "fmt": "shp",
+   "name": "sfzoning-1990-1996-zoning-lots-2026-12-13-5bbc0f0c.shp.zip",
+   "date": "2026-12-13",
+   "bytes": 12430431,
+   "sha256": "5bbc0f0c1a1af3c51d5146c9efad555e7b8eb77676e0dc47a4ebc77f3ddf4155"
+  },
+  {
+   "series": "1996-2000-cz",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-cz-citywide-2026-12-13-9694a64d.tif",
+   "date": "2026-12-13",
+   "bytes": 32818981,
+   "sha256": "9694a64da10ea6b498e1823d7b1c02285c833a9d5fc34ed33d797fc6be5bc28c"
+  },
+  {
+   "series": "1996-2000-height",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-height-citywide-2026-12-13-4275c054.tif",
+   "date": "2026-12-13",
+   "bytes": 81531639,
+   "sha256": "4275c05458efae634708e5a6564f0cb1b29251a3b45f6b5166bd625652b055cd"
+  },
+  {
+   "series": "1996-2000-pd",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-pd-citywide-2026-12-13-17d23574.tif",
+   "date": "2026-12-13",
+   "bytes": 21735955,
+   "sha256": "17d23574548a21418d5abadd31cb66f99b84b9bc77b36a6c14b8466d4172480e"
+  },
+  {
+   "series": "1996-2000-su",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-su-citywide-2026-12-13-c020aac1.tif",
+   "date": "2026-12-13",
+   "bytes": 81574373,
+   "sha256": "c020aac1be37d90f85f625627b3f2a1a278a91b480efc4150b95fc529aada67c"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-zoning-citywide-2026-12-13-53f1a041.tif",
+   "date": "2026-12-13",
+   "bytes": 94145419,
+   "sha256": "53f1a04189f2d2630f61fc0b0f7b9a520c917eeed66f8e3adb5b162da034ebf5"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "districts",
+   "fmt": "geojson",
+   "name": "sfzoning-1996-2000-zoning-districts-2026-12-13-33e703d7.geojson.zip",
+   "date": "2026-12-13",
+   "bytes": 2983077,
+   "sha256": "33e703d704033c9c7f9b2666019acc6600803b73252d777e81615d927d4e7cdc"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "districts",
+   "fmt": "gpkg",
+   "name": "sfzoning-1996-2000-zoning-districts-2026-12-13-2241862a.gpkg.zip",
+   "date": "2026-12-13",
+   "bytes": 15556496,
+   "sha256": "2241862a77c6d6bfa0f7b1fb9784f78a278670b65791a20056a5693f3f684af8"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "districts",
+   "fmt": "shp",
+   "name": "sfzoning-1996-2000-zoning-districts-2026-12-13-5e546dab.shp.zip",
+   "date": "2026-12-13",
+   "bytes": 7537104,
+   "sha256": "5e546dab87d6fa511ce80493995af998bd6d40b8511b4f87501792aab07069f1"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "lots",
+   "fmt": "geojson",
+   "name": "sfzoning-1996-2000-zoning-lots-2026-12-13-5e0ea4d3.geojson.zip",
+   "date": "2026-12-13",
+   "bytes": 6210790,
+   "sha256": "5e0ea4d3370db51637eb5aac229127c8d2b8dc237e313a095feb7ff3534db522"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "lots",
+   "fmt": "gpkg",
+   "name": "sfzoning-1996-2000-zoning-lots-2026-12-13-72460039.gpkg.zip",
+   "date": "2026-12-13",
+   "bytes": 35210116,
+   "sha256": "724600393438ace10b53108b1329eb391a29bbb023b53403751f813fbb9520a0"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "lots",
+   "fmt": "shp",
+   "name": "sfzoning-1996-2000-zoning-lots-2026-12-13-13255cb6.shp.zip",
+   "date": "2026-12-13",
+   "bytes": 14108785,
+   "sha256": "13255cb660024a0968b7bffe255c4fc836d7fe161098b80e5f55b0e3cc110755"
+  },
+  {
+   "series": "2000-digital-cz",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-cz-citywide-2026-12-13-5c5d098d.tif",
+   "date": "2026-12-13",
+   "bytes": 32770242,
+   "sha256": "5c5d098dcd990d3303b13d0a2314de61da62ba8cbf850a2549eb03fb195dbe5d"
+  },
+  {
+   "series": "2000-digital-height",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-height-citywide-2026-12-13-6ec192fa.tif",
+   "date": "2026-12-13",
+   "bytes": 77618638,
+   "sha256": "6ec192fa5dc733cf22e587ebb5437c3e68c73ce32db82b8ed070a8994fbe31ca"
+  },
+  {
+   "series": "2000-digital-pd",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-pd-citywide-2026-12-13-6aeecc6f.tif",
+   "date": "2026-12-13",
+   "bytes": 21413290,
+   "sha256": "6aeecc6f096d848998b1f1c9a41369829ac0d5427b72ed1a21d182faf69f23b1"
+  },
+  {
+   "series": "2000-digital-su",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-su-citywide-2026-12-13-86e0e609.tif",
+   "date": "2026-12-13",
+   "bytes": 81262298,
+   "sha256": "86e0e6094a1a503911f1e6e71085efd4bb40a179738b8223c55d3eb38a579842"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "citywide",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-zoning-citywide-2026-12-13-ad0a3028.tif",
+   "date": "2026-12-13",
+   "bytes": 96924428,
+   "sha256": "ad0a30284f036e0b51fc0f327c17eb89c82bf4012cba9897e2bc4394da6ac75e"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "districts",
+   "fmt": "geojson",
+   "name": "sfzoning-2000-digital-zoning-districts-2026-12-13-14923930.geojson.zip",
+   "date": "2026-12-13",
+   "bytes": 2980447,
+   "sha256": "14923930c3dd7577bb2dadb8b82dd52182c54d730bad9970f320dcb2c07f9df4"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "districts",
+   "fmt": "gpkg",
+   "name": "sfzoning-2000-digital-zoning-districts-2026-12-13-e2433e64.gpkg.zip",
+   "date": "2026-12-13",
+   "bytes": 15549022,
+   "sha256": "e2433e640382d618407b2d440d140335d09bf1dda27e27c38a3c5e0b45325533"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "districts",
+   "fmt": "shp",
+   "name": "sfzoning-2000-digital-zoning-districts-2026-12-13-a52d6cca.shp.zip",
+   "date": "2026-12-13",
+   "bytes": 7534162,
+   "sha256": "a52d6cca9dcbc205c2fd411d39aeec23c1b0f06a5e564ff95cd786186ceb17e9"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "lots",
+   "fmt": "geojson",
+   "name": "sfzoning-2000-digital-zoning-lots-2026-12-13-a1595c59.geojson.zip",
+   "date": "2026-12-13",
+   "bytes": 6124854,
+   "sha256": "a1595c5948faaec9750517f90f2fc7c47a98775a4dfbe617c6c530cafab9c7b5"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "lots",
+   "fmt": "gpkg",
+   "name": "sfzoning-2000-digital-zoning-lots-2026-12-13-bda7cedc.gpkg.zip",
+   "date": "2026-12-13",
+   "bytes": 34942992,
+   "sha256": "bda7cedc1affec4a0d23225e11ae3f80366057c258ad410f46a3eb51888b641c"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "lots",
+   "fmt": "shp",
+   "name": "sfzoning-2000-digital-zoning-lots-2026-12-13-c8e7b45f.shp.zip",
+   "date": "2026-12-13",
+   "bytes": 14022561,
+   "sha256": "c8e7b45f1f83c7daea015f831f98dd8a2a54ee3a0c44d2fc35c5c3a43a1c0a6c"
+  },
+  {
+   "series": "1921",
+   "layer": "sheet-01",
+   "fmt": "cog",
+   "name": "sfzoning-1921-sheet-01-2026-12-13-f304222d.tif",
+   "date": "2026-12-13",
+   "bytes": 3771228,
+   "sha256": "f304222df1007ff703dd27e8488470b9b592c3925b071885ea770b392bf1e1e4"
+  },
+  {
+   "series": "1921",
+   "layer": "sheet-02",
+   "fmt": "cog",
+   "name": "sfzoning-1921-sheet-02-2026-12-13-b7a3c4a4.tif",
+   "date": "2026-12-13",
+   "bytes": 5151302,
+   "sha256": "b7a3c4a4d8deaecfcbe87976c15ef73f8ffdecd4a45f2f64697211ffb7d2ea30"
+  },
+  {
+   "series": "1921",
+   "layer": "sheet-03",
+   "fmt": "cog",
+   "name": "sfzoning-1921-sheet-03-2026-12-13-60d8d578.tif",
+   "date": "2026-12-13",
+   "bytes": 3016278,
+   "sha256": "60d8d578533d096cd886b5f91d563c99dbadbc5b607b5221f528e305454a6e75"
+  },
+  {
+   "series": "1921",
+   "layer": "sheet-04",
+   "fmt": "cog",
+   "name": "sfzoning-1921-sheet-04-2026-12-13-e5b4d310.tif",
+   "date": "2026-12-13",
+   "bytes": 2816237,
+   "sha256": "e5b4d31087819ccde59e770e4f32da7e13d44777df63dc9e4f50c4303bfdacf9"
+  },
+  {
+   "series": "1921",
+   "layer": "sheet-05",
+   "fmt": "cog",
+   "name": "sfzoning-1921-sheet-05-2026-12-13-d204e4cf.tif",
+   "date": "2026-12-13",
+   "bytes": 4552302,
+   "sha256": "d204e4cfd236f3306a27d83cd04356a9d78010645a514b0c2571e3e5c6bdef64"
+  },
+  {
+   "series": "1921",
+   "layer": "sheet-06",
+   "fmt": "cog",
+   "name": "sfzoning-1921-sheet-06-2026-12-13-d85e825d.tif",
+   "date": "2026-12-13",
+   "bytes": 5633851,
+   "sha256": "d85e825dca59770bb1a2867323b835a8b1f93b44c4016a9f530e06a9600fb9ee"
+  },
+  {
+   "series": "1921",
+   "layer": "sheet-07",
+   "fmt": "cog",
+   "name": "sfzoning-1921-sheet-07-2026-12-13-9f3ee9ec.tif",
+   "date": "2026-12-13",
+   "bytes": 5596664,
+   "sha256": "9f3ee9ec0f253cf869150e504c2e4cacde8cb0cb6bfe7e2f6d4b8dff91257342"
+  },
+  {
+   "series": "1921",
+   "layer": "sheet-08",
+   "fmt": "cog",
+   "name": "sfzoning-1921-sheet-08-2026-12-13-b9ac62cf.tif",
+   "date": "2026-12-13",
+   "bytes": 5650623,
+   "sha256": "b9ac62cfc05f3306e81f832c23d20966c371f77bca20977097e48a6cebf3e800"
+  },
+  {
+   "series": "1921",
+   "layer": "sheet-09",
+   "fmt": "cog",
+   "name": "sfzoning-1921-sheet-09-2026-12-13-c6165a85.tif",
+   "date": "2026-12-13",
+   "bytes": 6571273,
+   "sha256": "c6165a85c1ea3479137ae8d82d848ac0982e9f0b6837d939b00c4469b4e9fa1d"
+  },
+  {
+   "series": "1921",
+   "layer": "sheet-10",
+   "fmt": "cog",
+   "name": "sfzoning-1921-sheet-10-2026-12-13-8b30fff6.tif",
+   "date": "2026-12-13",
+   "bytes": 5032625,
+   "sha256": "8b30fff605f9fdc7bc1d9901e0af09125f05e4c08857e8d48108e1b19d0a8e6c"
+  },
+  {
+   "series": "1921",
+   "layer": "sheet-11",
+   "fmt": "cog",
+   "name": "sfzoning-1921-sheet-11-2026-12-13-d651d28b.tif",
+   "date": "2026-12-13",
+   "bytes": 6713217,
+   "sha256": "d651d28b5a942509d34b5db784fc73e23c6598b73bb8ff555967933c778b2f36"
+  },
+  {
+   "series": "1921",
+   "layer": "sheet-13",
+   "fmt": "cog",
+   "name": "sfzoning-1921-sheet-13-2026-12-13-feb103c2.tif",
+   "date": "2026-12-13",
+   "bytes": 6749126,
+   "sha256": "feb103c23894c2c50d40550359ef61b92c8b44a29dd091330c6f72f5f8db2748"
+  },
+  {
+   "series": "1921",
+   "layer": "sheet-14",
+   "fmt": "cog",
+   "name": "sfzoning-1921-sheet-14-2026-12-13-32fdfb8a.tif",
+   "date": "2026-12-13",
+   "bytes": 1889040,
+   "sha256": "32fdfb8aca5d61a841828e3c08a25c68119ece7e6f18da793182861ff1128825"
+  },
+  {
+   "series": "1921",
+   "layer": "sheet-16",
+   "fmt": "cog",
+   "name": "sfzoning-1921-sheet-16-2026-12-13-e7b8baa8.tif",
+   "date": "2026-12-13",
+   "bytes": 13866721,
+   "sha256": "e7b8baa8934ad2e57cd47baeb0c4b983a8ca0d9a2bbe546b71a53d4355671eba"
+  },
+  {
+   "series": "1929",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-1929-sheet-p05-2026-12-13-dcc8c1b7.tif",
+   "date": "2026-12-13",
+   "bytes": 8655228,
+   "sha256": "dcc8c1b76527fb7199cfc019348dfc94db8ce1e4c9f04edba654a8988a389e77"
+  },
+  {
+   "series": "1929",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-1929-sheet-p06-2026-12-13-be680893.tif",
+   "date": "2026-12-13",
+   "bytes": 13230990,
+   "sha256": "be68089340509bb4a2f9c1d3ae0e14a7160766e194854624f127bc46ed171d24"
+  },
+  {
+   "series": "1929",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-1929-sheet-p07-2026-12-13-fe0a59dd.tif",
+   "date": "2026-12-13",
+   "bytes": 7688993,
+   "sha256": "fe0a59dd327c069785dc622a722f71390736bfc3f7a719fef61ea3c2da6aa6dd"
+  },
+  {
+   "series": "1929",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-1929-sheet-p08-2026-12-13-16c0ab27.tif",
+   "date": "2026-12-13",
+   "bytes": 6573043,
+   "sha256": "16c0ab27d302a82f8cca7b29a07cb296f8831208d714b51a65ed0e22a137e803"
+  },
+  {
+   "series": "1929",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-1929-sheet-p09-2026-12-13-67afd342.tif",
+   "date": "2026-12-13",
+   "bytes": 11062856,
+   "sha256": "67afd34254b59e267a6f03c3713f44651c1b9a48e2988f65b7bee001eebf0112"
+  },
+  {
+   "series": "1929",
+   "layer": "sheet-p10",
+   "fmt": "cog",
+   "name": "sfzoning-1929-sheet-p10-2026-12-13-db77149a.tif",
+   "date": "2026-12-13",
+   "bytes": 15485343,
+   "sha256": "db77149af0c65c18be67bf2e73d4408dbfb999573f38640f2c766864a44d7db1"
+  },
+  {
+   "series": "1929",
+   "layer": "sheet-p11",
+   "fmt": "cog",
+   "name": "sfzoning-1929-sheet-p11-2026-12-13-1721253a.tif",
+   "date": "2026-12-13",
+   "bytes": 12876271,
+   "sha256": "1721253ac70f681d53e716577388431ed91cbe85e653e2837c190831ebf558ba"
+  },
+  {
+   "series": "1929",
+   "layer": "sheet-p12",
+   "fmt": "cog",
+   "name": "sfzoning-1929-sheet-p12-2026-12-13-8b771a31.tif",
+   "date": "2026-12-13",
+   "bytes": 15823085,
+   "sha256": "8b771a315554ff0d0aed4364f271bd622d80972c042ec31283a0f321604faf80"
+  },
+  {
+   "series": "1929",
+   "layer": "sheet-p13",
+   "fmt": "cog",
+   "name": "sfzoning-1929-sheet-p13-2026-12-13-612c759f.tif",
+   "date": "2026-12-13",
+   "bytes": 15001644,
+   "sha256": "612c759f2f1fb33e89ac7fdfd7605117df63d22a1c1642abbe03be77f827ffbe"
+  },
+  {
+   "series": "1929",
+   "layer": "sheet-p14",
+   "fmt": "cog",
+   "name": "sfzoning-1929-sheet-p14-2026-12-13-45e16026.tif",
+   "date": "2026-12-13",
+   "bytes": 13994823,
+   "sha256": "45e16026ad21ab1716811dc87e80fa3f4d05c7a1e47cd1b5a60300a9efb7ba07"
+  },
+  {
+   "series": "1929",
+   "layer": "sheet-p16",
+   "fmt": "cog",
+   "name": "sfzoning-1929-sheet-p16-2026-12-13-5c6f8eac.tif",
+   "date": "2026-12-13",
+   "bytes": 12982301,
+   "sha256": "5c6f8eacb89191b2fbf871371a8f69c00979d7f089d880b8e2dc44a5a31a4af4"
+  },
+  {
+   "series": "1935",
+   "layer": "sheet-p01",
+   "fmt": "cog",
+   "name": "sfzoning-1935-sheet-p01-2026-12-13-db0ad639.tif",
+   "date": "2026-12-13",
+   "bytes": 10170615,
+   "sha256": "db0ad63935171491bb37658807e4ae5628e5235c56fd08dd5eab1383f92a18ba"
+  },
+  {
+   "series": "1935",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-1935-sheet-p02-2026-12-13-79356463.tif",
+   "date": "2026-12-13",
+   "bytes": 13780360,
+   "sha256": "79356463a78bcae8ac5ba0dc7e238237dd91fc46fa48e99a757fba838f3a3582"
+  },
+  {
+   "series": "1935",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-1935-sheet-p03-2026-12-13-d9b39668.tif",
+   "date": "2026-12-13",
+   "bytes": 7707811,
+   "sha256": "d9b3966879986d5c206c5fda1a0002d99a7e0e6e500e7e091d51b48a9850459a"
+  },
+  {
+   "series": "1935",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-1935-sheet-p04-2026-12-13-008fdd9a.tif",
+   "date": "2026-12-13",
+   "bytes": 6761342,
+   "sha256": "008fdd9ad54cc57df232a657807924a323be84d2b98e2fc80eb6b4fd72dbf916"
+  },
+  {
+   "series": "1935",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-1935-sheet-p05-2026-12-13-e039e347.tif",
+   "date": "2026-12-13",
+   "bytes": 12038151,
+   "sha256": "e039e347087ad91df9512b46f15dcb5bae6dba6aa46a394b0c8fcfa58cc3ce59"
+  },
+  {
+   "series": "1935",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-1935-sheet-p06-2026-12-13-dd0a6bb3.tif",
+   "date": "2026-12-13",
+   "bytes": 15959134,
+   "sha256": "dd0a6bb36f350dd159f13190f00e6f2cbdecaf9f0e28d28ad4860afd7b5cef75"
+  },
+  {
+   "series": "1935",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-1935-sheet-p07-2026-12-13-c0414fde.tif",
+   "date": "2026-12-13",
+   "bytes": 12959440,
+   "sha256": "c0414fdebb9da67c3c9eb73444e6cae711f358512524eb61c6799e36e78ab674"
+  },
+  {
+   "series": "1935",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-1935-sheet-p08-2026-12-13-25294c0a.tif",
+   "date": "2026-12-13",
+   "bytes": 15632466,
+   "sha256": "25294c0a470c1cd2f95d1e443c76c4de38662d31030e89b8d29071628fd7079f"
+  },
+  {
+   "series": "1935",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-1935-sheet-p09-2026-12-13-3584778a.tif",
+   "date": "2026-12-13",
+   "bytes": 15686833,
+   "sha256": "3584778ab7db8f58c173f120243112119263738ae3b07b6a810fc3e7ce56cb9a"
+  },
+  {
+   "series": "1935",
+   "layer": "sheet-p10",
+   "fmt": "cog",
+   "name": "sfzoning-1935-sheet-p10-2026-12-13-890df757.tif",
+   "date": "2026-12-13",
+   "bytes": 13788697,
+   "sha256": "890df757aee47ddf1b0ca318d8d0041956a6957dbc00178e33beb0d794f4ba8a"
+  },
+  {
+   "series": "1935",
+   "layer": "sheet-p11",
+   "fmt": "cog",
+   "name": "sfzoning-1935-sheet-p11-2026-12-13-722861a7.tif",
+   "date": "2026-12-13",
+   "bytes": 14984160,
+   "sha256": "722861a7ff21bcb51e4bde4297c1742f98872e10803e8b0a0463c8da5a578b14"
+  },
+  {
+   "series": "1935",
+   "layer": "sheet-p12",
+   "fmt": "cog",
+   "name": "sfzoning-1935-sheet-p12-2026-12-13-49f93509.tif",
+   "date": "2026-12-13",
+   "bytes": 13492032,
+   "sha256": "49f9350906891651abf09ee134451295a92deff83f93969c85411662e3597a53"
+  },
+  {
+   "series": "1935",
+   "layer": "sheet-p13",
+   "fmt": "cog",
+   "name": "sfzoning-1935-sheet-p13-2026-12-13-473abdad.tif",
+   "date": "2026-12-13",
+   "bytes": 15886549,
+   "sha256": "473abdad5595d8019b051d183a4eea3d522105a8106d39ca2e66825347d3034c"
+  },
+  {
+   "series": "1935",
+   "layer": "sheet-p14",
+   "fmt": "cog",
+   "name": "sfzoning-1935-sheet-p14-2026-12-13-f1b6fdcb.tif",
+   "date": "2026-12-13",
+   "bytes": 4973791,
+   "sha256": "f1b6fdcb18f3c0340b5245f8f365f94661339ccedfb5a1f94d7be66130d5b840"
+  },
+  {
+   "series": "1948",
+   "layer": "sheet-01",
+   "fmt": "cog",
+   "name": "sfzoning-1948-sheet-01-2026-12-13-aaf8df9b.tif",
+   "date": "2026-12-13",
+   "bytes": 51798917,
+   "sha256": "aaf8df9bf66d57f59d2660e4be83ab8ff4e54485031479accb08180e00c5c847"
+  },
+  {
+   "series": "1948",
+   "layer": "sheet-02",
+   "fmt": "cog",
+   "name": "sfzoning-1948-sheet-02-2026-12-13-15dbe932.tif",
+   "date": "2026-12-13",
+   "bytes": 55683978,
+   "sha256": "15dbe932392f6c464763d9a9b7630c93fcbfeed78f5edef282dce5042c3db0fd"
+  },
+  {
+   "series": "1948",
+   "layer": "sheet-03",
+   "fmt": "cog",
+   "name": "sfzoning-1948-sheet-03-2026-12-13-8632367d.tif",
+   "date": "2026-12-13",
+   "bytes": 44887567,
+   "sha256": "8632367dbd26a05cd0527e4a27215564ed92a31a3db563bae2134c54ec82e0ad"
+  },
+  {
+   "series": "1948",
+   "layer": "sheet-04",
+   "fmt": "cog",
+   "name": "sfzoning-1948-sheet-04-2026-12-13-8379bdaf.tif",
+   "date": "2026-12-13",
+   "bytes": 48292635,
+   "sha256": "8379bdafde59e01a2ec94a35c822a9591ab414f0317e7a1ff2885a79471619f4"
+  },
+  {
+   "series": "1948",
+   "layer": "sheet-05",
+   "fmt": "cog",
+   "name": "sfzoning-1948-sheet-05-2026-12-13-a4886507.tif",
+   "date": "2026-12-13",
+   "bytes": 52962524,
+   "sha256": "a48865078e006edfc11b7cd5e0464365ba0ad7acd1f1cac3d166ed4ba70df4d0"
+  },
+  {
+   "series": "1948",
+   "layer": "sheet-06",
+   "fmt": "cog",
+   "name": "sfzoning-1948-sheet-06-2026-12-13-b07211fb.tif",
+   "date": "2026-12-13",
+   "bytes": 57266256,
+   "sha256": "b07211fb77f429f417c7250d05e16e0aae08d789288676496e9b1e421f65ad81"
+  },
+  {
+   "series": "1948",
+   "layer": "sheet-07",
+   "fmt": "cog",
+   "name": "sfzoning-1948-sheet-07-2026-12-13-c4b489b9.tif",
+   "date": "2026-12-13",
+   "bytes": 58656530,
+   "sha256": "c4b489b929511ea7a747f471197d81c2179f8fa5b248e4ce69fc015dde04c58a"
+  },
+  {
+   "series": "1948",
+   "layer": "sheet-08",
+   "fmt": "cog",
+   "name": "sfzoning-1948-sheet-08-2026-12-13-c4a72201.tif",
+   "date": "2026-12-13",
+   "bytes": 59313382,
+   "sha256": "c4a72201193eb47a8348319d2a37de377908cc3e7fcbd5e855bc7d0d489382c7"
+  },
+  {
+   "series": "1948",
+   "layer": "sheet-09",
+   "fmt": "cog",
+   "name": "sfzoning-1948-sheet-09-2026-12-13-39444bde.tif",
+   "date": "2026-12-13",
+   "bytes": 62412937,
+   "sha256": "39444bdead0084bb560add570618b47e7a6e7c9c6ecc71488db029da6912f53a"
+  },
+  {
+   "series": "1948",
+   "layer": "sheet-10",
+   "fmt": "cog",
+   "name": "sfzoning-1948-sheet-10-2026-12-13-6c1d966a.tif",
+   "date": "2026-12-13",
+   "bytes": 48164694,
+   "sha256": "6c1d966a1183b6010e61ef75603fa0af997613a2f71e321eda8ba44464dd25f8"
+  },
+  {
+   "series": "1948",
+   "layer": "sheet-11",
+   "fmt": "cog",
+   "name": "sfzoning-1948-sheet-11-2026-12-13-180dbc06.tif",
+   "date": "2026-12-13",
+   "bytes": 63461431,
+   "sha256": "180dbc06a43182b7184a75425de106de1bcc69e946e93949bb035769123c7ea2"
+  },
+  {
+   "series": "1948",
+   "layer": "sheet-12",
+   "fmt": "cog",
+   "name": "sfzoning-1948-sheet-12-2026-12-13-b9e3f650.tif",
+   "date": "2026-12-13",
+   "bytes": 62894874,
+   "sha256": "b9e3f65011a8b936df0aefcb021726e914eb39b95e4300f11ab08656d5bdd0e0"
+  },
+  {
+   "series": "1948",
+   "layer": "sheet-13",
+   "fmt": "cog",
+   "name": "sfzoning-1948-sheet-13-2026-12-13-c8133ee2.tif",
+   "date": "2026-12-13",
+   "bytes": 66708948,
+   "sha256": "c8133ee23b9b562e68a56173c8f29b1fb7aa3e752f46215ec59fd21ae28b3e33"
+  },
+  {
+   "series": "1948",
+   "layer": "sheet-14",
+   "fmt": "cog",
+   "name": "sfzoning-1948-sheet-14-2026-12-13-4e19ec9a.tif",
+   "date": "2026-12-13",
+   "bytes": 47926102,
+   "sha256": "4e19ec9a9a15d36be36001c4fe9626b87cb6201189fbc52c0178d54e14b791f4"
+  },
+  {
+   "series": "1960",
+   "layer": "sheet-01",
+   "fmt": "cog",
+   "name": "sfzoning-1960-sheet-01-2026-12-13-16d1f49d.tif",
+   "date": "2026-12-13",
+   "bytes": 10495585,
+   "sha256": "16d1f49de3dbfc521d8cb02d540acc4fa54312359748c49ad87c7b2c08a953bf"
+  },
+  {
+   "series": "1960",
+   "layer": "sheet-02",
+   "fmt": "cog",
+   "name": "sfzoning-1960-sheet-02-2026-12-13-902af288.tif",
+   "date": "2026-12-13",
+   "bytes": 12349699,
+   "sha256": "902af288f05ef278c8a045ee0c0360d175b52d7fc9ca9a3bf9b639e98d9f24b5"
+  },
+  {
+   "series": "1960",
+   "layer": "sheet-03",
+   "fmt": "cog",
+   "name": "sfzoning-1960-sheet-03-2026-12-13-2cbfda28.tif",
+   "date": "2026-12-13",
+   "bytes": 7833405,
+   "sha256": "2cbfda283e2225ffbddfee068d136d463890c1b5da2ef5690dbfa6626a183c9b"
+  },
+  {
+   "series": "1960",
+   "layer": "sheet-04",
+   "fmt": "cog",
+   "name": "sfzoning-1960-sheet-04-2026-12-13-d030d54c.tif",
+   "date": "2026-12-13",
+   "bytes": 5280973,
+   "sha256": "d030d54c4d9287bb8b40e9a4f5bf80f029ccce01e6225160a14d7f5512b2b281"
+  },
+  {
+   "series": "1960",
+   "layer": "sheet-05",
+   "fmt": "cog",
+   "name": "sfzoning-1960-sheet-05-2026-12-13-10843a78.tif",
+   "date": "2026-12-13",
+   "bytes": 9441649,
+   "sha256": "10843a78c5945ef368bbc11cdd2933f6bc2aa54991ebc4cfb4285c5431386e1f"
+  },
+  {
+   "series": "1960",
+   "layer": "sheet-06",
+   "fmt": "cog",
+   "name": "sfzoning-1960-sheet-06-2026-12-13-4727e024.tif",
+   "date": "2026-12-13",
+   "bytes": 11472480,
+   "sha256": "4727e0243eb6fd788989d1a92b8055d1babaf0ad09ce56ca042d30d33c0a513b"
+  },
+  {
+   "series": "1960",
+   "layer": "sheet-07",
+   "fmt": "cog",
+   "name": "sfzoning-1960-sheet-07-2026-12-13-51594cb9.tif",
+   "date": "2026-12-13",
+   "bytes": 13411339,
+   "sha256": "51594cb922f29a8cb24e1a1c53a2422452391d7d0ab3a87ca8704c36f81561c3"
+  },
+  {
+   "series": "1960",
+   "layer": "sheet-08",
+   "fmt": "cog",
+   "name": "sfzoning-1960-sheet-08-2026-12-13-359962ee.tif",
+   "date": "2026-12-13",
+   "bytes": 10064576,
+   "sha256": "359962ee37d992dc7e1c4adc60f1dab69cacac5e8499101851f65365de165470"
+  },
+  {
+   "series": "1960",
+   "layer": "sheet-09",
+   "fmt": "cog",
+   "name": "sfzoning-1960-sheet-09-2026-12-13-8b73067e.tif",
+   "date": "2026-12-13",
+   "bytes": 5439852,
+   "sha256": "8b73067e75f1204e710cbc4315697b826f77aef836977774b9a8b8dffac0b320"
+  },
+  {
+   "series": "1960",
+   "layer": "sheet-10",
+   "fmt": "cog",
+   "name": "sfzoning-1960-sheet-10-2026-12-13-fcd3ab44.tif",
+   "date": "2026-12-13",
+   "bytes": 12054787,
+   "sha256": "fcd3ab44873fabe16ac11679cd06e87f2d780aeb781279c9d3673e0ed8e3851a"
+  },
+  {
+   "series": "1960",
+   "layer": "sheet-11",
+   "fmt": "cog",
+   "name": "sfzoning-1960-sheet-11-2026-12-13-09b17b98.tif",
+   "date": "2026-12-13",
+   "bytes": 12896913,
+   "sha256": "09b17b98ba68b3dacbb08ae6e0f36cfa6dd0aa349de6476edc56d2e777e52c94"
+  },
+  {
+   "series": "1960",
+   "layer": "sheet-12",
+   "fmt": "cog",
+   "name": "sfzoning-1960-sheet-12-2026-12-13-9f2feeeb.tif",
+   "date": "2026-12-13",
+   "bytes": 12563539,
+   "sha256": "9f2feeeb41ac0df8cdc678435dcad540804d5c35f3345abf52efae40bbf545d1"
+  },
+  {
+   "series": "1960",
+   "layer": "sheet-13",
+   "fmt": "cog",
+   "name": "sfzoning-1960-sheet-13-2026-12-13-f9485a2b.tif",
+   "date": "2026-12-13",
+   "bytes": 7848642,
+   "sha256": "f9485a2bb8af141a5b03a630758511fc420015229f26711b98f57dc2d5d8d583"
+  },
+  {
+   "series": "1964",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-1964-sheet-p02-2026-12-13-d3a59568.tif",
+   "date": "2026-12-13",
+   "bytes": 10413283,
+   "sha256": "d3a59568d54b8ebe65d5f4375c9c8b91ac2baf983b015404ef46b36f747d606b"
+  },
+  {
+   "series": "1964",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-1964-sheet-p03-2026-12-13-70d47379.tif",
+   "date": "2026-12-13",
+   "bytes": 12135444,
+   "sha256": "70d4737973bb1851a63660849f429d84643686a5a83222e4149751a027764fa5"
+  },
+  {
+   "series": "1964",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-1964-sheet-p04-2026-12-13-33987564.tif",
+   "date": "2026-12-13",
+   "bytes": 7263819,
+   "sha256": "3398756421a14d27f59c8885a4712a54a7486467fed47c4c3d5b429b58448f45"
+  },
+  {
+   "series": "1964",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-1964-sheet-p05-2026-12-13-c6011eeb.tif",
+   "date": "2026-12-13",
+   "bytes": 5211715,
+   "sha256": "c6011eeb2b61cd7acf23458d50c9a1d35b94f850270c7ecfc6b7168ddb30a318"
+  },
+  {
+   "series": "1964",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-1964-sheet-p06-2026-12-13-9f368182.tif",
+   "date": "2026-12-13",
+   "bytes": 9417406,
+   "sha256": "9f368182061843ccef37dc9a2363247a26416c1d46e398334b69ab4abbe27cf4"
+  },
+  {
+   "series": "1964",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-1964-sheet-p07-2026-12-13-e60393fc.tif",
+   "date": "2026-12-13",
+   "bytes": 11265621,
+   "sha256": "e60393fcdd831a7b4e11c8c4f41755a4fac76d2d27ed78d2df55d5b49bb50d48"
+  },
+  {
+   "series": "1964",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-1964-sheet-p08-2026-12-13-f1bdd1b4.tif",
+   "date": "2026-12-13",
+   "bytes": 13233018,
+   "sha256": "f1bdd1b4d776956f176e5b90686bd9ae7d71cca28f54036684c922ac86cbdb86"
+  },
+  {
+   "series": "1964",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-1964-sheet-p09-2026-12-13-0e1b0ea5.tif",
+   "date": "2026-12-13",
+   "bytes": 9514990,
+   "sha256": "0e1b0ea5819fafa8d02d12994e61e2e6b9d588396308bdf6e7cd2e23f1e0b21f"
+  },
+  {
+   "series": "1964",
+   "layer": "sheet-p10",
+   "fmt": "cog",
+   "name": "sfzoning-1964-sheet-p10-2026-12-13-234abfab.tif",
+   "date": "2026-12-13",
+   "bytes": 5285213,
+   "sha256": "234abfabefe04ff4b7d9e95dea914c5489bfdc045428721ecd95c2a8addaf532"
+  },
+  {
+   "series": "1964",
+   "layer": "sheet-p11",
+   "fmt": "cog",
+   "name": "sfzoning-1964-sheet-p11-2026-12-13-dce0cbc2.tif",
+   "date": "2026-12-13",
+   "bytes": 11907478,
+   "sha256": "dce0cbc2b6e45801e2004bdf81c3ba895a9b17c3bdaefca99173698638064d6a"
+  },
+  {
+   "series": "1964",
+   "layer": "sheet-p12",
+   "fmt": "cog",
+   "name": "sfzoning-1964-sheet-p12-2026-12-13-ffda8f11.tif",
+   "date": "2026-12-13",
+   "bytes": 12834186,
+   "sha256": "ffda8f119822021115a8410b872ad867b24912bee9339f4ab95e2160bb2c36ea"
+  },
+  {
+   "series": "1964",
+   "layer": "sheet-p13",
+   "fmt": "cog",
+   "name": "sfzoning-1964-sheet-p13-2026-12-13-5ceff912.tif",
+   "date": "2026-12-13",
+   "bytes": 12379398,
+   "sha256": "5ceff912c36b73ccecfa57ad959ca4fa15f081c387c7c3ca382f5422e28a3d10"
+  },
+  {
+   "series": "1964",
+   "layer": "sheet-p14",
+   "fmt": "cog",
+   "name": "sfzoning-1964-sheet-p14-2026-12-13-0a0e8a3b.tif",
+   "date": "2026-12-13",
+   "bytes": 7794767,
+   "sha256": "0a0e8a3b05f399e10f318e2e82482e3f4ba434c864439b559f0bf4e9a954b9f0"
+  },
+  {
+   "series": "1968",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-1968-sheet-p02-2026-12-13-2eccde13.tif",
+   "date": "2026-12-13",
+   "bytes": 10438681,
+   "sha256": "2eccde13fdc8977601018ca3fd169f8fa2a0772356fa1cb4dd59f3680f7aa5e1"
+  },
+  {
+   "series": "1968",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-1968-sheet-p03-2026-12-13-3d2db7e4.tif",
+   "date": "2026-12-13",
+   "bytes": 12217403,
+   "sha256": "3d2db7e428d6bafe782c29c1e8426ab359f62fda676ff51b6e1a7b2608ef5435"
+  },
+  {
+   "series": "1968",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-1968-sheet-p04-2026-12-13-f037fe9d.tif",
+   "date": "2026-12-13",
+   "bytes": 7329109,
+   "sha256": "f037fe9d8d2421926daccb97abb999edc82eb28b686eaf964e34614ecbe0cbec"
+  },
+  {
+   "series": "1968",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-1968-sheet-p05-2026-12-13-4ade5c14.tif",
+   "date": "2026-12-13",
+   "bytes": 5317008,
+   "sha256": "4ade5c14fafeb6df81c55979a6b030362ecf906c7f038f8e3a0430d64148542f"
+  },
+  {
+   "series": "1968",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-1968-sheet-p06-2026-12-13-4a794c8a.tif",
+   "date": "2026-12-13",
+   "bytes": 9751106,
+   "sha256": "4a794c8ad983e863cdc7c9b298c6027afbb5fd842ea4697bfd2670aa8e8b2a0b"
+  },
+  {
+   "series": "1968",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-1968-sheet-p07-2026-12-13-95a35ba5.tif",
+   "date": "2026-12-13",
+   "bytes": 11586947,
+   "sha256": "95a35ba5676f720065da0d1ef4f800ca54a502d16043217b0f246d71209c174e"
+  },
+  {
+   "series": "1968",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-1968-sheet-p08-2026-12-13-e43dc1e9.tif",
+   "date": "2026-12-13",
+   "bytes": 13380914,
+   "sha256": "e43dc1e92fe5ca6ea787028798cae5ad395958eb65814863aefdc889f07dba09"
+  },
+  {
+   "series": "1968",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-1968-sheet-p09-2026-12-13-995939b1.tif",
+   "date": "2026-12-13",
+   "bytes": 9748746,
+   "sha256": "995939b18a2255eff7c50ac3fb16c5ea012bbba90646973f178692e5cd4f599d"
+  },
+  {
+   "series": "1968",
+   "layer": "sheet-p10",
+   "fmt": "cog",
+   "name": "sfzoning-1968-sheet-p10-2026-12-13-0627745b.tif",
+   "date": "2026-12-13",
+   "bytes": 4940065,
+   "sha256": "0627745b8ef4bdfb0eb33bd138aab06aeea1eff643051e1b2b7a54df383197d7"
+  },
+  {
+   "series": "1968",
+   "layer": "sheet-p11",
+   "fmt": "cog",
+   "name": "sfzoning-1968-sheet-p11-2026-12-13-88df9c50.tif",
+   "date": "2026-12-13",
+   "bytes": 12184744,
+   "sha256": "88df9c5011e704229a4b379ad8fa056499a4ff1e08fa1f3c10b7f9f3f9cf3b6a"
+  },
+  {
+   "series": "1968",
+   "layer": "sheet-p12",
+   "fmt": "cog",
+   "name": "sfzoning-1968-sheet-p12-2026-12-13-dd825e9f.tif",
+   "date": "2026-12-13",
+   "bytes": 13375128,
+   "sha256": "dd825e9f55f6ed41e18dd40423a37ba723383071bb64cb20c5de45c525142cbd"
+  },
+  {
+   "series": "1968",
+   "layer": "sheet-p13",
+   "fmt": "cog",
+   "name": "sfzoning-1968-sheet-p13-2026-12-13-45a93b10.tif",
+   "date": "2026-12-13",
+   "bytes": 12546847,
+   "sha256": "45a93b10199df5f5b6184f6dce4eaa1b5bca09b220171809a77149e0935afc22"
+  },
+  {
+   "series": "1968",
+   "layer": "sheet-p14",
+   "fmt": "cog",
+   "name": "sfzoning-1968-sheet-p14-2026-12-13-191452a1.tif",
+   "date": "2026-12-13",
+   "bytes": 8126192,
+   "sha256": "191452a1f49d5ca88b4e97dd62440bee4123aca5cff93bae35215fc3a18e8772"
+  },
+  {
+   "series": "1972",
+   "layer": "sheet-p01",
+   "fmt": "cog",
+   "name": "sfzoning-1972-sheet-p01-2026-12-13-880321c0.tif",
+   "date": "2026-12-13",
+   "bytes": 10340589,
+   "sha256": "880321c028157c51ac454c975a08ad7127652685dc65d48b3c0028dcf2480c93"
+  },
+  {
+   "series": "1972",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-1972-sheet-p02-2026-12-13-437db5a3.tif",
+   "date": "2026-12-13",
+   "bytes": 12543525,
+   "sha256": "437db5a310c60d17b34fe11a28bd7b9c49045bf7aee938544f71ab8da7afc303"
+  },
+  {
+   "series": "1972",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-1972-sheet-p03-2026-12-13-9fd05c52.tif",
+   "date": "2026-12-13",
+   "bytes": 7434215,
+   "sha256": "9fd05c5263192b48a934d30c67acbe79d74fc2299645521dcd6bae89a8923594"
+  },
+  {
+   "series": "1972",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-1972-sheet-p04-2026-12-13-6ab6afaf.tif",
+   "date": "2026-12-13",
+   "bytes": 5224515,
+   "sha256": "6ab6afaf59fefde46d64792dbd1a7485796fe4e5c31aa86107d6286323b2336a"
+  },
+  {
+   "series": "1972",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-1972-sheet-p05-2026-12-13-cfa57652.tif",
+   "date": "2026-12-13",
+   "bytes": 9312806,
+   "sha256": "cfa5765214dffbdb6b0fcc5d17eb3ac80707193e95804893a6e3a71e9424ef51"
+  },
+  {
+   "series": "1972",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-1972-sheet-p06-2026-12-13-da16d065.tif",
+   "date": "2026-12-13",
+   "bytes": 11451521,
+   "sha256": "da16d0650f035fc5d195cbea29e3787d8c3505fdeaeb8013b989e2b43c867270"
+  },
+  {
+   "series": "1972",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-1972-sheet-p07-2026-12-13-b196d1ca.tif",
+   "date": "2026-12-13",
+   "bytes": 13317585,
+   "sha256": "b196d1ca4333ce4c058dc539b8abf62857cf8ac1009e63f4ef18b2f1fad6fbfb"
+  },
+  {
+   "series": "1972",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-1972-sheet-p08-2026-12-13-326faab5.tif",
+   "date": "2026-12-13",
+   "bytes": 9522177,
+   "sha256": "326faab5330630b9b3a1f216ce052255e1562ed91f47b5b91ac739f0b8f180e9"
+  },
+  {
+   "series": "1972",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-1972-sheet-p09-2026-12-13-d501db1a.tif",
+   "date": "2026-12-13",
+   "bytes": 5303308,
+   "sha256": "d501db1a9476fa4ede48b8c691f34b73c03db58e4decdb206394cdd63b3acd52"
+  },
+  {
+   "series": "1972",
+   "layer": "sheet-p10",
+   "fmt": "cog",
+   "name": "sfzoning-1972-sheet-p10-2026-12-13-79145e5b.tif",
+   "date": "2026-12-13",
+   "bytes": 12023826,
+   "sha256": "79145e5b6c4e5c417700f8c57a70678d89ee54fa9c4574b7dbb1b254a4557979"
+  },
+  {
+   "series": "1972",
+   "layer": "sheet-p11",
+   "fmt": "cog",
+   "name": "sfzoning-1972-sheet-p11-2026-12-13-deeac473.tif",
+   "date": "2026-12-13",
+   "bytes": 13108205,
+   "sha256": "deeac4735dd065c32fd28d7273c13a224bdedad7ded0ed94d541f2f6f0bb3933"
+  },
+  {
+   "series": "1972",
+   "layer": "sheet-p12",
+   "fmt": "cog",
+   "name": "sfzoning-1972-sheet-p12-2026-12-13-6cbe538c.tif",
+   "date": "2026-12-13",
+   "bytes": 12448833,
+   "sha256": "6cbe538c6a7c04b42f08a7366aefb836a254d1b91f774779c72494096e0e0d3a"
+  },
+  {
+   "series": "1972",
+   "layer": "sheet-p13",
+   "fmt": "cog",
+   "name": "sfzoning-1972-sheet-p13-2026-12-13-cd922c62.tif",
+   "date": "2026-12-13",
+   "bytes": 7768427,
+   "sha256": "cd922c6248e299354c3d6fddb3504b7dc2fb6be2f27f604b32a0e87fcbd8f7c4"
+  },
+  {
+   "series": "1975",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-1975-sheet-p02-2026-12-13-fbbf4b5c.tif",
+   "date": "2026-12-13",
+   "bytes": 10220571,
+   "sha256": "fbbf4b5c1dada3fabf341ca93bc5d72c93765e34b8c0f6a23cc572d377a96907"
+  },
+  {
+   "series": "1975",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-1975-sheet-p03-2026-12-13-5cb1c09b.tif",
+   "date": "2026-12-13",
+   "bytes": 12558893,
+   "sha256": "5cb1c09b1e1863bb4eeda98f6b8acacba488aac5bcccebe04550aa061a4d5282"
+  },
+  {
+   "series": "1975",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-1975-sheet-p04-2026-12-13-74a879e1.tif",
+   "date": "2026-12-13",
+   "bytes": 7315308,
+   "sha256": "74a879e1a7aed4b789804761e76ce067103a300215a374c5b2910c5cb9404e86"
+  },
+  {
+   "series": "1975",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-1975-sheet-p05-2026-12-13-44205168.tif",
+   "date": "2026-12-13",
+   "bytes": 5231328,
+   "sha256": "442051688772d0dab1c72c35e5cf11f69519a2203175a61b3d6bc985b736ad38"
+  },
+  {
+   "series": "1975",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-1975-sheet-p06-2026-12-13-3c3dab96.tif",
+   "date": "2026-12-13",
+   "bytes": 9274270,
+   "sha256": "3c3dab9603d3d23c9a79d38338b6ec5a1e67ee69237a455d61d128105aa10030"
+  },
+  {
+   "series": "1975",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-1975-sheet-p07-2026-12-13-5ef23d5f.tif",
+   "date": "2026-12-13",
+   "bytes": 11458503,
+   "sha256": "5ef23d5fcd0eaa4fd573b2384968f7b136e03bede02977932429da4b475214db"
+  },
+  {
+   "series": "1975",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-1975-sheet-p08-2026-12-13-afe0c0c0.tif",
+   "date": "2026-12-13",
+   "bytes": 13252335,
+   "sha256": "afe0c0c074501c594b407e3c5fca7983a94cf0e7357ba572c77807e34d572c00"
+  },
+  {
+   "series": "1975",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-1975-sheet-p09-2026-12-13-4f72331b.tif",
+   "date": "2026-12-13",
+   "bytes": 9591873,
+   "sha256": "4f72331b39fe62360797f9aa92170d22f1525d4d9e2baf61b4637ceff0f890c6"
+  },
+  {
+   "series": "1975",
+   "layer": "sheet-p10",
+   "fmt": "cog",
+   "name": "sfzoning-1975-sheet-p10-2026-12-13-f4ccb75f.tif",
+   "date": "2026-12-13",
+   "bytes": 5347457,
+   "sha256": "f4ccb75f46163bead823d51b4c54335e2d9ba3afdd9c65806635d731bbe0e4d3"
+  },
+  {
+   "series": "1975",
+   "layer": "sheet-p11",
+   "fmt": "cog",
+   "name": "sfzoning-1975-sheet-p11-2026-12-13-5cc3f77d.tif",
+   "date": "2026-12-13",
+   "bytes": 11920702,
+   "sha256": "5cc3f77d04f53691bd84b062ae155a8e7df9c1583001475f95cbe16c3b1743c6"
+  },
+  {
+   "series": "1975",
+   "layer": "sheet-p12",
+   "fmt": "cog",
+   "name": "sfzoning-1975-sheet-p12-2026-12-13-4c4397b2.tif",
+   "date": "2026-12-13",
+   "bytes": 12845108,
+   "sha256": "4c4397b2da67c86bd22b118cc9499751942f65fe42dd8b2acd057655ad908625"
+  },
+  {
+   "series": "1975",
+   "layer": "sheet-p13",
+   "fmt": "cog",
+   "name": "sfzoning-1975-sheet-p13-2026-12-13-af73310f.tif",
+   "date": "2026-12-13",
+   "bytes": 12051332,
+   "sha256": "af73310f30c4a5db99d554fbfe83fd2abc7cf60a6e364adb4bd77b448df39c55"
+  },
+  {
+   "series": "1975",
+   "layer": "sheet-p14",
+   "fmt": "cog",
+   "name": "sfzoning-1975-sheet-p14-2026-12-13-b48d4e41.tif",
+   "date": "2026-12-13",
+   "bytes": 7943001,
+   "sha256": "b48d4e41a9ddcfa307bad5aa9bfe5b145a17769831f06e297d8bd28cae717cc6"
+  },
+  {
+   "series": "1980",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-1980-sheet-p02-2026-12-13-dc7271b1.tif",
+   "date": "2026-12-13",
+   "bytes": 7886269,
+   "sha256": "dc7271b18e043defec6607d76013e4ab239d956fab5ca359274ec9a2e7dfc59e"
+  },
+  {
+   "series": "1980",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-1980-sheet-p04-2026-12-13-163b9490.tif",
+   "date": "2026-12-13",
+   "bytes": 9955475,
+   "sha256": "163b9490c412e328b8045207550e694ee024dc7acae62adb665e687f16094d78"
+  },
+  {
+   "series": "1980",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-1980-sheet-p06-2026-12-13-e9875580.tif",
+   "date": "2026-12-13",
+   "bytes": 7331716,
+   "sha256": "e987558010b9f93ea26e9a1d0cd46d3b6279bddf6b862969b2df636a012cfb41"
+  },
+  {
+   "series": "1980",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-1980-sheet-p08-2026-12-13-7c8d6e7e.tif",
+   "date": "2026-12-13",
+   "bytes": 4636748,
+   "sha256": "7c8d6e7ee99e4faf1f5a79a6e6846726d990629621aadac57743683ff1aec3db"
+  },
+  {
+   "series": "1980",
+   "layer": "sheet-p10",
+   "fmt": "cog",
+   "name": "sfzoning-1980-sheet-p10-2026-12-13-563bfe96.tif",
+   "date": "2026-12-13",
+   "bytes": 8114211,
+   "sha256": "563bfe964f87b24b1569b378991521922431a9288879b662b2c001c9966f7ce7"
+  },
+  {
+   "series": "1980",
+   "layer": "sheet-p12",
+   "fmt": "cog",
+   "name": "sfzoning-1980-sheet-p12-2026-12-13-350af293.tif",
+   "date": "2026-12-13",
+   "bytes": 8655250,
+   "sha256": "350af293231f0a83716537f6c2e0873093c8b4643c5c6379afbf2115269ca0c1"
+  },
+  {
+   "series": "1980",
+   "layer": "sheet-p14",
+   "fmt": "cog",
+   "name": "sfzoning-1980-sheet-p14-2026-12-13-49f67e94.tif",
+   "date": "2026-12-13",
+   "bytes": 10812330,
+   "sha256": "49f67e94c2cbe069311d872bab9585885f5d283448cfa5995821c17baf214810"
+  },
+  {
+   "series": "1980",
+   "layer": "sheet-p16",
+   "fmt": "cog",
+   "name": "sfzoning-1980-sheet-p16-2026-12-13-6931cda5.tif",
+   "date": "2026-12-13",
+   "bytes": 8107673,
+   "sha256": "6931cda563bddb7722722f8666448ee9b3adc982879b7456f152a45cdd0ad2b2"
+  },
+  {
+   "series": "1980",
+   "layer": "sheet-p19",
+   "fmt": "cog",
+   "name": "sfzoning-1980-sheet-p19-2026-12-13-c51e2bf1.tif",
+   "date": "2026-12-13",
+   "bytes": 3920216,
+   "sha256": "c51e2bf146e10b5dff0557995a700791988a4a7dadf456fa3102755b3b948edd"
+  },
+  {
+   "series": "1980",
+   "layer": "sheet-p21",
+   "fmt": "cog",
+   "name": "sfzoning-1980-sheet-p21-2026-12-13-c62a5f3c.tif",
+   "date": "2026-12-13",
+   "bytes": 8805599,
+   "sha256": "c62a5f3ca6f04de8c05c03e19d77c38ffdc96d7f3d334adf39eb65d97929c874"
+  },
+  {
+   "series": "1980",
+   "layer": "sheet-p23",
+   "fmt": "cog",
+   "name": "sfzoning-1980-sheet-p23-2026-12-13-f4cb8017.tif",
+   "date": "2026-12-13",
+   "bytes": 10078030,
+   "sha256": "f4cb80170132d6d37f6824d4fbb430535b7df3930ae8a9c8d0c8a9bee15956bf"
+  },
+  {
+   "series": "1980",
+   "layer": "sheet-p25",
+   "fmt": "cog",
+   "name": "sfzoning-1980-sheet-p25-2026-12-13-96a533f3.tif",
+   "date": "2026-12-13",
+   "bytes": 9596916,
+   "sha256": "96a533f34b7f014574d09fca812c9b78294f7f56f91bb54bf7f7c7d8766ceacd"
+  },
+  {
+   "series": "1980",
+   "layer": "sheet-p27",
+   "fmt": "cog",
+   "name": "sfzoning-1980-sheet-p27-2026-12-13-fe0fc4fe.tif",
+   "date": "2026-12-13",
+   "bytes": 5368554,
+   "sha256": "fe0fc4fe30e62577a42ad38522edbf4613f6bc987194b8f778bb07b0a531eb3b"
+  },
+  {
+   "series": "1964-height",
+   "layer": "sheet-p16",
+   "fmt": "cog",
+   "name": "sfzoning-1964-height-sheet-p16-2026-12-13-de90c4a1.tif",
+   "date": "2026-12-13",
+   "bytes": 9543716,
+   "sha256": "de90c4a1aaf68ce0574b6abee93094ea66fcbf6ed99e8d645e6f6f505ae9adf4"
+  },
+  {
+   "series": "1964-height",
+   "layer": "sheet-p17",
+   "fmt": "cog",
+   "name": "sfzoning-1964-height-sheet-p17-2026-12-13-835710b1.tif",
+   "date": "2026-12-13",
+   "bytes": 10532582,
+   "sha256": "835710b1b14fe5fb7f5b6b3941c4546e4811dba0e1bed819578d7056ee997bf8"
+  },
+  {
+   "series": "1964-su",
+   "layer": "sheet-p15",
+   "fmt": "cog",
+   "name": "sfzoning-1964-su-sheet-p15-2026-12-13-991bcd6c.tif",
+   "date": "2026-12-13",
+   "bytes": 9680824,
+   "sha256": "991bcd6cecb0d71290ed5c08cb36b816caf704a72c5e3d8235c5609affa395de"
+  },
+  {
+   "series": "1968-height",
+   "layer": "sheet-p17",
+   "fmt": "cog",
+   "name": "sfzoning-1968-height-sheet-p17-2026-12-13-ef983948.tif",
+   "date": "2026-12-13",
+   "bytes": 10145335,
+   "sha256": "ef98394818bafa6d6a375e5f43b2667ed1b8a1b81cf91da9d7bd42cde286d92d"
+  },
+  {
+   "series": "1968-height",
+   "layer": "sheet-p18",
+   "fmt": "cog",
+   "name": "sfzoning-1968-height-sheet-p18-2026-12-13-08018b6a.tif",
+   "date": "2026-12-13",
+   "bytes": 10896730,
+   "sha256": "08018b6afe6714d4674c2341fce0bc310670bc3954a7c281879ab3d8198ee4a1"
+  },
+  {
+   "series": "1968-height",
+   "layer": "sheet-p19",
+   "fmt": "cog",
+   "name": "sfzoning-1968-height-sheet-p19-2026-12-13-af7c4e82.tif",
+   "date": "2026-12-13",
+   "bytes": 4360216,
+   "sha256": "af7c4e8237aabd1cb72429423ac41b4889cee617c119a60103ce6ac9a391f815"
+  },
+  {
+   "series": "1968-height",
+   "layer": "sheet-p20",
+   "fmt": "cog",
+   "name": "sfzoning-1968-height-sheet-p20-2026-12-13-2981d2c9.tif",
+   "date": "2026-12-13",
+   "bytes": 8890468,
+   "sha256": "2981d2c962da33a68b99d9a3bcc1ab8ff51066a4d3612dd05ebdeaf4147b33a8"
+  },
+  {
+   "series": "1968-height",
+   "layer": "sheet-p21",
+   "fmt": "cog",
+   "name": "sfzoning-1968-height-sheet-p21-2026-12-13-b4f5ea76.tif",
+   "date": "2026-12-13",
+   "bytes": 7214813,
+   "sha256": "b4f5ea7665f4146a5453a3e32584d0101e056f9279545309e77bf576b079feac"
+  },
+  {
+   "series": "1968-su",
+   "layer": "sheet-p16",
+   "fmt": "cog",
+   "name": "sfzoning-1968-su-sheet-p16-2026-12-13-aee4d143.tif",
+   "date": "2026-12-13",
+   "bytes": 10113413,
+   "sha256": "aee4d14349417bcaa9546b6e089240bbf97fe2a186fb04e85fc82840b2f9d37a"
+  },
+  {
+   "series": "1972-height",
+   "layer": "sheet-p17",
+   "fmt": "cog",
+   "name": "sfzoning-1972-height-sheet-p17-2026-12-13-1c153f4c.tif",
+   "date": "2026-12-13",
+   "bytes": 11077779,
+   "sha256": "1c153f4cf39a7cf84de783f6537179ab9856565f6a5101bb6d7e47282ed71e67"
+  },
+  {
+   "series": "1972-height",
+   "layer": "sheet-p18",
+   "fmt": "cog",
+   "name": "sfzoning-1972-height-sheet-p18-2026-12-13-c455e84e.tif",
+   "date": "2026-12-13",
+   "bytes": 11926724,
+   "sha256": "c455e84e8796fd10dd7ce469898e8238036773aa53f43b1ffce3fd931156849c"
+  },
+  {
+   "series": "1972-height",
+   "layer": "sheet-p19",
+   "fmt": "cog",
+   "name": "sfzoning-1972-height-sheet-p19-2026-12-13-e1c9259b.tif",
+   "date": "2026-12-13",
+   "bytes": 6319999,
+   "sha256": "e1c9259bc9087178e3cfbdf3abe018927ce01218f8a6a34a8f12cbd0b37cff3f"
+  },
+  {
+   "series": "1972-height",
+   "layer": "sheet-p20",
+   "fmt": "cog",
+   "name": "sfzoning-1972-height-sheet-p20-2026-12-13-495b75d2.tif",
+   "date": "2026-12-13",
+   "bytes": 4976265,
+   "sha256": "495b75d23a1b7ee95f098ebd3cd15039c46c64c98e1c85208a278fb6bb1fee57"
+  },
+  {
+   "series": "1972-height",
+   "layer": "sheet-p21",
+   "fmt": "cog",
+   "name": "sfzoning-1972-height-sheet-p21-2026-12-13-bb42ecdf.tif",
+   "date": "2026-12-13",
+   "bytes": 9529418,
+   "sha256": "bb42ecdf4fba1b50d7a03e3b8780ccd433cdc69ad9d03784165edc37fba73ad1"
+  },
+  {
+   "series": "1972-height",
+   "layer": "sheet-p22",
+   "fmt": "cog",
+   "name": "sfzoning-1972-height-sheet-p22-2026-12-13-f6eef555.tif",
+   "date": "2026-12-13",
+   "bytes": 11334623,
+   "sha256": "f6eef5556f405ec922d06a9dbba72cc44a3faab640580cc518c06d893bb8eb00"
+  },
+  {
+   "series": "1972-height",
+   "layer": "sheet-p23",
+   "fmt": "cog",
+   "name": "sfzoning-1972-height-sheet-p23-2026-12-13-857ff13b.tif",
+   "date": "2026-12-13",
+   "bytes": 12863689,
+   "sha256": "857ff13b50fc21579a0c346eaeeaee9bd8817993bac6ac372eeb32daceed57e4"
+  },
+  {
+   "series": "1972-height",
+   "layer": "sheet-p24",
+   "fmt": "cog",
+   "name": "sfzoning-1972-height-sheet-p24-2026-12-13-ba8f87e1.tif",
+   "date": "2026-12-13",
+   "bytes": 9796851,
+   "sha256": "ba8f87e1aebfe4217a7c5295bee2776262000ac568dbbf8940ce2c4386770c85"
+  },
+  {
+   "series": "1972-height",
+   "layer": "sheet-p25",
+   "fmt": "cog",
+   "name": "sfzoning-1972-height-sheet-p25-2026-12-13-61cdddb4.tif",
+   "date": "2026-12-13",
+   "bytes": 6633146,
+   "sha256": "61cdddb41f57b15d25cb7423ef99754da2efde8e1a6d204806bf513bed8a8a7e"
+  },
+  {
+   "series": "1972-height",
+   "layer": "sheet-p26",
+   "fmt": "cog",
+   "name": "sfzoning-1972-height-sheet-p26-2026-12-13-069ae13d.tif",
+   "date": "2026-12-13",
+   "bytes": 11516287,
+   "sha256": "069ae13d123d5a70dd362052e72a00fe543253c53564ab0bfe91d19454fbec42"
+  },
+  {
+   "series": "1972-height",
+   "layer": "sheet-p27",
+   "fmt": "cog",
+   "name": "sfzoning-1972-height-sheet-p27-2026-12-13-b1f494b8.tif",
+   "date": "2026-12-13",
+   "bytes": 12560113,
+   "sha256": "b1f494b854a764f9c0dbf678b3f6f8135a85204dfd57cd2690513f6d72c34efc"
+  },
+  {
+   "series": "1972-height",
+   "layer": "sheet-p28",
+   "fmt": "cog",
+   "name": "sfzoning-1972-height-sheet-p28-2026-12-13-8aebc49f.tif",
+   "date": "2026-12-13",
+   "bytes": 12288813,
+   "sha256": "8aebc49f21819493f3266a8cb3aff0b05160ac47de7320be18d5694048617ad0"
+  },
+  {
+   "series": "1972-height",
+   "layer": "sheet-p29",
+   "fmt": "cog",
+   "name": "sfzoning-1972-height-sheet-p29-2026-12-13-0ac07d40.tif",
+   "date": "2026-12-13",
+   "bytes": 7990570,
+   "sha256": "0ac07d400b58915d727728e411bef55fa561dfd4cdfcd8ae846b121dead4e995"
+  },
+  {
+   "series": "1972-su",
+   "layer": "sheet-p15",
+   "fmt": "cog",
+   "name": "sfzoning-1972-su-sheet-p15-2026-12-13-b3521f4c.tif",
+   "date": "2026-12-13",
+   "bytes": 4706856,
+   "sha256": "b3521f4c73c7d266e603f444c3f0c91e120b489e24fbabb5b6c7a336640d47a3"
+  },
+  {
+   "series": "1972-su",
+   "layer": "sheet-p16",
+   "fmt": "cog",
+   "name": "sfzoning-1972-su-sheet-p16-2026-12-13-da9b5765.tif",
+   "date": "2026-12-13",
+   "bytes": 10137870,
+   "sha256": "da9b57655c7c26b8188948f1eed1fbe75171a323e8a32c49e91a2150558d2ec1"
+  },
+  {
+   "series": "1975-height",
+   "layer": "sheet-p15",
+   "fmt": "cog",
+   "name": "sfzoning-1975-height-sheet-p15-2026-12-13-607ceb63.tif",
+   "date": "2026-12-13",
+   "bytes": 11016056,
+   "sha256": "607ceb63694f315816ccde638ca2342ad21c07e4b0034b7c3462cc93e4b82287"
+  },
+  {
+   "series": "1975-height",
+   "layer": "sheet-p16",
+   "fmt": "cog",
+   "name": "sfzoning-1975-height-sheet-p16-2026-12-13-c1744810.tif",
+   "date": "2026-12-13",
+   "bytes": 11716258,
+   "sha256": "c1744810236169934de3e2777ec4c53c4c84401fdbf34e30716cedcab8e5e2de"
+  },
+  {
+   "series": "1975-height",
+   "layer": "sheet-p17",
+   "fmt": "cog",
+   "name": "sfzoning-1975-height-sheet-p17-2026-12-13-bb329b46.tif",
+   "date": "2026-12-13",
+   "bytes": 9423164,
+   "sha256": "bb329b4611870f7616536f20d0f0ace06fb711d0689fadfec5e690b19f7d128d"
+  },
+  {
+   "series": "1975-height",
+   "layer": "sheet-p18",
+   "fmt": "cog",
+   "name": "sfzoning-1975-height-sheet-p18-2026-12-13-9a30ce32.tif",
+   "date": "2026-12-13",
+   "bytes": 4865372,
+   "sha256": "9a30ce32b1986268f306525dd9d0077621f4199bf3568bd607d4a4085e1b7c7b"
+  },
+  {
+   "series": "1975-height",
+   "layer": "sheet-p19",
+   "fmt": "cog",
+   "name": "sfzoning-1975-height-sheet-p19-2026-12-13-1b7c45f7.tif",
+   "date": "2026-12-13",
+   "bytes": 9482610,
+   "sha256": "1b7c45f7185629fcc7d2058900a03d8bc96f6758b0673a0cd2a57e62dcb19566"
+  },
+  {
+   "series": "1975-height",
+   "layer": "sheet-p20",
+   "fmt": "cog",
+   "name": "sfzoning-1975-height-sheet-p20-2026-12-13-5550ee44.tif",
+   "date": "2026-12-13",
+   "bytes": 11240357,
+   "sha256": "5550ee44b4d3b53100c1abefc5da02e969ec14b6b0f4c614b2466f390d96cb81"
+  },
+  {
+   "series": "1975-height",
+   "layer": "sheet-p21",
+   "fmt": "cog",
+   "name": "sfzoning-1975-height-sheet-p21-2026-12-13-436bdc83.tif",
+   "date": "2026-12-13",
+   "bytes": 12824323,
+   "sha256": "436bdc8316f9039338f8071fe8d5146cdd1e01cf8aba279a6692051f8f8d558c"
+  },
+  {
+   "series": "1975-height",
+   "layer": "sheet-p22",
+   "fmt": "cog",
+   "name": "sfzoning-1975-height-sheet-p22-2026-12-13-1454899f.tif",
+   "date": "2026-12-13",
+   "bytes": 9831567,
+   "sha256": "1454899f60af70462242ca8d6c4e7cb01c2644de7dc3881ef3d1203513cd9abc"
+  },
+  {
+   "series": "1975-height",
+   "layer": "sheet-p23",
+   "fmt": "cog",
+   "name": "sfzoning-1975-height-sheet-p23-2026-12-13-2c8fbe75.tif",
+   "date": "2026-12-13",
+   "bytes": 6152772,
+   "sha256": "2c8fbe754c79b5d093bbc6ba7c912bb4bcd0a590b10259b83da90c1402ff42d8"
+  },
+  {
+   "series": "1975-height",
+   "layer": "sheet-p24",
+   "fmt": "cog",
+   "name": "sfzoning-1975-height-sheet-p24-2026-12-13-f681a21a.tif",
+   "date": "2026-12-13",
+   "bytes": 11313901,
+   "sha256": "f681a21a123e84b9ad70f9a11854f256e4f2bb030afe5c4f647c0d02268427d5"
+  },
+  {
+   "series": "1975-height",
+   "layer": "sheet-p25",
+   "fmt": "cog",
+   "name": "sfzoning-1975-height-sheet-p25-2026-12-13-80a010e0.tif",
+   "date": "2026-12-13",
+   "bytes": 12227146,
+   "sha256": "80a010e02253c924c8d3f3f69f979213df93dd76e0904e286d357695677801ae"
+  },
+  {
+   "series": "1975-height",
+   "layer": "sheet-p26",
+   "fmt": "cog",
+   "name": "sfzoning-1975-height-sheet-p26-2026-12-13-e406e974.tif",
+   "date": "2026-12-13",
+   "bytes": 12109756,
+   "sha256": "e406e974e8c06a200b858d4ca552d261285c24d04e82c7f6a4377fe6c96317c4"
+  },
+  {
+   "series": "1975-height",
+   "layer": "sheet-p27",
+   "fmt": "cog",
+   "name": "sfzoning-1975-height-sheet-p27-2026-12-13-772b442b.tif",
+   "date": "2026-12-13",
+   "bytes": 8047171,
+   "sha256": "772b442bceee4ca8b5c7c7a4779dc011e9568f8a1e5b166088b83eaf1f6b1a55"
+  },
+  {
+   "series": "1975-su",
+   "layer": "sheet-p29",
+   "fmt": "cog",
+   "name": "sfzoning-1975-su-sheet-p29-2026-12-13-2b872506.tif",
+   "date": "2026-12-13",
+   "bytes": 4783144,
+   "sha256": "2b872506f854377b428f0052a977966b4745f6ee671f3ee21c50b31a22673845"
+  },
+  {
+   "series": "1975-su",
+   "layer": "sheet-p30",
+   "fmt": "cog",
+   "name": "sfzoning-1975-su-sheet-p30-2026-12-13-311f2968.tif",
+   "date": "2026-12-13",
+   "bytes": 10205339,
+   "sha256": "311f296832431d72e273cb8571f0a5b2cbe39b449d4d997873bddf5355087939"
+  },
+  {
+   "series": "1980-1990-height",
+   "layer": "sheet-p01",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-height-sheet-p01-2026-12-13-cc57a073.tif",
+   "date": "2026-12-13",
+   "bytes": 7069155,
+   "sha256": "cc57a0734fa33afa0616087e3ac2cba77a646e4ab020d75499d725bdd44da2e5"
+  },
+  {
+   "series": "1980-1990-height",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-height-sheet-p02-2026-12-13-1dac515d.tif",
+   "date": "2026-12-13",
+   "bytes": 6420863,
+   "sha256": "1dac515d97465a57d2748ceec8436620eb27f9eaf3818eb2387b03a70a5e1fa5"
+  },
+  {
+   "series": "1980-1990-height",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-height-sheet-p03-2026-12-13-405d87dd.tif",
+   "date": "2026-12-13",
+   "bytes": 5216709,
+   "sha256": "405d87ddfe24edc71692a32e5ca040ce84cf8527b405c127aed2be93c730264c"
+  },
+  {
+   "series": "1980-1990-height",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-height-sheet-p04-2026-12-13-a5f514fb.tif",
+   "date": "2026-12-13",
+   "bytes": 2638714,
+   "sha256": "a5f514fb5049465e47d819b95112565343ea0c50645a824b0c7c4a74e66e5fc6"
+  },
+  {
+   "series": "1980-1990-height",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-height-sheet-p05-2026-12-13-724a4447.tif",
+   "date": "2026-12-13",
+   "bytes": 5297120,
+   "sha256": "724a44475f37ef527722361e8d2836235045e35e223ae31fbce0932a8ac4f5fa"
+  },
+  {
+   "series": "1980-1990-height",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-height-sheet-p06-2026-12-13-b6d7ff57.tif",
+   "date": "2026-12-13",
+   "bytes": 5695951,
+   "sha256": "b6d7ff5798974538dff9ffcaba73be3ca5ccf13f75eeb4bc91a69cee742cbb55"
+  },
+  {
+   "series": "1980-1990-height",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-height-sheet-p07-2026-12-13-2e5df930.tif",
+   "date": "2026-12-13",
+   "bytes": 7210422,
+   "sha256": "2e5df9303e9ac611d997e2901eec569f3aca7bef7d00eb122ddcd0d3ae60931e"
+  },
+  {
+   "series": "1980-1990-height",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-height-sheet-p08-2026-12-13-a20360a4.tif",
+   "date": "2026-12-13",
+   "bytes": 5669232,
+   "sha256": "a20360a40ace0855bfec2dd47091cf8e25c529134c7c99fbea4b494a88729ae9"
+  },
+  {
+   "series": "1980-1990-height",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-height-sheet-p09-2026-12-13-d10b80da.tif",
+   "date": "2026-12-13",
+   "bytes": 4053468,
+   "sha256": "d10b80daf3e0b8985fb7b0f2dacb62312a587efd771ece1ef4ed188c81dc52a5"
+  },
+  {
+   "series": "1980-1990-height",
+   "layer": "sheet-p10",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-height-sheet-p10-2026-12-13-f6f0b7ca.tif",
+   "date": "2026-12-13",
+   "bytes": 6823655,
+   "sha256": "f6f0b7cae7e9091101c1699f6341f8be8a1591a49c713c5ef4a3e810fe412837"
+  },
+  {
+   "series": "1980-1990-height",
+   "layer": "sheet-p11",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-height-sheet-p11-2026-12-13-6a459246.tif",
+   "date": "2026-12-13",
+   "bytes": 6533994,
+   "sha256": "6a4592463d46e6226667a4821f0a2cd9bcf7a978f2b5638c89637a694a5c3fc6"
+  },
+  {
+   "series": "1980-1990-height",
+   "layer": "sheet-p12",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-height-sheet-p12-2026-12-13-6438f852.tif",
+   "date": "2026-12-13",
+   "bytes": 6976842,
+   "sha256": "6438f8520a84bc3638a5c5da7751d0c14899a28d6649b61987bdd29a5875469f"
+  },
+  {
+   "series": "1980-1990-height",
+   "layer": "sheet-p13",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-height-sheet-p13-2026-12-13-39b864f4.tif",
+   "date": "2026-12-13",
+   "bytes": 4530752,
+   "sha256": "39b864f4bb1b77a8a6c506340bdba3bc07430d771f6cad6185bf3c9f62282b18"
+  },
+  {
+   "series": "1980-1990-su",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-su-sheet-p02-2026-12-13-fa2dcdba.tif",
+   "date": "2026-12-13",
+   "bytes": 2665987,
+   "sha256": "fa2dcdba82ce24883d4a087d78bbdb0ee48da411c84fe8669b0b909229704415"
+  },
+  {
+   "series": "1980-1990-su",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-su-sheet-p03-2026-12-13-e61cae9b.tif",
+   "date": "2026-12-13",
+   "bytes": 5623518,
+   "sha256": "e61cae9b0abf3c93bd06b897edd8e11d5398464626ab77bd453ca965523c67a7"
+  },
+  {
+   "series": "1980-1990-su",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-su-sheet-p04-2026-12-13-7624e3dd.tif",
+   "date": "2026-12-13",
+   "bytes": 5874665,
+   "sha256": "7624e3ddbeb32e85e7009bc2ed6192817db4428c4597b54d8fc0682ed04e60b9"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "sheet-p01",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-zoning-sheet-p01-2026-12-13-55164a71.tif",
+   "date": "2026-12-13",
+   "bytes": 6838852,
+   "sha256": "55164a71ea956e03edaba9ae41cdf80c1d42990591504c5c8bcbab5f484818d9"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-zoning-sheet-p02-2026-12-13-a859a3e2.tif",
+   "date": "2026-12-13",
+   "bytes": 7926079,
+   "sha256": "a859a3e28aa27136df12a5f83e5228ddba9540255a7447c55a83d6e902e16dd8"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-zoning-sheet-p03-2026-12-13-3b096457.tif",
+   "date": "2026-12-13",
+   "bytes": 5943965,
+   "sha256": "3b09645752cf3e77ae8d99a9a5e1117d3643125321cfa7c8dc2ac38f5e569bfb"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-zoning-sheet-p04-2026-12-13-745a8a7c.tif",
+   "date": "2026-12-13",
+   "bytes": 3274408,
+   "sha256": "745a8a7cbbbba198891981d8aa75bd8643541e323faca47d8c3b1b4dfc503762"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-zoning-sheet-p05-2026-12-13-3a0be044.tif",
+   "date": "2026-12-13",
+   "bytes": 5668187,
+   "sha256": "3a0be044632d816628a96cdaca251d610ed64f4b33f22ae0c987243a9f6a7408"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-zoning-sheet-p06-2026-12-13-b63c0cf3.tif",
+   "date": "2026-12-13",
+   "bytes": 6289553,
+   "sha256": "b63c0cf333f59e1ecd2ec278c4a82391e957fa667acb4fe8f379bdb168abeb35"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-zoning-sheet-p07-2026-12-13-bfa7a61a.tif",
+   "date": "2026-12-13",
+   "bytes": 7532771,
+   "sha256": "bfa7a61ae4557884bdd4bde8d1dcb874a807ccc61f02a2cfc7265cbc4677d240"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-zoning-sheet-p08-2026-12-13-9ab19847.tif",
+   "date": "2026-12-13",
+   "bytes": 5954536,
+   "sha256": "9ab198476a5cf4e818394263f65f363d9e76815fe4bf80c04b3a8e53c1a2fe2b"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-zoning-sheet-p09-2026-12-13-b3a4a17a.tif",
+   "date": "2026-12-13",
+   "bytes": 2890543,
+   "sha256": "b3a4a17a6055a290b3d22747c912037d912f8a34a2e87a570314430e3adad013"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "sheet-p10",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-zoning-sheet-p10-2026-12-13-b0190be8.tif",
+   "date": "2026-12-13",
+   "bytes": 6625535,
+   "sha256": "b0190be899cb4dbf95114b14aa00f544f70d079a22c6cb0fbf3afdbd7476f983"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "sheet-p11",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-zoning-sheet-p11-2026-12-13-f5e28ace.tif",
+   "date": "2026-12-13",
+   "bytes": 6727041,
+   "sha256": "f5e28aced0b7534d4dab4837e866e4de45e6d973b09e5a91d730d45dcfd10d0c"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "sheet-p12",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-zoning-sheet-p12-2026-12-13-6a655192.tif",
+   "date": "2026-12-13",
+   "bytes": 6967432,
+   "sha256": "6a655192a0825ee0526f541199b8cb71e2e4f66a7cdd6f135bd738c108ca38d4"
+  },
+  {
+   "series": "1980-1990-zoning",
+   "layer": "sheet-p13",
+   "fmt": "cog",
+   "name": "sfzoning-1980-1990-zoning-sheet-p13-2026-12-13-f3882e7a.tif",
+   "date": "2026-12-13",
+   "bytes": 3803924,
+   "sha256": "f3882e7a43c99e63c4bb1ab9f67c49f4bd19d6f94de5bf1dbc84cac73e0cb958"
+  },
+  {
+   "series": "1980-height",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-1980-height-sheet-p03-2026-12-13-b2909204.tif",
+   "date": "2026-12-13",
+   "bytes": 8562447,
+   "sha256": "b2909204c9b42e6f4ecbf7a088cba78131f1d4cefff55ee559ea8787dba75a96"
+  },
+  {
+   "series": "1980-height",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-1980-height-sheet-p05-2026-12-13-46cc51ea.tif",
+   "date": "2026-12-13",
+   "bytes": 8941343,
+   "sha256": "46cc51eaaeb1eba03519e3916faf0ae44651dfb1ea76a91d87194c663afb4357"
+  },
+  {
+   "series": "1980-height",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-1980-height-sheet-p07-2026-12-13-006cd281.tif",
+   "date": "2026-12-13",
+   "bytes": 7318020,
+   "sha256": "006cd2814fe6697e531c74f28b66c5b52d6fa562b312b1a445b3494d4e7bcc99"
+  },
+  {
+   "series": "1980-height",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-1980-height-sheet-p09-2026-12-13-394be12d.tif",
+   "date": "2026-12-13",
+   "bytes": 3807011,
+   "sha256": "394be12df633a8bfa7a91c776d7df7af8b62802a72ea212e156490446c9bcc8e"
+  },
+  {
+   "series": "1980-height",
+   "layer": "sheet-p11",
+   "fmt": "cog",
+   "name": "sfzoning-1980-height-sheet-p11-2026-12-13-6f7d0cc3.tif",
+   "date": "2026-12-13",
+   "bytes": 7362903,
+   "sha256": "6f7d0cc3a0a7ff5b1eddda93471097ae5e68978a2596c180eba658ea81219a3f"
+  },
+  {
+   "series": "1980-height",
+   "layer": "sheet-p13",
+   "fmt": "cog",
+   "name": "sfzoning-1980-height-sheet-p13-2026-12-13-3b637266.tif",
+   "date": "2026-12-13",
+   "bytes": 8770242,
+   "sha256": "3b63726668a1f7efb90d6df5f7c6cbe5ef12af13c314942a069b8dfb764085e8"
+  },
+  {
+   "series": "1980-height",
+   "layer": "sheet-p15",
+   "fmt": "cog",
+   "name": "sfzoning-1980-height-sheet-p15-2026-12-13-de7e3616.tif",
+   "date": "2026-12-13",
+   "bytes": 9895482,
+   "sha256": "de7e3616b08487c67433401a8f3f04f21e88f629c0a8023e23c93a0af1b78f5c"
+  },
+  {
+   "series": "1980-height",
+   "layer": "sheet-p17",
+   "fmt": "cog",
+   "name": "sfzoning-1980-height-sheet-p17-2026-12-13-fdc4ee4d.tif",
+   "date": "2026-12-13",
+   "bytes": 7725033,
+   "sha256": "fdc4ee4dd815bf508a0db33bf185007d347026b7430e390276380d33656a1ce7"
+  },
+  {
+   "series": "1980-height",
+   "layer": "sheet-p20",
+   "fmt": "cog",
+   "name": "sfzoning-1980-height-sheet-p20-2026-12-13-b2a92c0e.tif",
+   "date": "2026-12-13",
+   "bytes": 5286617,
+   "sha256": "b2a92c0eaecfea5d746bc6cf7c72602aaf849172df55ec19ecf6347e3b5b838f"
+  },
+  {
+   "series": "1980-height",
+   "layer": "sheet-p22",
+   "fmt": "cog",
+   "name": "sfzoning-1980-height-sheet-p22-2026-12-13-c7325527.tif",
+   "date": "2026-12-13",
+   "bytes": 8894029,
+   "sha256": "c73255278cc3d2d9b94f2a2e9d097496cbc54d14b5d59f22136071a39c69ac93"
+  },
+  {
+   "series": "1980-height",
+   "layer": "sheet-p24",
+   "fmt": "cog",
+   "name": "sfzoning-1980-height-sheet-p24-2026-12-13-ea73e909.tif",
+   "date": "2026-12-13",
+   "bytes": 9516505,
+   "sha256": "ea73e9090f05d3a7716b14ae766206357f4804b1bfca982e40e522099b342141"
+  },
+  {
+   "series": "1980-height",
+   "layer": "sheet-p26",
+   "fmt": "cog",
+   "name": "sfzoning-1980-height-sheet-p26-2026-12-13-36e83b26.tif",
+   "date": "2026-12-13",
+   "bytes": 9501387,
+   "sha256": "36e83b26dcd7994ef1b2b152b042e6a9431dc4e26d3196c76dd2e98805b29556"
+  },
+  {
+   "series": "1980-height",
+   "layer": "sheet-p28",
+   "fmt": "cog",
+   "name": "sfzoning-1980-height-sheet-p28-2026-12-13-9249b0d1.tif",
+   "date": "2026-12-13",
+   "bytes": 6160262,
+   "sha256": "9249b0d1647efcf594d191bb04f2c65cc8f098b7524b8f93b81da1325f3855e0"
+  },
+  {
+   "series": "1980-su",
+   "layer": "sheet-p30",
+   "fmt": "cog",
+   "name": "sfzoning-1980-su-sheet-p30-2026-12-13-8d582263.tif",
+   "date": "2026-12-13",
+   "bytes": 3810494,
+   "sha256": "8d5822634557ad01a3465d66eed2519047a3b6c79125bcee7a21b281f9a1be09"
+  },
+  {
+   "series": "1980-su",
+   "layer": "sheet-p31",
+   "fmt": "cog",
+   "name": "sfzoning-1980-su-sheet-p31-2026-12-13-6a905b0f.tif",
+   "date": "2026-12-13",
+   "bytes": 7882911,
+   "sha256": "6a905b0f7ce8d78bbd041faf0a417d9e7a9f7b98f34eb42562568761c40e6b80"
+  },
+  {
+   "series": "1990-1996-height",
+   "layer": "sheet-p01",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-height-sheet-p01-2026-12-13-b447e0e4.tif",
+   "date": "2026-12-13",
+   "bytes": 6180805,
+   "sha256": "b447e0e405d24574dbb98c70e686030c99a3e94e4b75e71e19fa55aed9040418"
+  },
+  {
+   "series": "1990-1996-height",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-height-sheet-p02-2026-12-13-94a0273e.tif",
+   "date": "2026-12-13",
+   "bytes": 6375475,
+   "sha256": "94a0273ed800b3136c21cd8b35a134377e885c27ffd75c9a3d127163c0be49f5"
+  },
+  {
+   "series": "1990-1996-height",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-height-sheet-p03-2026-12-13-56006ea2.tif",
+   "date": "2026-12-13",
+   "bytes": 5131744,
+   "sha256": "56006ea269ca23832cd76c0de7ad90468ec901b272179b9630ef731201cef9d1"
+  },
+  {
+   "series": "1990-1996-height",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-height-sheet-p04-2026-12-13-30edcbe4.tif",
+   "date": "2026-12-13",
+   "bytes": 2667995,
+   "sha256": "30edcbe472718072d03d754f63c584e08608edfa9e32d2d1e925200b9b6e01d3"
+  },
+  {
+   "series": "1990-1996-height",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-height-sheet-p05-2026-12-13-6f69ba45.tif",
+   "date": "2026-12-13",
+   "bytes": 5398915,
+   "sha256": "6f69ba4501c7b3c2e4115cddc9b98197ac50cd69f5294a004b230ead58d734cb"
+  },
+  {
+   "series": "1990-1996-height",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-height-sheet-p06-2026-12-13-646a3ede.tif",
+   "date": "2026-12-13",
+   "bytes": 6517220,
+   "sha256": "646a3ede076beb3ef3facbc2d376db5500abb6d8ebb4ca807e90e81e954710b7"
+  },
+  {
+   "series": "1990-1996-height",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-height-sheet-p07-2026-12-13-f7908925.tif",
+   "date": "2026-12-13",
+   "bytes": 7284926,
+   "sha256": "f7908925f7d04465d42759ef4b66c77c2b3b62d2219f6dbfe495ea41d1686454"
+  },
+  {
+   "series": "1990-1996-height",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-height-sheet-p08-2026-12-13-dedf8a91.tif",
+   "date": "2026-12-13",
+   "bytes": 5702401,
+   "sha256": "dedf8a912117f815cf27ec9db62c1bbff9e1899f5266d465cec8acbfd94e5b2c"
+  },
+  {
+   "series": "1990-1996-height",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-height-sheet-p09-2026-12-13-280d405a.tif",
+   "date": "2026-12-13",
+   "bytes": 3791314,
+   "sha256": "280d405a6364fa994b6e347ca3542c705e4579a38992b1d7a25f977821ff087d"
+  },
+  {
+   "series": "1990-1996-height",
+   "layer": "sheet-p10",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-height-sheet-p10-2026-12-13-10f5171e.tif",
+   "date": "2026-12-13",
+   "bytes": 6456630,
+   "sha256": "10f5171eb351a0565a22fefba223434fa16c8647948f0eeb1f36141847031f44"
+  },
+  {
+   "series": "1990-1996-height",
+   "layer": "sheet-p11",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-height-sheet-p11-2026-12-13-057f91f1.tif",
+   "date": "2026-12-13",
+   "bytes": 7082347,
+   "sha256": "057f91f10134c37f71396a9f30fcdd259ec948daa4fcf9600d10060c38316a17"
+  },
+  {
+   "series": "1990-1996-height",
+   "layer": "sheet-p12",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-height-sheet-p12-2026-12-13-d155748c.tif",
+   "date": "2026-12-13",
+   "bytes": 7112914,
+   "sha256": "d155748c880a0eec4f92655641ccc522e5a6fce85c365f5211cbd924aa5d5dbc"
+  },
+  {
+   "series": "1990-1996-height",
+   "layer": "sheet-p13",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-height-sheet-p13-2026-12-13-f6539f6a.tif",
+   "date": "2026-12-13",
+   "bytes": 4600578,
+   "sha256": "f6539f6ac3e94f82e792f9b67f724ce849372a5df49f1be1da1694d95f383f78"
+  },
+  {
+   "series": "1990-1996-su",
+   "layer": "sheet-p01",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-su-sheet-p01-2026-12-13-91a21300.tif",
+   "date": "2026-12-13",
+   "bytes": 4842626,
+   "sha256": "91a213009ff75109314a5f778c5f1e2421f89acaeb86f9c10fc9f4ac9befe251"
+  },
+  {
+   "series": "1990-1996-su",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-su-sheet-p02-2026-12-13-446b3909.tif",
+   "date": "2026-12-13",
+   "bytes": 4965376,
+   "sha256": "446b3909f2b8b15e2836bf2c322c27c281871f61bb980e5b5ba3bf9c4f3655ad"
+  },
+  {
+   "series": "1990-1996-su",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-su-sheet-p03-2026-12-13-517062c9.tif",
+   "date": "2026-12-13",
+   "bytes": 4126481,
+   "sha256": "517062c912724a3588d8bedc19fa63ce83a280f95de8084008bcc0808fcdedf7"
+  },
+  {
+   "series": "1990-1996-su",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-su-sheet-p04-2026-12-13-0da7fd4c.tif",
+   "date": "2026-12-13",
+   "bytes": 2486941,
+   "sha256": "0da7fd4c4d3a9b53b16a94860dd27a7bb673af5f80f5ea15ba55874167d166e9"
+  },
+  {
+   "series": "1990-1996-su",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-su-sheet-p05-2026-12-13-3382709c.tif",
+   "date": "2026-12-13",
+   "bytes": 4540359,
+   "sha256": "3382709c60e44b9e193afa4efd6b51fb21b464fa7d6e3325c8e22bb68b30478b"
+  },
+  {
+   "series": "1990-1996-su",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-su-sheet-p06-2026-12-13-fef06537.tif",
+   "date": "2026-12-13",
+   "bytes": 5022371,
+   "sha256": "fef06537b0bf93994d72463cb5694d0b98f29269d6c82c6ef217f307b8a95e63"
+  },
+  {
+   "series": "1990-1996-su",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-su-sheet-p07-2026-12-13-1d364657.tif",
+   "date": "2026-12-13",
+   "bytes": 5432715,
+   "sha256": "1d364657ae234d0bc2d6a003747dbc8685493ed47ab6a286ccaf9a1771299967"
+  },
+  {
+   "series": "1990-1996-su",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-su-sheet-p08-2026-12-13-31dd055d.tif",
+   "date": "2026-12-13",
+   "bytes": 4798953,
+   "sha256": "31dd055d320a60a9a9ddac96626923cbd396ef02613d3d0f2db62744667edf6a"
+  },
+  {
+   "series": "1990-1996-su",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-su-sheet-p09-2026-12-13-64138b79.tif",
+   "date": "2026-12-13",
+   "bytes": 5591681,
+   "sha256": "64138b79db2ea1c98ee9138b3bb700e506fae359453c94bb796d18ba9796b30f"
+  },
+  {
+   "series": "1990-1996-su",
+   "layer": "sheet-p10",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-su-sheet-p10-2026-12-13-0f5d23f4.tif",
+   "date": "2026-12-13",
+   "bytes": 3009950,
+   "sha256": "0f5d23f42276ce5ae7b192349d875ec76409f717df4e6bb9f07c958428c23ef6"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "sheet-p22",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-zoning-sheet-p22-2026-12-13-c3d7debe.tif",
+   "date": "2026-12-13",
+   "bytes": 5185783,
+   "sha256": "c3d7debee220efd074e720bd5beaa95d639aab3530c74f24d81958ec21cc94ec"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "sheet-p23",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-zoning-sheet-p23-2026-12-13-01390520.tif",
+   "date": "2026-12-13",
+   "bytes": 6384620,
+   "sha256": "013905207f84489ef41353452d8649378e84d87929e682ab6319692c5f1dc6b5"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "sheet-p24",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-zoning-sheet-p24-2026-12-13-1b55d30c.tif",
+   "date": "2026-12-13",
+   "bytes": 4802396,
+   "sha256": "1b55d30caae80b2c5ad6b9c7416e23b1267255e444298f83f76e2a421b3e0516"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "sheet-p25",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-zoning-sheet-p25-2026-12-13-64f6963e.tif",
+   "date": "2026-12-13",
+   "bytes": 2939456,
+   "sha256": "64f6963e16e4902f0034dcdbc9fc932083f7e844756f34b13baeb3777ec6e031"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "sheet-p26",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-zoning-sheet-p26-2026-12-13-14500331.tif",
+   "date": "2026-12-13",
+   "bytes": 5083525,
+   "sha256": "145003317403b650c65326f31688f1d59777d379404f8c751cf1edc7c178d309"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "sheet-p27",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-zoning-sheet-p27-2026-12-13-0f90edae.tif",
+   "date": "2026-12-13",
+   "bytes": 6695474,
+   "sha256": "0f90edae415f63d1a1112ea3f5f085bd6cbe5166593aeca21dda7a588dd1b664"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "sheet-p28",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-zoning-sheet-p28-2026-12-13-34873ecb.tif",
+   "date": "2026-12-13",
+   "bytes": 5316361,
+   "sha256": "34873ecb18251a188176bc0db51b3ae2b9ffb1569969447caf4fe4a386161374"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "sheet-p29",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-zoning-sheet-p29-2026-12-13-f79fc7bb.tif",
+   "date": "2026-12-13",
+   "bytes": 2502988,
+   "sha256": "f79fc7bbb6c0d16c83a13f790bbaa5f6c69615a6027667281062f725d07b07f3"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "sheet-p30",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-zoning-sheet-p30-2026-12-13-d959de8b.tif",
+   "date": "2026-12-13",
+   "bytes": 5937199,
+   "sha256": "d959de8b495ad77ff6ca83df8febc1efa8a645b72d9284f85a4cb4a39dd53c18"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "sheet-p31",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-zoning-sheet-p31-2026-12-13-19dfe6f7.tif",
+   "date": "2026-12-13",
+   "bytes": 6508181,
+   "sha256": "19dfe6f72826bc01bc6833dde45a476f1d8a329d257c76a5f25b4f0f28130cdc"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "sheet-p32",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-zoning-sheet-p32-2026-12-13-ab252a5b.tif",
+   "date": "2026-12-13",
+   "bytes": 6166412,
+   "sha256": "ab252a5bda28435c190511a6aac5bef5d8708bfb6ff198531bebaa82d0e8e086"
+  },
+  {
+   "series": "1990-1996-zoning",
+   "layer": "sheet-p33",
+   "fmt": "cog",
+   "name": "sfzoning-1990-1996-zoning-sheet-p33-2026-12-13-fe94ad6c.tif",
+   "date": "2026-12-13",
+   "bytes": 3405696,
+   "sha256": "fe94ad6c587c5df3365d50936fc6329476d23586b80839988c1858cedcf49adb"
+  },
+  {
+   "series": "1996-2000-cz",
+   "layer": "sheet-p20",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-cz-sheet-p20-2026-12-13-7ac2fd4b.tif",
+   "date": "2026-12-13",
+   "bytes": 5288178,
+   "sha256": "7ac2fd4bcd54ce3005579dafcd8c416abee7ee6c203ab324a1ff4a6479ac08d0"
+  },
+  {
+   "series": "1996-2000-cz",
+   "layer": "sheet-p21",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-cz-sheet-p21-2026-12-13-204ae029.tif",
+   "date": "2026-12-13",
+   "bytes": 7388696,
+   "sha256": "204ae0294553b178a5440ec3ca2f567ee5c0f0b7b435f7357371ac6547b9559a"
+  },
+  {
+   "series": "1996-2000-cz",
+   "layer": "sheet-p22",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-cz-sheet-p22-2026-12-13-03c6903b.tif",
+   "date": "2026-12-13",
+   "bytes": 8132148,
+   "sha256": "03c6903b5bfe083d99f8f850775526db8eeecaa0a2504198f1c682695c732c46"
+  },
+  {
+   "series": "1996-2000-height",
+   "layer": "sheet-p01",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-height-sheet-p01-2026-12-13-abe215de.tif",
+   "date": "2026-12-13",
+   "bytes": 6141819,
+   "sha256": "abe215de160878e774e60d3d7239f4c27cd243bccdc208b54467ef406a5cd719"
+  },
+  {
+   "series": "1996-2000-height",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-height-sheet-p02-2026-12-13-2181f307.tif",
+   "date": "2026-12-13",
+   "bytes": 6451586,
+   "sha256": "2181f3071e813687b26fff023330848bc6ca39193050413b63897070ec0a578e"
+  },
+  {
+   "series": "1996-2000-height",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-height-sheet-p03-2026-12-13-7885651c.tif",
+   "date": "2026-12-13",
+   "bytes": 5077677,
+   "sha256": "7885651c168820a9d22ef5d6b67b366dcfc5d96be0c7d76b4a1be21d36f7354f"
+  },
+  {
+   "series": "1996-2000-height",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-height-sheet-p04-2026-12-13-64341e84.tif",
+   "date": "2026-12-13",
+   "bytes": 2635962,
+   "sha256": "64341e846eb3c48782c0bbed43aaf1e7f58f9234fd0a846840e0af1ccbbec220"
+  },
+  {
+   "series": "1996-2000-height",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-height-sheet-p05-2026-12-13-aedfc932.tif",
+   "date": "2026-12-13",
+   "bytes": 5366723,
+   "sha256": "aedfc9324c946a07249d9a4169fcf36c640b330644665a34a48b7b99e8e496c3"
+  },
+  {
+   "series": "1996-2000-height",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-height-sheet-p06-2026-12-13-8692b7aa.tif",
+   "date": "2026-12-13",
+   "bytes": 6544250,
+   "sha256": "8692b7aa089c180ab4800540a98f40d20c17067226e25c4b28d21fe0e05b9214"
+  },
+  {
+   "series": "1996-2000-height",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-height-sheet-p07-2026-12-13-2a4527cf.tif",
+   "date": "2026-12-13",
+   "bytes": 7252580,
+   "sha256": "2a4527cf9ace6b79015291851bd2127115dfc1350f1f57aa7df33b3af9ebd921"
+  },
+  {
+   "series": "1996-2000-height",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-height-sheet-p08-2026-12-13-b2d07aa1.tif",
+   "date": "2026-12-13",
+   "bytes": 5872030,
+   "sha256": "b2d07aa14b0140cb01eeb2c232408ba191cc76043298538da4b02dc6b0db77e8"
+  },
+  {
+   "series": "1996-2000-height",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-height-sheet-p09-2026-12-13-ad45072a.tif",
+   "date": "2026-12-13",
+   "bytes": 3740675,
+   "sha256": "ad45072a7b495e1f3047fadd11fbcf924d7229c23be5a3029ba3b232ddc9c8e9"
+  },
+  {
+   "series": "1996-2000-height",
+   "layer": "sheet-p10",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-height-sheet-p10-2026-12-13-8824e5e6.tif",
+   "date": "2026-12-13",
+   "bytes": 6712134,
+   "sha256": "8824e5e69c8da36135b17f4f360359604e12b42005c8e280981ed99170588111"
+  },
+  {
+   "series": "1996-2000-height",
+   "layer": "sheet-p11",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-height-sheet-p11-2026-12-13-bf274532.tif",
+   "date": "2026-12-13",
+   "bytes": 7061137,
+   "sha256": "bf27453256c3f772701e3f1dd0a3464f1b3e6fb8608bd2e756661fdda0a3d9ff"
+  },
+  {
+   "series": "1996-2000-height",
+   "layer": "sheet-p12",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-height-sheet-p12-2026-12-13-4e144ca6.tif",
+   "date": "2026-12-13",
+   "bytes": 7192210,
+   "sha256": "4e144ca6335024cf92cc616900946a8df78eadad902a0f952c916fa8752428d5"
+  },
+  {
+   "series": "1996-2000-height",
+   "layer": "sheet-p13",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-height-sheet-p13-2026-12-13-83a21009.tif",
+   "date": "2026-12-13",
+   "bytes": 4416735,
+   "sha256": "83a21009c24711e8d72e375dd87ff6e4e4acae9282c89a1c725a3fc8f6af448c"
+  },
+  {
+   "series": "1996-2000-pd",
+   "layer": "sheet-p17",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-pd-sheet-p17-2026-12-13-22527c1c.tif",
+   "date": "2026-12-13",
+   "bytes": 4561140,
+   "sha256": "22527c1ce4507a075d4acb4aaa844c2f1db4239bc6f776e2b7bbd543f34ca27b"
+  },
+  {
+   "series": "1996-2000-pd",
+   "layer": "sheet-p18",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-pd-sheet-p18-2026-12-13-a9575901.tif",
+   "date": "2026-12-13",
+   "bytes": 5065582,
+   "sha256": "a957590165497b4007b9867b5a3c4c9a3bb17186adb48808eb58cc748973bfac"
+  },
+  {
+   "series": "1996-2000-pd",
+   "layer": "sheet-p19",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-pd-sheet-p19-2026-12-13-b0d62551.tif",
+   "date": "2026-12-13",
+   "bytes": 5437364,
+   "sha256": "b0d62551df7c5597d208b4133959320a3c6d8811f112cf5bd737a05817bb9b27"
+  },
+  {
+   "series": "1996-2000-su",
+   "layer": "sheet-p01",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-su-sheet-p01-2026-12-13-44c96714.tif",
+   "date": "2026-12-13",
+   "bytes": 4857751,
+   "sha256": "44c9671411e3d6cde98c8860d1473f4647fce5664369b4b9543e3477c976656e"
+  },
+  {
+   "series": "1996-2000-su",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-su-sheet-p02-2026-12-13-29310dad.tif",
+   "date": "2026-12-13",
+   "bytes": 5247758,
+   "sha256": "29310dad994b792ea9587a9a706a3fa7d772b3a658dcb8c93f953a722de5a841"
+  },
+  {
+   "series": "1996-2000-su",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-su-sheet-p03-2026-12-13-0ae76024.tif",
+   "date": "2026-12-13",
+   "bytes": 4107028,
+   "sha256": "0ae76024ad724c55185bac604d8ee6464f531436b7bb240fd4c9dde8ac1a7a97"
+  },
+  {
+   "series": "1996-2000-su",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-su-sheet-p04-2026-12-13-10953e3e.tif",
+   "date": "2026-12-13",
+   "bytes": 2519770,
+   "sha256": "10953e3e79041dc11a8d2677e9409a5d8546638537c56773910d91c779ee5e33"
+  },
+  {
+   "series": "1996-2000-su",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-su-sheet-p05-2026-12-13-f25f26d6.tif",
+   "date": "2026-12-13",
+   "bytes": 4500202,
+   "sha256": "f25f26d67bcc8a58b7135c213e6121e2763b6e8386c9ebfceb9a9f2d03f18443"
+  },
+  {
+   "series": "1996-2000-su",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-su-sheet-p06-2026-12-13-18077920.tif",
+   "date": "2026-12-13",
+   "bytes": 4999362,
+   "sha256": "18077920f8c26e7ade27a4d00ff26c01654b67301f604057ef43a9a1e0f2a1ef"
+  },
+  {
+   "series": "1996-2000-su",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-su-sheet-p07-2026-12-13-d9670788.tif",
+   "date": "2026-12-13",
+   "bytes": 5587925,
+   "sha256": "d96707883bdd21e7538cdafb99c8c65e17e2c367f1eed5300d385ab5d8b9041a"
+  },
+  {
+   "series": "1996-2000-su",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-su-sheet-p08-2026-12-13-67cfd34a.tif",
+   "date": "2026-12-13",
+   "bytes": 4843238,
+   "sha256": "67cfd34a0276677347839ac3f4b44e1ec45c4786e23214c8f05db0f5db19fabb"
+  },
+  {
+   "series": "1996-2000-su",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-su-sheet-p09-2026-12-13-e8d1c47d.tif",
+   "date": "2026-12-13",
+   "bytes": 2363994,
+   "sha256": "e8d1c47da3c3a9b554188f8e861c7acd1cf28ca93b82fbe3a9b148d9c7726dab"
+  },
+  {
+   "series": "1996-2000-su",
+   "layer": "sheet-p11",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-su-sheet-p11-2026-12-13-4fa88097.tif",
+   "date": "2026-12-13",
+   "bytes": 5434292,
+   "sha256": "4fa8809754c3942135f15d5052244b74406a017806208ee70f18d454f2c597c4"
+  },
+  {
+   "series": "1996-2000-su",
+   "layer": "sheet-p12",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-su-sheet-p12-2026-12-13-b3173fff.tif",
+   "date": "2026-12-13",
+   "bytes": 6236233,
+   "sha256": "b3173fffc102d6e72e32d7569c3c19c19271d1c38e8f15e6f1cd0b8530053896"
+  },
+  {
+   "series": "1996-2000-su",
+   "layer": "sheet-p13",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-su-sheet-p13-2026-12-13-895d4c8f.tif",
+   "date": "2026-12-13",
+   "bytes": 5840345,
+   "sha256": "895d4c8ff5d24336f0f25c43f5b94ed7182d69d621ad60edd296733a4de3d6b2"
+  },
+  {
+   "series": "1996-2000-su",
+   "layer": "sheet-p14",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-su-sheet-p14-2026-12-13-ebfe0d66.tif",
+   "date": "2026-12-13",
+   "bytes": 3024650,
+   "sha256": "ebfe0d668b17640560a72b3de523aabcf63565bee288f5eb9b8da7e371af71e7"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "sheet-p25",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-zoning-sheet-p25-2026-12-13-4b4d43fd.tif",
+   "date": "2026-12-13",
+   "bytes": 5276125,
+   "sha256": "4b4d43fd74769f799eba952fdffd2a4a3da5e15ae89bb607e974ffbb0f86f1cb"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "sheet-p26",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-zoning-sheet-p26-2026-12-13-3226bb7a.tif",
+   "date": "2026-12-13",
+   "bytes": 6455759,
+   "sha256": "3226bb7a2a9ac51914318d189ff631403e9292d30f93e507d262da160941594e"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "sheet-p27",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-zoning-sheet-p27-2026-12-13-c8952d5c.tif",
+   "date": "2026-12-13",
+   "bytes": 4763773,
+   "sha256": "c8952d5c3b0fbd39b2c64efe4ea6f35edc0f57d20b86b8abb91181bdeb516731"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "sheet-p28",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-zoning-sheet-p28-2026-12-13-6e859b63.tif",
+   "date": "2026-12-13",
+   "bytes": 2949704,
+   "sha256": "6e859b63f16f5881da88737987d8dacdaa26ffbbb3d89da2de7b0c4a971f0dd7"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "sheet-p29",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-zoning-sheet-p29-2026-12-13-ec50a065.tif",
+   "date": "2026-12-13",
+   "bytes": 5088166,
+   "sha256": "ec50a065dae8421506eaca546222858f6792aad3785077bb3bda7f994229aab4"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "sheet-p30",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-zoning-sheet-p30-2026-12-13-95ad6db5.tif",
+   "date": "2026-12-13",
+   "bytes": 5573060,
+   "sha256": "95ad6db516f74f5f6933078ab64ba8b36cc24d6a436605ac8209421042bdcfe6"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "sheet-p31",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-zoning-sheet-p31-2026-12-13-83b2074f.tif",
+   "date": "2026-12-13",
+   "bytes": 6730897,
+   "sha256": "83b2074f08d5029a14a29f1f49f97d03169b09545ac59d300f94bb65137eed2d"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "sheet-p32",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-zoning-sheet-p32-2026-12-13-e3e21da9.tif",
+   "date": "2026-12-13",
+   "bytes": 5546282,
+   "sha256": "e3e21da9ba03b83770d5bd5f4991bbfa2bbf44cdc57699118345ba166b4e1130"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "sheet-p33",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-zoning-sheet-p33-2026-12-13-fd28b18c.tif",
+   "date": "2026-12-13",
+   "bytes": 2548858,
+   "sha256": "fd28b18cf1770276f98ff28778dc629719535773b8ccabec65cd06e90574d906"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "sheet-p34",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-zoning-sheet-p34-2026-12-13-886e81b8.tif",
+   "date": "2026-12-13",
+   "bytes": 5941321,
+   "sha256": "886e81b84ca33c5b00d5fbcf15958233389b2e6d1c870164ba7d85f9f01f5715"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "sheet-p35",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-zoning-sheet-p35-2026-12-13-c18daa38.tif",
+   "date": "2026-12-13",
+   "bytes": 6630392,
+   "sha256": "c18daa38aa5c0c011355dd07617835080fd87b2e831ddb4933763def82ec3c7e"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "sheet-p36",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-zoning-sheet-p36-2026-12-13-a9233d9c.tif",
+   "date": "2026-12-13",
+   "bytes": 6206425,
+   "sha256": "a9233d9cb7a36f02fef96ea8a6f9f7a2877221d6f73126804299db01e8c70a0c"
+  },
+  {
+   "series": "1996-2000-zoning",
+   "layer": "sheet-p37",
+   "fmt": "cog",
+   "name": "sfzoning-1996-2000-zoning-sheet-p37-2026-12-13-a40fbec8.tif",
+   "date": "2026-12-13",
+   "bytes": 3195307,
+   "sha256": "a40fbec865f9e790fd96b38d93d26382a2f92d49e7258ea8b2b4cfe2aa9ed8b5"
+  },
+  {
+   "series": "2000-digital-cz",
+   "layer": "sheet-p19",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-cz-sheet-p19-2026-12-13-49220d74.tif",
+   "date": "2026-12-13",
+   "bytes": 5596706,
+   "sha256": "49220d74cac733aa9ac1735191b4fd2713d180572f44c74d25d5dbb46775330c"
+  },
+  {
+   "series": "2000-digital-cz",
+   "layer": "sheet-p20",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-cz-sheet-p20-2026-12-13-5a7b40bd.tif",
+   "date": "2026-12-13",
+   "bytes": 7413432,
+   "sha256": "5a7b40bd3fec04b4e90175a6aede86429d5e6b71b8edc11601581088db67e941"
+  },
+  {
+   "series": "2000-digital-cz",
+   "layer": "sheet-p21",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-cz-sheet-p21-2026-12-13-6338b822.tif",
+   "date": "2026-12-13",
+   "bytes": 8376996,
+   "sha256": "6338b82244ef966dc09f84f94793f8f2addcbd2ec7e940af5d81e692ba2588ff"
+  },
+  {
+   "series": "2000-digital-height",
+   "layer": "sheet-p01",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-height-sheet-p01-2026-12-13-9bdcf3be.tif",
+   "date": "2026-12-13",
+   "bytes": 5900716,
+   "sha256": "9bdcf3bebfb73487ed87b871867839545587737e82f446633ecf57eccc9e4018"
+  },
+  {
+   "series": "2000-digital-height",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-height-sheet-p02-2026-12-13-5353fb35.tif",
+   "date": "2026-12-13",
+   "bytes": 6021447,
+   "sha256": "5353fb35ebf6f5c6518f21c3b3c9950e6fea2f1334cc65841063ceae5a9e5973"
+  },
+  {
+   "series": "2000-digital-height",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-height-sheet-p03-2026-12-13-a7c9afad.tif",
+   "date": "2026-12-13",
+   "bytes": 4796783,
+   "sha256": "a7c9afad185a77a03717491ea94f4983d1f575d488f2bd1ca5a4c8a5fc610e4c"
+  },
+  {
+   "series": "2000-digital-height",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-height-sheet-p04-2026-12-13-c5a56c9a.tif",
+   "date": "2026-12-13",
+   "bytes": 2505857,
+   "sha256": "c5a56c9afb30e19c087bf415c6007c3b69d48204d50d298a048c8f1e78d35c1f"
+  },
+  {
+   "series": "2000-digital-height",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-height-sheet-p05-2026-12-13-b0dc9e23.tif",
+   "date": "2026-12-13",
+   "bytes": 5004188,
+   "sha256": "b0dc9e2347ab5189914f1ce6ff447d8bf0454f97b1ddd6e3fc5423d812b9ca27"
+  },
+  {
+   "series": "2000-digital-height",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-height-sheet-p06-2026-12-13-6cbdf535.tif",
+   "date": "2026-12-13",
+   "bytes": 6108309,
+   "sha256": "6cbdf53577c596e1774ef4772a113613ba8fc8b3e7be7c7c3eca2fc284051c47"
+  },
+  {
+   "series": "2000-digital-height",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-height-sheet-p07-2026-12-13-0180f0a9.tif",
+   "date": "2026-12-13",
+   "bytes": 6716256,
+   "sha256": "0180f0a9bbefc9c46f510cdfcce7c4e590303a8d82cc82843eb25acc5bfcb4ed"
+  },
+  {
+   "series": "2000-digital-height",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-height-sheet-p08-2026-12-13-d108bb06.tif",
+   "date": "2026-12-13",
+   "bytes": 4973115,
+   "sha256": "d108bb0659f6a3475a71f9ed3d62d0cf1b6a5ddcbb1de0b14438f386a7032c18"
+  },
+  {
+   "series": "2000-digital-height",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-height-sheet-p09-2026-12-13-f5b53f8b.tif",
+   "date": "2026-12-13",
+   "bytes": 3490237,
+   "sha256": "f5b53f8ba96918d4ae93b9eaf6558a10b39268bcde4dacf5bd70920fbd9e3ce9"
+  },
+  {
+   "series": "2000-digital-height",
+   "layer": "sheet-p10",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-height-sheet-p10-2026-12-13-cd085c4f.tif",
+   "date": "2026-12-13",
+   "bytes": 6239564,
+   "sha256": "cd085c4f857de2fe8c9406f1198326776c74d8e37eda2b8efa400a6f9f0ee045"
+  },
+  {
+   "series": "2000-digital-height",
+   "layer": "sheet-p11",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-height-sheet-p11-2026-12-13-9586bfe6.tif",
+   "date": "2026-12-13",
+   "bytes": 6910229,
+   "sha256": "9586bfe62984e421b4ef9aa5eb0619056c4d6a18c64c61ca566486f818ab924d"
+  },
+  {
+   "series": "2000-digital-height",
+   "layer": "sheet-p12",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-height-sheet-p12-2026-12-13-a05fa13a.tif",
+   "date": "2026-12-13",
+   "bytes": 6677786,
+   "sha256": "a05fa13a0b5326b093462bf5fe0a5b1392bd67694653a6db905583dbc1736181"
+  },
+  {
+   "series": "2000-digital-height",
+   "layer": "sheet-p13",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-height-sheet-p13-2026-12-13-7373f19f.tif",
+   "date": "2026-12-13",
+   "bytes": 4293088,
+   "sha256": "7373f19fbc1bc03bb18a5c8bc2a85a19091c7e76402fca8490254e1154da802a"
+  },
+  {
+   "series": "2000-digital-pd",
+   "layer": "sheet-p16",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-pd-sheet-p16-2026-12-13-ebcd3b2e.tif",
+   "date": "2026-12-13",
+   "bytes": 4421785,
+   "sha256": "ebcd3b2e94002351f663301abd131351687e9743fe4b79de00d505ea8c400284"
+  },
+  {
+   "series": "2000-digital-pd",
+   "layer": "sheet-p17",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-pd-sheet-p17-2026-12-13-f344c208.tif",
+   "date": "2026-12-13",
+   "bytes": 4988510,
+   "sha256": "f344c2081bc4b5fe54f1c194ce815a005b12b8807ede8d31e4b689aaa1d9f26c"
+  },
+  {
+   "series": "2000-digital-pd",
+   "layer": "sheet-p18",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-pd-sheet-p18-2026-12-13-88f399be.tif",
+   "date": "2026-12-13",
+   "bytes": 5363485,
+   "sha256": "88f399be9393cf2d20512e73b337227f19c7dfa51579bff4ffb00f265bc002da"
+  },
+  {
+   "series": "2000-digital-su",
+   "layer": "sheet-p01",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-su-sheet-p01-2026-12-13-680d6c99.tif",
+   "date": "2026-12-13",
+   "bytes": 4799179,
+   "sha256": "680d6c99788f4aefec12b34934ba7059a67420a2f6b8a143bded75a76cd1fb82"
+  },
+  {
+   "series": "2000-digital-su",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-su-sheet-p02-2026-12-13-496fd983.tif",
+   "date": "2026-12-13",
+   "bytes": 4903845,
+   "sha256": "496fd983cf755ded8e97d1dfd06a0394695988f6d2875c0c1df1d19657895b83"
+  },
+  {
+   "series": "2000-digital-su",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-su-sheet-p03-2026-12-13-591c8434.tif",
+   "date": "2026-12-13",
+   "bytes": 4095870,
+   "sha256": "591c84342bbf23a68704e8f3cc6cc2966ecb88248e04623c0448587ca04fab0d"
+  },
+  {
+   "series": "2000-digital-su",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-su-sheet-p04-2026-12-13-84fc7382.tif",
+   "date": "2026-12-13",
+   "bytes": 2516678,
+   "sha256": "84fc73829b1254f5fd4e4df07b5e3809dc7e19f5e9338cc780e900f3ec2030fc"
+  },
+  {
+   "series": "2000-digital-su",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-su-sheet-p05-2026-12-13-b70d0084.tif",
+   "date": "2026-12-13",
+   "bytes": 4566334,
+   "sha256": "b70d0084de6a552b6753bbe1e1544b435bb426a1815baebe7f68841b8c5be618"
+  },
+  {
+   "series": "2000-digital-su",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-su-sheet-p06-2026-12-13-68f03be7.tif",
+   "date": "2026-12-13",
+   "bytes": 4979043,
+   "sha256": "68f03be7558d6c10150eb26410dc60a51a8cbcc00fd4ada54ce6f5cbb76120f0"
+  },
+  {
+   "series": "2000-digital-su",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-su-sheet-p07-2026-12-13-2c87c28a.tif",
+   "date": "2026-12-13",
+   "bytes": 5493843,
+   "sha256": "2c87c28a1bb5e2b2a06efe9b771427d5ce2d9706c87f7a4e760fbe207b4c9d21"
+  },
+  {
+   "series": "2000-digital-su",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-su-sheet-p08-2026-12-13-e3b64e87.tif",
+   "date": "2026-12-13",
+   "bytes": 4810076,
+   "sha256": "e3b64e87095c47d001bdde58703af3388e8d2aaf6532d2a74137a009288b929e"
+  },
+  {
+   "series": "2000-digital-su",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-su-sheet-p09-2026-12-13-6237d358.tif",
+   "date": "2026-12-13",
+   "bytes": 2354772,
+   "sha256": "6237d358a5109ca57b291a97c60028249b382da11c401108361677730fe9cbe9"
+  },
+  {
+   "series": "2000-digital-su",
+   "layer": "sheet-p10",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-su-sheet-p10-2026-12-13-5cb882fe.tif",
+   "date": "2026-12-13",
+   "bytes": 5410819,
+   "sha256": "5cb882fe45fe6f7ce1c3e014856b746210b71c3b8c2c22c8720c70ed6fcec026"
+  },
+  {
+   "series": "2000-digital-su",
+   "layer": "sheet-p11",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-su-sheet-p11-2026-12-13-124def20.tif",
+   "date": "2026-12-13",
+   "bytes": 6119454,
+   "sha256": "124def2093ae385698da40366d4c14486076905cc7c535c1028de171b9ec67cd"
+  },
+  {
+   "series": "2000-digital-su",
+   "layer": "sheet-p12",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-su-sheet-p12-2026-12-13-d130329e.tif",
+   "date": "2026-12-13",
+   "bytes": 5776114,
+   "sha256": "d130329eaa64874fd8370d972834b4b9520862501bf32e0200872f0c57166a67"
+  },
+  {
+   "series": "2000-digital-su",
+   "layer": "sheet-p13",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-su-sheet-p13-2026-12-13-f50afde4.tif",
+   "date": "2026-12-13",
+   "bytes": 3087821,
+   "sha256": "f50afde489a539182085cd7f1739d62fd353fc8d70929f89d92001730f5b2742"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "sheet-p01",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-zoning-sheet-p01-2026-12-13-5dbf1689.tif",
+   "date": "2026-12-13",
+   "bytes": 5278073,
+   "sha256": "5dbf16899b4bc8879028bf97f1cb756b2d776481b27de2e74393bcd2880a0a9b"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "sheet-p02",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-zoning-sheet-p02-2026-12-13-cadd2167.tif",
+   "date": "2026-12-13",
+   "bytes": 6367642,
+   "sha256": "cadd2167b42a4a11466ce2e13a2d204a41903d6832018e0351a7fa443a906fc4"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "sheet-p03",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-zoning-sheet-p03-2026-12-13-f3b3de30.tif",
+   "date": "2026-12-13",
+   "bytes": 4822191,
+   "sha256": "f3b3de300318651c5d7e949f7bae18d1b6900724fb6330b56d39ca2bec188ffc"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "sheet-p04",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-zoning-sheet-p04-2026-12-13-c20c8db0.tif",
+   "date": "2026-12-13",
+   "bytes": 2917641,
+   "sha256": "c20c8db02c1f362ea05dc57087d2eab9352e6e84f0371cb496906a07a81497f0"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "sheet-p05",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-zoning-sheet-p05-2026-12-13-dbf7d6bf.tif",
+   "date": "2026-12-13",
+   "bytes": 5120957,
+   "sha256": "dbf7d6bfd2bc9f9c3a6a7fa3f5488943aea20e4ff55a8afea758abb02d50f43b"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "sheet-p06",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-zoning-sheet-p06-2026-12-13-8038e566.tif",
+   "date": "2026-12-13",
+   "bytes": 5560283,
+   "sha256": "8038e566d53a2fa4e629869176460baf7e9a69c10ca7c3dd8b05d7bc07ceac04"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "sheet-p07",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-zoning-sheet-p07-2026-12-13-1d1e4ef9.tif",
+   "date": "2026-12-13",
+   "bytes": 6771183,
+   "sha256": "1d1e4ef9f09b25b31d944fca50ac85e44554641e27166d819cb9a410bf2d2445"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "sheet-p08",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-zoning-sheet-p08-2026-12-13-06ec2154.tif",
+   "date": "2026-12-13",
+   "bytes": 5327250,
+   "sha256": "06ec2154d6903068853200390b9f12e6dfd3b072664112ce14939f8c97337415"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "sheet-p09",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-zoning-sheet-p09-2026-12-13-40ec0bb1.tif",
+   "date": "2026-12-13",
+   "bytes": 2632932,
+   "sha256": "40ec0bb15e8dfac172baf31d0cdac4b8a50b30856a899e61f8a456b8fa2da9b5"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "sheet-p10",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-zoning-sheet-p10-2026-12-13-687a5e7d.tif",
+   "date": "2026-12-13",
+   "bytes": 5966576,
+   "sha256": "687a5e7d4f86f4d451600de9c19c47cc3c9dc41ba1e209d79bb057385275020e"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "sheet-p11",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-zoning-sheet-p11-2026-12-13-4c0f9641.tif",
+   "date": "2026-12-13",
+   "bytes": 6642204,
+   "sha256": "4c0f96415c6ba48487e0d266c308a4e4a73e6bedfca0029b337e52a8c7ada314"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "sheet-p12",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-zoning-sheet-p12-2026-12-13-7e7bb82d.tif",
+   "date": "2026-12-13",
+   "bytes": 6226719,
+   "sha256": "7e7bb82d95d67c03a366d97c822d2c86594593518ab01f4ef1c3250fd865d55b"
+  },
+  {
+   "series": "2000-digital-zoning",
+   "layer": "sheet-p13",
+   "fmt": "cog",
+   "name": "sfzoning-2000-digital-zoning-sheet-p13-2026-12-13-00434a38.tif",
+   "date": "2026-12-13",
+   "bytes": 3391141,
+   "sha256": "00434a38c038ac8acebb7e0d07281e0cc776831779bc5967e0a97337db8c273a"
   }
  ]
 }
