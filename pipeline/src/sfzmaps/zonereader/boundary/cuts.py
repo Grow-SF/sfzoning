@@ -266,9 +266,10 @@ def project_cuts_to_sheets(world: dict[str, np.ndarray], series: str = paths.SER
         finite = np.isfinite(p0).all(axis=1) & np.isfinite(p1).all(axis=1)
 
         def inside_keep(pts: np.ndarray) -> np.ndarray:
-            xi = np.rint(pts[:, 0]).astype(np.int64)
-            yi = np.rint(pts[:, 1]).astype(np.int64)
-            ok = (xi >= 0) & (xi < pw) & (yi >= 0) & (yi < ph)
+            pts_safe = np.where(finite[:, None], pts, 0.0)
+            xi = np.rint(pts_safe[:, 0]).astype(np.int64)
+            yi = np.rint(pts_safe[:, 1]).astype(np.int64)
+            ok = finite & (xi >= 0) & (xi < pw) & (yi >= 0) & (yi < ph)
             return ok & keep_inner[np.clip(yi, 0, ph - 1), np.clip(xi, 0, pw - 1)]
 
         ok = finite & inside_keep(p0) & inside_keep(p1) & inside_keep(pm)

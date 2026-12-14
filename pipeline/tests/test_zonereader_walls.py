@@ -67,22 +67,23 @@ def test_padded_cut_log_chance_matches_exact_formula_and_keeps_finite_gradients(
     assert logits.grad[0, 0, 0, 3].abs().item() > 0.0  # extreme -20 logit still receives gradient
 
 
-def test_boundary_net_checkpoint_roundtrip_and_read_page_masking(tmp_path):
+def test_boundary_net_checkpoint_roundtrip_and_read_page_tiling_and_padding(tmp_path):
     torch.manual_seed(0)
     net = model.BoundaryNet(in_channels=3, width=8)
     ckpt = tmp_path / "boundary_nw.pt"
     model.save_checkpoint(ckpt, net, quarter="nw", step=10, metrics={"val_nll": 0.2})
     loaded = model.load_checkpoint(ckpt, device="cpu")
 
+    # Larger than tile + CONTEXT (128) and non-multiple of 16 to exercise multi-tile x0/y0 slicing AND non-zero pad_h/pad_w
     rng = np.random.default_rng(1)
-    h, w = 80, 96
+    h, w = 210, 230
     lum = rng.random((h, w), dtype=np.float32)
     street = rng.random((h, w), dtype=np.float32)
     edge = rng.random((h, w), dtype=np.float32)
     keep = np.zeros((h, w), dtype=bool)
-    keep[10:70, 12:84] = True
+    keep[10:200, 12:218] = True
 
-    prob_whole = model.read_page(loaded, lum, street, edge, keep, device="cpu", tile=128)
+    prob_whole = model.read_page(loaded, lum, street, edge, keep, device="cpu", tile=256)
     prob_tiled = model.read_page(loaded, lum, street, edge, keep, device="cpu", tile=64)
     assert prob_whole.shape == (h, w) and prob_whole.dtype == np.float32
     assert np.all(prob_whole[~keep] == 0.0)
@@ -269,3 +270,129 @@ def test_transfer_build_walls_applies_each_quarter_fold_and_refuses_missing_weig
     for qi, q in enumerate(paths.QUARTERS):
         lo = np.load(runs.WALLS_DIR / f"walls_{q}.npz")["lo_ab"]
         assert np.allclose(lo, float(qi + 1))
+
+
+# --- sample_crop zoom/quarter isolation, rasterize_cuts_batch, and dens^4 overlap weighting --------------------
+
+def _make_fake_sheet(h: int = 800, w: int = 800, n_cuts: int = 400):
+    """Build an in-memory SheetData without touching disk."""
+    rng = np.random.default_rng(3)
+    sh = train.SheetData.__new__(train.SheetData)
+    sh.series, sh.sheet, sh.h, sh.w = "test", "s1", h, w
+    sh.lum = np.full((h, w), 240, dtype=np.uint8)
+    sh.street = np.zeros((h, w), dtype=np.uint8)
+    sh.edge = np.zeros((h, w), dtype=np.uint8)
+    # Place cuts densely in a 200x200 box near the centre with exact length 20 px
+    x0 = rng.uniform(300.0, 480.0, size=n_cuts).astype(np.float32)
+    y0 = rng.uniform(300.0, 480.0, size=n_cuts).astype(np.float32)
+    sh.p0 = np.stack([x0, y0], axis=-1)
+    sh.p1 = np.stack([x0 + 20.0, y0], axis=-1)
+    sh.core_frac = np.full(n_cuts, 0.2, dtype=np.float32)
+    sh.sigma_frac = np.full(n_cuts, 0.15, dtype=np.float32)
+    sh.says = (np.arange(n_cuts) % 3 == 0)
+    # Half in quarter 0 (held out), half in quarter 1 (train)
+    q = np.where(np.arange(n_cuts) % 2 == 0, 0, 1).astype(np.int8)
+    sh.qa, sh.qb = q, q
+
+    mid = 0.5 * (sh.p0 + sh.p1)
+    sh.nx = (w + train.GRID_CELL - 1) // train.GRID_CELL
+    sh.ny = (h + train.GRID_CELL - 1) // train.GRID_CELL
+    gx = np.clip((mid[:, 0] // train.GRID_CELL).astype(np.int32), 0, sh.nx - 1)
+    gy = np.clip((mid[:, 1] // train.GRID_CELL).astype(np.int32), 0, sh.ny - 1)
+    cell = gy * sh.nx + gx
+    sh.cell_order = np.argsort(cell, kind="stable").astype(np.int32)
+    counts = np.bincount(cell, minlength=sh.nx * sh.ny)
+    sh.cell_starts = np.zeros(sh.nx * sh.ny + 1, dtype=np.int32)
+    np.cumsum(counts, out=sh.cell_starts[1:])
+    return sh
+
+
+def test_sample_crop_exercises_both_zoom_in_and_zoom_out_and_rasterize_batch():
+    sh = _make_fake_sheet()
+    tr_all = np.flatnonzero((sh.qa != 0) & (sh.qb != 0))
+    tr_pos = np.flatnonzero((sh.qa != 0) & (sh.qb != 0) & sh.says)
+    rng = np.random.default_rng(11)
+
+    cut_lens = []
+    batch_cuts = []
+    for _ in range(40):
+        res = train.sample_crop(sh, held_q=0, mode="pos", rng=rng, pos_indices=tr_pos, all_indices=tr_all, augment=True)
+        assert res is not None
+        img, p0, p1, core, sig, says, w = res
+        assert img.shape == (3, train.CROP_SIZE, train.CROP_SIZE)
+        # Original cut length is 20 px; scaled lengths strictly span both <20 (zoom-out) and >20 (zoom-in)
+        cut_lens.append(float(np.hypot(p1[:, 0] - p0[:, 0], p1[:, 1] - p0[:, 1]).mean()))
+        if len(batch_cuts) < 2:
+            batch_cuts.append((p0, p1, core, sig, says, w))
+
+    assert min(cut_lens) < 17.5 and max(cut_lens) > 23.0, f"expected both zoom-out and zoom-in, got [{min(cut_lens):.1f}, {max(cut_lens):.1f}]"
+
+    b_idx, ys, xs, valid, prior, says, weight = train.rasterize_cuts_batch(batch_cuts, train.CROP_SIZE)
+    assert len(b_idx) == len(says) == len(weight)
+    assert valid.shape[1] <= train.MAX_CUT_STEPS
+    assert np.all(ys[valid] >= 0) and np.all(ys[valid] < train.CROP_SIZE)
+    assert np.all(xs[valid] >= 0) and np.all(xs[valid] < train.CROP_SIZE)
+    assert np.all((prior >= 0.0) & (prior <= 1.0))
+
+
+def test_train_quarter_fails_fast_on_empty_split(tmp_path):
+    sh = _make_fake_sheet(n_cuts=50)  # <= 200 cuts -> no eligible train/val sheets
+    with pytest.raises(ValueError, match="no sheets"):
+        train.train_quarter([sh], "nw", tmp_path / "m.pt", device="cpu", steps=1)
+
+
+def test_score_crossings_on_maps_weights_printed_sheet_over_blank_margin_and_handles_nan(tmp_path, monkeypatch):
+    import warnings
+    from PIL import Image
+    from sfzmaps import config
+    from sfzmaps.find import pages as find_pages
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    series = "test-series"
+    maps_dir = tmp_path / "maps"
+    maps_dir.mkdir()
+
+    # Two overlapping sheets: s_blank has white paper (low ink density) and prob=0.0;
+    # s_printed has dark ink (high ink density) and prob=1.0.  dens^4 weighting must pick s_printed.
+    class _IdentityTr:
+        def to_world(self, pts):
+            return np.asarray(pts, dtype=np.float64)
+
+        def grid_to_pixel(self, pts, shape):
+            out = np.asarray(pts, dtype=np.float64).copy()
+            # Emit NaN for crossing 1 to verify NaN-safe filtering without RuntimeWarning
+            if len(out) > 1:
+                out[1] = np.nan
+            return out
+
+    for name, prob_val in (("s_blank", 0), ("s_printed", 255)):
+        d = tmp_path / "data" / "warp" / series / name
+        d.mkdir(parents=True)
+        (d / "transform.json").write_text("{}")
+        Image.fromarray(np.full((100, 100), prob_val, dtype=np.uint8)).save(maps_dir / f"{name}.png")
+
+    monkeypatch.setattr(features.SheetTransform, "from_json", classmethod(lambda cls, data, folder=None: _IdentityTr()))
+    monkeypatch.setattr(find_pages, "load_scan", lambda key: (
+        np.ones((100, 100), dtype=np.float32) if key[1] == "s_blank"
+        else np.zeros((100, 100), dtype=np.float32)
+    ))
+    monkeypatch.setattr(find_pages, "load_keep", lambda key, shape: np.ones(shape, dtype=bool))
+
+    crossings = {
+        "w0": np.array([[40.0, 50.0], [40.0, 60.0]], dtype=np.float64),
+        "w1": np.array([[60.0, 50.0], [60.0, 60.0]], dtype=np.float64),
+        "half_len_ft": np.array([10.0, 10.0], dtype=np.float64),
+        "core_half_ft": np.array([0.0, 0.0], dtype=np.float64),
+        "is_street": np.array([False, False], dtype=bool),
+        "pair": np.array([0, 1], dtype=np.int32),
+    }
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        F = features.score_crossings_on_maps(series, maps_dir, crossings, n_pairs=2)
+
+    assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+    # Pair 0 has coverage (col 1 == 1) and printed sheet's prob=1.0 dominates blank sheet's prob=0.0 (col 2 > 0.99)
+    assert F[0, 1] == 1.0 and F[0, 2] > 0.99
+    # Pair 1 had NaN transform -> safely skipped (col 1 == 0)
+    assert F[1, 1] == 0.0 and np.isfinite(F).all()

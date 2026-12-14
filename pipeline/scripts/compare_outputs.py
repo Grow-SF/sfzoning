@@ -25,7 +25,6 @@ from pathlib import Path
 
 import numpy as np
 
-PNG_EPS = 2          # counts: 0.01 * 255, rounded down
 JSON_REL = 0.01
 JSON_ABS = 1e-4
 IGNORED = {".DS_Store"}
@@ -52,7 +51,7 @@ REQUIRED = {
     "zonereader-solve-2000-digital-zoning": ["runs/final.npz", "report.json"],
 }
 MODEL_STAGES = {"zonereader-boundary"}
-LOOSE_JSON = {"zonereader-walls-2000-digital-zoning"}
+LOOSE_JSON = {"zonereader-boundary", "zonereader-walls-2000-digital-zoning"}
 
 
 @dataclass

@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 CROP_SIZE = 384
 MARGIN = 8
-MAX_CUT_STEPS = 80
+MAX_CUT_STEPS = 168
 GRID_CELL = 256
 DEFAULT_STEPS = 1250
 DEFAULT_BATCH_SIZE = 8
@@ -143,7 +143,9 @@ def sample_crop(
     for _ in range(12):
         scale = float(rng.uniform(0.75, 1.35)) if augment else 1.0
         src_sz = int(round(crop_size / scale))
-        src_sz = max(min(crop_size, min(sh.h, sh.w) - 2), min(src_sz, min(sh.h, sh.w) - 2))
+        max_src = max(1, min(sh.h, sh.w) - 2)
+        min_src = max(1, min(int(round(crop_size / 1.35)), max_src))
+        src_sz = max(min_src, min(src_sz, max_src))
 
         pool = pos_indices if (mode == "pos" and len(pos_indices) > 0) else all_indices
         ci = pool[rng.integers(len(pool))]
@@ -327,6 +329,11 @@ def train_quarter(
             val_all.append(va_idx)
             val_pos.append(np.flatnonzero(va_ok & sh.says))
 
+    if not train_sheets:
+        raise ValueError(f"{q_name}: no sheets have >200 training cuts outside quarter {q_name}")
+    if not val_sheets:
+        raise ValueError(f"{q_name}: no sheets have >200 validation cuts inside quarter {q_name}")
+
     train_probs = np.array(train_weights, dtype=float)
     train_probs /= train_probs.sum()
 
@@ -354,6 +361,8 @@ def train_quarter(
             torch.from_numpy(says),
             torch.from_numpy(weight),
         ))
+    if not val_batches:
+        raise ValueError(f"{q_name}: could not sample any validation crops inside quarter {q_name}")
 
     net = model_mod.BoundaryNet(in_channels=3, width=width).to(dev)
     opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=1e-4)
@@ -405,6 +414,10 @@ def train_quarter(
             log.info("%s step %d/%d (%.0fs): val_nll=%.4f pos_acc=%.1f%% neg_acc=%.1f%%",
                      q_name, step, steps, time.perf_counter() - t0, m["val_nll"], 100 * m["pos_acc"], 100 * m["neg_acc"])
 
+    if not best_metrics:
+        m = evaluate_val(net, val_batches, dev)
+        best_metrics = {**m, "best_step": steps}
+        model_mod.save_checkpoint(out_path, net, quarter=q_name, step=steps, metrics=m)
     return best_metrics
 
 

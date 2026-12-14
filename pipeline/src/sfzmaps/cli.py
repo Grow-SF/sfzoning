@@ -1095,22 +1095,23 @@ def _in_one_thread(argv: list[str]) -> None:
 @zonereader_app.command("walls")
 def zonereader_walls(
     device: str = _DEVICE_OPTION,
-    overwrite_maps: bool = typer.Option(False, "--overwrite-maps", help="Re-run BoundaryNet sheet inference even if cached."),
 ) -> None:
     """Compute held-out parcel-pair wall log-odds from `BoundaryNet` native-resolution probability maps:
     data/zonereader/<series>/walls/walls_<q>.npz and evaluation.json."""
     import logging
 
-    from sfzmaps.zonereader import paths, walls
     _check_device(device)
+    _in_one_thread(["zonereader", "walls", *(["--device", device] if device is not None else [])])
+    from sfzmaps.zonereader import paths, walls
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if not paths.is_2000():
         from sfzmaps.zonereader import transfer
-        typer.echo(json.dumps(transfer.build_walls(device=device, overwrite_maps=overwrite_maps), indent=1))
+        typer.echo(json.dumps(transfer.build_walls(device=device), indent=1))
         return
-    s = walls.build_walls(device=device, overwrite_maps=overwrite_maps)
+    s = walls.build_walls(device=device)
     typer.echo(f"BoundaryNet walls: {s['pairs']:,} pairs, {s['features']} features; held-out log loss "
                + ", ".join(f"{q} {v['held_out_log_loss']:.4f} ({v['held_out_pairs']:,} pairs)"
+                           if v["held_out_log_loss"] is not None else f"{q} n/a ({v['held_out_pairs']:,} pairs)"
                            for q, v in s["quarters"].items())
                + f"; {s['seconds']} s; written to {s['folder']}")
 

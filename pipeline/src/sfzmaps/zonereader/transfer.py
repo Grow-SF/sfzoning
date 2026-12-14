@@ -175,7 +175,7 @@ def build_labels() -> dict:
     return summary
 
 
-def build_walls(device: str | None = None, overwrite_maps: bool = False, maps_dir=None) -> dict:
+def build_walls(device: str | None = None, maps_dir=None) -> dict:
     """Apply the 2000 `BoundaryNet` + calibration weights zero-shot to another line-map series."""
     import tempfile
     from pathlib import Path
@@ -199,7 +199,7 @@ def build_walls(device: str | None = None, overwrite_maps: bool = False, maps_di
         for qi, q in enumerate(paths.QUARTERS):
             q_maps = bfeat.infer_series_maps(
                 paths.SERIES, q, paths.BOUNDARY_MODEL_DIR, root_maps,
-                device=device, overwrite=overwrite_maps,
+                device=device,
             )
             cnn_f = bfeat.extract_all_cnn_features(paths.SERIES, q_maps, lots_, crossings)
             X = walls.design(cnn_f, lots_, log_area, ctx)

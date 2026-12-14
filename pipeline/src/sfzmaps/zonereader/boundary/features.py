@@ -63,7 +63,7 @@ def infer_series_maps(
         raise FileNotFoundError(f"missing boundary model {ckpt}: run `sfzmaps zonereader boundary`")
 
     t0 = time.perf_counter()
-    with gpu.gpu_turn(exclusive=False, device=dev):
+    with gpu.gpu_turn(exclusive=True, device=dev):
         net = model_mod.load_checkpoint(ckpt, device=dev)
         for sheet in todo:
             lum = pages.load_scan((series, sheet))
@@ -196,9 +196,10 @@ def score_crossings_on_maps(series: str, maps_dir: Path, crossings: dict, n_pair
         finite = np.isfinite(p0).all(axis=1) & np.isfinite(p1).all(axis=1)
 
         def in_keep(pts):
-            xi = np.rint(pts[:, 0]).astype(np.int64)
-            yi = np.rint(pts[:, 1]).astype(np.int64)
-            ok = (xi >= 0) & (xi < pw) & (yi >= 0) & (yi < ph)
+            pts_safe = np.where(finite[:, None], pts, 0.0)
+            xi = np.rint(pts_safe[:, 0]).astype(np.int64)
+            yi = np.rint(pts_safe[:, 1]).astype(np.int64)
+            ok = finite & (xi >= 0) & (xi < pw) & (yi >= 0) & (yi < ph)
             return ok & keep[np.clip(yi, 0, ph - 1), np.clip(xi, 0, pw - 1)]
 
         ok = finite & in_keep(p0) & in_keep(p1) & in_keep(pm)
@@ -209,7 +210,7 @@ def score_crossings_on_maps(series: str, maps_dir: Path, crossings: dict, n_pair
         pm_s = 0.5 * (p0_s + p1_s)
         dx = p1_s[:, 0] - p0_s[:, 0]
         dy = p1_s[:, 1] - p0_s[:, 1]
-        steps = np.clip(np.ceil(np.maximum(np.abs(dx), np.abs(dy))).astype(np.int32) + 1, 2, 112)
+        steps = np.clip(np.ceil(np.maximum(np.abs(dx), np.abs(dy))).astype(np.int32) + 1, 2, 192)
 
         d0 = dens_map[np.clip(np.rint(p0_s[:, 1]).astype(np.int64), 0, ph - 1),
                       np.clip(np.rint(p0_s[:, 0]).astype(np.int64), 0, pw - 1)]

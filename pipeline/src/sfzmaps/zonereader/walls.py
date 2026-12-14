@@ -2,7 +2,7 @@
 
 For each held-out quarter q in (nw, ne, sw, se):
   1. Infer native-resolution boundary probability maps on every sheet using the quarter-held-out `BoundaryNet`
-     fold (`boundary_{q}.pt`), caching uint8 PNGs under `paths.BOUNDARY_MAPS_DIR / q`.
+     fold (`boundary_{q}.pt`) into a temporary working directory (or caller-supplied `maps_dir`).
   2. Extract era-invariant CNN features per neighbor pair (`boundary.features.extract_all_cnn_features`):
      multi-radius border crossings (including full curb-to-curb street corridors) + connected-component
      enclosure and distance-to-wall hats directly on the CNN probability grid.
@@ -153,7 +153,7 @@ def parcel_geometry_features(lots_: lots_mod.Lots) -> tuple[np.ndarray, np.ndarr
     return log_area, context(geoms, lots_)
 
 
-def build_walls(device: str | None = None, overwrite_maps: bool = False, maps_dir: Path | None = None) -> dict:
+def build_walls(device: str | None = None, maps_dir: Path | None = None) -> dict:
     """Fit held-out CNN wall log-odds for `2000-digital-zoning` and write atomically to `runs.WALLS_DIR`."""
     threads.limit_pools()
     t0 = time.perf_counter()
@@ -172,7 +172,7 @@ def build_walls(device: str | None = None, overwrite_maps: bool = False, maps_di
         for qi, q in enumerate(paths.QUARTERS):
             q_maps = bfeat.infer_series_maps(
                 paths.SERIES, q, paths.BOUNDARY_MODEL_DIR, root_maps,
-                device=device, overwrite=overwrite_maps,
+                device=device,
             )
             cnn_f = bfeat.extract_all_cnn_features(paths.SERIES, q_maps, lots_, crossings)
             X = design(cnn_f, lots_, log_area, ctx)
@@ -188,7 +188,8 @@ def build_walls(device: str | None = None, overwrite_maps: bool = False, maps_di
                 "training_log_loss": round(log_loss(lo[train], y[train]), 6) if train.any() else None,
                 "training_pairs": int(train.sum()),
             }
-            log.info("%s: held-out log loss %.4f on %d pairs", q, quarters[q]["held_out_log_loss"], held.sum())
+            ll = quarters[q]["held_out_log_loss"]
+            log.info("%s: held-out log loss %s on %d pairs", q, f"{ll:.4f}" if ll is not None else "n/a", held.sum())
 
     evaluation = {
         "pairs": len(y),

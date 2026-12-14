@@ -162,7 +162,7 @@ def walls_evaluation(walls_dir: Path | None = None) -> dict:
     f = folder / "evaluation.json"
     if f.is_file():
         ev = json.loads(f.read_text())
-        out.update(candidates=ev.get("candidates", []), features=ev.get("features"),
+        out.update(model=ev.get("model"), features=ev.get("features"),
                    held_out_log_loss_table_as_downloaded={q: v["held_out_log_loss"] for q, v in ev["quarters"].items()})
     return out
 
@@ -233,10 +233,11 @@ def markdown(report: dict) -> str:
     out += ["", "## Holes by cause (data errors counted)", ""]
     out += [f"- {c}: {n}" for c, n in report["holes_by_cause"].items()] or ["- none"]
     walls = report["walls"]
-    fitted = "candidates" in walls
+    fitted = "held_out_log_loss_table_as_downloaded" in walls
     out += ["", "## The walls", ""]
     if fitted:
-        out += [f"Candidate features: {', '.join(walls['candidates']) or 'none'}; {walls['features']} features.", ""]
+        label = walls.get("model") or "BoundaryNet"
+        out += [f"Model: {label}; {walls['features']} features.", ""]
     out += ["Held-out log loss per quarter, on the pairs with both lots known and in the quarter:", "",
             "| Quarter | Against the scoring table | J7, the same on its own pairs |"
             + (" Against the table as downloaded (the fit's target) |" if fitted else ""),

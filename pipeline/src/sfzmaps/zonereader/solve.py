@@ -77,8 +77,9 @@ def polish(U, a, b, odds, same, p, compound_fusion=False, steps=None):
 def solve_joint(n_lots, a, b, odds, rd, options=None, label_weight=1.0, wall_weight=1.0, same_weight=SAME_WEIGHT,
                 tie_break=PATH_COST_WEIGHT, table_codes=None, log=print, compound_fusion=True):
     """the lowest-energy code per lot (an index into rd.names).
-    tie_break x each code's cheapest-path cost only breaks ties in areas no label stands for; it must stay tiny, as
-    it is charged per lot.  table_codes (index per lot, -1 unknown): also report the energy of the table's answer
+    `tie_break` scales each code's cheapest wall-crossing path cost from the nearest printed label (default
+    `PATH_COST_WEIGHT = 1.0`), anchoring unlabeled areas to their own enclosure and blocking distant codes.
+    table_codes (index per lot, -1 unknown): also report the energy of the table's answer
     (lots the table leaves blank take the solve's codes).  A diagnostic: misread walls and misread or misplaced labels
     charge the table's answer, so it can cost more than the solve's even when the solve is mostly right.
     compound_fusion: the search's loop also runs search.compound_fusion_moves after the compound moves, for up to
@@ -215,7 +216,7 @@ def posterior(run: str, folder: Path) -> np.ndarray:
         K = U.shape[1]
         cost = U.copy()
         differ = np.maximum(-odds, 0)                # paid when the codes differ (odds < 0)
-        same = np.maximum(odds, 0)                   # paid when they are the same (odds > 0)
+        same = SAME_WEIGHT * np.maximum(odds, 0)     # paid when they are the same (odds > 0)
         # a lot pays a border's `differ` for every code but its neighbour's, which pays `same` instead: the sum of
         # `differ` is the same for every code, so only the difference at the neighbour's code changes the chance
         for i, j in ((C.a, C.b), (C.b, C.a)):

@@ -146,7 +146,7 @@ def stages() -> dict[str, Stage]:
     old = tuple(n for n in out if n != "saved-reads")
     owner = {s: n for n, st in out.items() for s in st.series}
     out.update(_placement_stages(owner))
-    # The zone reader's shared text model and per-series stages for the currently-published series
+    # The zone reader's shared BoundaryNet model and per-series stages for the currently-published series
     # (`paths.PUBLISHED_SERIES`: 2000 plus the 3 transfer series in `districts.solved.SOLVED`), using uniform
     # `data/zonereader/<series>/` paths, `data/frame/<series>` cuts, and `zonereader-<part>-<series>` stage names.
     from sfzmaps.zonereader import paths

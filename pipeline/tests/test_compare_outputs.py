@@ -116,10 +116,13 @@ def test_walls_evaluation_json_within_one_percent(tmp_path):
     bad = _both(tmp_path / "x", stage, "evaluation.json",
                 _json({"loss": 0.08}), _json({"loss": 0.10}))
     assert bad.status == "differs"
-    # boundary stage JSON is held byte for byte
+    # boundary stage training.json is also within 1% tolerance (matches non-exact .pt weights)
     own = _both(tmp_path / "y", "zonereader-boundary", "training.json",
                 _json({"loss": 0.1000}), _json({"loss": 0.1004}))
-    assert own.status == "differs"
+    assert own.status == "within epsilon"
+    own_bad = _both(tmp_path / "z", "zonereader-boundary", "training.json",
+                    _json({"loss": 0.08}), _json({"loss": 0.10}))
+    assert own_bad.status == "differs"
 
 
 def test_json_of_an_exact_stage_is_byte_exact(tmp_path):

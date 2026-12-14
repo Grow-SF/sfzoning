@@ -11,7 +11,6 @@ def test_zonereader_folders_are_uniform_per_series_with_shared_models_under_root
     assert paths.ZONEREADER_DIR == paths.ZONEREADER_ROOT / paths.SERIES
     assert paths.PAGE_DIR == paths.ZONEREADER_DIR / "page"
     assert paths.BOUNDARY_MODEL_DIR == paths.ZONEREADER_ROOT / "boundary"
-    assert paths.BOUNDARY_MAPS_DIR == paths.ZONEREADER_DIR / "boundary"
     assert runs.WALLS_DIR == paths.ZONEREADER_DIR / "walls" and runs.SOLVE_DIR == paths.ZONEREADER_DIR / "solve"
 
 

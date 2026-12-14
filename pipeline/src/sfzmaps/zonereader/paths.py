@@ -51,7 +51,6 @@ PAGE_DIR = ZONEREADER_DIR / "page"
 LOTS_DIR = ZONEREADER_DIR / "lots"
 PRINTS_DIR = ZONEREADER_DIR / "prints"
 LABELS_DIR = ZONEREADER_DIR / "labels"
-BOUNDARY_MAPS_DIR = ZONEREADER_DIR / "boundary"
 
 # Shared cross-series model directories under ZONEREADER_ROOT and finder reads.
 BOUNDARY_MODEL_DIR = ZONEREADER_ROOT / "boundary"

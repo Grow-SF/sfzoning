@@ -547,3 +547,31 @@ def test_the_cli_passes_the_compound_fusion_option_to_a_quarters_solve(synthetic
     for extra, on in (([], True), (["--no-compound-fusion"], False), (["--compound-fusion"], True)):
         assert CliRunner().invoke(cli.app, ["zonereader", "solve-quarter", "trial", "nw", *extra]).exit_code == 0
         assert got[-1][1]["compound_fusion"] is on
+
+
+def test_posterior_uses_same_weight_consistently_with_energy(synthetic_city, tmp_path):
+    """`solve.posterior` must weight positive-odds borders by `SAME_WEIGHT`, matching `energy.energy`."""
+    C = synthetic_city
+    folder = tmp_path / "post"
+    (folder / "runs").mkdir(parents=True)
+    # Two codes (0, 1); put strong positive wall odds (+4.0) on all borders so SAME_WEIGHT=0.25 vs 1.0 shifts softmax
+    K = 2
+    U = np.zeros((C.n, K), dtype=np.float32)
+    U[:, 1] = 0.5
+    odds = np.full(len(C.a), 4.0, dtype=np.float32)
+    codes = np.zeros(C.n, dtype=np.int32)
+    for q in paths.QUARTERS:
+        np.savez(city.run_file("p", f"-{q}-costs", folder), U=U, odds=odds, codes=codes)
+
+    got = solve.posterior("p", folder)
+    # Check exact Gibbs conditional against energy.energy(..., solve.SAME_WEIGHT) on every lot
+    for i in range(C.n):
+        es = []
+        for c in range(K):
+            cand = codes.copy()
+            cand[i] = c
+            es.append(energy.energy(U, C.a, C.b, odds, cand, solve.SAME_WEIGHT))
+        e0 = min(es)
+        probs = np.exp([-(e - e0) for e in es])
+        expected = probs[codes[i]] / probs.sum()
+        assert np.isclose(got[i], expected, atol=1e-6), f"lot {i}: got {got[i]} vs expected {expected}"

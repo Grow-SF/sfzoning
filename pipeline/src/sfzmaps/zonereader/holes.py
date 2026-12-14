@@ -90,7 +90,7 @@ def causes(run, folder=None):
         qq[fix] = tcodes[fix]
         dU = float((U[fix, qq[fix]] - U[fix, p[fix]]).sum())
         dD = float((np.maximum(-odds, 0) * ((qq[a] != qq[b]).astype(float) - (p[a] != p[b]))).sum())
-        dS = float((np.maximum(odds, 0) * ((qq[a] == qq[b]).astype(float) - (p[a] == p[b]))).sum())
+        dS = float((solve.SAME_WEIGHT * np.maximum(odds, 0) * ((qq[a] == qq[b]).astype(float) - (p[a] == p[b]))).sum())
         pts = np.flatnonzero(np.isin(k, ks))             # the heavy band's centre, from the table's line toward the
         best = np.argmax(win - 1e-3 * np.abs(centre)[None, :], axis=1)[pts]     #   wrong lot (ft)
         off_ft = centre[best] * FT_PER_PX
