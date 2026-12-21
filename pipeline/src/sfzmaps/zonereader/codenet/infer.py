@@ -41,13 +41,16 @@ def era_code_vocabulary(series: str) -> list[str]:
     info = SERIES_INFO.get(series)
     if info is not None and info.role == "height":
         heights = [
-            "OS", "30-X", "40-X", "45-X", "50-X", "55-X", "65-A", "65-B", "65-D", "65-D-2", "65-E", "65-X",
-            "80-A", "80-B", "80-D", "80-E", "80-F", "80-J", "80-T", "80-X", "84-E", "84-J", "85-X", "88-X",
-            "96-X", "105-A", "105-D", "105-E", "105-F", "105-K", "105-X", "120-F", "120-X",
-            "130-D", "130-E", "130-F", "130-G", "130-L", "130-V", "160-B", "160-F", "160-H", "160-I",
-            "200-R", "200-S", "240-F", "240-G", "250-S", "300-H", "300-S", "320-E", "320-I",
-            "340-I", "350-S", "400-I", "400-S", "450-S", "500-I", "500-S", "550-S",
-            "HZ-1A", "HZ-3", "HZ-5",
+            "OS", "30-X", "40-X", "45-X", "50-X", "55-X", "65-A", "65-A-1", "65-B", "65-D", "65-D-2", "65-E",
+            "65-N", "65-X", "65-85-N", "75-X", "80-A", "80-B", "80-D", "80-E", "80-F", "80-J", "80-K", "80-T",
+            "80-X", "80-130-F", "84-E", "84-J", "84-R", "85-B", "85-X", "88-X", "90-X", "96-X",
+            "100-G", "105-A", "105-D", "105-E", "105-F", "105-J", "105-K", "105-R", "105-X",
+            "120-F", "120-X", "130-D", "130-E", "130-F", "130-G", "130-L", "130-V", "140-H",
+            "150-R", "150-S", "160-B", "160-E", "160-F", "160-H", "160-I", "160-S", "180-S",
+            "200-E", "200-I", "200-R", "200-S", "225-S", "240-F", "240-G", "240-S", "250-S", "275-E",
+            "300-G", "300-H", "300-S", "320-E", "320-I", "340-I", "350-S", "400-I", "400-S",
+            "450-S", "500-I", "500-S", "550-S", "40-X/65-B", "40-X/85-B",
+            "HZ-1A", "HZ-3", "HZ-4A", "HZ-5",
         ]
         return sorted(set(heights))
 
@@ -96,7 +99,9 @@ def _score_top_k_codes(
 
     cands = list(vocab)
     toks = list(vocab_tokens)
-    if greedy_can and codes.is_valid_code(greedy_can, series) and greedy_can not in cands:
+    # On height series, constrain strictly to the SF Article 2.5 height/bulk vocabulary so CTC never invents
+    # non-existent height-bulk pairs like `500-X`, `300-X`, `400-G`, or `40-S`.
+    if series not in paths.HEIGHT_SERIES and greedy_can and codes.is_valid_code(greedy_can, series) and greedy_can not in cands:
         t = encode_text(greedy_can)
         if t:
             cands.append(greedy_can)
@@ -157,29 +162,38 @@ def predict_crops(
         u_acc = np.zeros(n, dtype=np.float32)
         v_acc = np.zeros(n, dtype=np.float32)
 
-        for deg in (0.0, 90.0, 180.0, 270.0):
+        # Evaluate 8 orientations (cardinal + +/-45 deg for SOMA/Downtown grid!), plus a wider 0.72x
+        # scale on height maps so oversized 450-550 ft height codes (`450-S`, `80-X`, `400-S`) never clip.
+        is_h_series = series in paths.HEIGHT_SERIES
+        scales_try = (1.0, 0.72) if is_h_series else (1.0,)
+        for deg in (0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0):
             ang = math.radians(deg)
             ang_t = torch.full((n,), ang, device=device)
-            xs = warp_strip_batch(raw, ang_t, ones, z, z)
-            lp, clog, ulog = reader(xs)
-            lp_np = lp.cpu().numpy()
-            pc = torch.sigmoid(clog).cpu().numpy()
-            pu = torch.sigmoid(ulog).cpu().numpy()
-            for k in range(n):
-                txt, gconf = decode_ctc_greedy(lp_np[:, k, :])
-                sc = float(pu[k] * (0.4 + 0.6 * gconf)) if txt else float(0.1 * pu[k])
-                if sc > best_sc[k]:
-                    best_sc[k] = sc
-                    best_pc[k] = float(pc[k])
-                    best_lp[k] = lp_np[:, k, :]
+            for sc_val in scales_try:
+                sc_t = ones if sc_val == 1.0 else torch.full((n,), sc_val, device=device)
+                xs = warp_strip_batch(raw, ang_t, sc_t, z, z)
+                lp, clog, ulog = reader(xs)
+                lp_np = lp.cpu().numpy()
+                pc = torch.sigmoid(clog).cpu().numpy()
+                pu = torch.sigmoid(ulog).cpu().numpy()
+                for k in range(n):
+                    txt, gconf = decode_ctc_greedy(lp_np[:, k, :])
+                    c_can = codes.canon_for_series(txt, series) if txt else ""
+                    v_bonus = 1.0 if (c_can and codes.is_valid_code(c_can, series)) else 0.50
+                    sc = float(pu[k] * (0.4 + 0.6 * gconf) * v_bonus) if txt else float(0.05 * pu[k])
+                    if sc > best_sc[k]:
+                        best_sc[k] = sc
+                        best_pc[k] = float(pc[k])
+                        best_lp[k] = lp_np[:, k, :]
 
-            xa, _ = warp_batch(raw, ang_t, ones, z, z)
-            ll, _, auv = arrow(xa)
-            l_acc += torch.sigmoid(ll).cpu().numpy()
-            uv_np = auv.cpu().numpy()
-            ca, sa = math.cos(-ang), math.sin(-ang)
-            u_acc += uv_np[:, 0] * ca - uv_np[:, 1] * sa
-            v_acc += uv_np[:, 0] * sa + uv_np[:, 1] * ca
+            if deg in (0.0, 90.0, 180.0, 270.0):
+                xa, _ = warp_batch(raw, ang_t, ones, z, z)
+                ll, _, auv = arrow(xa)
+                l_acc += torch.sigmoid(ll).cpu().numpy()
+                uv_np = auv.cpu().numpy()
+                ca, sa = math.cos(-ang), math.sin(-ang)
+                u_acc += uv_np[:, 0] * ca - uv_np[:, 1] * sa
+                v_acc += uv_np[:, 0] * sa + uv_np[:, 1] * ca
 
         for k in range(n):
             lp_k = best_lp[k]

@@ -7,7 +7,14 @@ ALIAS = {
     "HAIGHT ST": "HAIGHT", "GOUGH": "HAYES-GOUGH",
 }
 _DASH = re.compile(r"^(NC|RH|RM|RC|M|C)([0-9]+|S)$")
-_HEIGHT_CODE = re.compile(r"^(OS|\d{2,3}(?:-[A-Z0-9]+)?(?:/\d{2,3}(?:-[A-Z0-9]+)?)?)$")
+# Valid San Francisco Planning Code height/bulk symbols (Article 2.5):
+#   OS, HZ-1A/3/4A/5, standard `NNN-L` (e.g. 40-X, 65-A, 65-D-2, 65-A-1, 450-S),
+#   range codes (`65-85-N`, `80-130-F`), and dual slash codes (`40-X/85-B`).
+# Rejects impossible digits (<30 or >650) and invalid bulk letters (e.g. `25-Y`, `10-P`, `300-1`).
+_HEIGHT_BULK = r"[ABCDEFGHIKLMNRSTVXZ]"
+_HEIGHT_NUM = r"(?:[3-9][05]|84|88|96|10[058]|11[058]|12[05]|13[056]|14[05]|15[05]|16[05]|17[05]|18[05]|200|225|240|250|275|300|320|325|340|350|370|375|400|450|500|550|600)"
+_HEIGHT_PART = rf"(?:{_HEIGHT_NUM}(?:-{_HEIGHT_NUM})?-{_HEIGHT_BULK}(?:-[12])?)"
+_HEIGHT_CODE = re.compile(rf"^(?:OS|HZ-[1-5][A-B]?|{_HEIGHT_PART}(?:/{_HEIGHT_PART})?)$")
 _NON_ZONING = frozenset({"NCD", "SUD", "B.H.", "O.S.", "OS", "HEIGHT", "BULK"})
 PATTERN_CLASSES = ("1R", "2R", "C", "LI", "HI", "U")
 

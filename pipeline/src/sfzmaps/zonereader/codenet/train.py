@@ -42,10 +42,11 @@ log = logging.getLogger(__name__)
 
 DEFAULT_PRETRAIN_STEPS = 3200
 DEFAULT_READER_STEPS = 900
-DEFAULT_ARROW_STEPS = 550
+DEFAULT_ARROW_STEPS = 700
 DEFAULT_SEED = 42
-SYNTH_VERSION = 2
+SYNTH_VERSION = 3
 SYNTH_BASE_PATH = paths.ZONEREADER_DIR / "codenet_synth_base.pt"
+ORIENTATIONS_DEG = (0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0)
 
 
 def augment_photometric(x: torch.Tensor) -> torch.Tensor:
@@ -93,12 +94,12 @@ def _align_upright_rotations(
     cur_rot: np.ndarray,
     device: torch.device,
 ) -> np.ndarray:
-    """For each positive real crop, check `{0, 90, 180, 270}` deg and snap to whichever 90-deg multiple
-    minimizes exact CTC loss for its known human label (requiring >1.2 nat gain to flip away from 0 deg)."""
+    """For each positive real crop, check all 8 orientations (`0, 45, ..., 315` deg) and snap to whichever
+    minimizes exact CTC loss for its known human label (requiring >1.0 nat gain to flip away from 0 deg)."""
     was_training = reader.training
     reader.eval()
     out_rot = cur_rot.copy()
-    degs = (0.0, 90.0, 180.0, 270.0)
+    degs = ORIENTATIONS_DEG
     bs = 64
     for s in range(0, len(indices), bs):
         sl = indices[s : s + bs]
@@ -109,7 +110,7 @@ def _align_upright_rotations(
         tgt_flat = torch.tensor([tok for t in tgts for tok in t], dtype=torch.long, device=device)
         tgt_lens = torch.tensor([len(t) for t in tgts], dtype=torch.long, device=device)
 
-        losses = np.full((n, 4), 1e9, dtype=np.float32)
+        losses = np.full((n, len(degs)), 1e9, dtype=np.float32)
         for di, deg in enumerate(degs):
             x = warp_strip_batch(raw, torch.full((n,), math.radians(deg), device=device), ones, z, z)
             lp, _, _ = reader(x)
@@ -119,7 +120,7 @@ def _align_upright_rotations(
 
         for k, idx in enumerate(sl):
             best_d = int(np.argmin(losses[k]))
-            if best_d != 0 and losses[k, best_d] + 1.2 < losses[k, 0]:
+            if best_d != 0 and losses[k, best_d] + 1.0 < losses[k, 0]:
                 out_rot[int(idx)] = int(degs[best_d])
             else:
                 out_rot[int(idx)] = 0
@@ -173,13 +174,19 @@ def pretrain_synth_reader(
     opt = torch.optim.AdamW(reader.parameters(), lr=1.8e-3, weight_decay=2e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(steps, 1), eta_min=8e-5)
 
+    import cv2
+
     reader.train()
     ema_ctc = 0.0
     for step in range(steps):
-        syn_np, syn_texts = synth.render_batch(56, rng)
-        # 48 upright + 8 rotated 180-deg for upright-head pretraining (90/270 added during real fine-tune)
-        rot_np, _ = synth.render_batch(8, rng)
-        rot_np = rot_np[:, :, ::-1, ::-1].copy()
+        syn_np, syn_texts = synth.render_batch(52, rng)
+        # 52 upright + 12 non-upright rotated across {45, 90, 135, 180, 225, 270, 315} deg so `is_upright`
+        # cleanly rejects both cardinal turns and +/-45-deg SOMA diagonals!
+        rot_np, _ = synth.render_batch(12, rng)
+        for rk in range(12):
+            ang = float(rng.choice([45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]))
+            M = cv2.getRotationMatrix2D((rot_np.shape[3] * 0.5, rot_np.shape[2] * 0.5), ang, 1.0)
+            rot_np[rk, 0] = cv2.warpAffine(rot_np[rk, 0], M, (rot_np.shape[3], rot_np.shape[2]), flags=cv2.INTER_LINEAR, borderValue=0.0)
         x = torch.from_numpy(np.concatenate([syn_np, rot_np], axis=0)).to(device)
         x = augment_photometric(x)
 
@@ -187,10 +194,10 @@ def pretrain_synth_reader(
         tgt_lists = [encode_text(t) for t in syn_texts]
         tgt_flat = torch.tensor([tok for t in tgt_lists for tok in t], dtype=torch.long, device=device)
         tgt_lens = torch.tensor([len(t) for t in tgt_lists], dtype=torch.long, device=device)
-        in_lens = torch.full((56,), ctc_lp.shape[0], dtype=torch.long, device=device)
-        loss_ctc = F.ctc_loss(ctc_lp[:, :56, :], tgt_flat, in_lens, tgt_lens, blank=BLANK_IDX, zero_infinity=True)
-        y_up = torch.cat([torch.ones(56, device=device), torch.zeros(8, device=device)])
-        loss = loss_ctc + 0.3 * F.binary_cross_entropy_with_logits(up_logit, y_up)
+        in_lens = torch.full((52,), ctc_lp.shape[0], dtype=torch.long, device=device)
+        loss_ctc = F.ctc_loss(ctc_lp[:, :52, :], tgt_flat, in_lens, tgt_lens, blank=BLANK_IDX, zero_infinity=True)
+        y_up = torch.cat([torch.ones(52, device=device), torch.zeros(12, device=device)])
+        loss = loss_ctc + 0.35 * F.binary_cross_entropy_with_logits(up_logit, y_up)
 
         opt.zero_grad(set_to_none=True)
         loss.backward()
@@ -297,15 +304,15 @@ def train_fold(
         nr = len(b_all_real)
 
         raw = torch.from_numpy(crops[b_all_real].astype(np.float32) * (1.0 / 255.0)).to(device)
-        rot_offsets = rng.choice([90.0, 180.0, 270.0], size=n_rot).astype(np.float32)
+        rot_offsets = rng.choice([45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0], size=n_rot).astype(np.float32)
         base_deg = np.concatenate([
             rot_arr[b_real].astype(np.float32),
             (rot_arr[b_rot].astype(np.float32) + rot_offsets) % 360.0,
-            rng.choice([0.0, 90.0, 180.0, 270.0], size=n_neg_h).astype(np.float32),
+            rng.choice(ORIENTATIONS_DEG, size=n_neg_h).astype(np.float32),
             rng.uniform(0.0, 360.0, size=n_neg_s).astype(np.float32),
         ])
-        angles = torch.from_numpy(np.deg2rad(base_deg + rng.uniform(-18.0, 18.0, size=nr).astype(np.float32))).to(device)
-        scales = torch.from_numpy(rng.uniform(0.86, 1.16, size=nr).astype(np.float32)).to(device)
+        angles = torch.from_numpy(np.deg2rad(base_deg + rng.uniform(-12.0, 12.0, size=nr).astype(np.float32))).to(device)
+        scales = torch.from_numpy(rng.uniform(0.72, 1.16, size=nr).astype(np.float32)).to(device)
         jx = rng.uniform(-16.0, 16.0, size=nr).astype(np.float32)
         jy = rng.uniform(-14.0, 14.0, size=nr).astype(np.float32)
         if n_neg_s:
@@ -352,8 +359,12 @@ def train_fold(
 
     # ------------------------------------------------------------------
     # 2. Train 360-deg + mirror-equivariant ArrowNet strictly on human arrows
+    #    Use realistic negative-heavy batches (32 general neg + 8 height neg + 8 pos) with
+    #    true-prior pos_weight=0.40 (~7.4% effective prior) so ArrowNet does not hallucinate
+    #    leader arrows on rotated height codes, slashes, or street/block lines!
     # ------------------------------------------------------------------
     pool_lneg = np.flatnonzero(is_train & (has_leader == 0))
+    pool_lneg_h = np.flatnonzero(is_train & (has_leader == 0) & is_height)
     pool_lpos = np.flatnonzero(is_train & (has_leader == 1))
     pool_lvec = np.flatnonzero(is_train & has_vec)
 
@@ -364,15 +375,17 @@ def train_fold(
         opt_a = torch.optim.AdamW(arrow.parameters(), lr=1.4e-3, weight_decay=4e-4)
         sched_a = torch.optim.lr_scheduler.CosineAnnealingLR(opt_a, T_max=max(arrow_steps, 1), eta_min=3e-5)
         gu, gv = arrow.grid_u.unsqueeze(0), arrow.grid_v.unsqueeze(0)
+        pos_w = torch.tensor(0.40, dtype=torch.float32, device=device)
 
         arrow.train()
         if len(pool_lneg) and len(pool_lpos) and len(pool_lvec):
             for _ in range(arrow_steps):
-                b_idx = np.concatenate([
-                    rng.choice(pool_lneg, size=24, replace=True),
-                    rng.choice(pool_lpos, size=8, replace=True),
-                    rng.choice(pool_lvec, size=16, replace=True),
-                ])
+                n_nh = 8 if len(pool_lneg_h) else 0
+                b_parts = [rng.choice(pool_lneg, size=40 - n_nh, replace=True)]
+                if n_nh:
+                    b_parts.append(rng.choice(pool_lneg_h, size=n_nh, replace=True))
+                b_parts.append(rng.choice(pool_lvec, size=8, replace=True))
+                b_idx = np.concatenate(b_parts)
                 B = len(b_idx)
                 raw = torch.from_numpy(crops[b_idx].astype(np.float32) * (1.0 / 255.0)).to(device)
                 angles = torch.from_numpy(np.deg2rad(rng.uniform(-180.0, 180.0, size=B).astype(np.float32))).to(device)
@@ -386,7 +399,9 @@ def train_fold(
                 x = augment_photometric(x)
 
                 l_log, a_log, a_uv = arrow(x)
-                loss_ldr = F.binary_cross_entropy_with_logits(l_log, torch.from_numpy(has_leader[b_idx]).to(device).float())
+                loss_ldr = F.binary_cross_entropy_with_logits(
+                    l_log, torch.from_numpy(has_leader[b_idx]).to(device).float(), pos_weight=pos_w
+                )
                 vec_mask = torch.from_numpy(has_vec[b_idx]).to(device) & (target_uv.abs().amax(dim=-1) < 0.95)
                 if vec_mask.any():
                     tu = target_uv[vec_mask, 0].view(-1, 1, 1)
@@ -431,7 +446,7 @@ def train_fold(
                 l_acc = np.zeros(n, dtype=np.float32)
                 u_acc = np.zeros(n, dtype=np.float32)
                 v_acc = np.zeros(n, dtype=np.float32)
-                for deg in (0.0, 90.0, 180.0, 270.0):
+                for deg in ORIENTATIONS_DEG:
                     ang = math.radians(deg)
                     ang_t = torch.full((n,), ang, device=device)
                     xs = warp_strip_batch(raw, ang_t, ones, z, z)
@@ -441,21 +456,25 @@ def train_fold(
                     pu = torch.sigmoid(ulog).cpu().numpy()
                     for k in range(n):
                         txt, conf = decode_ctc_greedy(lp_np[:, k, :])
-                        # Orientation score driven cleanly by self-supervised `p_upright`!
-                        sc = float(pu[k] * (0.4 + 0.6 * conf)) if txt else float(0.1 * pu[k])
+                        ser_k = series_arr[int(sl[k])]
+                        c_can = codes.canon_for_series(txt, ser_k) if txt else ""
+                        v_bonus = 1.0 if (c_can and codes.is_valid_code(c_can, ser_k)) else 0.55
+                        # Orientation score driven cleanly by self-supervised `p_upright` + era syntax match!
+                        sc = float(pu[k] * (0.4 + 0.6 * conf) * v_bonus) if txt else float(0.05 * pu[k])
                         if sc > best_sc[k]:
                             best_sc[k] = sc
                             best_text[s + k] = txt
                             best_lp[s + k] = lp_np[:, k, :]
                             best_pcode[s + k] = float(pc[k])
 
-                    xa, _ = warp_batch(raw, ang_t, ones, z, z)
-                    ll, _, auv = arrow(xa)
-                    l_acc += torch.sigmoid(ll).cpu().numpy()
-                    uv_np = auv.cpu().numpy()
-                    ca, sa = math.cos(-ang), math.sin(-ang)
-                    u_acc += uv_np[:, 0] * ca - uv_np[:, 1] * sa
-                    v_acc += uv_np[:, 0] * sa + uv_np[:, 1] * ca
+                    if deg in (0.0, 90.0, 180.0, 270.0):
+                        xa, _ = warp_batch(raw, ang_t, ones, z, z)
+                        ll, _, auv = arrow(xa)
+                        l_acc += torch.sigmoid(ll).cpu().numpy()
+                        uv_np = auv.cpu().numpy()
+                        ca, sa = math.cos(-ang), math.sin(-ang)
+                        u_acc += uv_np[:, 0] * ca - uv_np[:, 1] * sa
+                        v_acc += uv_np[:, 0] * sa + uv_np[:, 1] * ca
                 p_ldr[s : s + n] = l_acc / 4.0
                 pred_uv[s : s + n, 0] = u_acc / 4.0
                 pred_uv[s : s + n, 1] = v_acc / 4.0

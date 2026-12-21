@@ -45,14 +45,16 @@ _BASE_CODES = (
     "RC-3", "RC-4", "NC-1", "NC-2", "NC-3", "NC-S",
     "C-1", "C-2", "C-3", "C-3-O", "C-3-R", "C-3-G", "C-3-S", "C-3-O(SD)", "C-M",
     "M-1", "M-2", "P", "SLR", "SLI", "RED", "SSO", "RSD", "SPD", "WSR", "OS",
-    "30-X", "40-X", "45-X", "50-X", "55-X", "65-A", "65-B", "65-D", "65-E", "65-X",
-    "80-A", "80-B", "80-D", "80-E", "80-F", "80-J", "80-T", "80-X", "84-E", "84-J",
-    "85-X", "88-X", "96-X", "105-A", "105-D", "105-E", "105-F", "105-K", "105-X",
-    "120-F", "120-X", "130-D", "130-E", "130-F", "130-G", "130-L", "130-V",
-    "160-B", "160-F", "160-H", "160-I", "200-R", "200-S", "240-F", "240-G",
-    "250-S", "300-H", "300-S", "320-E", "320-I", "340-I", "350-S", "400-I",
-    "400-S", "450-S", "500-I", "500-S", "550-S", "40-X/65-B", "65-D-2",
-    "HZ-1A", "HZ-3", "HZ-5",
+    "30-X", "40-X", "45-X", "50-X", "55-X", "65-A", "65-A-1", "65-B", "65-D", "65-D-2", "65-E", "65-N", "65-X",
+    "65-85-N", "75-X", "80-A", "80-B", "80-D", "80-E", "80-F", "80-J", "80-K", "80-T", "80-X", "80-130-F",
+    "84-E", "84-J", "84-R", "85-B", "85-X", "88-X", "90-X", "96-X",
+    "100-G", "105-A", "105-D", "105-E", "105-F", "105-J", "105-K", "105-R", "105-X",
+    "120-F", "120-X", "130-D", "130-E", "130-F", "130-G", "130-L", "130-V", "140-H",
+    "150-R", "150-S", "160-B", "160-E", "160-F", "160-H", "160-I", "160-S", "180-S",
+    "200-E", "200-I", "200-R", "200-S", "225-S", "240-F", "240-G", "240-S", "250-S", "275-E",
+    "300-G", "300-H", "300-S", "320-E", "320-I", "340-I", "350-S", "400-I",
+    "400-S", "450-S", "500-I", "500-S", "550-S", "40-X/65-B", "40-X/85-B",
+    "HZ-1A", "HZ-3", "HZ-4A", "HZ-5",
     "24TH MISSION", "HAYES-GOUGH", "NORTH BEACH", "UPPER MARKET", "UPPER FILLMORE",
     "INNER CLEMENT", "OUTER CLEMENT", "CASTRO", "VALENCIA", "HAIGHT", "POLK", "UNION",
     "SACRAMENTO", "BROADWAY", "WEST PORTAL", "24TH-NOE VALLEY",
@@ -101,17 +103,23 @@ class SynthStripGenerator:
         use_pil = bool(self.font_paths) and (rng.random() < 0.80)
         if use_pil:
             fpath = self.font_paths[int(rng.integers(0, len(self.font_paths)))]
-            # Scale font size inversely with string length so 2-char and 8-char codes both look realistic (28..54 px)
-            max_sz = 52 if len(code) <= 4 else (44 if len(code) <= 6 else 34)
+            # Scale font size inversely with string length; include extra-large bold height codes (up to 60 px!)
+            max_sz = 60 if len(code) <= 5 else (48 if len(code) <= 6 else 36)
             min_sz = 26 if len(code) <= 5 else 22
             fsz = int(rng.integers(min_sz, max_sz + 1))
             font = self._get_font(fpath, fsz)
             bbox = dr.textbbox((0, 0), code, font=font)
             tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-            # Render multi-word NCDs either on 1 line or stacked on 2 lines (as printed on 1990-2000 sheets!)
+            # Render multi-word NCDs OR hyphenated height codes (`350-\nS`, `400-\nS`) stacked on 2 lines!
+            stack_lines = None
             if " " in code and rng.random() < 0.55:
-                lines = code.split(" ", 1)
-                fsz2 = max(16, int(rng.integers(18, 28)))
+                stack_lines = code.split(" ", 1)
+            elif "-" in code and code[0].isdigit() and "/" not in code and rng.random() < 0.22:
+                parts = code.split("-", 1)
+                stack_lines = [parts[0] + "-", parts[1]] if rng.random() < 0.7 else [parts[0], parts[1]]
+            if stack_lines is not None:
+                lines = stack_lines
+                fsz2 = max(16, int(rng.integers(20, 32)))
                 font2 = self._get_font(fpath, fsz2)
                 b0 = dr.textbbox((0, 0), lines[0], font=font2)
                 b1 = dr.textbbox((0, 0), lines[1], font=font2)
@@ -122,10 +130,10 @@ class SynthStripGenerator:
                     b0 = dr.textbbox((0, 0), lines[0], font=font2)
                     b1 = dr.textbbox((0, 0), lines[1], font=font2)
                 h0, h1 = b0[3] - b0[1], b1[3] - b1[1]
-                gap = int(rng.integers(3, 8))
+                gap = int(rng.integers(2, 7))
                 tot_h = h0 + gap + h1
                 y_top = int((STRIP_H - tot_h) * 0.5 + rng.uniform(-5, 5))
-                stroke_w = int(rng.choice([0, 0, 1]))
+                stroke_w = int(rng.choice([0, 0, 1, 1]))
                 x_a = int((STRIP_W - (b0[2] - b0[0])) * 0.5 - b0[0] + rng.uniform(-8, 8))
                 x_b = int((STRIP_W - (b1[2] - b1[0])) * 0.5 - b1[0] + rng.uniform(-8, 8))
                 dr.text((x_a, y_top - b0[1]), lines[0], fill=255, font=font2, stroke_width=stroke_w, stroke_fill=255)
@@ -133,14 +141,14 @@ class SynthStripGenerator:
                 arr = np.asarray(img, dtype=np.uint8)
             else:
                 # Keep inside horizontal strip with realistic slight center jitter
-                if tw > STRIP_W - 14:
-                    fsz = max(18, int(fsz * (STRIP_W - 16) / max(tw, 1)))
+                if tw > STRIP_W - 10:
+                    fsz = max(18, int(fsz * (STRIP_W - 12) / max(tw, 1)))
                     font = self._get_font(fpath, fsz)
                     bbox = dr.textbbox((0, 0), code, font=font)
                     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
                 x0 = int((STRIP_W - tw) * 0.5 - bbox[0] + rng.uniform(-10, 10))
                 y0 = int((STRIP_H - th) * 0.5 - bbox[1] + rng.uniform(-8, 8))
-                stroke_w = int(rng.choice([0, 0, 1, 1, 2]))
+                stroke_w = int(rng.choice([0, 0, 1, 1, 2, 2]))
                 dr.text((x0, y0), code, fill=255, font=font, stroke_width=stroke_w, stroke_fill=255)
                 arr = np.asarray(img, dtype=np.uint8)
         else:
@@ -157,9 +165,10 @@ class SynthStripGenerator:
             cv2.putText(arr, code, (x0, y0), cv_font, scale, 255, thick, cv2.LINE_AA)
 
         # Optional italic shear (common on 1980-2000 zoning maps like RH-3, RM-1!) + small rotation
-        ang = float(rng.uniform(-18.0, 18.0))
+        # Keep within +/-12 deg so upright stays cleanly separated from 45-deg SOMA diagonals!
+        ang = float(rng.uniform(-12.0, 12.0))
         shear = float(rng.uniform(-0.22, 0.08)) if rng.random() < 0.55 else 0.0
-        M = cv2.getRotationMatrix2D((STRIP_W * 0.5, STRIP_H * 0.5), ang, float(rng.uniform(0.88, 1.12)))
+        M = cv2.getRotationMatrix2D((STRIP_W * 0.5, STRIP_H * 0.5), ang, float(rng.uniform(0.84, 1.14)))
         M[0, 1] += shear
         M[0, 2] -= shear * (STRIP_H * 0.5)
         arr = cv2.warpAffine(arr, M, (STRIP_W, STRIP_H), flags=cv2.INTER_LINEAR, borderValue=0)
@@ -180,12 +189,12 @@ class SynthStripGenerator:
                     x2 = int(np.clip(x1 + rng.integers(-24, 25), 0, STRIP_W - 1))
                     cv2.line(arr, (x1, 0), (x2, STRIP_H - 1), int(rng.integers(180, 256)), thick)
 
-        # Optional nearby distractor block number at top/bottom margin
-        if rng.random() < 0.35:
+        # Optional nearby OR overlapping distractor block number (like `266` overlapping `450-S`!)
+        if rng.random() < 0.45:
             blk = str(int(rng.integers(100, 7500)))
             bx = int(rng.integers(8, STRIP_W - 45))
-            by = int(rng.choice([10, 14, STRIP_H - 4, STRIP_H - 8]))
-            cv2.putText(arr, blk, (bx, by), cv2.FONT_HERSHEY_SIMPLEX, 0.45, 220, 1, cv2.LINE_AA)
+            by = int(rng.integers(18, STRIP_H - 12)) if rng.random() < 0.30 else int(rng.choice([10, 14, STRIP_H - 4, STRIP_H - 8]))
+            cv2.putText(arr, blk, (bx, by), cv2.FONT_HERSHEY_SIMPLEX, 0.48, 225, 1, cv2.LINE_AA)
 
         # Morphological ink-weight variation + slight blur
         r_m = rng.random()
