@@ -146,75 +146,11 @@ def stages() -> dict[str, Stage]:
     old = tuple(n for n in out if n != "saved-reads")
     owner = {s: n for n, st in out.items() for s in st.series}
     out.update(_placement_stages(owner))
-    # The zone reader's shared text model and per-series stages for the currently-published series
-    # (`paths.PUBLISHED_SERIES`: 2000 plus the 3 transfer series in `districts.solved.SOLVED`), using uniform
-    # `data/zonereader/<series>/` paths, `data/frame/<series>` cuts, and `zonereader-<part>-<series>` stage names.
-    from sfzmaps.zonereader import paths
-    s2000 = paths.SERIES_2000
-    r2000 = f"data/zonereader/{s2000}"
-    text_cut = (*OUTPUT_NEUTRAL, "sfzmaps.zonereader.runs")
-    terra = "saved-reads/answers/text-on-every-sheet.jsonl.gz"
-
-    # Shared cross-series text detector model (`data/zonereader/text/model.pt`) and test-set scores.
-    out["zonereader-text"] = Stage(
-        "zonereader-text", (), (), tuple(dict.fromkeys(owner[s] for s in paths.TEXT_TRAIN_SERIES)),
-        command=("zonereader", "text"),
-        reads=(*_text_sheet_files("data/work", paths.TEXT_TRAIN_SERIES, ("page.png", "district_labels.json")), terra,
-               "saved-reads/answers/experiments-2000/text-positions"),
-        writes=("data/zonereader/text",), code=("sfzmaps.zonereader.textnet.stage",),
-        cut=(*text_cut, "sfzmaps.transform"))
-    out["zonereader-text-scores"] = Stage(
-        "zonereader-text-scores", (), (), ("zonereader-text", *(f"warp-{s}" for s in paths.TEXT_TEST_SERIES)),
-        command=("zonereader", "text-scores"),
-        reads=("data/zonereader/text/model.pt",
-               *_text_sheet_files("data/work", paths.TEXT_TEST_SERIES, ("page.png", "district_labels.json")),
-               *(f"data/warp/{s}" for s in paths.TEXT_TEST_SERIES), terra),
-        writes=("data/zonereader/text-scores",), code=("sfzmaps.zonereader.textnet.score_stage",), cut=text_cut)
-
-    # 2000-digital-zoning per-series stages (fits the base wall/label models).
-    out[f"zonereader-page-{s2000}"] = Stage(
-        f"zonereader-page-{s2000}", (), (), ("frame", f"warp-{s2000}"),
-        command=("zonereader", "--series", s2000, "page"),
-        reads=(f"data/warp/{s2000}", f"data/work/{s2000}", f"data/frame/{s2000}"),
-        writes=(f"{r2000}/page",), code=("sfzmaps.zonereader.page",))
-    out[f"zonereader-lots-{s2000}"] = Stage(
-        f"zonereader-lots-{s2000}", (), (), (f"zonereader-page-{s2000}",),
-        command=("zonereader", "--series", s2000, "lots"),
-        reads=("inputs/zoning-2000/april2000.geojson.gz", f"{r2000}/page"),
-        writes=(f"{r2000}/lots",), code=("sfzmaps.zonereader.lots",))
-    out[f"zonereader-prints-{s2000}"] = Stage(
-        f"zonereader-prints-{s2000}", (), (), (f"zonereader-lots-{s2000}",),
-        command=("zonereader", "--series", s2000, "prints"),
-        reads=("saved-reads/answers", f"data/work/{s2000}", f"data/warp/{s2000}", f"{r2000}/lots", f"{r2000}/page"),
-        writes=(f"{r2000}/prints",), code=("sfzmaps.zonereader.prints",))
-    out[f"zonereader-text-chance-{s2000}"] = Stage(
-        f"zonereader-text-chance-{s2000}", (), (), ("zonereader-text", f"warp-{s2000}"),
-        command=("zonereader", "--series", s2000, "text-chance"),
-        reads=("data/zonereader/text/model.pt", f"data/work/{s2000}", f"data/warp/{s2000}"),
-        writes=(f"{r2000}/text",), code=("sfzmaps.zonereader.textnet.chance_stage",),
-        cut=(*text_cut, "sfzmaps.transform"))
-    out[f"zonereader-labels-{s2000}"] = Stage(
-        f"zonereader-labels-{s2000}", (), (), (f"zonereader-prints-{s2000}",),
-        command=("zonereader", "--series", s2000, "labels"),
-        reads=(f"{r2000}/prints/prints.parquet", f"{r2000}/lots", f"{r2000}/page", "data/ref"),
-        writes=(f"{r2000}/labels",), code=("sfzmaps.zonereader.labels_stage",))
-    out[f"zonereader-walls-{s2000}"] = Stage(
-        f"zonereader-walls-{s2000}", (), (),
-        (f"zonereader-labels-{s2000}", f"zonereader-text-chance-{s2000}", "frame"),
-        command=("zonereader", "--series", s2000, "walls"),
-        reads=(f"{r2000}/page", f"data/frame/{s2000}", f"{r2000}/lots", f"{r2000}/labels/strokes.npz",
-               f"{r2000}/prints/terra_boxes.json", f"{r2000}/text/chance",
-               f"data/work/{s2000}", f"data/warp/{s2000}"),
-        writes=(f"{r2000}/walls",), code=("sfzmaps.zonereader.walls",))
-    out[f"zonereader-solve-{s2000}"] = Stage(
-        f"zonereader-solve-{s2000}", (), (), (f"zonereader-walls-{s2000}",),
-        command=("zonereader", "--series", s2000, "solve", "final"),
-        reads=(f"{r2000}/lots", f"{r2000}/page/ink.png", f"{r2000}/prints/prints.parquet", f"{r2000}/labels",
-               f"{r2000}/walls", f"data/warp/{s2000}", "inputs/hand-labels-2000/label_fixes.csv",
-               "inputs/zoning-2000/table-corrections.csv"),
-        writes=(f"{r2000}/solve",), code=("sfzmaps.zonereader.solve",),
-        cut=(*OUTPUT_NEUTRAL, "sfzmaps.zonereader.transfer"))
-    out.update(_transfer_stages(owner))
+    # Clean zero-legacy zone reader stages:
+    #   - Shared cross-series learned models: `zonereader-boundary` (BoundaryNet), `zonereader-codenet` (CodeNet),
+    #     `zonereader-pattern` (PatternNet).
+    #   - Uniform per-series stages under `data/zonereader/<series>/` for all published series (`paths.PUBLISHED_SERIES`).
+    out.update(_zonereader_stages(owner))
     # Each map published from its solve (`districts/solved.py`, the series of `solved.SOLVED`): the read's lots with
     # the solve's codes, then unzoned blocks, overrides, heights and parks as for every series.  Not in the edition's or
     # period's stage, which makes the sheets the solver reads (a cycle): that stage reads the zoning (and the heights),
@@ -307,56 +243,162 @@ def publish_tiles_stage(s: str, owner: dict[str, str]) -> Stage:
         code=("sfzmaps.stitch", "sfzmaps.manifest", "sfzmaps.reviewpage", "sfzmaps.tiles"))
 
 
-ALL_YEARS_WALL_WORKERS = 2      # processes for a series' closing paths: several series' walls run at once
-
-
-def _transfer_stages(owner: dict[str, str]) -> dict[str, Stage]:
-    """Transfer stages for the currently-published non-2000 series (`paths.TRANSFER_SERIES`, in `districts.solved.SOLVED`),
-    and the 2000 models they read (`zonereader-transfer`: `data/zonereader/models-2000`).  Other series wait for the new
-    native-resolution zone readers instead of running broken 4 ft/px 2000 transfer builds."""
+def _zonereader_stages(owner: dict[str, str]) -> dict[str, Stage]:
+    """Zero-legacy zone reader stages:
+      - Shared learned models: `zonereader-boundary`, `zonereader-codenet`, `zonereader-pattern`
+      - Per-series stages for every published series (`paths.PUBLISHED_SERIES`)."""
     from sfzmaps.zonereader import paths
+
     s2000 = paths.SERIES_2000
     r2000 = f"data/zonereader/{s2000}"
-    text_cut = (*OUTPUT_NEUTRAL, "sfzmaps.zonereader.runs")
-    out = {}
-    models = "data/zonereader/models-2000"
-    out["zonereader-transfer"] = Stage(
-        "zonereader-transfer", (), (),
-        (f"zonereader-labels-{s2000}", f"zonereader-walls-{s2000}", f"zonereader-text-chance-{s2000}", "frame"),
-        command=("zonereader", "transfer-models"),
-        reads=(f"{r2000}/lots", f"{r2000}/prints/prints.parquet", f"{r2000}/labels", f"{r2000}/walls",
-               f"{r2000}/page", f"data/frame/{s2000}", f"{r2000}/text/chance", f"data/work/{s2000}",
-               f"data/warp/{s2000}", "inputs/hand-labels-2000/label_fixes.csv"),
-        writes=(models,), code=("sfzmaps.zonereader.transfer",))
-    for s in paths.TRANSFER_SERIES:
-        root = f"data/zonereader/{s}"
+    out: dict[str, Stage] = {}
 
-        def stage(part, upstream, reads, code, extra=(), cut=OUTPUT_NEUTRAL):
-            name = f"zonereader-{part}-{s}"
-            out[name] = Stage(name, (), (), upstream, command=("zonereader", "--series", s, part, *extra), reads=reads,
-                              writes=(f"{root}/{'text' if part == 'text-chance' else part}",),
-                              code=code if isinstance(code, tuple) else (code,), cut=cut)
-        stage("page", ("frame", f"warp-{s}"), (f"data/warp/{s}", f"data/work/{s}", f"data/frame/{s}"),
-              "sfzmaps.zonereader.page")
-        stage("lots", (f"zonereader-page-{s}",), ("inputs/zoning-2000/april2000.geojson.gz", f"{root}/page"),
-              "sfzmaps.zonereader.lots")
-        stage("prints", (f"zonereader-lots-{s}",), ("saved-reads/answers", f"data/work/{s}", f"data/warp/{s}",
-                                                f"{root}/lots", f"{root}/page"), "sfzmaps.zonereader.prints")
-        stage("text-chance", ("zonereader-text", f"warp-{s}"),
-              ("data/zonereader/text/model.pt", f"data/work/{s}", f"data/warp/{s}"),
-              "sfzmaps.zonereader.textnet.chance_stage", cut=(*text_cut, "sfzmaps.transform"))
-        stage("labels", (f"zonereader-prints-{s}", "zonereader-transfer"),
-              (f"{root}/prints/prints.parquet", f"{root}/lots", f"{root}/page", "data/ref", models),
-              "sfzmaps.zonereader.transfer")
-        stage("walls", (f"zonereader-labels-{s}", f"zonereader-text-chance-{s}", "zonereader-transfer", "frame"),
-              (f"{root}/page", f"data/frame/{s}", f"{root}/lots", f"{root}/labels/strokes.npz",
-               f"{root}/text/chance", f"data/work/{s}", f"data/warp/{s}", models, f"{r2000}/labels/strokes.npz"),
-              "sfzmaps.zonereader.transfer", ("--workers", str(ALL_YEARS_WALL_WORKERS)))
-        stage("solve", (f"zonereader-walls-{s}", owner[s]),
-              (f"{root}/lots", f"{root}/page/ink.png", f"{root}/prints/prints.parquet", f"{root}/labels",
-               f"{root}/walls", models, f"data/work/{s}/districts_raw.parquet",
-               "../docs/research/zoning-districts.csv"),
-              "sfzmaps.zonereader.solve", ("final",))
+    # 1. Per-series page/lots/prints for 2000 first (BoundaryNet trains on 2000 lots + scans).
+    out[f"zonereader-page-{s2000}"] = Stage(
+        f"zonereader-page-{s2000}", (), (), ("frame", f"warp-{s2000}"),
+        command=("zonereader", "--series", s2000, "page"),
+        reads=(f"data/warp/{s2000}", f"data/work/{s2000}", f"data/frame/{s2000}"),
+        writes=(f"{r2000}/page",), code=("sfzmaps.zonereader.page",))
+    out[f"zonereader-lots-{s2000}"] = Stage(
+        f"zonereader-lots-{s2000}", (), (), (f"zonereader-page-{s2000}",),
+        command=("zonereader", "--series", s2000, "lots"),
+        reads=("inputs/zoning-2000/april2000.geojson.gz", f"{r2000}/page"),
+        writes=(f"{r2000}/lots",), code=("sfzmaps.zonereader.lots",))
+    out[f"zonereader-prints-{s2000}"] = Stage(
+        f"zonereader-prints-{s2000}", (), (), (f"zonereader-lots-{s2000}",),
+        command=("zonereader", "--series", s2000, "prints"),
+        reads=("saved-reads/answers", f"data/work/{s2000}", f"data/warp/{s2000}", f"{r2000}/lots", f"{r2000}/page"),
+        writes=(f"{r2000}/prints",), code=("sfzmaps.zonereader.prints",))
+
+    # 2. Shared learned models under data/zonereader/{boundary,codenet,pattern}/
+    out["zonereader-boundary"] = Stage(
+        "zonereader-boundary", (), (),
+        (f"zonereader-lots-{s2000}", f"warp-{s2000}", f"streets-{s2000}", "frame"),
+        command=("zonereader", "boundary"),
+        reads=(f"{r2000}/lots", f"data/work/{s2000}", f"data/warp/{s2000}", f"data/frame/{s2000}",
+               f"{FIND_RUN}/sheets/{s2000}"),
+        writes=("data/zonereader/boundary",),
+        code=("sfzmaps.zonereader.boundary.train",), alone=True)
+    out["zonereader-codenet"] = Stage(
+        "zonereader-codenet", (), (),
+        ("frame", *(f"warp-{s}" for s in paths.LINE_SERIES)),
+        command=("zonereader", "codenet-train"),
+        reads=("inputs/hand-labels-2000/label_fixes.csv",
+               *_present("inputs/hand-labels-training/code_crops.csv",
+                         "inputs/hand-labels-training/leader_arrows.csv",
+                         "inputs/code-check-2000/codecheck_answers.json",
+                         "inputs/code-check-2000/codecheck_cases_published.json",
+                         "inputs/code-check-2000/labeler_answers.json",
+                         "inputs/code-check-2000/labeler_cases_published.json"),
+               *(f"data/warp/{s}" for s in paths.LINE_SERIES),
+               *(f"data/work/{s}" for s in paths.LINE_SERIES),
+               *(f"data/frame/{s}" for s in paths.LINE_SERIES)),
+        writes=("data/zonereader/codenet",),
+        code=("sfzmaps.zonereader.codenet.train",), alone=True)
+    out["zonereader-pattern"] = Stage(
+        "zonereader-pattern", (), (),
+        ("frame", *(f"warp-{s}" for s in paths.PATTERN_SERIES), *(f"streets-{s}" for s in paths.PATTERN_SERIES)),
+        command=("zonereader", "pattern-train"),
+        reads=(*_present("inputs/hand-labels-training/pattern_areas"),
+               *(f"data/warp/{s}" for s in paths.PATTERN_SERIES),
+               *(f"data/work/{s}" for s in paths.PATTERN_SERIES),
+               *(f"data/frame/{s}" for s in paths.PATTERN_SERIES),
+               *(f"data/streets/{s}" for s in paths.PATTERN_SERIES),
+               *(f"{FIND_RUN}/sheets/{s}" for s in paths.PATTERN_SERIES)),
+        writes=("data/zonereader/pattern",),
+        code=("sfzmaps.zonereader.pattern.train",), alone=True)
+
+    # 3. Remaining 2000 stages (codenet-score -> walls -> solve)
+    out[f"zonereader-codenet-score-{s2000}"] = Stage(
+        f"zonereader-codenet-score-{s2000}", (), (),
+        ("zonereader-codenet", f"zonereader-prints-{s2000}"),
+        command=("zonereader", "--series", s2000, "codenet-score"),
+        reads=("data/zonereader/codenet", f"{r2000}/prints/prints.parquet",
+               f"data/work/{s2000}", f"data/warp/{s2000}", "../docs/research/zoning-districts.csv"),
+        writes=(f"{r2000}/codenet",),
+        code=("sfzmaps.zonereader.codenet.infer",), alone=True)
+    out[f"zonereader-walls-{s2000}"] = Stage(
+        f"zonereader-walls-{s2000}", (), (),
+        ("zonereader-boundary", f"zonereader-lots-{s2000}", f"streets-{s2000}", f"warp-{s2000}", "frame"),
+        command=("zonereader", "--series", s2000, "walls"),
+        reads=("data/zonereader/boundary", f"{r2000}/lots", f"data/work/{s2000}", f"data/warp/{s2000}",
+               f"data/frame/{s2000}", f"{FIND_RUN}/sheets/{s2000}"),
+        writes=(f"{r2000}/walls",),
+        code=("sfzmaps.zonereader.walls",), alone=True)
+    out[f"zonereader-solve-{s2000}"] = Stage(
+        f"zonereader-solve-{s2000}", (), (),
+        (f"zonereader-walls-{s2000}", f"zonereader-codenet-score-{s2000}"),
+        command=("zonereader", "--series", s2000, "solve", "final"),
+        reads=(f"{r2000}/lots", f"{r2000}/page/ink.png", f"{r2000}/prints/prints.parquet",
+               f"{r2000}/codenet", f"{r2000}/walls", "inputs/zoning-2000/table-corrections.csv",
+               *_present(f"inputs/zonereader-reviews/{s2000}.csv")),
+        writes=(f"{r2000}/solve",),
+        code=("sfzmaps.zonereader.solve",))
+
+    # 4. Non-2000 published series (uniform stages: pattern or line)
+    for s in paths.PUBLISHED_SERIES:
+        if s == s2000:
+            continue
+        root = f"data/zonereader/{s}"
+        if paths.is_pattern(s):
+            out[f"zonereader-pattern-infer-{s}"] = Stage(
+                f"zonereader-pattern-infer-{s}", (), (),
+                ("zonereader-pattern", f"zonereader-lots-{s2000}", f"warp-{s}", f"streets-{s}", "frame"),
+                command=("zonereader", "--series", s, "pattern-infer"),
+                reads=("data/zonereader/pattern", f"{r2000}/lots", f"data/work/{s}", f"data/warp/{s}",
+                       f"data/frame/{s}", f"{FIND_RUN}/sheets/{s}"),
+                writes=(f"{root}/pattern",),
+                code=("sfzmaps.zonereader.pattern.infer",), alone=True)
+            out[f"zonereader-solve-{s}"] = Stage(
+                f"zonereader-solve-{s}", (), (),
+                (f"zonereader-pattern-infer-{s}",),
+                command=("zonereader", "--series", s, "solve", "final"),
+                reads=(f"{root}/pattern", f"{r2000}/lots", *_present(f"inputs/zonereader-reviews/{s}.csv")),
+                writes=(f"{root}/solve",),
+                code=("sfzmaps.zonereader.solve",))
+            continue
+
+        out[f"zonereader-page-{s}"] = Stage(
+            f"zonereader-page-{s}", (), (), ("frame", f"warp-{s}"),
+            command=("zonereader", "--series", s, "page"),
+            reads=(f"data/warp/{s}", f"data/work/{s}", f"data/frame/{s}"),
+            writes=(f"{root}/page",), code=("sfzmaps.zonereader.page",))
+        out[f"zonereader-lots-{s}"] = Stage(
+            f"zonereader-lots-{s}", (), (), (f"zonereader-page-{s}",),
+            command=("zonereader", "--series", s, "lots"),
+            reads=("inputs/zoning-2000/april2000.geojson.gz", f"{root}/page"),
+            writes=(f"{root}/lots",), code=("sfzmaps.zonereader.lots",))
+        out[f"zonereader-prints-{s}"] = Stage(
+            f"zonereader-prints-{s}", (), (), (f"zonereader-lots-{s}",),
+            command=("zonereader", "--series", s, "prints"),
+            reads=("saved-reads/answers", f"data/work/{s}", f"data/warp/{s}", f"{root}/lots", f"{root}/page"),
+            writes=(f"{root}/prints",), code=("sfzmaps.zonereader.prints",))
+        out[f"zonereader-codenet-score-{s}"] = Stage(
+            f"zonereader-codenet-score-{s}", (), (),
+            ("zonereader-codenet", f"zonereader-prints-{s}"),
+            command=("zonereader", "--series", s, "codenet-score"),
+            reads=("data/zonereader/codenet", f"{root}/prints/prints.parquet",
+                   f"data/work/{s}", f"data/warp/{s}", "../docs/research/zoning-districts.csv"),
+            writes=(f"{root}/codenet",),
+            code=("sfzmaps.zonereader.codenet.infer",), alone=True)
+        out[f"zonereader-walls-{s}"] = Stage(
+            f"zonereader-walls-{s}", (), (),
+            ("zonereader-boundary", f"zonereader-walls-{s2000}", f"zonereader-lots-{s}",
+             f"streets-{s}", f"warp-{s}", "frame"),
+            command=("zonereader", "--series", s, "walls"),
+            reads=("data/zonereader/boundary", f"{r2000}/walls/weights.npz", f"{root}/lots",
+                   f"data/work/{s}", f"data/warp/{s}", f"data/frame/{s}", f"{FIND_RUN}/sheets/{s}"),
+            writes=(f"{root}/walls",),
+            code=("sfzmaps.zonereader.walls",), alone=True)
+        out[f"zonereader-solve-{s}"] = Stage(
+            f"zonereader-solve-{s}", (), (),
+            (f"zonereader-walls-{s}", f"zonereader-codenet-score-{s}"),
+            command=("zonereader", "--series", s, "solve", "final"),
+            reads=(f"{root}/lots", f"{root}/page/ink.png", f"{root}/prints/prints.parquet",
+                   f"{root}/codenet", f"{root}/walls", "../docs/research/zoning-districts.csv",
+                   *_present(f"inputs/zonereader-reviews/{s}.csv")),
+            writes=(f"{root}/solve",),
+            code=("sfzmaps.zonereader.solve",))
     return out
 
 
@@ -440,13 +482,6 @@ def _review_page_of(series: str) -> str:
     if info is None or info.role != "height":
         return series
     return next(s for s, i in SERIES.items() if i.period == info.period and i.role == "use")
-
-
-def _text_sheet_files(root: str, series_list, names: tuple[str, ...]) -> tuple[str, ...]:
-    """`root`/<series>/<sheet>/<name> for each series of `series_list`, each sheet Terra read of it
-    (`paths.TEXT_SHEETS`) and each of `names`: by series, then by sheet."""
-    from sfzmaps.zonereader import paths
-    return tuple(f"{root}/{s}/{sheet}/{name}" for s in series_list for sheet in paths.TEXT_SHEETS[s] for name in names)
 
 
 def downstream(names: set[str], table: dict[str, Stage]) -> set[str]:

@@ -40,22 +40,15 @@ MEASURES = {"lines_drawn": "Table district lines the map draws",
             "wrong_lots": "Wrong lots"}
 DEFINITION_CHANGES = (
     "The new warp: every sheet is placed by its corrected placement from the sheet warp "
-    "(data/warp/2000-digital-zoning), so the merged page, the prints and the hand leader moves sit where it puts them.",
+    "(data/warp/2000-digital-zoning), so the merged page and the prints sit where it puts them.",
     "Scored lots without the old run: a lot is scored when the table gives it one district and more than half of it "
     "is on the mapped area; J7 also required it to lie inside a closed area of an older run.",
-    "Fits on the uncorrected table: the trust, the street sides, the lot sizes, the walls and the placement learn "
-    "from the table as downloaded; J7 used the by-eye corrections in three fits. The scores still count against the "
-    "corrected table.",
-    "The always-zero trust features dropped: the trust is one logistic regression on 23 features; J7's had six more "
-    "(the place answers), all zero.",
-    "Strokes from the raw page: the strokes the placement reads for leader lines are the merged page's ink thinned, "
-    "text and lines alike; J7's came from a cleaned page with the letters erased.",
-    "The walls' feature set: the walls read the raw page's strokes (`wallevidence`), with the candidate features "
-    "their evaluation.json names, in one ridge logistic regression per quarter; J7's walls came from its cleaned page "
-    "and its chain of graph steps.",
-    "Unchanged, and named here: the placement's training answers from the table (stay when the lot under the text has "
-    "the label's code, else the nearest walled area whose lots mostly have it) count an area's lots across the quarter "
-    "split, as J7's did, so a label near the split can learn from table codes of the quarter its model is scored on.",
+    "Learned native-resolution BoundaryNet walls: parcel-pair wall odds come from a 4-fold quarter-held-out U-Net "
+    "(`BoundaryNet`) reading native-resolution scan ink + street/edge channels, calibrated by ridge logistic regression "
+    "on the uncorrected April 2000 table; J7's walls came from a cleaned 4 ft/px raster and hand-engineered graph steps.",
+    "Learned 100%-human CodeNet (`CodeReader` + `ArrowNet`): printed zoning codes and leader-arrow placements come from "
+    "a 4-fold quarter-held-out character-level CTC strip CRNN and 360-deg equivariant arrow-tip detector trained strictly "
+    "on human-verified labels (zero LLM reads); J7 used LLM-trained logistic trust and skeleton-stroke leader heuristics.",
 )
 ONE_MEASURE = ("Each run's data errors come from its own holes, so the left-out set differs from run to run: compare "
                "runs of this build on the every-lot column; the left-out column is there for the comparison with J7.")
@@ -162,8 +155,9 @@ def walls_evaluation(walls_dir: Path | None = None) -> dict:
     f = folder / "evaluation.json"
     if f.is_file():
         ev = json.loads(f.read_text())
-        out.update(candidates=ev.get("candidates", []), features=ev.get("features"),
-                   held_out_log_loss_table_as_downloaded={q: v["held_out_log_loss"] for q, v in ev["quarters"].items()})
+        out.update(model=ev.get("model", "BoundaryNet"), features=ev.get("features"))
+        if all(isinstance(v, dict) and v.get("held_out_log_loss") is not None for v in ev.get("quarters", {}).values()):
+            out["held_out_log_loss_table_as_downloaded"] = {q: v["held_out_log_loss"] for q, v in ev["quarters"].items()}
     return out
 
 
@@ -233,10 +227,10 @@ def markdown(report: dict) -> str:
     out += ["", "## Holes by cause (data errors counted)", ""]
     out += [f"- {c}: {n}" for c, n in report["holes_by_cause"].items()] or ["- none"]
     walls = report["walls"]
-    fitted = "candidates" in walls
+    fitted = "held_out_log_loss_table_as_downloaded" in walls
     out += ["", "## The walls", ""]
-    if fitted:
-        out += [f"Candidate features: {', '.join(walls['candidates']) or 'none'}; {walls['features']} features.", ""]
+    if "model" in walls:
+        out += [f"Model: {walls['model']}; {walls.get('features')} features.", ""]
     out += ["Held-out log loss per quarter, on the pairs with both lots known and in the quarter:", "",
             "| Quarter | Against the scoring table | J7, the same on its own pairs |"
             + (" Against the table as downloaded (the fit's target) |" if fitted else ""),

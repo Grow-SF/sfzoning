@@ -81,18 +81,18 @@ def _as_2000_table():
         yield
         return
     d2000 = paths.zonereader_dir(paths.SERIES_2000)
-    saved = (paths.SERIES, paths.PAGE_DIR, paths.LOTS_DIR, runs.SCORING_PRINTS_FILE, runs.SCORING_LABELS_DIR)
+    saved = (paths.SERIES, paths.PAGE_DIR, paths.LOTS_DIR, paths.CODENET_DIR, runs.SCORING_PRINTS_FILE)
     paths.SERIES = paths.SERIES_2000
     paths.PAGE_DIR = d2000 / "page"
     paths.LOTS_DIR = d2000 / "lots"
+    paths.CODENET_DIR = d2000 / "codenet"
     runs.SCORING_PRINTS_FILE = d2000 / "prints" / "prints.parquet"
-    runs.SCORING_LABELS_DIR = d2000 / "labels"
     city.cache_clear()
     border_paths.cache_clear()
     try:
         yield
     finally:
-        paths.SERIES, paths.PAGE_DIR, paths.LOTS_DIR, runs.SCORING_PRINTS_FILE, runs.SCORING_LABELS_DIR = saved
+        paths.SERIES, paths.PAGE_DIR, paths.LOTS_DIR, paths.CODENET_DIR, runs.SCORING_PRINTS_FILE = saved
         city.cache_clear()
         border_paths.cache_clear()
 

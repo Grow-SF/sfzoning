@@ -298,29 +298,29 @@ Each finished sheet under `pipeline/data/warp/<series>/<sheet>/` holds:
 ## The zone reader (`sfzmaps zonereader`)
 
 The zone reader's per-series stages (`sfzmaps zonereader --series S <part>`) write uniformly under
-`data/zonereader/<series>/`, with shared models (`text/model.pt`, `text-scores/`, `models-2000/`) under
-`data/zonereader/`. Currently wired in `dvc.yaml` for the 4 published series (`2000-digital-zoning`,
-`1996-2000-zoning`, `1990-1996-zoning`, `1980-1990-zoning`) while native-resolution readers replace the 4 ft/px
-pipeline.
+`data/zonereader/<series>/`, with shared learned models (`boundary/`, `codenet/`, `pattern/`) under
+`data/zonereader/`.
 
 The modules (`src/sfzmaps/zonereader/`):
 
-- `paths`, `runs`: the per-series and shared locations (`sfzmaps.threads` pins BLAS/OpenMP to one thread for
-  reproducible wall/placement/solve fits);
-- `grid`: the raster over the city that the page, the lots and the walls share; `codes`: era-aware canonical zoning
-  codes (`canon_for_series`);
+- `paths`, `runs`: per-series and shared locations (`sfzmaps.threads` pins BLAS/OpenMP to one thread for
+  reproducible wall/solve fits);
+- `grid`: the 4 ft/px city raster that the page, lots, and walls share; `codes`: era-aware canonical zoning and height
+  codes (`canon_for_series`, `NAMED_NCDS`);
 - `page`: the merged page cropped uniformly from `data/frame/<series>/<sheet>/outside.png` (`sfzmaps zonereader page`);
 - `table`, `lots`: the April 2000 table and its lots on the grid (`sfzmaps zonereader lots`);
-- `saved`, `prints`: the saved vision answers and printed zoning codes (`sfzmaps zonereader prints`);
-- `textnet/`: the shared text detector (`boxes`, `data`, `model`, `train`, `predict`, `stage`: `sfzmaps zonereader text`),
-  per-series text-chance maps (`chance_stage`: `sfzmaps zonereader --series S text-chance`), and held-out test-set
-  scores (`scores`, `score_stage`: `sfzmaps zonereader text-scores`);
-- `labels_stage` with `trust`, `streetside`, `lotsize`, `strokes`: label trust, street sides, lot sizes and ink strokes
-  (`sfzmaps zonereader labels`);
-- `textgrid`, `wallevidence`, `walls`: the detector's chance of text on the grid and wall odds between neighbouring lots
-  (`sfzmaps zonereader walls`);
-- `city`, `labels`, `placement`, `energy`, `search`, `solve`: the city graph, label readings/placement, MRF energy and
-  graph-cut solve (`sfzmaps zonereader solve`);
+- `saved`, `textboxes`, `prints`: print locations on each sheet (`sfzmaps zonereader prints`);
+- `boundary/`: 4-fold quarter-held-out native-resolution `BoundaryNet` U-Net (`model`, `cuts`, `train`, `features`:
+  `sfzmaps zonereader boundary`) and ridge-calibrated parcel-pair wall odds (`walls`: `sfzmaps zonereader walls`);
+- `codenet/`: 4-fold quarter-held-out 100%-human `CodeNet` (`CodeReader` character-level CTC strip CRNN + 360-deg
+  equivariant `ArrowNet`: `sfzmaps zonereader codenet-train`, `codenet-score`);
+- `pattern/`: 4-fold quarter-held-out 100%-human 6-class `PatternNet` U-Net (`1R`, `2R`, `C`, `LI`, `HI`, `U`) for the
+  1921–1948 fill-pattern maps plus Option-B multi-zone large-parcel splitting (`sfzmaps zonereader pattern-train`,
+  `pattern-infer`);
+- `temporal`, `reviews`: uncertainty-gated cross-era temporal blending and committed human review overrides + ranked
+  review queue (`review_queue.{json,html}`);
+- `city`, `labels`, `energy`, `search`, `solve`: the city graph, `CodeNet` label readings/leader options, MRF energy,
+  and graph-cut solve (`sfzmaps zonereader solve`);
 - `borders`, `measures`, `holes`, `published`, `report`, `benchmark`: April 2000 table scoring (`sfzmaps zonereader score`,
   `holes`, `published`) and owner ground-truth benchmark (`sfzmaps zonereader benchmark` on `1921`, `1960`,
   `1996-2000-zoning`, `2000-digital-zoning`).

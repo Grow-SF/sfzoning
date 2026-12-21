@@ -772,7 +772,7 @@ def frame(
     from sfzmaps.frame import data as fd
     from sfzmaps.frame import look
     from sfzmaps.frame import run as fr
-    from sfzmaps.zonereader.textnet.train import default_device
+    from sfzmaps.find.device import default_device
 
     if dev + test + predict_only > 1:
         raise typer.BadParameter("--dev, --test and --predict-only exclude each other")
@@ -1033,29 +1033,6 @@ def zonereader_prints() -> None:
                    f"{c['unused']:,} of {c['saved']:,} saved answers asked by no print")
 
 
-@zonereader_app.command("labels")
-def zonereader_labels() -> None:
-    """Fit what the zone reader knows about the printed labels (no model is asked):
-    data/zonereader/<series>/labels/readings_<q>.npz, trust.json, streetside_<q>.npz, lotsize.npz and strokes.npz.
-    On a series other than 2000, from the 2000 map's models (`transfer`)."""
-    from sfzmaps.zonereader import labels_stage, paths
-    if not paths.is_2000():
-        from sfzmaps.zonereader import transfer
-        typer.echo(json.dumps(transfer.build_labels(), indent=1))
-        return
-    s = labels_stage.build_labels()
-    t, side, size, ink = s["trust"], s["streetside"], s["lotsize"], s["strokes"]
-    typer.echo(f"trust: {t['readings']:,} readings of {t['prints']:,} prints, {t['names']} names; held-out log loss "
-               + ", ".join(f"{q} {v['held_out_log_loss']:.4f}" for q, v in t["quarters"].items()))
-    typer.echo(f"street sides: {side['on_street']:,} prints on street ground ({side['by_freeway']} by a freeway), "
-               f"{side['with_side_b']:,} with a lot across; side A / B right on ordinary streets: "
-               + ", ".join(f"{q} {r['rA_st']:.3f} / {r['rB_st']:.3f}" for q, r in side["rates"].items()))
-    typer.echo(f"lot size: {size['codes']} codes; codes with no training lots: "
-               + ", ".join(f"{q} {n}" for q, n in size["codes_without_lots"].items()))
-    typer.echo(f"strokes: {ink['strokes']:,} ({ink['spurs']:,} spurs), {ink['nodes']:,} nodes, {ink['miles']:,} miles")
-    typer.echo("seconds: " + ", ".join(f"{k} {v}" for k, v in s["seconds"].items()))
-
-
 _DEVICE_OPTION = typer.Option(None, "--device", help="cpu or mps (default: mps where available, else cpu).")
 
 
@@ -1064,50 +1041,81 @@ def _check_device(device: str | None) -> None:
         raise typer.BadParameter("cpu or mps", param_hint="--device")
 
 
-@zonereader_app.command("text")
-def zonereader_text(device: str = _DEVICE_OPTION) -> None:
-    """Train the shared text detector on every sheet Terra read of the training maps: data/zonereader/text/model.pt."""
+@zonereader_app.command("boundary")
+def zonereader_boundary(
+    device: str = _DEVICE_OPTION,
+    steps: int = typer.Option(1250, "--steps", min=1, help="Training steps per quarter fold."),
+) -> None:
+    """Train the 4 quarter-held-out `BoundaryNet` models on `2000-digital-zoning`: data/zonereader/boundary/."""
     import logging
 
-    from sfzmaps.zonereader.textnet import stage
+    from sfzmaps.zonereader.boundary import train as btrain
     _check_device(device)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    s = stage.build_text(device=device)
-    typer.echo(f"{s['iterations']:,} steps on {s['device']} over {s['trained_on']} sheets")
-    typer.echo("seconds: " + ", ".join(f"{k} {v:.0f}" for k, v in s["seconds"].items()))
+    typer.echo(json.dumps(btrain.build_boundary_models(device=device, steps=steps), indent=1))
 
 
-def _scores_line(s: dict) -> str:
-    """One line of a detector's scores (`scores.score_sheets`' "all", or one map's)."""
-    def pc(v, digits=1):
-        return "-" if v is None else f"{v:.{digits}%}"
-
-    words = "; ".join(f"{k} {v['found']:,}/{v['of']:,}" for k, v in s["words"].items())
-    auc = "-" if s["auc"] is None else f"{s['auc']:.4f}"
-    return (f"AUC {auc}, words found {pc(s['words_found'])} ({words}), text ink found {pc(s['text_ink_found'])}, "
-            f"ink outside boxes called text {pc(s['ink_outside_boxes_called_text'], 2)}, long-line ink called text "
-            f"{pc(s['long_lines']['called_text'], 2)} (of {s['long_lines']['ink_px']:,} px)")
-
-
-@zonereader_app.command("text-scores")
-def zonereader_text_scores(device: str = _DEVICE_OPTION) -> None:
-    """Score the text detector (data/zonereader/text/model.pt) on the test drawings, every px of every sheet Terra read
-    of them: data/zonereader/text-scores/scores.json."""
+@zonereader_app.command("codenet-train")
+def zonereader_codenet_train(
+    device: str = _DEVICE_OPTION,
+    pretrain_steps: int = typer.Option(3200, "--pretrain-steps", min=0, help="Synthetic map-font CTC pretrain steps."),
+    reader_steps: int = typer.Option(900, "--reader-steps", min=1, help="CodeReader fine-tune steps per fold."),
+    arrow_steps: int = typer.Option(550, "--arrow-steps", min=1, help="ArrowNet train steps per fold."),
+    keep_existing_arrow: bool = typer.Option(False, "--keep-existing-arrow", help="Reuse existing ArrowNet weights."),
+) -> None:
+    """Train the 4 held-out `CodeNet` (`CodeReader` + `ArrowNet`) models strictly on human labels: data/zonereader/codenet/."""
     import logging
 
-    from sfzmaps.zonereader.textnet import score_stage
+    from sfzmaps.zonereader.codenet import train as ctrain
     _check_device(device)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    s = score_stage.build_scores(device)
-    for name, v in [*s["scores"]["series"].items(), ("all", s["scores"]["all"])]:
-        typer.echo(f"{name}: {_scores_line(v)}")
-    typer.echo("seconds: " + ", ".join(f"{k} {v:.0f}" for k, v in s["seconds"].items()))
+    typer.echo(json.dumps(ctrain.train_codenet(
+        device=device, pretrain_steps=pretrain_steps, reader_steps=reader_steps,
+        arrow_steps=arrow_steps, keep_existing_arrow=keep_existing_arrow,
+    ), indent=1))
+
+
+@zonereader_app.command("codenet-score")
+def zonereader_codenet_score(device: str = _DEVICE_OPTION) -> None:
+    """Score the series' `prints.parquet` with held-out `CodeNet`: data/zonereader/<series>/codenet/scores.npz."""
+    import logging
+
+    from sfzmaps.zonereader.codenet import infer as cinfer
+    _check_device(device)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    typer.echo(json.dumps(cinfer.score_series(device=device), indent=1))
+
+
+@zonereader_app.command("pattern-train")
+def zonereader_pattern_train(
+    device: str = _DEVICE_OPTION,
+    steps: int = typer.Option(1200, "--steps", min=1, help="Training steps per quarter fold."),
+    width: int = typer.Option(32, "--width", min=8, help="Base U-Net channel width."),
+) -> None:
+    """Train the 4 held-out `PatternNet` models strictly on human-labeled 1921-1948 tiles: data/zonereader/pattern/."""
+    import logging
+
+    from sfzmaps.zonereader.pattern import train as ptrain
+    _check_device(device)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    typer.echo(json.dumps(ptrain.train_pattern(device=device, steps=steps, width=width), indent=1))
+
+
+@zonereader_app.command("pattern-infer")
+def zonereader_pattern_infer(device: str = _DEVICE_OPTION) -> None:
+    """Infer held-out `PatternNet` parcel posteriors and 8 ft/px grids for a pattern series (1921-1948): data/zonereader/<series>/pattern/."""
+    import logging
+
+    from sfzmaps.zonereader.pattern import infer as pinfer
+    _check_device(device)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    typer.echo(json.dumps(pinfer.infer_series_posteriors(device=device), indent=1))
 
 
 def _in_one_thread(argv: list[str]) -> None:
     """Unless this process is pinned to one thread for the maths libraries (`sfzmaps.threads`), run
     `sfzmaps <argv>` again in a process that is, and exit with its status: the libraries read their thread count
-    only as they load, and the walls', the placement's and the report's numbers must not depend on how many cores
+    only as they load, and the walls' and the report's numbers must not depend on how many cores
     the machine has."""
     from sfzmaps import threads
     if not threads.pinned():
@@ -1115,52 +1123,15 @@ def _in_one_thread(argv: list[str]) -> None:
 
 
 @zonereader_app.command("walls")
-def zonereader_walls(
-    workers: int = typer.Option(None, "--workers", help="Processes for the closing paths (default half the CPUs)."),
-    candidates: str = typer.Option(None, "--candidates",
-                                   help="Fit with these candidate features (comma-separated, walls.CANDIDATES; 'none' "
-                                        "for none) as an experiment, into data/zonereader/<series>/experiments/walls-<names>/ "
-                                        "(for `solve RUN --walls`), never over the stage's walls."),
-    evaluate: list[str] = typer.Option(None, "--evaluate",
-                                       help="Only score a configuration (comma-separated candidates; 'none' for the "
-                                            "default set) and print its held-out log loss; repeat for several, all "
-                                            "fitted on inputs read once. Writes nothing."),
-    chance: str = typer.Option(None, "--chance",
-                               help="The text chance the candidates read: 'all-sheets' (the default, from "
-                                    "`zonereader-text-chance-<series>`)."),
-) -> None:
-    """Fit the wall odds, held out by quarter, from the raw page's strokes: the stage's walls, with
-    walls.DEFAULT_CANDIDATES (data/zonereader/<series>/walls/walls_<q>.npz and evaluation.json), or with --candidates
-    an experiment's."""
+def zonereader_walls(device: str = _DEVICE_OPTION) -> None:
+    """Build held-out `BoundaryNet` wall log-odds for the series: data/zonereader/<series>/walls/."""
     import logging
 
-    from sfzmaps.zonereader import textgrid, walls
-    textgrid.check_source(chance)
-    _in_one_thread(["zonereader", "walls", *(["--workers", str(workers)] if workers is not None else []),
-                    *(["--candidates", candidates] if candidates is not None else []),
-                    *[a for c in evaluate or [] for a in ("--evaluate", c)],
-                    *(["--chance", chance] if chance is not None else [])])
+    from sfzmaps.zonereader import walls
+    _check_device(device)
+    _in_one_thread(["zonereader", "walls", *(["--device", device] if device is not None else [])])
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-
-    def names(text: str) -> list[str]:
-        return [c.strip() for c in text.split(",") if c.strip() and c.strip() != "none"]
-
-    from sfzmaps.zonereader import paths
-    if not paths.is_2000():                     # another series: the 2000 map's weights on its own features
-        from sfzmaps.zonereader import transfer
-        typer.echo(json.dumps(transfer.build_walls(workers or 2), indent=1))
-        return
-    if evaluate:
-        results = walls.evaluate_candidates([names(c) for c in evaluate], workers, chance)
-    else:
-        results = [walls.build_walls(workers, None if candidates is None else names(candidates), chance)]
-    for s in results:
-        typer.echo(f"{', '.join(s['candidates']) or 'no candidates'}: {s['pairs']:,} pairs, {s['features']} "
-                   "features; held-out log loss "
-                   + ", ".join(f"{q} {v['held_out_log_loss']:.4f} ({v['held_out_pairs']:,} pairs)"
-                               for q, v in s["quarters"].items())
-                   + (f"; {s['seconds']} s" if "seconds" in s else "")
-                   + (f"; written to {s['folder']}" if "folder" in s else ""))
+    typer.echo(json.dumps(walls.build_walls(device=device), indent=1))
 
 
 _WALLS_OPTION = typer.Option(None, "--walls", help="The folder of walls_<q>.npz (default data/zonereader/<series>/walls).")
@@ -1176,23 +1147,6 @@ def _not_the_stage_run(run: str) -> None:
                                  f"`sfzmaps zonereader solve {runs.FINAL_RUN}`", param_hint="RUN")
 
 
-@zonereader_app.command("placement")
-def zonereader_placement(
-    run: str = typer.Argument(..., help="The experiment's name (data/zonereader/<series>/experiments/RUN/); not 'final'."),
-    walls: Path = _WALLS_OPTION,
-) -> None:
-    """Fit where each printed label belongs, held out by quarter (learning from the hand leader moves of
-    inputs/hand-labels-2000/label_fixes.csv and the table): data/zonereader/<series>/experiments/RUN/placement.npz."""
-    from sfzmaps.zonereader import placement, runs
-    _not_the_stage_run(run)
-    try:
-        folder = runs.solve_dir(run)
-    except ValueError as e:
-        raise typer.BadParameter(str(e), param_hint="RUN")
-    _in_one_thread(["zonereader", "placement", run, *(["--walls", str(walls)] if walls else [])])
-    placement.fit(folder, walls)
-
-
 @zonereader_app.command("solve")
 def zonereader_solve(
     run: str = typer.Argument(..., help="A name for the run: 'final' is the zonereader-solve stage's (data/zonereader/<series>/solve/), "
@@ -1202,10 +1156,9 @@ def zonereader_solve(
                                       help="The ceiling check: the table's own borders as walls (not for 'final')."),
     compound_fusion: bool = _COMPOUND_FUSION_OPTION,
 ) -> None:
-    """Fit the placement, solve the four held-out quarters side by side and join them, list the data errors among
-    the run's holes, and score it against J7, into the run's folder made afresh: placement.npz, runs/RUN*.npz (with
-    each solve's costs), data_errors.npz, data-errors-2000-digital.csv, report.json and report.md."""
-    from sfzmaps.zonereader import report, runs, solve
+    """Solve the series into `runs/final.npz`, `report.json`, and `review_queue.{json,html}` (`PatternNet` for
+    1921-1948 pattern maps; `BoundaryNet` + `CodeNet` joint energy minimization for line zoning & height maps)."""
+    from sfzmaps.zonereader import paths, report, runs, solve
     try:
         solve.check_run(run, walls, true_borders, compound_fusion)
         runs.solve_dir(run)
@@ -1221,33 +1174,7 @@ def zonereader_solve(
     except RuntimeError as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1)
-    from sfzmaps.zonereader import paths
     typer.echo(report.markdown(found) if paths.is_2000() else json.dumps(found, indent=1))
-
-
-@zonereader_app.command("text-chance")
-def zonereader_text_chance(device: str = _DEVICE_OPTION) -> None:
-    """Score every sheet of the series with the one text detector (`zonereader-text`), in one exclusive GPU turn:
-    data/zonereader/<series>/text/chance/<sheet>.png."""
-    import logging
-
-    from sfzmaps.zonereader.textnet import chance_stage
-    _check_device(device)
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    typer.echo(json.dumps(chance_stage.build_text_chance(device)))
-
-
-@zonereader_app.command("transfer-models")
-def zonereader_transfer_models(
-        workers: int = typer.Option(2, "--workers", help="Processes for the walls' closing paths.")) -> None:
-    """Fit, on the 2000 map, the models every other series is solved with (walls, trust, street sides, lot sizes,
-    placement): data/zonereader/models-2000/."""
-    import logging
-
-    from sfzmaps.zonereader import transfer
-    _in_one_thread(["zonereader", "transfer-models", "--workers", str(workers)])
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    typer.echo(json.dumps(transfer.build_models(workers), indent=1))
 
 
 @zonereader_app.command("solve-quarter")

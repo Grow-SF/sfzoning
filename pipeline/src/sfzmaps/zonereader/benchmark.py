@@ -190,10 +190,17 @@ def score_answers(
     return out
 
 
+def _table_path(series: str, base: Path) -> Path:
+    p = base / "lots" / "table.parquet"
+    if p.is_file() or not paths.is_pattern(series):
+        return p
+    return paths.zonereader_dir(paths.SERIES_2000) / "lots" / "table.parquet"
+
+
 def load_run_predictions(series: str, run: str = runs.FINAL_RUN, root: Path | None = None) -> dict[str, str]:
     """Load `blklot -> code` from a zone-reader run (`<root>/lots/table.parquet` + `<root>/solve/runs/<run>.npz`)."""
     base = Path(root) if root is not None else paths.zonereader_dir(series)
-    table = pd.read_parquet(base / "lots" / "table.parquet", columns=["blklot"])
+    table = pd.read_parquet(_table_path(series, base), columns=["blklot"])
     r = np.load(base / "solve" / "runs" / f"{run}.npz", allow_pickle=True)
     names = [str(x) for x in r["names"]]
     pred = r["pred"]
@@ -234,7 +241,7 @@ def benchmark_series(series: str, run: str = runs.FINAL_RUN, *, include_publishe
     If the series' zone-reader run has not been built yet, `result["zonereader"]` is `None` while `published` (if
     present) is still scored."""
     base = paths.zonereader_dir(series)
-    has_run = (base / "lots" / "table.parquet").is_file() and (base / "solve" / "runs" / f"{run}.npz").is_file()
+    has_run = _table_path(series, base).is_file() and (base / "solve" / "runs" / f"{run}.npz").is_file()
     preds = load_run_predictions(series, run) if has_run else None
     result: dict = {"series": series, "run": run, "zonereader": {} if preds is not None else None}
     pub = load_published_predictions(series) if include_published and (config.OUT_DIR / series / "districts" / "parcels.fgb").is_file() else None

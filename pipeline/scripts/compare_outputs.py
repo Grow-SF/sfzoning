@@ -37,10 +37,9 @@ STAGE_DIRS = {
     "zonereader-page-2000-digital-zoning": "data/zonereader/2000-digital-zoning/page",
     "zonereader-lots-2000-digital-zoning": "data/zonereader/2000-digital-zoning/lots",
     "zonereader-prints-2000-digital-zoning": "data/zonereader/2000-digital-zoning/prints",
-    "zonereader-text": "data/zonereader/text",
-    "zonereader-text-chance-2000-digital-zoning": "data/zonereader/2000-digital-zoning/text",
-    "zonereader-text-scores": "data/zonereader/text-scores",
-    "zonereader-labels-2000-digital-zoning": "data/zonereader/2000-digital-zoning/labels",
+    "zonereader-boundary": "data/zonereader/boundary",
+    "zonereader-codenet": "data/zonereader/codenet",
+    "zonereader-codenet-score-2000-digital-zoning": "data/zonereader/2000-digital-zoning/codenet",
     "zonereader-walls-2000-digital-zoning": "data/zonereader/2000-digital-zoning/walls",
     "zonereader-solve-2000-digital-zoning": "data/zonereader/2000-digital-zoning/solve",
 }
@@ -50,16 +49,15 @@ REQUIRED = {
     "zonereader-page-2000-digital-zoning": ["ink.png", "sheets.png", "frames.json"],
     "zonereader-lots-2000-digital-zoning": ["lots.npz", "table.parquet"],
     "zonereader-prints-2000-digital-zoning": ["prints.parquet", "summary.json", "terra_boxes.json"],
-    "zonereader-text": ["model.pt"],
-    "zonereader-text-chance-2000-digital-zoning": ["chance/*.png"],
-    "zonereader-text-scores": ["scores.json"],
-    "zonereader-labels-2000-digital-zoning": ["readings_*.npz", "strokes.npz", "trust.json"],
+    "zonereader-boundary": ["boundary_*.pt", "training.json"],
+    "zonereader-codenet": ["codenet_*.pt", "training.json"],
+    "zonereader-codenet-score-2000-digital-zoning": ["scores.npz", "summary.json"],
     "zonereader-walls-2000-digital-zoning": ["walls_*.npz"],
     "zonereader-solve-2000-digital-zoning": ["runs/final.npz", "report.json"],
 }
-TEXT_MODEL_STAGES = {"zonereader-text"}
-TEXT_CHANCE_STAGES = {"zonereader-text-chance-2000-digital-zoning"}
-LOOSE_JSON = {"zonereader-text-scores"}     # the text stages write no JSON
+TEXT_MODEL_STAGES = {"zonereader-boundary", "zonereader-codenet"}
+TEXT_CHANCE_STAGES: set[str] = set()
+LOOSE_JSON: set[str] = set()
 
 
 @dataclass
@@ -134,10 +132,10 @@ def compare_file(rel: Path, new: Path, ref: Path, stage: str) -> tuple[str, str]
         import pandas as pd
         same = pd.read_parquet(new).equals(pd.read_parquet(ref))
         return ("identical", "") if same else ("differs", "table differs")
-    if stage in TEXT_MODEL_STAGES and rel.name == "model.pt":
+    if stage in TEXT_MODEL_STAGES and suf == ".pt":
         if new.stat().st_size > 0 and ref.stat().st_size > 0:
             return "within", "weights not byte-compared"
-        return "differs", "empty model.pt"
+        return "differs", f"empty {rel.name}"
     if suf == ".png":
         a, b = _png(new), _png(ref)
         if a.shape != b.shape:

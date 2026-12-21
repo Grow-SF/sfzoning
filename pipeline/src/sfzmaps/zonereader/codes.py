@@ -1,4 +1,4 @@
-"""Zoning codes: one spelling per code, whether printed on the map or written in the April 2000 table."""
+"""Zoning and height codes: one spelling per code, era validation, and April 2000 table vocabulary."""
 import re
 
 ALIAS = {
@@ -7,6 +7,9 @@ ALIAS = {
     "HAIGHT ST": "HAIGHT", "GOUGH": "HAYES-GOUGH",
 }
 _DASH = re.compile(r"^(NC|RH|RM|RC|M|C)([0-9]+|S)$")
+_HEIGHT_CODE = re.compile(r"^(OS|\d{2,3}(?:-[A-Z0-9]+)?(?:/\d{2,3}(?:-[A-Z0-9]+)?)?)$")
+_NON_ZONING = frozenset({"NCD", "SUD", "B.H.", "O.S.", "OS", "HEIGHT", "BULK"})
+PATTERN_CLASSES = ("1R", "2R", "C", "LI", "HI", "U")
 
 
 def tidy(code):
@@ -32,9 +35,14 @@ def canon_for_series(code: str, series: str) -> str:
     from sfzmaps.districts.series import SERIES
 
     c = canon(code)
+    # Normalise height-shaped tokens (`40X`, `80D`, `130E`, `40X/65B`) on ANY era's map (1968-1980 zoning maps
+    # printed height codes alongside zoning codes on the same sheet).
+    c_h = re.sub(r"\b(\d{2,3})([A-Z])\b", r"\1-\2", c)
     info = SERIES.get(series)
-    if info is None or info.role == "height":
-        return c
+    if info is None:
+        return c_h
+    if info.role == "height" or _HEIGHT_CODE.fullmatch(c_h):
+        return c_h
     norm = normalise_code(c, info.year)
     return norm if (norm is not None and is_known_code(norm)) else c
 
@@ -44,6 +52,38 @@ def is_overlay(name):
     return "SUD" in name.upper().replace(".", "").replace(" ", "")
 
 
-def table_vocabulary(lots):
+# The named Neighborhood Commercial Districts of the April 2000 table, in the one spelling: each is published as
+# '<name> NCD', the spelling the research table gives them.
+NAMED_NCDS = frozenset({
+    "24TH MISSION", "24TH-NOE VALLEY", "BROADWAY", "CASTRO", "HAIGHT", "HAYES-GOUGH", "INNER CLEMENT", "NORTH BEACH",
+    "OUTER CLEMENT", "POLK", "SACRAMENTO", "UNION", "UPPER FILLMORE", "UPPER MARKET", "VALENCIA", "WEST PORTAL AVENUE",
+})
+
+
+def is_valid_code(code: str, series: str) -> bool:
+    """Whether canonical `code` is a valid district code for `series` (rejects overlays, street/block labels,
+    and wildcard 'Named NCDs' matches on arbitrary strings like 'NORTH OF')."""
+    from sfzmaps.districts.rules import rule_for
+    from sfzmaps.districts.series import SERIES
+
+    v = str(code or "").strip()
+    if not v or is_overlay(v):
+        return False
+    info = SERIES.get(series)
+    if info is not None and info.role == "height":
+        return bool(_HEIGHT_CODE.fullmatch(v))
+    if series in ("1921", "1929", "1935", "1948"):
+        return v in PATTERN_CLASSES
+    if v in NAMED_NCDS:
+        return info is None or info.year >= 1987
+    if v in _NON_ZONING or v.startswith("BH "):
+        return False
+    year = info.year if info is not None else 2000
+    r = rule_for(v, year)
+    return r is not None and r.get("code") != "Named NCDs"
+
+
+def table_vocabulary(lots, series: str | None = None):
     """every code the April 2000 table uses for a single district (split codes like 'RH-1/RH-2' left out)"""
-    return {canon(z) for z in lots["zoning"].dropna().astype(str) if z and "/" not in z}
+    norm = (lambda z: canon_for_series(z, series)) if series else canon
+    return {norm(z) for z in lots["zoning"].dropna().astype(str) if z and "/" not in z}

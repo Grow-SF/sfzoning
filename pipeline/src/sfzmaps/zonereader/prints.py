@@ -53,8 +53,7 @@ import shapely
 from pydantic import BaseModel
 
 from sfzmaps import config, llm
-from sfzmaps.zonereader import codes, grid, lots, page, paths, saved
-from sfzmaps.zonereader.textnet import boxes as textboxes
+from sfzmaps.zonereader import codes, grid, lots, page, paths, saved, textboxes
 from sfzmaps.transform import SheetTransform
 
 TERRA_READ = textboxes.TERRA_READ
