@@ -110,15 +110,17 @@ class CodeReader(nn.Module):
         self.layer3 = nn.Sequential(ResBlock(128, 192, (2, 1)), ResBlock(192, 192, 1)) # (192, 10, 40)
         self.layer4 = nn.Sequential(ResBlock(192, 256, (2, 1)), ResBlock(256, 256, 1)) # (256,  5, 40)
 
-        # Collapse 5 height rows -> 1 preserving T=40 columns, then 2-layer BiGRU (translation-equivariant!)
+        # Preserve vertical structure across the 5 height rows (upper band, center band, lower band, and center-max)
+        # so 2-line stacked codes (`350-\nS`, `NORTH BEACH\nNCD`) and overlapping block numbers (`266` over `450-S`)
+        # are NOT smashed into a single 1D average before the BiGRU!
         self.seq_proj = nn.Sequential(
-            nn.Linear(256 * 2, 256),
-            nn.LayerNorm(256),
+            nn.Linear(256 * 4, 320),
+            nn.LayerNorm(320),
             nn.SiLU(inplace=True),
             nn.Dropout(0.15),
         )
-        self.rnn = nn.GRU(256, 160, num_layers=2, batch_first=False, bidirectional=True, dropout=0.15)
-        self.ctc_head = nn.Linear(320, vocab_size)
+        self.rnn = nn.GRU(320, 192, num_layers=2, batch_first=False, bidirectional=True, dropout=0.15)
+        self.ctc_head = nn.Linear(384, vocab_size)
 
         # Dual classification heads: (1) is_code (rejects streets/blocks/noise), (2) is_upright (rejects 90/180/270)
         self.cls_head = nn.Sequential(
@@ -141,10 +143,12 @@ class CodeReader(nn.Module):
     def forward(self, x1: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         focus = self.focus_map.expand(x1.shape[0], -1, -1, -1)
         f = self.layer4(self.layer3(self.layer2(self.layer1(self.stem(torch.cat([x1, focus], dim=1))))))
-        # f: (B, 256, 5, 40)
-        h_mean = (f * self.row_w).sum(dim=2)          # (B, 256, 40)
+        # f: (B, 256, 5, 40) -> 4 vertical bands: top (0:2), middle (1:4 weighted), bottom (3:5), center max (1:4)
+        h_top = f[:, :, 0:2, :].mean(dim=2)           # (B, 256, 40)
+        h_mid = (f * self.row_w).sum(dim=2)           # (B, 256, 40)
+        h_bot = f[:, :, 3:5, :].mean(dim=2)           # (B, 256, 40)
         h_cmax = f[:, :, 1:4, :].amax(dim=2)          # (B, 256, 40)
-        seq = torch.cat([h_mean, h_cmax], dim=1).permute(2, 0, 1)  # (T=40, B, 512)
+        seq = torch.cat([h_top, h_mid, h_bot, h_cmax], dim=1).permute(2, 0, 1)  # (T=40, B, 1024)
         seq = self.seq_proj(seq)
         rnn_out, _ = self.rnn(seq)
         ctc_log_probs = F.log_softmax(self.ctc_head(rnn_out), dim=-1)

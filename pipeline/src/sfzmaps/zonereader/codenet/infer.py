@@ -41,16 +41,16 @@ def era_code_vocabulary(series: str) -> list[str]:
     info = SERIES_INFO.get(series)
     if info is not None and info.role == "height":
         heights = [
-            "OS", "30-X", "40-X", "45-X", "50-X", "55-X", "65-A", "65-A-1", "65-B", "65-D", "65-D-2", "65-E",
-            "65-N", "65-X", "65-85-N", "75-X", "80-A", "80-B", "80-D", "80-E", "80-F", "80-J", "80-K", "80-T",
-            "80-X", "80-130-F", "84-E", "84-J", "84-R", "85-B", "85-X", "88-X", "90-X", "96-X",
+            "OS", "26-X", "26-40-X", "30-X", "32-X", "40-X", "45-X", "50-X", "55-X", "65-A", "65-A-1", "65-B", "65-D",
+            "65-D-2", "65-E", "65-N", "65-X", "65-85-N", "75-X", "80-A", "80-B", "80-D", "80-E", "80-F", "80-J", "80-K",
+            "80-T", "80-X", "80-130-F", "84-E", "84-J", "84-R", "85-B", "85-X", "88-X", "90-X", "96-X",
             "100-G", "105-A", "105-D", "105-E", "105-F", "105-J", "105-K", "105-R", "105-X",
             "120-F", "120-X", "130-D", "130-E", "130-F", "130-G", "130-L", "130-V", "140-H",
             "150-R", "150-S", "160-B", "160-E", "160-F", "160-H", "160-I", "160-S", "180-S",
-            "200-E", "200-I", "200-R", "200-S", "225-S", "240-F", "240-G", "240-S", "250-S", "275-E",
+            "200-E", "200-I", "200-R", "200-S", "220-F", "225-S", "240-F", "240-G", "240-S", "250-S", "275-E",
             "300-G", "300-H", "300-S", "320-E", "320-I", "340-I", "350-S", "400-I", "400-S",
             "450-S", "500-I", "500-S", "550-S", "40-X/65-B", "40-X/85-B",
-            "HZ-1A", "HZ-3", "HZ-4A", "HZ-5",
+            "HZ-1A", "HZ-3", "HZ-4A", "HZ-5", "HZ-6",
         ]
         return sorted(set(heights))
 
@@ -162,10 +162,10 @@ def predict_crops(
         u_acc = np.zeros(n, dtype=np.float32)
         v_acc = np.zeros(n, dtype=np.float32)
 
-        # Evaluate 8 orientations (cardinal + +/-45 deg for SOMA/Downtown grid!), plus a wider 0.72x
-        # scale on height maps so oversized 450-550 ft height codes (`450-S`, `80-X`, `400-S`) never clip.
-        is_h_series = series in paths.HEIGHT_SERIES
-        scales_try = (1.0, 0.72) if is_h_series else (1.0,)
+        # Evaluate 8 orientations (cardinal + +/-45 deg for SOMA/Downtown grid) across a 3-scale pyramid
+        # (`1.30x` = 370 ft tight, `1.0x` = 480 ft med, `0.68x` = 705 ft wide for giant C-3-R, 450-S, NORTH BEACH NCD)
+        # on EVERY series (zoning & height)!
+        scales_try = (1.30, 1.0, 0.68)
         for deg in (0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0):
             ang = math.radians(deg)
             ang_t = torch.full((n,), ang, device=device)

@@ -11,10 +11,10 @@ _DASH = re.compile(r"^(NC|RH|RM|RC|M|C)([0-9]+|S)$")
 #   OS, HZ-1A/3/4A/5, standard `NNN-L` (e.g. 40-X, 65-A, 65-D-2, 65-A-1, 450-S),
 #   range codes (`65-85-N`, `80-130-F`), and dual slash codes (`40-X/85-B`).
 # Rejects impossible digits (<30 or >650) and invalid bulk letters (e.g. `25-Y`, `10-P`, `300-1`).
-_HEIGHT_BULK = r"[ABCDEFGHIKLMNRSTVXZ]"
-_HEIGHT_NUM = r"(?:[3-9][05]|84|88|96|10[058]|11[058]|12[05]|13[056]|14[05]|15[05]|16[05]|17[05]|18[05]|200|225|240|250|275|300|320|325|340|350|370|375|400|450|500|550|600)"
+_HEIGHT_BULK = r"[ABCDEFGHIKJLMNRSTVXZ]"
+_HEIGHT_NUM = r"(?:[2-9][05]|26|28|32|84|88|96|10[058]|11[058]|12[05]|13[056]|14[05]|15[05]|16[05]|17[05]|18[05]|200|220|225|230|240|250|275|300|320|325|340|350|360|370|375|400|450|500|550|600)"
 _HEIGHT_PART = rf"(?:{_HEIGHT_NUM}(?:-{_HEIGHT_NUM})?-{_HEIGHT_BULK}(?:-[12])?)"
-_HEIGHT_CODE = re.compile(rf"^(?:OS|HZ-[1-5][A-B]?|{_HEIGHT_PART}(?:/{_HEIGHT_PART})?)$")
+_HEIGHT_CODE = re.compile(rf"^(?:OS|HZ-[1-6][A-B]?|{_HEIGHT_PART}(?:/{_HEIGHT_PART})?)$")
 _NON_ZONING = frozenset({"NCD", "SUD", "B.H.", "O.S.", "OS", "HEIGHT", "BULK"})
 PATTERN_CLASSES = ("1R", "2R", "C", "LI", "HI", "U")
 
@@ -42,9 +42,14 @@ def canon_for_series(code: str, series: str) -> str:
     from sfzmaps.districts.series import SERIES
 
     c = canon(code)
-    # Normalise height-shaped tokens (`40X`, `80D`, `130E`, `40X/65B`) on ANY era's map (1968-1980 zoning maps
-    # printed height codes alongside zoning codes on the same sheet).
-    c_h = re.sub(r"\b(\d{2,3})([A-Z])\b", r"\1-\2", c)
+    # Fix common digit-zero typo for C-3-O (`C30` / `C-30` -> `C-3-O`)
+    if c in ("C30", "C-30"):
+        c = "C-3-O"
+    # Normalise height-shaped tokens (`40X` -> `40-X`, `65D2` -> `65-D-2`, `HZ1A` -> `HZ-1A`, `40X/65B` -> `40-X/65-B`)
+    # on ANY era's map (1968-1980 zoning maps printed height codes alongside zoning codes on the same sheet).
+    c_h = re.sub(r"\bHZ([1-6][A-B]?)\b", r"HZ-\1", c)
+    c_h = re.sub(r"\b(\d{2,3})([A-Z])([12])\b", r"\1-\2-\3", c_h)
+    c_h = re.sub(r"\b(\d{2,3})([A-Z])\b", r"\1-\2", c_h)
     info = SERIES.get(series)
     if info is None:
         return c_h

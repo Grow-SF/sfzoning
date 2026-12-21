@@ -20,9 +20,10 @@ import os
 import threading
 from datetime import datetime, timezone
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 from PIL import Image
@@ -34,6 +35,7 @@ PROPOSALS_DIR = QUEUE_DIR / "pattern_areas" / "proposals"
 SAVE_DIR = config.INPUTS_DIR / "hand-labels-training"
 AREAS_DIR = SAVE_DIR / "pattern_areas"
 LOCK = threading.Lock()
+AUTH_TOKEN = ""
 
 AREA_CLASSES = ["1R", "2R", "C", "LI", "HI", "U"]
 
@@ -168,6 +170,7 @@ INDEX_HTML = r"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>SF Zoning — Hand-Labeling Studio</title>
 <style>
   * { box-sizing: border-box; }
@@ -204,7 +207,8 @@ INDEX_HTML = r"""<!doctype html>
   .quick-chip:hover { background: #334155; border-color: #60a5fa; }
   .legend-img { width: 100%; border-radius: 6px; border: 1px solid #3d4656; margin-top: 8px; cursor: zoom-in; }
   .dual-wrap { display: flex; gap: 12px; flex-wrap: wrap; }
-  .crop-panel { position: relative; background: #fff; border: 2px solid #3b4454; border-radius: 8px; overflow: hidden; }
+  .crop-panel { position: relative; background: #fff; border: 2px solid #3b4454; border-radius: 8px; overflow: hidden; width: 320px; height: 320px; }
+  .crop-panel img { width: 100%; height: 100%; display: block; object-fit: contain; }
   .crop-label { position: absolute; top: 6px; left: 8px; background: rgba(15,23,42,0.82); color: #e2e8f0; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 600; pointer-events: none; }
   .crosshair { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; pointer-events: none; }
   .crosshair::before, .crosshair::after { content: ""; position: absolute; background: rgba(220, 38, 38, 0.85); }
@@ -215,6 +219,21 @@ INDEX_HTML = r"""<!doctype html>
   .flash { position: fixed; bottom: 18px; right: 18px; background: #16a34a; color: #fff; padding: 8px 14px; border-radius: 6px; font-weight: 600; font-size: 13px; opacity: 0; transition: opacity 0.15s; pointer-events: none; z-index: 50; }
   .flash.show { opacity: 1; }
   svg.overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  @media (max-width: 720px) {
+    header { padding: 8px 10px; gap: 6px; flex-wrap: wrap; }
+    .tab { padding: 7px 10px; font-size: 12px; flex: 1; text-align: center; }
+    .pill, kbd { display: none; }
+    main { margin: 8px auto; padding: 0 8px 28px; }
+    .toolbar { padding: 7px 8px; gap: 6px; font-size: 12px; }
+    .toolbar button { padding: 8px 10px; font-size: 12px; }
+    .stage { flex-direction: column; gap: 10px; }
+    .dual-wrap { width: 100%; gap: 8px; flex-wrap: nowrap; }
+    .crop-panel { width: calc(50% - 4px); height: auto; aspect-ratio: 1 / 1; }
+    .side { min-width: 0; max-width: none; width: 100%; padding: 11px; }
+    .code-input { font-size: 22px; padding: 12px; }
+    .btn { min-height: 44px; font-size: 14px; }
+    .quick-chip { padding: 9px 12px; font-size: 14px; }
+  }
 </style>
 </head>
 <body>
@@ -279,7 +298,7 @@ const STATE = {
 const QUICK_CODES = {
   early: ["R-1", "R-1-D", "R-2", "R-3", "R-3.5", "R-4", "R-5", "C-1", "C-2", "C-3", "C-3-O", "C-3-R", "C-3-G", "C-3-S", "C-M", "M-1", "M-2", "P"],
   modern: ["RH-1", "RH-1(D)", "RH-1(S)", "RH-2", "RH-3", "RM-1", "RM-2", "RM-3", "RM-4", "RC-3", "RC-4", "NC-1", "NC-2", "NC-3", "NC-S", "C-2", "C-3-O", "C-3-R", "C-3-G", "C-3-S", "C-M", "M-1", "M-2", "P", "SLR", "SLI", "RED", "SSO"],
-  height: ["OS", "40-X", "50-X", "65-A", "65-B", "65-D", "65-X", "80-B", "80-D", "80-E", "80-X", "105-E", "130-E", "130-F", "200-S", "300-S"],
+  height: ["OS", "40-X", "50-X", "65-A", "65-B", "65-D", "65-X", "80-B", "80-D", "80-E", "80-X", "105-E", "130-E", "130-F", "150-S", "200-R", "200-S", "300-S", "350-S", "400-S", "450-S", "500-S", "550-S"],
 };
 
 function flash(msg) {
@@ -300,7 +319,13 @@ async function init() {
     STATE.idx[q] = first >= 0 ? first : 0;
   }
   updateHeaderCounts();
-  render();
+  const params = new URLSearchParams(window.location.search);
+  const startTab = params.get("tab");
+  if (startTab && ["areas", "leaders", "codes"].includes(startTab)) {
+    switchQueue(startTab);
+  } else {
+    render();
+  }
 }
 
 function updateHeaderCounts() {
@@ -980,16 +1005,28 @@ function renderCode(el, c, cur) {
   const rotStyle = `transform: rotate(${STATE.rotDeg}deg); transition: transform 0.1s;`;
   const curVal = cur ? (cur.status === "ok" ? cur.code : `[${cur.status}]`) : "";
   const chips = c.is_height ? QUICK_CODES.height : (["1960","1964","1968","1972","1975"].includes(c.series) ? QUICK_CODES.early : QUICK_CODES.modern);
+  const top3 = (c.suggest && c.suggest.top3) ? c.suggest.top3 : [];
+  const top1 = top3[0];
+  const suggestHtml = top1 ? `
+    <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+      <button type="button" class="btn ok" style="flex:2;font-size:17px" onclick="quickPickCode('${top1.code}')">
+        ✓ Confirm ${top1.code} (${Math.round(top1.prob * 100)}%)
+      </button>
+      ${top3.slice(1).map(t => `
+        <button type="button" class="btn" style="flex:1;font-size:14px" onclick="quickPickCode('${t.code}')">
+          ${t.code} (${Math.round(t.prob * 100)}%)
+        </button>`).join("")}
+    </div>` : "";
   el.innerHTML = `
     <div class="stage">
       <div class="dual-wrap">
-        <div class="crop-panel" style="width:320px;height:320px">
-          <img src="/img/${c.img_close}" width="320" height="320" style="${rotStyle}">
-          <div class="crop-label">CLOSE (320 ft) · rot ${STATE.rotDeg}°</div>
+        <div class="crop-panel">
+          <img src="/img/${c.img_close}" style="${rotStyle}">
+          <div class="crop-label">CLOSE (320 ft) · ${STATE.rotDeg}°</div>
           ${STATE.showOverlay ? '<div class="crosshair"></div>' : ''}
         </div>
-        <div class="crop-panel" style="width:320px;height:320px">
-          <img src="/img/${c.img_wide}" width="320" height="320" style="${rotStyle}">
+        <div class="crop-panel">
+          <img src="/img/${c.img_wide}" style="${rotStyle}">
           <div class="crop-label">WIDE (640 ft)</div>
           ${STATE.showOverlay ? '<div class="crosshair"></div>' : ''}
         </div>
@@ -1000,13 +1037,15 @@ function renderCode(el, c, cur) {
           <b>Quarter:</b> ${["NW","NE","SW","SE"][c.quarter]} &nbsp;·&nbsp; <b>Current:</b>
           <span style="color:${cur ? "#4ade80" : "#fbbf24"}">${curVal || "unlabeled"}</span>
         </p>
+        ${suggestHtml}
         <form onsubmit="submitCode(event)">
-          <input id="code-in" class="code-input" autocomplete="off" spellcheck="false"
-                 placeholder="Type printed code (e.g. R-1-D, RH-2, 40-X)…"
+          <input id="code-in" class="code-input" autocomplete="off" autocorrect="off" autocapitalize="characters" enterkeyhint="next" spellcheck="false"
+                 placeholder="Type printed code (e.g. 450-S, 50-X)…"
                  value="${cur && cur.status === "ok" ? cur.code : ""}">
-          <div style="display:flex;gap:8px;margin-top:10px">
-            <button type="submit" class="btn primary" style="flex:1">Save (<kbd>Enter</kbd>)</button>
-            <button type="button" class="btn danger" onclick="pickCodeStatus('not_a_code')">Not a Code (<kbd>=</kbd>)</button>
+          <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+            <button type="submit" class="btn primary" style="flex:2">Save (<kbd>Enter</kbd>)</button>
+            <button type="button" class="btn" onclick="rotateCode(45)">↻ 45°</button>
+            <button type="button" class="btn danger" onclick="pickCodeStatus('not_a_code')">Not Code (<kbd>=</kbd>)</button>
             <button type="button" class="btn" onclick="pickCodeStatus('skip')">Skip (<kbd>\`</kbd>)</button>
           </div>
         </form>
@@ -1020,7 +1059,9 @@ function renderCode(el, c, cur) {
       </div>
     </div>
   `;
-  setTimeout(() => { const inp = document.getElementById("code-in"); if (inp) { inp.focus(); inp.select(); } }, 20);
+  if (window.innerWidth > 720) {
+    setTimeout(() => { const inp = document.getElementById("code-in"); if (inp) { inp.focus(); inp.select(); } }, 20);
+  }
 }
 
 async function quickPickCode(code) {
@@ -1130,11 +1171,34 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def _check_auth(self) -> tuple[bool, bool]:
+        """Return `(ok, set_cookie)` when `AUTH_TOKEN` is configured."""
+        if not AUTH_TOKEN:
+            return True, False
+        qs = parse_qs(urlparse(self.path).query)
+        qtok = (qs.get("token") or [""])[0]
+        if qtok and qtok == AUTH_TOKEN:
+            return True, True
+        hdr = self.headers.get("Cookie", "")
+        if hdr:
+            c = SimpleCookie()
+            c.load(hdr)
+            if "studio_token" in c and c["studio_token"].value == AUTH_TOKEN:
+                return True, False
+        self.send_error(HTTPStatus.FORBIDDEN, "Missing or invalid token")
+        return False, False
+
     def do_GET(self):
-        p = urlparse(self.path).path
+        ok, set_cookie = self._check_auth()
+        if not ok:
+            return
+        parsed = urlparse(self.path)
+        p = parsed.path
         if p == "/" or p == "/index.html":
             raw = INDEX_HTML.encode("utf-8")
             self.send_response(HTTPStatus.OK)
+            if set_cookie:
+                self.send_header("Set-Cookie", f"studio_token={AUTH_TOKEN}; Path=/; HttpOnly; SameSite=Lax")
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
@@ -1178,6 +1242,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self):
+        ok, _ = self._check_auth()
+        if not ok:
+            return
         p = urlparse(self.path).path
         n = int(self.headers.get("Content-Length", "0"))
         body = json.loads(self.rfile.read(n).decode("utf-8"))
@@ -1197,10 +1264,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    global AUTH_TOKEN
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--token", default="", help="Optional secret token required via ?token=... or cookie")
     args = ap.parse_args()
+    AUTH_TOKEN = args.token
     SAVE_DIR.mkdir(parents=True, exist_ok=True)
     AREAS_DIR.mkdir(parents=True, exist_ok=True)
     srv = ThreadingHTTPServer((args.host, args.port), Handler)

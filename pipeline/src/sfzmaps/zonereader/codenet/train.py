@@ -40,13 +40,14 @@ from sfzmaps.zonereader.codenet.synth import SynthStripGenerator
 
 log = logging.getLogger(__name__)
 
-DEFAULT_PRETRAIN_STEPS = 3200
-DEFAULT_READER_STEPS = 900
+DEFAULT_PRETRAIN_STEPS = 3000
+DEFAULT_READER_STEPS = 950
 DEFAULT_ARROW_STEPS = 700
 DEFAULT_SEED = 42
-SYNTH_VERSION = 3
+SYNTH_VERSION = 4
 SYNTH_BASE_PATH = paths.ZONEREADER_DIR / "codenet_synth_base.pt"
 ORIENTATIONS_DEG = (0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0)
+PYRAMID_SCALES = (1.30, 1.0, 0.68)  # 370 ft (tight), 480 ft (med), 705 ft (wide for C-3-R, 450-S, NORTH BEACH NCD)
 
 
 def augment_photometric(x: torch.Tensor) -> torch.Tensor:
@@ -265,10 +266,12 @@ def train_fold(
     pool_pos = np.flatnonzero(is_train & (is_code == 1))
     pool_neg = np.flatnonzero(is_train & (is_code == 0))
 
+    # Smooth square-root domain balance so small pools (e.g. held-out NE height) are never over-memorized 450x!
     code_counts = pd.Series(code_arr[pool_pos]).value_counts().to_dict()
     grp = np.where(is_height[pool_pos], 0, np.where(series_arr[pool_pos] == paths.SERIES_2000, 2, 1))
     grp_counts = np.bincount(grp, minlength=3).astype(np.float64)
-    grp_boost = np.array([0.22, 0.36, 0.42]) / np.maximum(grp_counts, 1.0)
+    grp_target = np.sqrt(np.maximum(grp_counts, 1.0))
+    grp_boost = (grp_target / grp_target.sum()) / np.maximum(grp_counts, 1.0)
     pos_w = np.array(
         [grp_boost[g] * (float(code_counts[code_arr[i]]) ** -0.35) for i, g in zip(pool_pos, grp)],
         dtype=np.float64,
@@ -312,7 +315,7 @@ def train_fold(
             rng.uniform(0.0, 360.0, size=n_neg_s).astype(np.float32),
         ])
         angles = torch.from_numpy(np.deg2rad(base_deg + rng.uniform(-12.0, 12.0, size=nr).astype(np.float32))).to(device)
-        scales = torch.from_numpy(rng.uniform(0.72, 1.16, size=nr).astype(np.float32)).to(device)
+        scales = torch.from_numpy(rng.uniform(0.62, 1.35, size=nr).astype(np.float32)).to(device)
         jx = rng.uniform(-16.0, 16.0, size=nr).astype(np.float32)
         jy = rng.uniform(-14.0, 14.0, size=nr).astype(np.float32)
         if n_neg_s:
@@ -375,7 +378,7 @@ def train_fold(
         opt_a = torch.optim.AdamW(arrow.parameters(), lr=1.4e-3, weight_decay=4e-4)
         sched_a = torch.optim.lr_scheduler.CosineAnnealingLR(opt_a, T_max=max(arrow_steps, 1), eta_min=3e-5)
         gu, gv = arrow.grid_u.unsqueeze(0), arrow.grid_v.unsqueeze(0)
-        pos_w = torch.tensor(0.40, dtype=torch.float32, device=device)
+        pos_w = torch.tensor(0.55, dtype=torch.float32, device=device)
 
         arrow.train()
         if len(pool_lneg) and len(pool_lpos) and len(pool_lvec):
@@ -449,23 +452,25 @@ def train_fold(
                 for deg in ORIENTATIONS_DEG:
                     ang = math.radians(deg)
                     ang_t = torch.full((n,), ang, device=device)
-                    xs = warp_strip_batch(raw, ang_t, ones, z, z)
-                    lp, clog, ulog = reader(xs)
-                    lp_np = lp.cpu().numpy()
-                    pc = torch.sigmoid(clog).cpu().numpy()
-                    pu = torch.sigmoid(ulog).cpu().numpy()
-                    for k in range(n):
-                        txt, conf = decode_ctc_greedy(lp_np[:, k, :])
-                        ser_k = series_arr[int(sl[k])]
-                        c_can = codes.canon_for_series(txt, ser_k) if txt else ""
-                        v_bonus = 1.0 if (c_can and codes.is_valid_code(c_can, ser_k)) else 0.55
-                        # Orientation score driven cleanly by self-supervised `p_upright` + era syntax match!
-                        sc = float(pu[k] * (0.4 + 0.6 * conf) * v_bonus) if txt else float(0.05 * pu[k])
-                        if sc > best_sc[k]:
-                            best_sc[k] = sc
-                            best_text[s + k] = txt
-                            best_lp[s + k] = lp_np[:, k, :]
-                            best_pcode[s + k] = float(pc[k])
+                    for sc_val in PYRAMID_SCALES:
+                        sc_t = ones if sc_val == 1.0 else torch.full((n,), sc_val, device=device)
+                        xs = warp_strip_batch(raw, ang_t, sc_t, z, z)
+                        lp, clog, ulog = reader(xs)
+                        lp_np = lp.cpu().numpy()
+                        pc = torch.sigmoid(clog).cpu().numpy()
+                        pu = torch.sigmoid(ulog).cpu().numpy()
+                        for k in range(n):
+                            txt, conf = decode_ctc_greedy(lp_np[:, k, :])
+                            ser_k = series_arr[int(sl[k])]
+                            c_can = codes.canon_for_series(txt, ser_k) if txt else ""
+                            is_ok_k = bool(c_can and (codes.is_valid_code(c_can, ser_k) or codes._HEIGHT_CODE.fullmatch(c_can)))
+                            v_bonus = 1.0 if is_ok_k else 0.55
+                            sc = float(pu[k] * (0.4 + 0.6 * conf) * v_bonus) if txt else float(0.05 * pu[k])
+                            if sc > best_sc[k]:
+                                best_sc[k] = sc
+                                best_text[s + k] = txt
+                                best_lp[s + k] = lp_np[:, k, :]
+                                best_pcode[s + k] = float(pc[k])
 
                     if deg in (0.0, 90.0, 180.0, 270.0):
                         xa, _ = warp_batch(raw, ang_t, ones, z, z)

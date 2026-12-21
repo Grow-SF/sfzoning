@@ -45,16 +45,16 @@ _BASE_CODES = (
     "RC-3", "RC-4", "NC-1", "NC-2", "NC-3", "NC-S",
     "C-1", "C-2", "C-3", "C-3-O", "C-3-R", "C-3-G", "C-3-S", "C-3-O(SD)", "C-M",
     "M-1", "M-2", "P", "SLR", "SLI", "RED", "SSO", "RSD", "SPD", "WSR", "OS",
-    "30-X", "40-X", "45-X", "50-X", "55-X", "65-A", "65-A-1", "65-B", "65-D", "65-D-2", "65-E", "65-N", "65-X",
+    "26-X", "26-40-X", "30-X", "32-X", "40-X", "45-X", "50-X", "55-X", "65-A", "65-A-1", "65-B", "65-D", "65-D-2", "65-E", "65-N", "65-X",
     "65-85-N", "75-X", "80-A", "80-B", "80-D", "80-E", "80-F", "80-J", "80-K", "80-T", "80-X", "80-130-F",
     "84-E", "84-J", "84-R", "85-B", "85-X", "88-X", "90-X", "96-X",
     "100-G", "105-A", "105-D", "105-E", "105-F", "105-J", "105-K", "105-R", "105-X",
     "120-F", "120-X", "130-D", "130-E", "130-F", "130-G", "130-L", "130-V", "140-H",
     "150-R", "150-S", "160-B", "160-E", "160-F", "160-H", "160-I", "160-S", "180-S",
-    "200-E", "200-I", "200-R", "200-S", "225-S", "240-F", "240-G", "240-S", "250-S", "275-E",
+    "200-E", "200-I", "200-R", "200-S", "220-F", "225-S", "240-F", "240-G", "240-S", "250-S", "275-E",
     "300-G", "300-H", "300-S", "320-E", "320-I", "340-I", "350-S", "400-I",
     "400-S", "450-S", "500-I", "500-S", "550-S", "40-X/65-B", "40-X/85-B",
-    "HZ-1A", "HZ-3", "HZ-4A", "HZ-5",
+    "HZ-1A", "HZ-3", "HZ-4A", "HZ-5", "HZ-6",
     "24TH MISSION", "HAYES-GOUGH", "NORTH BEACH", "UPPER MARKET", "UPPER FILLMORE",
     "INNER CLEMENT", "OUTER CLEMENT", "CASTRO", "VALENCIA", "HAIGHT", "POLK", "UNION",
     "SACRAMENTO", "BROADWAY", "WEST PORTAL", "24TH-NOE VALLEY",
@@ -110,11 +110,14 @@ class SynthStripGenerator:
             font = self._get_font(fpath, fsz)
             bbox = dr.textbbox((0, 0), code, font=font)
             tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-            # Render multi-word NCDs OR hyphenated height codes (`350-\nS`, `400-\nS`) stacked on 2 lines!
+            # Render multi-word NCDs (`NORTH\nBEACH` or `NORTH BEACH\nNCD`) OR stacked height codes (`350-\nS`)!
             stack_lines = None
-            if " " in code and rng.random() < 0.55:
-                stack_lines = code.split(" ", 1)
-            elif "-" in code and code[0].isdigit() and "/" not in code and rng.random() < 0.22:
+            if (" " in code or code in ("CASTRO", "VALENCIA", "HAIGHT", "POLK", "UNION", "SACRAMENTO", "BROADWAY")) and rng.random() < 0.60:
+                if rng.random() < 0.45:
+                    stack_lines = [code, "NCD"]
+                elif " " in code:
+                    stack_lines = code.split(" ", 1)
+            elif "-" in code and code[0].isdigit() and "/" not in code and rng.random() < 0.25:
                 parts = code.split("-", 1)
                 stack_lines = [parts[0] + "-", parts[1]] if rng.random() < 0.7 else [parts[0], parts[1]]
             if stack_lines is not None:

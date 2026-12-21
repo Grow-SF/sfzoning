@@ -131,9 +131,11 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
                 })
             else:
                 code = codes.canon_for_series(str(r.get("code", "")), series)
-                if code and encode_text(code):
+                # Drop index-sheet tags (`5H`, `7H`) and non-code overlays (`S.U.D.`) from CodeReader positives.
+                if code and not codes.is_overlay(code) and code not in ("5H", "7H", "40'") and encode_text(code):
+                    is_h_item = is_h or bool(codes._HEIGHT_CODE.fullmatch(code))
                     raw_items.append({
-                        "series": series, "sheet": sheet, "wx": wx, "wy": wy, "is_height": is_h,
+                        "series": series, "sheet": sheet, "wx": wx, "wy": wy, "is_height": is_h_item,
                         "is_code": 1, "code": code, "rot_deg": int(float(r.get("rot_deg") or 0)),
                         "has_leader": -1, "dx_ft": np.nan, "dy_ft": np.nan, "source": "human_codes", "prio": 3,
                     })
