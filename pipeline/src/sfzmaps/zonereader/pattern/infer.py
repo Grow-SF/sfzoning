@@ -232,7 +232,7 @@ def solve_pattern_series(series: str | None = None, out_dir: Path | None = None)
     if in_base.any():
         posterior[in_base] = prob_blended[np.flatnonzero(in_base), pred[in_base]].astype(np.float32)
 
-    target = Path(out_dir or (root / "solve"))
+    target = Path(out_dir or (root / "assemble"))
     part = runs.fresh_folder(target)
     run_path = part / "runs" / f"{runs.FINAL_RUN}.npz"
     run_path.parent.mkdir(parents=True, exist_ok=True)

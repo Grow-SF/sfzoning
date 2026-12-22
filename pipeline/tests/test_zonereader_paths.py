@@ -15,7 +15,7 @@ def test_zonereader_folders_are_uniform_per_series_with_shared_models_under_root
     assert paths.BOUNDARY_MODEL_DIR == paths.ZONEREADER_ROOT / "boundary"
     assert paths.CODENET_MODEL_DIR == paths.ZONEREADER_ROOT / "codenet"
     assert paths.PATTERN_MODEL_DIR == paths.ZONEREADER_ROOT / "pattern"
-    assert runs.WALLS_DIR == paths.ZONEREADER_DIR / "walls" and runs.SOLVE_DIR == paths.ZONEREADER_DIR / "solve"
+    assert runs.WALLS_DIR == paths.ZONEREADER_DIR / "walls" and runs.ASSEMBLE_DIR == paths.ZONEREADER_DIR / "assemble"
 
 
 def test_sheet_names_are_the_warped_sheets_with_a_transform(tmp_path, monkeypatch):
@@ -60,12 +60,12 @@ def test_check_sheets_reads_placed_sheets_and_honors_optional_pin(tmp_path, monk
         paths.check_sheets()
 
 
-def test_the_stage_run_is_the_solve_folder_and_every_other_run_an_experiment():
-    assert runs.solve_dir(runs.FINAL_RUN) == runs.SOLVE_DIR == paths.ZONEREADER_DIR / "solve"
-    assert runs.solve_dir("j7-walls") == paths.ZONEREADER_DIR / "experiments" / "j7-walls"
-    for name in ("", "a/b", ".solve.part", "../solve", "walls-exp"):
+def test_the_stage_run_is_the_assemble_folder_and_every_other_run_an_experiment():
+    assert runs.assemble_dir(runs.FINAL_RUN) == runs.ASSEMBLE_DIR == paths.ZONEREADER_DIR / "assemble"
+    assert runs.assemble_dir("j7-walls") == paths.ZONEREADER_DIR / "experiments" / "j7-walls"
+    for name in ("", "a/b", ".assemble.part", "../assemble", "walls-exp"):
         with pytest.raises(ValueError):
-            runs.solve_dir(name)
+            runs.assemble_dir(name)
 
 
 def test_a_folder_built_afresh_replaces_the_old_one_whole(tmp_path):

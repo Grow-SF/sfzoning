@@ -106,15 +106,18 @@ class PrintNet(nn.Module):
 
 
 class _SynthTileGen:
-    """Complete `128 x 128` (`384 x 384 ft` at `3.0 ft/px`) synthetic map-scene tiles with exact dense targets:
-    bold zoning/height codes (including rotated 45 deg, stacked 2-line, and overlapping block numbers) = 1;
-    street grids, thick boundary lines, block numbers, and street names = 0."""
+    """Complete `128 x 128` (`384 x 384 ft` at `3.0 ft/px`) synthetic map-scene tiles and dual-scale
+    `(2, 184, 184)` (`2.5 ft/px`, `5.0 ft/px`) basemap scenes with exact dense ground-truth targets:
+    bold zoning/height codes (including rotated 45 deg, stacked 2-line, slash codes, and overlapping block
+    numbers) = 1; street grids, thick boundary lines/L-corners, block numbers, and street names = 0."""
 
     def __init__(self) -> None:
+        from sfzmaps.zonereader import table as table_mod
         self.fonts = [p for p in _CANDIDATE_FONTS if Path(p).is_file()]
         self._cache: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
         yy, xx = np.mgrid[0:PATCH_PX, 0:PATCH_PX].astype(np.float32)
         self.yy, self.xx = yy, xx
+        self.codes = sorted(set(_BASE_CODES) | set(table_mod.load_height_vocabulary()))
 
     def _font(self, p: str, sz: int) -> ImageFont.FreeTypeFont:
         k = (p, sz)
@@ -130,10 +133,10 @@ class _SynthTileGen:
         dr = ImageDraw.Draw(tmp)
         f = self._font(self.fonts[int(rng.integers(len(self.fonts)))], fsz) if self.fonts else ImageFont.load_default()
         ox, oy = (PATCH_PX + 2 * pad) * 0.5, (PATCH_PX + 2 * pad) * 0.5
-        if stacked and ("-" in text or " " in text):
-            sep = " " if " " in text else "-"
+        if stacked and ("/" in text or "-" in text or " " in text):
+            sep = "/" if "/" in text else (" " if " " in text else "-")
             p0, p1 = text.split(sep, 1)
-            l0 = p0 + ("-" if sep == "-" else "")
+            l0 = p0 + ("-" if sep == "-" else ("/" if sep == "/" else ""))
             l1 = p1
             b0 = dr.textbbox((0, 0), l0, font=f)
             b1 = dr.textbbox((0, 0), l1, font=f)
@@ -194,7 +197,7 @@ class _SynthTileGen:
             self._stamp_text(img, st, sx, sy, st_ang, int(rng.integers(9, 14)), rng, stroke=0)
 
         # 4. 0..3 real zoning/height codes (bold, larger -> Gaussian target = 1!)
-        n_codes = int(rng.choice([0, 1, 1, 2, 2, 3]))
+        n_codes = int(rng.choice([0, 0, 1, 1, 2, 2, 3]))
         centers: list[tuple[float, float]] = []
         for _ in range(n_codes):
             for _try in range(8):
@@ -205,9 +208,9 @@ class _SynthTileGen:
                     break
             else:
                 continue
-            code = _BASE_CODES[int(rng.integers(len(_BASE_CODES)))]
+            code = self.codes[int(rng.integers(len(self.codes)))]
             ang = float(rng.choice([0.0, 0.0, 90.0, 45.0, -45.0]) + rng.uniform(-10.0, 10.0))
-            stacked = ("-" in code and code[0].isdigit() and rng.random() < 0.25) or (" " in code and rng.random() < 0.5)
+            stacked = ("-" in code and code[0].isdigit() and rng.random() < 0.30) or ("/" in code and rng.random() < 0.35) or (" " in code and rng.random() < 0.5)
             fsz = int(rng.integers(18, 34)) if len(code) <= 5 else int(rng.integers(15, 24))
             stroke = int(rng.choice([1, 1, 2]))
             self._stamp_text(img, code, cx, cy, ang, fsz, rng, stroke=stroke, stacked=stacked)
@@ -220,6 +223,101 @@ class _SynthTileGen:
         if rng.random() < 0.35:
             img = cv2.GaussianBlur(img, (3, 3), sigmaX=float(rng.uniform(0.3, 0.8)))
         return img.astype(np.float32) * (1.0 / 255.0), tgt
+
+    def sample_dual_crop(self, rng: np.random.Generator, has_code: bool = False) -> np.ndarray:
+        """Render an exact-scale synthetic SF basemap dual crop `(2, RAW_SIZE, RAW_SIZE)` uint8
+        (`[close=2.5 ft/px, wide=5.0 ft/px]`) containing rotated street grids, thick boundary lines/L-corners,
+        grid-aligned block numbers & street names, scan-like morphological/speckle jitter, and optionally one
+        centered zoning/height code (`has_code=True`) so `CodeVerifyNet` cannot exploit a real-vs-synth texture shortcut."""
+        S = 2 * RAW_SIZE  # 368 px at 2.5 ft/px = 920 ft -> exact 5.0 ft/px when resized 2x to RAW_SIZE!
+        canvas = np.zeros((S, S), dtype=np.uint8)
+        grid_ang = float(rng.choice([0.0, 0.0, 45.0, -45.0]) + rng.uniform(-6.0, 6.0))
+        rad = math.radians(grid_ang)
+        for family in (0, 1):
+            a = rad + (math.pi * 0.5 if family else 0.0)
+            dx, dy = math.cos(a), math.sin(a)
+            nx, ny = -dy, dx
+            step = float(rng.uniform(32.0, 72.0))
+            off = float(rng.uniform(-step, step))
+            for k in range(-8, 9):
+                d0 = off + k * step
+                cx, cy = S * 0.5 + nx * d0, S * 0.5 + ny * d0
+                p0 = (int(cx - dx * S), int(cy - dy * S))
+                p1 = (int(cx + dx * S), int(cy + dy * S))
+                is_thick = rng.random() < 0.32
+                thick = int(rng.choice([4, 5, 6])) if is_thick else int(rng.choice([1, 2]))
+                cv2.line(canvas, p0, p1, int(rng.integers(200, 256)), thick)
+
+        # Emphasize a thick boundary line or L-corner directly near center (35% of synthetic negatives)
+        if not has_code and rng.random() < 0.35:
+            cx = int(S * 0.5 + rng.uniform(-24, 24))
+            cy = int(S * 0.5 + rng.uniform(-24, 24))
+            bthick = int(rng.choice([4, 5, 6, 7]))
+            arm = int(rng.integers(60, 160))
+            ca, sa = math.cos(rad), math.sin(rad)
+            p_a = (int(cx + ca * arm), int(cy + sa * arm))
+            p_b = (int(cx - sa * arm), int(cy + ca * arm))
+            cv2.line(canvas, (cx, cy), p_a, 255, bthick)
+            if rng.random() < 0.7:
+                cv2.line(canvas, (cx, cy), p_b, 255, bthick)
+
+        def stamp_on(dst: np.ndarray, txt: str, x: float, y: float, ang_deg: float, fsz: int, stroke: int = 0, stacked: bool = False) -> None:
+            pad = 128
+            tmp = Image.new("L", (pad * 2, pad * 2), 0)
+            dr = ImageDraw.Draw(tmp)
+            f = self._font(self.fonts[int(rng.integers(len(self.fonts)))], fsz) if self.fonts else ImageFont.load_default()
+            if stacked and ("/" in txt or "-" in txt or " " in txt):
+                sep = "/" if "/" in txt else (" " if " " in txt else "-")
+                p0, p1 = txt.split(sep, 1)
+                l0 = p0 + ("-" if sep == "-" else ("/" if sep == "/" else ""))
+                b0 = dr.textbbox((0, 0), l0, font=f)
+                b1 = dr.textbbox((0, 0), p1, font=f)
+                w0, h0 = b0[2] - b0[0], b0[3] - b0[1]
+                w1, h1 = b1[2] - b1[0], b1[3] - b1[1]
+                th = h0 + h1 + 4
+                dr.text((pad - w0 * 0.5 - b0[0], pad - th * 0.5 - b0[1]), l0, fill=255, font=f, stroke_width=stroke, stroke_fill=255)
+                dr.text((pad - w1 * 0.5 - b1[0], pad - th * 0.5 + h0 + 4 - b1[1]), p1, fill=255, font=f, stroke_width=stroke, stroke_fill=255)
+            else:
+                b = dr.textbbox((0, 0), txt, font=f)
+                tw, th = b[2] - b[0], b[3] - b[1]
+                dr.text((pad - tw * 0.5 - b[0], pad - th * 0.5 - b[1]), txt, fill=255, font=f, stroke_width=stroke, stroke_fill=255)
+            arr = np.asarray(tmp, dtype=np.uint8)
+            M = cv2.getRotationMatrix2D((pad, pad), ang_deg, 1.0)
+            M[0, 2] += x - pad
+            M[1, 2] += y - pad
+            rot = cv2.warpAffine(arr, M, (S, S), flags=cv2.INTER_LINEAR, borderValue=0)
+            np.maximum(dst, rot, out=dst)
+
+        for _ in range(int(rng.integers(4, 12))):
+            blk = str(int(rng.integers(100, 7500)))
+            stamp_on(canvas, blk, float(rng.uniform(24, S - 24)), float(rng.uniform(24, S - 24)), grid_ang if rng.random() < 0.7 else 0.0, int(rng.integers(10, 16)), stroke=0)
+        for _ in range(int(rng.integers(2, 6))):
+            st = _STREET_NAMES[int(rng.integers(len(_STREET_NAMES)))]
+            stamp_on(canvas, st, float(rng.uniform(24, S - 24)), float(rng.uniform(24, S - 24)), grid_ang + float(rng.choice([0.0, 90.0])), int(rng.integers(11, 17)), stroke=0)
+
+        if has_code:
+            code = self.codes[int(rng.integers(len(self.codes)))]
+            ang = float(rng.choice([0.0, 0.0, 90.0, 45.0, -45.0]) + rng.uniform(-10.0, 10.0))
+            stacked = ("-" in code and code[0].isdigit() and rng.random() < 0.30) or ("/" in code and rng.random() < 0.35) or (" " in code and rng.random() < 0.5)
+            fsz = int(rng.integers(22, 40)) if len(code) <= 5 else int(rng.integers(18, 28))
+            stamp_on(canvas, code, S * 0.5 + rng.uniform(-6, 6), S * 0.5 + rng.uniform(-6, 6), ang, fsz, stroke=int(rng.choice([1, 1, 2])), stacked=stacked)
+
+        # Scan-like morphological & 1-bit aliasing jitter so synthetic texture matches scanned maps
+        if rng.random() < 0.45:
+            k3 = np.ones((3, 3), np.uint8)
+            canvas = cv2.dilate(canvas, k3) if rng.random() < 0.55 else cv2.erode(canvas, k3)
+        if rng.random() < 0.45:
+            canvas = cv2.GaussianBlur(canvas, (3, 3), sigmaX=float(rng.uniform(0.3, 0.9)))
+        if rng.random() < 0.40:
+            canvas = np.where(canvas >= int(rng.integers(90, 160)), 255, 0).astype(np.uint8)
+        if rng.random() < 0.35:
+            speck = rng.random((S, S)) < float(rng.uniform(0.001, 0.006))
+            canvas = np.where(speck, 255, canvas).astype(np.uint8)
+
+        c0 = (S - RAW_SIZE) // 2
+        close_crop = canvas[c0 : c0 + RAW_SIZE, c0 : c0 + RAW_SIZE]
+        wide_crop = cv2.resize(canvas, (RAW_SIZE, RAW_SIZE), interpolation=cv2.INTER_AREA)
+        return np.stack([close_crop, wide_crop], axis=0)
 
 
 def _sample_real_patches(
@@ -291,148 +389,23 @@ def _focal_heatmap_loss(logits: torch.Tensor, tgt: torch.Tensor, mask: torch.Ten
     return loss.sum() / mask.sum().clamp_min(1.0)
 
 
-@torch.no_grad()
-def mine_basemap_hard_negatives(
-    model_dir: Path,
-    meta: pd.DataFrame,
-    device: torch.device,
-    series: str = "2000-digital-height",
-    max_per_quarter: int = 1200,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Mine 100% real-scan SF Assessor basemap hard negatives (block numbers, street names, parcel corners)
-    strictly with ZERO LLMs using held-out `CodeNet` Bayesian OOV rejection (`b_ll < -11.0` AND `gap > 8.5`).
-
-    Because `2000-digital-height` shares the exact SF Assessor basemap (block numbers, street names, lot grids)
-    with every zoning & height line map while having a disjoint height-only vocabulary (`40-X`, `300-S`, etc.),
-    any `PrintNet` candidate rejected by `b_ll < -11.0 & gap > 8.5` (and >150 ft from all human positives) is
-    with >99.8% purity a genuine non-code basemap distractor.  Each mined crop carries its own quarter index so
-    every `PrintNet` fold trains ONLY on hard negatives from the 3 training quarters (`q != fold_q`)."""
-    from scipy.spatial import cKDTree
-    from sfzmaps.zonereader import codes as codes_mod
-    from sfzmaps.zonereader.codenet import infer as inf_mod
-    from sfzmaps.zonereader.codenet.model import ctc_vocab_log_probs, decode_ctc_greedy, encode_text, warp_strip_batch
-
-    if not (model_dir / f"printnet_{paths.QUARTERS[0]}.pt").is_file():
-        return np.empty((0, 2, RAW_SIZE, RAW_SIZE), dtype=np.uint8), np.empty(0, dtype=np.int64)
-    if not (paths.CODENET_MODEL_DIR / f"codenet_{paths.QUARTERS[0]}.pt").is_file():
-        return np.empty((0, 2, RAW_SIZE, RAW_SIZE), dtype=np.uint8), np.empty(0, dtype=np.int64)
-    s_root = paths.zonereader_dir(series)
-    if not (s_root / "page" / "sheets.png").is_file() or not (s_root / "lots" / "lots.npz").is_file():
-        log.info("Skipping basemap hard-negative mining: %s page/lots not built", series)
-        return np.empty((0, 2, RAW_SIZE, RAW_SIZE), dtype=np.uint8), np.empty(0, dtype=np.int64)
-
-    df = detect_series(
-        series, model_dir=model_dir, device=str(device),
-        threshold=0.42, min_dist_ft=64.0, verify_threshold=0.0,
-    )
-    if df.empty:
-        return np.empty((0, 2, RAW_SIZE, RAW_SIZE), dtype=np.uint8), np.empty(0, dtype=np.int64)
-
-    # Exclude anything within 150 ft of any human-labeled positive code on this series
-    pos_h = meta[(meta["series"] == series) & (meta["is_code"] == 1)]
-    if len(pos_h):
-        d_pos, _ = cKDTree(pos_h[["wx", "wy"]].to_numpy(dtype=np.float64)).query(df[["x", "y"]].to_numpy(dtype=np.float64))
-        df = df[d_pos > 150.0].reset_index(drop=True)
-    if df.empty:
-        return np.empty((0, 2, RAW_SIZE, RAW_SIZE), dtype=np.uint8), np.empty(0, dtype=np.int64)
-
-    N = len(df)
-    crops = np.zeros((N, 2, RAW_SIZE, RAW_SIZE), dtype=np.uint8)
-    for sh, sdf in df.groupby("sheet"):
-        ink_u8, _, tr = data_mod.load_ink_and_transform(series, str(sh))
-        for idx, r in sdf.iterrows():
-            crops[int(idx)] = data_mod.extract_dual_crop(ink_u8, tr, float(r["x"]), float(r["y"]), size=RAW_SIZE)
-
-    models = inf_mod.load_models(paths.CODENET_MODEL_DIR, device)
-    vocab = inf_mod.era_code_vocabulary(series)
-    vtoks = [encode_text(c) for c in vocab]
-    q_arr = grid.quarter_of(df[["x", "y"]].to_numpy(dtype=np.float64)).astype(np.int64)
-    keep_hn = np.zeros(N, dtype=bool)
-
-    for qi in range(4):
-        idx = np.flatnonzero(q_arr == qi)
-        if not len(idx):
-            continue
-        reader, _ = models[qi]
-        for s_i in range(0, len(idx), 64):
-            sl = idx[s_i : s_i + 64]
-            n = len(sl)
-            raw = torch.from_numpy(crops[sl].astype(np.float32) * (1.0 / 255.0)).to(device)
-            z, ones = torch.zeros(n, device=device), torch.ones(n, device=device)
-            best_sc = np.full(n, -1.0, dtype=np.float32)
-            best_lp: list[np.ndarray | None] = [None] * n
-            for deg in (0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0):
-                ang_t = torch.full((n,), math.radians(deg), device=device)
-                for sc_val in (1.30, 1.0, 0.68):
-                    sc_t = ones if sc_val == 1.0 else torch.full((n,), sc_val, device=device)
-                    lp, _, ulog = reader(warp_strip_batch(raw, ang_t, sc_t, z, z))
-                    lp_np = lp.cpu().numpy()
-                    pu = torch.sigmoid(ulog).cpu().numpy()
-                    for k in range(n):
-                        if float(pu[k]) <= float(best_sc[k]):
-                            continue
-                        txt, gconf = decode_ctc_greedy(lp_np[:, k, :])
-                        c_can = codes_mod.canon_for_series(txt, series) if txt else ""
-                        v_bonus = 1.0 if (c_can and codes_mod.is_valid_code(c_can, series)) else 0.50
-                        sc = float(pu[k] * (0.4 + 0.6 * gconf) * v_bonus) if txt else float(0.05 * pu[k])
-                        if sc > best_sc[k]:
-                            best_sc[k] = sc
-                            best_lp[k] = lp_np[:, k, :]
-            for k in range(n):
-                lp_k = best_lp[k]
-                if lp_k is None:
-                    continue
-                b_ll = float(ctc_vocab_log_probs(lp_k, vtoks).max())
-                g_ll = float(lp_k.max(axis=1).sum())
-                if b_ll < -11.0 and (g_ll - b_ll) > 8.5:
-                    keep_hn[int(sl[k])] = True
-
-    sel_parts = []
-    rng = np.random.default_rng(DEFAULT_SEED)
-    for qi in range(4):
-        qi_idx = np.flatnonzero(keep_hn & (q_arr == qi))
-        if len(qi_idx) > max_per_quarter:
-            qi_idx = rng.choice(qi_idx, size=max_per_quarter, replace=False)
-        sel_parts.append(qi_idx)
-    sel = np.concatenate(sel_parts) if sel_parts else np.empty(0, dtype=np.int64)
-    log.info("Mined %d real-scan basemap hard negatives across 4 quarters (ZERO LLM)", len(sel))
-    return crops[sel], q_arr[sel]
-
-
 def train_printnet(
     out_dir: Path | None = None,
     inputs_dir: Path | None = None,
     device: str | None = None,
     steps: int = DEFAULT_STEPS,
     seed: int = DEFAULT_SEED,
-    mine_hard_negatives: bool = True,
     keep_existing_verify: bool = False,
 ) -> dict:
     """Train 4 quarter-held-out `PrintNet` (Stage 1) and `CodeVerifyNet` (Stage 2) models atomically
-    strictly on human-verified crops + quarter-held-out real-scan basemap/boundary negatives + synthetic scenes."""
+    strictly on 100% human-verified crops + exact-ground-truth synthetic basemap scenes (ZERO self-mined negatives!)."""
     dev = torch.device(device or find_device.default_device())
     meta, crops = data_mod.load_or_build_human_dataset(inputs_dir=inputs_dir)
     if meta.empty:
         raise RuntimeError("no human CodeNet labels found under pipeline/inputs/")
 
     target = Path(out_dir or PRINTNET_MODEL_DIR)
-    hn_cache = target / "hard_neg_crops.npz"
-    hn_crops = np.empty((0, 2, RAW_SIZE, RAW_SIZE), dtype=np.uint8)
-    hn_q = np.empty(0, dtype=np.int64)
-    if mine_hard_negatives:
-        if hn_cache.is_file():
-            z = np.load(hn_cache)
-            hn_crops, hn_q = z["crops"], z["quarter"].astype(np.int64)
-            print(f"Loaded {len(hn_crops)} cached real-scan basemap hard negatives ({hn_cache})", flush=True)
-        elif all((target / f"printnet_{q}.pt").is_file() for q in paths.QUARTERS):
-            hn_crops, hn_q = mine_basemap_hard_negatives(target, meta, dev)
-
     part = runs.fresh_folder(target)
-    if len(hn_crops):
-        np.savez_compressed(part / "hard_neg_crops.npz", crops=hn_crops, quarter=hn_q)
-    bnd_src = target / "boundary_neg_crops.npz"
-    if bnd_src.is_file():
-        shutil.copy2(bnd_src, part / "boundary_neg_crops.npz")
     has_all_verify = all((target / f"verify_{q}.pt").is_file() for q in paths.QUARTERS)
     if keep_existing_verify and has_all_verify:
         for keep_f in ("verify_training.json", *(f"verify_{q}.pt" for q in paths.QUARTERS)):
@@ -455,10 +428,8 @@ def train_printnet(
             if not len(tr_pos):
                 raise RuntimeError(f"no positive human PrintNet samples outside quarter {qname}")
             tr_neg = np.flatnonzero((quarter != qi) & (is_code == 0))
-            tr_hn = np.flatnonzero(hn_q != qi)
             va_pos = np.flatnonzero((quarter == qi) & (is_code == 1))
             va_neg = np.flatnonzero((quarter == qi) & (is_code == 0))
-            va_hn = np.flatnonzero(hn_q == qi)
 
             net = PrintNet(width=24).to(dev)
             opt = torch.optim.AdamW(net.parameters(), lr=1.5e-3, weight_decay=2e-4)
@@ -467,22 +438,15 @@ def train_printnet(
             net.train()
             ema = 0.0
             for step in range(steps):
-                # High-recall Stage-1 batch (32): 14 real pos + 2 human neg + 4 basemap hn (q != qi) + 12 synth tiles
+                # Clean high-recall Stage-1 batch (32): 14 real human pos + 4 human neg + 14 clean synthetic scenes
                 b_pos = rng.choice(tr_pos, size=14, replace=True)
-                n_hneg = 2 if len(tr_neg) else 0
+                n_hneg = 4 if len(tr_neg) else 0
                 b_neg = rng.choice(tr_neg, size=n_hneg, replace=True) if n_hneg else np.empty(0, dtype=np.int64)
                 b_real = np.concatenate([b_pos, b_neg])
                 b_is_p = np.concatenate([np.ones(len(b_pos), dtype=bool), np.zeros(len(b_neg), dtype=bool)])
                 xr, tr, mr = _sample_real_patches(crops, b_real, b_is_p, rng, dev)
 
-                parts_x, parts_t, parts_m = [xr], [tr], [mr]
-                n_hn = 4 if len(tr_hn) else 0
-                if n_hn:
-                    b_hn = rng.choice(tr_hn, size=n_hn, replace=True)
-                    xh, th, mh = _sample_real_patches(hn_crops, b_hn, np.zeros(n_hn, dtype=bool), rng, dev)
-                    parts_x.append(xh); parts_t.append(th); parts_m.append(mh)
-
-                n_syn = 32 - len(b_real) - n_hn
+                n_syn = 32 - len(b_real)
                 syn_x = np.empty((n_syn, 1, PATCH_PX, PATCH_PX), dtype=np.float32)
                 syn_t = np.empty((n_syn, PATCH_PX, PATCH_PX), dtype=np.float32)
                 for k in range(n_syn):
@@ -491,14 +455,12 @@ def train_printnet(
                 xs = torch.from_numpy(syn_x).to(dev)
                 ts = torch.from_numpy(syn_t).to(dev)
                 ms = torch.ones_like(ts)
-                parts_x.append(xs); parts_t.append(ts); parts_m.append(ms)
 
-                x = torch.cat(parts_x, dim=0)
-                # Mild photometric jitter
+                x = torch.cat([xr, xs], dim=0)
                 gain = torch.empty((x.shape[0], 1, 1, 1), device=dev).uniform_(0.82, 1.18)
                 x = (x * gain + torch.randn_like(x) * 0.02).clamp(0.0, 1.0)
-                t = torch.cat(parts_t, dim=0)
-                m = torch.cat(parts_m, dim=0)
+                t = torch.cat([tr, ts], dim=0)
+                m = torch.cat([mr, ms], dim=0)
 
                 logits = net(x)
                 loss = _focal_heatmap_loss(logits, t, m)
@@ -542,24 +504,21 @@ def train_printnet(
 
             p_pos = eval_pool(va_pos)
             p_neg = eval_pool(va_neg)
-            p_hn = eval_pool(va_hn, hn_crops)
             metrics = {
                 "quarter": qname,
                 "loss": round(ema, 4),
                 "pos_n": int(len(p_pos)),
                 "neg_n": int(len(p_neg)),
-                "hn_n": int(len(p_hn)),
                 "pos_recall_35": round(float((p_pos >= 0.35).mean()), 4) if len(p_pos) else None,
                 "pos_recall_45": round(float((p_pos >= 0.45).mean()), 4) if len(p_pos) else None,
                 "neg_rej_45": round(float((p_neg < 0.45).mean()), 4) if len(p_neg) else None,
-                "hn_rej_45": round(float((p_hn < 0.45).mean()), 4) if len(p_hn) else None,
                 "seconds": round(time.perf_counter() - t0, 1),
             }
             torch.save({"state_dict": {k: v.cpu() for k, v in net.state_dict().items()}, "width": 24, "quarter": qname, "metrics": metrics}, part / f"printnet_{qname}.pt")
             summary[qname] = metrics
             print(f"PrintNet [{qname}]: {metrics}", flush=True)
 
-    out_summary = {"arch": "unet_24_3ft_hn_hi_recall", "steps": steps, "hard_negatives": int(len(hn_crops)), "quarters": summary}
+    out_summary = {"arch": "unet_24_3ft_human_plus_synth", "steps": steps, "quarters": summary}
     if not (keep_existing_verify and has_all_verify):
         out_summary["verify"] = train_codeverify(out_dir=part, inputs_dir=inputs_dir, device=str(dev), seed=seed)
     (part / "training.json").write_text(json.dumps(out_summary, indent=1) + "\n")
@@ -711,81 +670,6 @@ class CodeVerifyNet(nn.Module):
         return self.head(feat).squeeze(-1)
 
 
-def _sample_zoning_boundary_negatives(
-    meta: pd.DataFrame,
-    per_quarter: int = 800,
-    seed: int = DEFAULT_SEED,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Sample real thick zoning-boundary line/corner crops from `2000-digital-zoning` (`table[a] != table[b]`,
-    strictly >130 ft from all human-labeled positives) so `CodeVerifyNet` rejects bare thick boundary L-corners
-    that otherwise hallucinate `"P"` or `"RH-1"` (ZERO LLM, uses only official April 2000 parcel table!)."""
-    from scipy.spatial import cKDTree
-
-    s = paths.SERIES_2000
-    lots_ = lots_mod.load_lots(s)
-    a, b = lots_.a, lots_.b
-    diff = lots_.known[a] & lots_.known[b] & (lots_.codes[a] != lots_.codes[b])
-    if not diff.any():
-        return np.empty((0, 2, RAW_SIZE, RAW_SIZE), dtype=np.uint8), np.empty(0, dtype=np.int64)
-
-    import geopandas as gpd
-    tbl = gpd.read_parquet(paths.zonereader_dir(s) / "lots" / "table.parquet")
-    cent = lots_mod.lot_centroids(tbl.geometry.values)
-    mid = 0.5 * (cent[a[diff]] + cent[b[diff]])
-    mid = mid[np.all(np.isfinite(mid), axis=1)]
-    if not len(mid):
-        return np.empty((0, 2, RAW_SIZE, RAW_SIZE), dtype=np.uint8), np.empty(0, dtype=np.int64)
-
-    pos_2000 = meta[(meta["series"] == s) & (meta["is_code"] == 1)]
-    if len(pos_2000):
-        d_p, _ = cKDTree(pos_2000[["wx", "wy"]].to_numpy(dtype=np.float64)).query(mid)
-        mid = mid[d_p > 130.0]
-
-    q_mid = grid.quarter_of(mid).astype(np.int64)
-    rng = np.random.default_rng(seed + 77)
-    chosen_xy, chosen_q = [], []
-    for qi in range(4):
-        idx = np.flatnonzero(q_mid == qi)
-        if not len(idx):
-            continue
-        k = min(per_quarter, len(idx))
-        pick = rng.choice(idx, size=k, replace=False)
-        chosen_xy.append(mid[pick])
-        chosen_q.append(np.full(k, qi, dtype=np.int64))
-    if not chosen_xy:
-        return np.empty((0, 2, RAW_SIZE, RAW_SIZE), dtype=np.uint8), np.empty(0, dtype=np.int64)
-    all_xy = np.vstack(chosen_xy)
-    all_q = np.concatenate(chosen_q)
-
-    # Map each boundary point to its owning warped sheet and extract dual-scale crop
-    names = paths.sheet_names(s)
-    crops_out, q_out = [], []
-    remaining = np.ones(len(all_xy), dtype=bool)
-    for sh in names:
-        if not remaining.any():
-            break
-        warp_dir = config.DATA_DIR / "warp" / s / sh
-        fp_f = warp_dir / "warped.footprint.geojson"
-        if not fp_f.is_file():
-            continue
-        fp = shapely.from_geojson(fp_f.read_text())
-        rem_idx = np.flatnonzero(remaining)
-        inside = shapely.contains(fp, shapely.points(all_xy[rem_idx]))
-        hit = rem_idx[inside]
-        if not len(hit):
-            continue
-        ink_u8, _, tr = data_mod.load_ink_and_transform(s, sh)
-        for i in hit:
-            c2 = data_mod.extract_dual_crop(ink_u8, tr, float(all_xy[i, 0]), float(all_xy[i, 1]), size=RAW_SIZE)
-            if c2[0].max() >= 30:
-                crops_out.append(c2)
-                q_out.append(int(all_q[i]))
-        remaining[hit] = False
-    if not crops_out:
-        return np.empty((0, 2, RAW_SIZE, RAW_SIZE), dtype=np.uint8), np.empty(0, dtype=np.int64)
-    return np.stack(crops_out, axis=0), np.array(q_out, dtype=np.int64)
-
-
 def train_codeverify(
     out_dir: Path | None = None,
     inputs_dir: Path | None = None,
@@ -793,9 +677,9 @@ def train_codeverify(
     steps: int = 500,
     seed: int = DEFAULT_SEED,
 ) -> dict:
-    """Train 4 quarter-held-out `CodeVerifyNet` stage-2 verifiers strictly on human positive/negative crops,
-    shifted off-center crops (45..135 ft), cached basemap hard negatives, and real 2000 zoning boundary lines
-    (ZERO LLMs, strictly quarter-held-out!)."""
+    """Train 4 quarter-held-out `CodeVerifyNet` stage-2 verifiers strictly on 100% human-verified positive/negative
+    crops, off-center shifted human positives (85..155 ft), and exact zero-code synthetic basemap scenes
+    (ZERO LLMs, ZERO self-mined or unverified crops, strictly quarter-held-out!)."""
     from sfzmaps.zonereader.codenet.model import warp_batch
 
     dev = torch.device(device or find_device.default_device())
@@ -803,22 +687,8 @@ def train_codeverify(
     target = Path(out_dir or PRINTNET_MODEL_DIR)
     target.mkdir(parents=True, exist_ok=True)
 
-    hn_cache = target / "hard_neg_crops.npz"
-    if hn_cache.is_file():
-        z = np.load(hn_cache)
-        hn_crops, hn_q = z["crops"], z["quarter"].astype(np.int64)
-    else:
-        hn_crops, hn_q = np.empty((0, 2, RAW_SIZE, RAW_SIZE), dtype=np.uint8), np.empty(0, dtype=np.int64)
-
-    bnd_cache = target / "boundary_neg_crops.npz"
-    if bnd_cache.is_file():
-        zb = np.load(bnd_cache)
-        bnd_crops, bnd_q = zb["crops"], zb["quarter"].astype(np.int64)
-    else:
-        bnd_crops, bnd_q = _sample_zoning_boundary_negatives(meta, per_quarter=800, seed=seed)
-        if len(bnd_crops):
-            np.savez_compressed(bnd_cache, crops=bnd_crops, quarter=bnd_q)
-    print(f"CodeVerify pools: human_pos={(meta['is_code']==1).sum()}, human_neg={(meta['is_code']==0).sum()}, basemap_hn={len(hn_crops)}, boundary_neg={len(bnd_crops)}", flush=True)
+    synth = _SynthTileGen()
+    print(f"CodeVerify pools: human_pos={(meta['is_code']==1).sum()}, human_neg={(meta['is_code']==0).sum()} (+ off-center shifts & clean synthetic basemap negatives)", flush=True)
 
     quarter = meta["quarter"].to_numpy(dtype=np.int64)
     is_code = meta["is_code"].to_numpy(dtype=np.int64)
@@ -832,12 +702,8 @@ def train_codeverify(
 
             tr_pos = np.flatnonzero((quarter != qi) & (is_code == 1))
             tr_neg = np.flatnonzero((quarter != qi) & (is_code == 0))
-            tr_hn = np.flatnonzero(hn_q != qi)
-            tr_bnd = np.flatnonzero(bnd_q != qi)
             va_pos = np.flatnonzero((quarter == qi) & (is_code == 1))
             va_neg = np.flatnonzero((quarter == qi) & (is_code == 0))
-            va_hn = np.flatnonzero(hn_q == qi)
-            va_bnd = np.flatnonzero(bnd_q == qi)
 
             net = CodeVerifyNet().to(dev)
             opt = torch.optim.AdamW(net.parameters(), lr=1.2e-3, weight_decay=4e-4)
@@ -845,20 +711,19 @@ def train_codeverify(
 
             net.train()
             for _ in range(steps):
-                # Batch of 64: 28 centered pos | 10 off-center shifted (55..135 ft) | 4 human neg | 12 basemap hn | 10 boundary neg
-                n_pos, n_sh = 28, 10
-                n_hneg = 4 if len(tr_neg) else 0
-                n_hn = 12 if len(tr_hn) else 0
-                n_bn = 10 if len(tr_bnd) else 0
-                b_pos = rng.choice(tr_pos, size=n_pos, replace=True)
+                # Balanced batch of 64: 22 real pos + 10 synth pos (blocks real-vs-synth texture shortcut!)
+                # | 12 off-center shifted human pos (85..155 ft) | 6 real human neg | 14 synth zero-code neg
+                n_rpos, n_spos, n_sh, n_syn_neg = 22, 10, 12, 14
+                n_pos = n_rpos + n_spos
+                n_hneg = 6 if len(tr_neg) else 0
+                b_pos = rng.choice(tr_pos, size=n_rpos, replace=True)
                 b_sh = rng.choice(tr_pos, size=n_sh, replace=True)
-                parts_c = [crops[b_pos], crops[b_sh]]
+                syn_pos = np.stack([synth.sample_dual_crop(rng, has_code=True) for _ in range(n_spos)], axis=0)
+                parts_c = [crops[b_pos], syn_pos, crops[b_sh]]
                 if n_hneg:
                     parts_c.append(crops[rng.choice(tr_neg, size=n_hneg, replace=True)])
-                if n_hn:
-                    parts_c.append(hn_crops[rng.choice(tr_hn, size=n_hn, replace=True)])
-                if n_bn:
-                    parts_c.append(bnd_crops[rng.choice(tr_bnd, size=n_bn, replace=True)])
+                syn_neg = np.stack([synth.sample_dual_crop(rng, has_code=False) for _ in range(n_syn_neg)], axis=0)
+                parts_c.append(syn_neg)
                 raw = torch.from_numpy(np.concatenate(parts_c, axis=0).astype(np.float32) * (1.0 / 255.0)).to(dev)
                 B = raw.shape[0]
                 angles = torch.from_numpy(np.deg2rad(rng.uniform(-180.0, 180.0, size=B).astype(np.float32))).to(dev)
@@ -892,15 +757,14 @@ def train_codeverify(
 
             p_pos = score_pool(va_pos, crops)
             p_neg = score_pool(va_neg, crops)
-            p_hn = score_pool(va_hn, hn_crops)
-            p_bn = score_pool(va_bnd, bnd_crops)
+            va_syn = np.stack([synth.sample_dual_crop(rng, has_code=False) for _ in range(128)], axis=0)
+            p_syn = score_codeverify(net, va_syn, dev)
             m = {
                 "quarter": qname,
                 "pos_rec_50": round(float((p_pos >= 0.50).mean()), 4) if len(p_pos) else None,
                 "pos_rec_35": round(float((p_pos >= 0.35).mean()), 4) if len(p_pos) else None,
                 "neg_rej_50": round(float((p_neg < 0.50).mean()), 4) if len(p_neg) else None,
-                "hn_rej_50": round(float((p_hn < 0.50).mean()), 4) if len(p_hn) else None,
-                "bnd_rej_50": round(float((p_bn < 0.50).mean()), 4) if len(p_bn) else None,
+                "syn_neg_rej_50": round(float((p_syn < 0.50).mean()), 4),
                 "seconds": round(time.perf_counter() - t0, 1),
             }
             torch.save({"state_dict": {k: v.cpu() for k, v in net.state_dict().items()}, "quarter": qname, "metrics": m}, target / f"verify_{qname}.pt")
@@ -1102,8 +966,8 @@ def detect_series(
     df = pd.DataFrame(kept_rows, columns=cols)
 
     # Stage 2: centered 2D CodeVerifyNet rejects boundary corners, off-center hits, block numbers, and street names.
-    # Default threshold is 0.22 on height maps (disjoint Bayesian OOV already rejects street/zoning text) and 0.40 on zoning.
-    v_thr = (0.22 if paths.is_height(series) else 0.40) if verify_threshold is None else float(verify_threshold)
+    # Clean human+synth CodeVerifyNet achieves 96.2-100% recall at 0.50, so 0.45 (height) / 0.50 (zoning) keeps recall high.
+    v_thr = (0.45 if paths.is_height(series) else 0.50) if verify_threshold is None else float(verify_threshold)
     if v_thr > 0.0 and len(df):
         v_files = [mdir / f"verify_{q}.pt" for q in paths.QUARTERS]
         missing_v = [f.name for f in v_files if not f.is_file()]

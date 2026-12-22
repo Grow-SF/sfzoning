@@ -66,8 +66,16 @@ class SynthStripGenerator:
     """Fast CPU generator of realistic `(80, 160)` uint8 map-ink strips (`0=paper, 255=ink`)."""
 
     def __init__(self) -> None:
+        from sfzmaps.zonereader import table as table_mod
         self.font_paths = [p for p in _CANDIDATE_FONTS if Path(p).is_file()]
         self._font_cache: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
+        # Include every valid SF April 2000 height_lim code (`28-X`, `65-J`, `50-N`, `130-V`, `80-130-F`, `110-MB`, etc.)
+        self.all_codes = tuple(sorted(set(_BASE_CODES) | set(table_mod.load_height_vocabulary())))
+        self.priority_heights = (
+            "28-X", "65-J", "50-N", "65-N", "130-V", "80-130-F", "80-120-T", "80-130-T",
+            "160-D", "130-B", "100-A", "110-MB", "250-R", "25-X", "350-S", "330-S", "300-S",
+            "40-X/85-B", "40-X/65-B", "40-X/65-J", "50-X/65-B", "200-400-S", "118-K", "84-X",
+        )
 
     def _get_font(self, path: str, size: int) -> ImageFont.FreeTypeFont:
         key = (path, size)
@@ -79,11 +87,13 @@ class SynthStripGenerator:
 
     def _sample_code(self, rng: np.random.Generator) -> str:
         r = rng.random()
-        if r < 0.72:
-            return str(_BASE_CODES[int(rng.integers(0, len(_BASE_CODES)))])
-        if r < 0.92:
+        if r < 0.22:
+            return str(self.priority_heights[int(rng.integers(0, len(self.priority_heights)))])
+        if r < 0.78:
+            return str(self.all_codes[int(rng.integers(0, len(self.all_codes)))])
+        if r < 0.94:
             # Random valid-looking height code covering every digit 0-9 and bulk letter A-Z!
-            num = int(rng.choice([30, 40, 45, 50, 55, 65, 70, 75, 80, 84, 85, 88, 96, 105, 120, 130, 160, 175, 200, 240, 270, 300, 320, 340, 375, 400, 450, 500, 550]))
+            num = int(rng.choice([25, 26, 28, 30, 32, 40, 45, 50, 55, 65, 70, 75, 80, 84, 85, 88, 96, 100, 105, 118, 120, 130, 150, 160, 175, 200, 220, 240, 250, 275, 300, 320, 330, 340, 350, 375, 400, 450, 500, 550]))
             let = _HEIGHT_LETTERS[int(rng.integers(0, len(_HEIGHT_LETTERS)))]
             return f"{num}-{let}"
         # Random zoning-like string covering parentheses / decimal / slash

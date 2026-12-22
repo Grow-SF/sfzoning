@@ -294,6 +294,19 @@ def evaluate_val(net: model_mod.BoundaryNet, val_batches: list, device: torch.de
     }
 
 
+def sheet_sampling_probs(series_names: list[str], weights: list[int] | np.ndarray) -> np.ndarray:
+    """Return sampling probabilities across training sheets, balancing 65% zoning / 35% height when both exist."""
+    w_arr = np.asarray(weights, dtype=float)
+    if len(set(series_names)) > 1:
+        h_mask = np.array([paths.is_height(s) for s in series_names], dtype=bool)
+        if h_mask.any() and (~h_mask).any():
+            probs = np.zeros_like(w_arr)
+            probs[~h_mask] = 0.65 * (w_arr[~h_mask] / w_arr[~h_mask].sum())
+            probs[h_mask] = 0.35 * (w_arr[h_mask] / w_arr[h_mask].sum())
+            return probs
+    return w_arr / w_arr.sum()
+
+
 def train_quarter(
     sheets: list[SheetData],
     q_name: str,
@@ -334,8 +347,8 @@ def train_quarter(
     if not val_sheets:
         raise ValueError(f"{q_name}: no sheets have >200 validation cuts inside quarter {q_name}")
 
-    train_probs = np.array(train_weights, dtype=float)
-    train_probs /= train_probs.sum()
+    # Balance across distinct map series (e.g., 65% zoning / 35% height) so sparser height walls get strong signal
+    train_probs = sheet_sampling_probs([sh.series for sh in train_sheets], train_weights)
 
     val_rng = np.random.default_rng(12345 + held_q)
     val_batches = []
@@ -427,13 +440,25 @@ def build_boundary_models(
     width: int = model_mod.WIDTH,
     out_dir: Path | None = None,
 ) -> dict:
-    """Train all 4 held-out `BoundaryNet` checkpoints on `2000-digital-zoning` into `BOUNDARY_MODEL_DIR`."""
+    """Train all 4 held-out `BoundaryNet` checkpoints jointly on `2000-digital-zoning` and (when built)
+    `2000-digital-height` into `BOUNDARY_MODEL_DIR`."""
     dev = device or find_device.default_device()
     target_dir = Path(out_dir) if out_dir is not None else paths.BOUNDARY_MODEL_DIR
-    lots_2000 = lots_mod.load_lots(paths.SERIES_2000)
-    world = cuts_mod.extract_world_cuts(lots_2000)
-    per_sheet = cuts_mod.project_cuts_to_sheets(world, paths.SERIES_2000)
-    sheets = [SheetData(paths.SERIES_2000, sh, sc) for sh, sc in per_sheet.items()]
+
+    train_series = [paths.SERIES_2000]
+    h_lots = paths.zonereader_dir(paths.SERIES_2000_HEIGHT) / "lots" / "lots.npz"
+    h_find = paths.FIND_SHEETS_DIR / paths.SERIES_2000_HEIGHT
+    if h_lots.is_file() and h_find.is_dir() and paths.sheet_names(paths.SERIES_2000_HEIGHT):
+        train_series.append(paths.SERIES_2000_HEIGHT)
+
+    sheets: list[SheetData] = []
+    for ser in train_series:
+        lots_ser = lots_mod.load_lots(ser)
+        if not lots_ser.known.any():
+            continue
+        world = cuts_mod.extract_world_cuts(lots_ser)
+        per_sheet = cuts_mod.project_cuts_to_sheets(world, ser)
+        sheets.extend(SheetData(ser, sh, sc) for sh, sc in per_sheet.items())
 
     t0 = time.perf_counter()
     part = runs.fresh_folder(target_dir)
@@ -441,7 +466,7 @@ def build_boundary_models(
     with gpu.gpu_turn(exclusive=True, device=dev):
         for q in paths.QUARTERS:
             quarters[q] = train_quarter(sheets, q, part / f"boundary_{q}.pt", device=dev, steps=steps, width=width)
-    summary = {"series": paths.SERIES_2000, "width": width, "steps": steps, "quarters": quarters}
+    summary = {"series": train_series, "width": width, "steps": steps, "quarters": quarters}
     (part / "training.json").write_text(json.dumps(summary, indent=1) + "\n")
     runs.replace_folder(part, target_dir)
     return {**summary, "device": dev, "seconds": round(time.perf_counter() - t0, 1)}

@@ -20,7 +20,9 @@ from sfzmaps.zonereader import codes, grid, lots as lots_mod, paths, runs
 from sfzmaps.zonereader.codes import canon_for_series, is_overlay, is_valid_code
 
 NON_CODE_CUTOFF = 0.35
-MIN_TOP_PROB = 0.35       # drop low-confidence OCR guesses (<0.35, ~90% noise on height & ~83% noise on zoning)
+MIN_TOP_PROB = 0.52             # calibrated for CTC_SOFTMAX_TEMP=1.6 (drops low-conf noise while keeping real codes)
+MIN_SINGLE_CHAR_PROB = 0.78     # stricter floor for 1-char codes (`P`, `S`, `C`) so corners/initials never hallucinate `P`
+MIN_SINGLE_CHAR_VERIFY = 0.65   # stricter CodeVerifyNet floor for 1-char codes when `verify_score` is present
 LEADER_PROB_MIN = 0.75
 FAR_SIDE_MAX_FT = 75.0
 FAR_SIDE_WEIGHT = 0.75
@@ -34,10 +36,10 @@ class Source(NamedTuple):
     labels_dir: Path
 
 
-def solve_source(series: str | None = None) -> Source:
-    """The labels the solve reads (`prints/prints.parquet` + `codenet/scores.npz`)."""
+def assemble_source(series: str | None = None) -> Source:
+    """The labels `assemble` reads (`prints/prints.parquet` + `codenet/scores.npz`)."""
     if series is None:
-        return Source(runs.SOLVE_PRINTS_FILE, paths.CODENET_DIR)
+        return Source(runs.ASSEMBLE_PRINTS_FILE, paths.CODENET_DIR)
     root = paths.zonereader_dir(series)
     return Source(root / "prints" / "prints.parquet", root / "codenet")
 
@@ -46,7 +48,22 @@ def scoring_source(series: str | None = None) -> Source:
     """The labels the score counts (`prints/prints.parquet` + `codenet/scores.npz`)."""
     if series is None:
         return Source(runs.SCORING_PRINTS_FILE, paths.CODENET_DIR)
-    return solve_source(series)
+    return assemble_source(series)
+
+
+def keep_print_mask(df: pd.DataFrame, sc: dict[str, np.ndarray], series: str | None = None) -> np.ndarray:
+    """Boolean mask of prints passing non-code rejection, confidence floor, and 1-char hallucination guard."""
+    s = series or paths.SERIES
+    p_not = sc["p_not"].astype(np.float64)
+    top_p = sc["top_prob"].astype(np.float64)
+    top_c = sc["top_code"].astype(str)
+    vs = df["verify_score"].to_numpy(dtype=np.float64) if "verify_score" in df.columns else np.ones(len(df), dtype=np.float64)
+    keep = (p_not < NON_CODE_CUTOFF) & (top_p >= MIN_TOP_PROB)
+    for i in np.flatnonzero(keep):
+        c = canon_for_series(top_c[i], s)
+        if len(c) == 1 and (not (top_p[i] >= MIN_SINGLE_CHAR_PROB) or not (vs[i] >= MIN_SINGLE_CHAR_VERIFY)):
+            keep[i] = False
+    return keep
 
 
 @dataclass
@@ -115,7 +132,7 @@ def readings(
     """Build all CodeNet label readings (plus far-side street copies) for `series` (default `paths.SERIES`)."""
     del q  # CodeNet scores.npz is already strictly held-out per quarter!
     s = series or paths.SERIES
-    src = source or solve_source(series)
+    src = source or assemble_source(series)
     df, sc = _load_prints_and_scores(src)
     n = len(df)
     if n == 0:
@@ -123,9 +140,8 @@ def readings(
         return Readings(e_i, e_i, np.empty(0, dtype=np.float64), e_i, np.empty(0, dtype=bool), [])
 
     under = df["lab_lot"].to_numpy(dtype=np.int64)
-    p_not = sc["p_not"].astype(np.float64)
     p_ldr = sc["p_leader"].astype(np.float64)
-    top_p = sc["top_prob"].astype(np.float64)
+    keep_p = keep_print_mask(df, sc, s)
     if "top3_code" in sc and "top3_prob" in sc:
         cand_codes = sc["top3_code"].astype(str)
         cand_probs = sc["top3_prob"].astype(np.float64)
@@ -140,7 +156,7 @@ def readings(
     rows_label: list[int] = []
 
     for i in range(n):
-        if under[i] < 0 or p_not[i] >= NON_CODE_CUTOFF or top_p[i] < MIN_TOP_PROB:
+        if under[i] < 0 or not keep_p[i]:
             continue
         seen_c: set[str] = set()
         for r_k in range(cand_codes.shape[1]):
@@ -196,20 +212,19 @@ def arrow_options(
     directly from `ArrowNet` (`codenet/scores.npz`) mapped onto `lots_.grown`."""
     del q
     s = series or paths.SERIES
-    src = source or solve_source(series)
+    src = source or assemble_source(series)
     df, sc = _load_prints_and_scores(src)
     if len(df) == 0:
         return {}
 
     p_ldr = sc["p_leader"].astype(np.float64)
-    p_not = sc["p_not"].astype(np.float64)
-    top_p = sc["top_prob"].astype(np.float64)
     aft = sc["arrow_ft"].astype(np.float64)
     under = df["lab_lot"].to_numpy(dtype=np.int64)
     xy = df[["x", "y"]].to_numpy(dtype=np.float64)
+    keep_p = keep_print_mask(df, sc, s)
 
     cand = np.flatnonzero(
-        (p_ldr >= LEADER_PROB_MIN) & (p_not < NON_CODE_CUTOFF) & (top_p >= MIN_TOP_PROB)
+        (p_ldr >= LEADER_PROB_MIN) & keep_p
         & (under >= 0) & np.all(np.isfinite(aft), axis=1)
     )
     if not len(cand):
@@ -246,11 +261,10 @@ def top_readings(q: str, source: Source, series: str | None = None) -> list[tupl
         return []
     under = df["lab_lot"].to_numpy(dtype=np.int64)
     raw_codes = sc["top_code"].astype(str)
-    p_not = sc["p_not"].astype(np.float64)
-    top_p = sc["top_prob"].astype(np.float64)
+    keep_p = keep_print_mask(df, sc, s)
     out: list[tuple[int, int, str]] = []
     for i in range(len(df)):
-        if under[i] < 0 or p_not[i] >= NON_CODE_CUTOFF or top_p[i] < MIN_TOP_PROB:
+        if under[i] < 0 or not keep_p[i]:
             continue
         c = canon_for_series(raw_codes[i], s)
         if c and not is_overlay(c):

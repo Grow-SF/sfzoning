@@ -153,13 +153,21 @@ def parcel_geometry_features(lots_: lots_mod.Lots) -> tuple[np.ndarray, np.ndarr
     return log_area, context(geoms, lots_)
 
 
+def default_weights_file(series: str | None = None) -> Path:
+    """Default ridge-logistic wall calibration weights for a transfer series (`height` prefers 2000-digital-height)."""
+    h_wf = paths.zonereader_dir(paths.SERIES_2000_HEIGHT) / "walls" / "weights.npz"
+    if paths.is_height(series) and h_wf.is_file():
+        return h_wf
+    return paths.zonereader_dir(paths.SERIES_2000) / "walls" / "weights.npz"
+
+
 def build_walls(device: str | None = None, maps_dir: Path | None = None, weights_file: Path | None = None) -> dict:
     """Build held-out CNN wall log-odds for `paths.SERIES` and write atomically to `runs.WALLS_DIR`.
 
-    On `2000-digital-zoning` (`paths.has_table()`), fits ridge-logistic calibration weights per held-out quarter and
-    saves `weights.npz`.  On every other line map (`1960`..`1996-2000`, `*-height`), applies the saved 2000 calibration
-    weights (`weights_file`, default `data/zonereader/2000-digital-zoning/walls/weights.npz`) directly to that series'
-    own `BoundaryNet` features."""
+    On `2000-digital-zoning` and `2000-digital-height` (`paths.has_table()`), fits ridge-logistic calibration weights per
+    held-out quarter and saves `weights.npz`.  On every other line map (`1960`..`1996-2000`, `*-height`), applies the
+    saved 2000 calibration weights (`weights_file`, defaulting via `default_weights_file`) directly to that series' own
+    `BoundaryNet` features."""
     threads.limit_pools()
     t0 = time.perf_counter()
     lots_ = lots_mod.load_lots()
@@ -170,7 +178,7 @@ def build_walls(device: str | None = None, maps_dir: Path | None = None, weights
 
     saved_w = None
     if not fit_mode:
-        wf = Path(weights_file) if weights_file is not None else (paths.zonereader_dir(paths.SERIES_2000) / "walls" / "weights.npz")
+        wf = Path(weights_file) if weights_file is not None else default_weights_file()
         if not wf.is_file():
             raise FileNotFoundError(f"missing 2000 wall calibration weights {wf}: run `zonereader-walls-{paths.SERIES_2000}` first")
         saved_w = np.load(wf)["weights"].astype(np.float64)

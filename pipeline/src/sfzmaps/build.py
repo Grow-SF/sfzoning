@@ -250,20 +250,23 @@ def _zonereader_stages(owner: dict[str, str]) -> dict[str, Stage]:
     from sfzmaps.zonereader import paths
 
     s2000 = paths.SERIES_2000
+    s2000h = paths.SERIES_2000_HEIGHT
     r2000 = f"data/zonereader/{s2000}"
+    r2000h = f"data/zonereader/{s2000h}"
     out: dict[str, Stage] = {}
 
-    # 1. Per-series page/lots/prints for 2000 first (BoundaryNet trains on 2000 lots + scans).
-    out[f"zonereader-page-{s2000}"] = Stage(
-        f"zonereader-page-{s2000}", (), (), ("frame", f"warp-{s2000}"),
-        command=("zonereader", "--series", s2000, "page"),
-        reads=(f"data/warp/{s2000}", f"data/work/{s2000}", f"data/frame/{s2000}"),
-        writes=(f"{r2000}/page",), code=("sfzmaps.zonereader.page",))
-    out[f"zonereader-lots-{s2000}"] = Stage(
-        f"zonereader-lots-{s2000}", (), (), (f"zonereader-page-{s2000}",),
-        command=("zonereader", "--series", s2000, "lots"),
-        reads=("inputs/zoning-2000/april2000.geojson.gz", f"{r2000}/page"),
-        writes=(f"{r2000}/lots",), code=("sfzmaps.zonereader.lots",))
+    # 1. Per-series page/lots for both 2000 table series first (BoundaryNet trains jointly on zoning + height).
+    for s_tbl, r_tbl in ((s2000, r2000), (s2000h, r2000h)):
+        out[f"zonereader-page-{s_tbl}"] = Stage(
+            f"zonereader-page-{s_tbl}", (), (), ("frame", f"warp-{s_tbl}"),
+            command=("zonereader", "--series", s_tbl, "page"),
+            reads=(f"data/warp/{s_tbl}", f"data/work/{s_tbl}", f"data/frame/{s_tbl}"),
+            writes=(f"{r_tbl}/page",), code=("sfzmaps.zonereader.page",))
+        out[f"zonereader-lots-{s_tbl}"] = Stage(
+            f"zonereader-lots-{s_tbl}", (), (), (f"zonereader-page-{s_tbl}",),
+            command=("zonereader", "--series", s_tbl, "lots"),
+            reads=("inputs/zoning-2000/april2000.geojson.gz", f"{r_tbl}/page"),
+            writes=(f"{r_tbl}/lots",), code=("sfzmaps.zonereader.lots",))
     out[f"zonereader-prints-{s2000}"] = Stage(
         f"zonereader-prints-{s2000}", (), (), ("zonereader-printnet", f"zonereader-lots-{s2000}", "frame"),
         command=("zonereader", "--series", s2000, "prints"),
@@ -274,17 +277,21 @@ def _zonereader_stages(owner: dict[str, str]) -> dict[str, Stage]:
     # 2. Shared learned models under data/zonereader/{boundary,codenet,pattern}/
     out["zonereader-boundary"] = Stage(
         "zonereader-boundary", (), (),
-        (f"zonereader-lots-{s2000}", f"warp-{s2000}", f"streets-{s2000}", "frame"),
+        (f"zonereader-lots-{s2000}", f"warp-{s2000}", f"streets-{s2000}",
+         f"zonereader-lots-{s2000h}", f"warp-{s2000h}", f"streets-{s2000h}", "frame"),
         command=("zonereader", "boundary"),
         reads=(f"{r2000}/lots", f"data/work/{s2000}", f"data/warp/{s2000}", f"data/frame/{s2000}",
-               f"{FIND_RUN}/sheets/{s2000}"),
+               f"{FIND_RUN}/sheets/{s2000}",
+               f"{r2000h}/lots", f"data/work/{s2000h}", f"data/warp/{s2000h}", f"data/frame/{s2000h}",
+               f"{FIND_RUN}/sheets/{s2000h}"),
         writes=("data/zonereader/boundary",),
         code=("sfzmaps.zonereader.boundary.train",), alone=True)
     out["zonereader-codenet"] = Stage(
         "zonereader-codenet", (), (),
         ("frame", *(f"warp-{s}" for s in paths.LINE_SERIES)),
         command=("zonereader", "codenet-train"),
-        reads=("inputs/hand-labels-2000/label_fixes.csv",
+        reads=("inputs/zoning-2000/april2000.geojson.gz",
+               "inputs/hand-labels-2000/label_fixes.csv",
                *_present("inputs/hand-labels-training/code_crops.csv",
                          "inputs/hand-labels-training/leader_arrows.csv",
                          "inputs/code-check-2000/codecheck_answers.json",
@@ -298,9 +305,10 @@ def _zonereader_stages(owner: dict[str, str]) -> dict[str, Stage]:
         code=("sfzmaps.zonereader.codenet.train",), alone=True)
     out["zonereader-printnet"] = Stage(
         "zonereader-printnet", (), (),
-        ("zonereader-codenet", f"zonereader-lots-{s2000}", "frame", *(f"warp-{s}" for s in paths.LINE_SERIES)),
+        ("frame", *(f"warp-{s}" for s in paths.LINE_SERIES)),
         command=("zonereader", "printnet-train"),
-        reads=("data/zonereader/codenet", f"{r2000}/lots", "inputs/hand-labels-2000/label_fixes.csv",
+        reads=("inputs/zoning-2000/april2000.geojson.gz",
+               "inputs/hand-labels-2000/label_fixes.csv",
                *_present("inputs/hand-labels-training/code_crops.csv",
                          "inputs/hand-labels-training/leader_arrows.csv",
                          "inputs/code-check-2000/codecheck_answers.json",
@@ -342,15 +350,15 @@ def _zonereader_stages(owner: dict[str, str]) -> dict[str, Stage]:
                f"data/frame/{s2000}", f"{FIND_RUN}/sheets/{s2000}"),
         writes=(f"{r2000}/walls",),
         code=("sfzmaps.zonereader.walls",), alone=True)
-    out[f"zonereader-solve-{s2000}"] = Stage(
-        f"zonereader-solve-{s2000}", (), (),
+    out[f"zonereader-assemble-{s2000}"] = Stage(
+        f"zonereader-assemble-{s2000}", (), (),
         (f"zonereader-walls-{s2000}", f"zonereader-codenet-score-{s2000}"),
-        command=("zonereader", "--series", s2000, "solve", "final"),
+        command=("zonereader", "--series", s2000, "assemble", "final"),
         reads=(f"{r2000}/lots", f"{r2000}/page/ink.png", f"{r2000}/prints/prints.parquet",
                f"{r2000}/codenet", f"{r2000}/walls", "inputs/zoning-2000/table-corrections.csv",
                *_present(f"inputs/zonereader-reviews/{s2000}.csv")),
-        writes=(f"{r2000}/solve",),
-        code=("sfzmaps.zonereader.solve",))
+        writes=(f"{r2000}/assemble",),
+        code=("sfzmaps.zonereader.assemble",))
 
     # 4. Non-2000 published series (uniform stages: pattern or line)
     for s in paths.PUBLISHED_SERIES:
@@ -366,13 +374,13 @@ def _zonereader_stages(owner: dict[str, str]) -> dict[str, Stage]:
                        f"data/frame/{s}", f"{FIND_RUN}/sheets/{s}"),
                 writes=(f"{root}/pattern",),
                 code=("sfzmaps.zonereader.pattern.infer",), alone=True)
-            out[f"zonereader-solve-{s}"] = Stage(
-                f"zonereader-solve-{s}", (), (),
+            out[f"zonereader-assemble-{s}"] = Stage(
+                f"zonereader-assemble-{s}", (), (),
                 (f"zonereader-pattern-infer-{s}",),
-                command=("zonereader", "--series", s, "solve", "final"),
+                command=("zonereader", "--series", s, "assemble", "final"),
                 reads=(f"{root}/pattern", f"{r2000}/lots", *_present(f"inputs/zonereader-reviews/{s}.csv")),
-                writes=(f"{root}/solve",),
-                code=("sfzmaps.zonereader.solve",))
+                writes=(f"{root}/assemble",),
+                code=("sfzmaps.zonereader.assemble",))
             continue
 
         out[f"zonereader-page-{s}"] = Stage(
@@ -408,15 +416,15 @@ def _zonereader_stages(owner: dict[str, str]) -> dict[str, Stage]:
                    f"data/work/{s}", f"data/warp/{s}", f"data/frame/{s}", f"{FIND_RUN}/sheets/{s}"),
             writes=(f"{root}/walls",),
             code=("sfzmaps.zonereader.walls",), alone=True)
-        out[f"zonereader-solve-{s}"] = Stage(
-            f"zonereader-solve-{s}", (), (),
+        out[f"zonereader-assemble-{s}"] = Stage(
+            f"zonereader-assemble-{s}", (), (),
             (f"zonereader-walls-{s}", f"zonereader-codenet-score-{s}"),
-            command=("zonereader", "--series", s, "solve", "final"),
+            command=("zonereader", "--series", s, "assemble", "final"),
             reads=(f"{root}/lots", f"{root}/page/ink.png", f"{root}/prints/prints.parquet",
                    f"{root}/codenet", f"{root}/walls", "../docs/research/zoning-districts.csv",
                    *_present(f"inputs/zonereader-reviews/{s}.csv")),
-            writes=(f"{root}/solve",),
-            code=("sfzmaps.zonereader.solve",))
+            writes=(f"{root}/assemble",),
+            code=("sfzmaps.zonereader.assemble",))
     return out
 
 

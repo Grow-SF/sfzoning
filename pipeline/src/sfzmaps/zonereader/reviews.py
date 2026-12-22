@@ -127,12 +127,14 @@ def rank_line_review_queue(
         sz = len(idx)
         if sz == 0:
             continue
-        unlab = sup_cnt[d_id] == 0.0
-        conflicted = con_cnt[d_id] > 0.0
+        is_unk = str(pred_codes[idx[0]]) == "UNKNOWN"
+        unlab = is_unk or (sup_cnt[d_id] == 0.0)
+        conflicted = (not is_unk) and (con_cnt[d_id] > 0.0)
         weak_sup = (not unlab) and (sup_cnt[d_id] < 10.0) and (sz >= 40)
         risk = (
-            (45.0 * sz * (con_cnt[d_id] / (1.0 + sup_cnt[d_id])) if conflicted else 0.0)
-            + (25.0 * sz if unlab else 0.0)
+            (60.0 * sz if is_unk else 0.0)
+            + (45.0 * sz * (con_cnt[d_id] / (1.0 + sup_cnt[d_id])) if conflicted else 0.0)
+            + (25.0 * sz if (unlab and not is_unk) else 0.0)
             + (12.0 * sz if weak_sup else 0.0)
         )
         if risk <= 0.0:
@@ -141,7 +143,7 @@ def rank_line_review_queue(
         ok = np.all(np.isfinite(pts), axis=1)
         cx, cy = (float(np.median(pts[ok, 0])), float(np.median(pts[ok, 1]))) if ok.any() else (0.0, 0.0)
         blks = sorted({str(b)[:4] for b in blklots[idx]})
-        reason = "conflict" if conflicted else ("unlabeled" if unlab else "weak_support")
+        reason = "unknown" if is_unk else ("conflict" if conflicted else ("unlabeled" if unlab else "weak_support"))
         items.append({
             "rank": 0,
             "kind": "district",

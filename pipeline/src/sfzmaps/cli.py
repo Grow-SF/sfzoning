@@ -1148,40 +1148,35 @@ def zonereader_walls(device: str = _DEVICE_OPTION) -> None:
 
 
 _WALLS_OPTION = typer.Option(None, "--walls", help="The folder of walls_<q>.npz (default data/zonereader/<series>/walls).")
-_COMPOUND_FUSION_OPTION = typer.Option(
-    True, "--compound-fusion/--no-compound-fusion",
-    help="The compound fusion move in the search (search.compound_fusion_moves; on by default; 'final' needs it on).")
 
 
 def _not_the_stage_run(run: str) -> None:
     from sfzmaps.zonereader import runs
     if run == runs.FINAL_RUN:
-        raise typer.BadParameter(f"{runs.FINAL_RUN!r} is the zonereader-solve stage's run, made only by "
-                                 f"`sfzmaps zonereader solve {runs.FINAL_RUN}`", param_hint="RUN")
+        raise typer.BadParameter(f"{runs.FINAL_RUN!r} is the zonereader-assemble stage's run, made only by "
+                                 f"`sfzmaps zonereader assemble {runs.FINAL_RUN}`", param_hint="RUN")
 
 
-@zonereader_app.command("solve")
-def zonereader_solve(
-    run: str = typer.Argument(..., help="A name for the run: 'final' is the zonereader-solve stage's (data/zonereader/<series>/solve/), "
+@zonereader_app.command("assemble")
+def zonereader_assemble(
+    run: str = typer.Argument(..., help="A name for the run: 'final' is the zonereader-assemble stage's (data/zonereader/<series>/assemble/), "
                                         "any other an experiment (data/zonereader/<series>/experiments/RUN/)."),
     walls: Path = _WALLS_OPTION,
     true_borders: bool = typer.Option(False, "--true-borders",
                                       help="The ceiling check: the table's own borders as walls (not for 'final')."),
-    compound_fusion: bool = _COMPOUND_FUSION_OPTION,
 ) -> None:
-    """Solve the series into `runs/final.npz`, `report.json`, and `review_queue.{json,html}` (`PatternNet` for
-    1921-1948 pattern maps; `BoundaryNet` + `CodeNet` joint energy minimization for line zoning & height maps)."""
-    from sfzmaps.zonereader import paths, report, runs, solve
+    """Assemble the series into `runs/final.npz`, `report.json`, and `review_queue.{json,html}` (`PatternNet` for
+    1921-1948 pattern maps; flood-free wall-bounded `BoundaryNet` + `CodeNet` region assembly for line maps)."""
+    from sfzmaps.zonereader import assemble, paths, report, runs
     try:
-        solve.check_run(run, walls, true_borders, compound_fusion)
-        runs.solve_dir(run)
+        assemble.check_run(run, walls, true_borders)
+        runs.assemble_dir(run)
     except ValueError as e:
         raise typer.BadParameter(str(e), param_hint="RUN")
-    _in_one_thread(["zonereader", "solve", run, *(["--walls", str(walls)] if walls else []),
-                    *(["--true-borders"] if true_borders else []),
-                    "--compound-fusion" if compound_fusion else "--no-compound-fusion"])
+    _in_one_thread(["zonereader", "assemble", run, *(["--walls", str(walls)] if walls else []),
+                    *(["--true-borders"] if true_borders else [])])
     try:
-        found = solve.solve_and_report(run, walls, true_borders, compound_fusion=compound_fusion)
+        found = assemble.assemble_and_report(run, walls, true_borders)
     except ValueError as e:
         raise typer.BadParameter(str(e), param_hint="RUN")
     except RuntimeError as e:
@@ -1190,22 +1185,20 @@ def zonereader_solve(
     typer.echo(report.markdown(found) if paths.is_2000() else json.dumps(found, indent=1))
 
 
-@zonereader_app.command("solve-quarter")
-def zonereader_solve_quarter(
+@zonereader_app.command("assemble-quarter")
+def zonereader_assemble_quarter(
     run: str = typer.Argument(..., help="The run's name."),
     quarter: str = typer.Argument(..., help="The quarter held out: nw, ne, sw or se."),
     walls: Path = _WALLS_OPTION,
     true_borders: bool = typer.Option(False, "--true-borders"),
     keep_costs: bool = typer.Option(False, "--keep-costs"),
     folder: Path = typer.Option(None, "--folder", help="Where the run is being built (default the run's folder)."),
-    compound_fusion: bool = _COMPOUND_FUSION_OPTION,
 ) -> None:
-    """Solve the whole city with one quarter's held-out inputs, with the placement in the run's folder:
-    runs/RUN-QUARTER.npz there (no join)."""
-    from sfzmaps.zonereader import paths, solve
+    """Assemble the whole city with one quarter's held-out inputs: runs/RUN-QUARTER.npz there (no join)."""
+    from sfzmaps.zonereader import assemble, paths
     if quarter not in paths.QUARTERS:
         raise typer.BadParameter(f"one of {', '.join(paths.QUARTERS)}", param_hint="QUARTER")
-    solve.solve_quarter(run, quarter, walls, true_borders, keep_costs, folder, compound_fusion=compound_fusion)
+    assemble.assemble_quarter(run, quarter, walls, true_borders, keep_costs, folder)
 
 
 @zonereader_app.command("score")

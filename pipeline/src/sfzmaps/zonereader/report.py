@@ -167,7 +167,7 @@ def build_report(run: str, placement_summary: dict, hole_causes: dict, walls_dir
     run's own): `placement_summary` is what `placement.fit` returned, `hole_causes` the run's holes (data errors
     counted) by cause, `walls_dir` the walls it was solved with."""
     C = city()
-    folder = Path(folder or runs.solve_dir(run))
+    folder = Path(folder or runs.assemble_dir(run))
     codes = load_run(run, folder)
     errors = data_error_lots(folder)
     wrong = C.scored & (codes != C.table)
@@ -263,8 +263,8 @@ def markdown(report: dict) -> str:
 
 
 def write_report(report: dict, folder: Path | None = None) -> None:
-    """Write report.json and report.md into `folder` (default the run's own, `runs.solve_dir`)."""
-    folder = Path(folder or runs.solve_dir(report["run"]))
+    """Write report.json and report.md into `folder` (default the run's own, `runs.assemble_dir`)."""
+    folder = Path(folder or runs.assemble_dir(report["run"]))
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "report.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n")
     (folder / "report.md").write_text(markdown(report))

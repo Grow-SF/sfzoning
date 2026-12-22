@@ -102,9 +102,9 @@ def test_benchmark_table_scored_series_applies_corrections_scored_mask_and_score
     s = "1996-2000-zoning"
     (paths.zonereader_dir(s) / "lots").mkdir(parents=True)
     df_table[["blklot"]].to_parquet(paths.zonereader_dir(s) / "lots" / "table.parquet")
-    (paths.zonereader_dir(s) / "solve" / "runs").mkdir(parents=True)
+    (paths.zonereader_dir(s) / "assemble" / "runs").mkdir(parents=True)
     np.savez_compressed(
-        paths.zonereader_dir(s) / "solve" / "runs" / "final.npz",
+        paths.zonereader_dir(s) / "assemble" / "runs" / "final.npz",
         names=np.array(["RH-1(D)", "RH-1", "M-1"]),
         pred=np.array([0, 1, 2, 0]),
     )
@@ -118,8 +118,12 @@ def test_benchmark_table_scored_series_applies_corrections_scored_mask_and_score
     ).to_file(pub_dir / "parcels.fgb", driver="FlatGeobuf")
 
     res = benchmark.benchmark_series(s)
-    assert res["zonereader"]["april2000_table"] == {"wrong": 0, "n": 2, "unmatched": 0, "accuracy": 1.0}
-    assert res["published"]["april2000_table"] == {"wrong": 1, "n": 2, "unmatched": 0, "accuracy": 0.5}
+    assert res["zonereader"]["april2000_table"] == {
+        "wrong": 0, "unknown": 0, "n": 2, "unmatched": 0, "accuracy": 1.0, "assigned_precision": 1.0,
+    }
+    assert res["published"]["april2000_table"] == {
+        "wrong": 1, "unknown": 0, "n": 2, "unmatched": 0, "accuracy": 0.5, "assigned_precision": 0.5,
+    }
 
 
 def test_benchmark_series_handles_unbuilt_zonereader_while_scoring_published(tmp_path, monkeypatch):
@@ -169,9 +173,9 @@ def test_benchmark_series_scores_height_series_with_non_40x_and_direct_prints(tm
     assert codes_arr.tolist() == ["40-X", "50-X", "110-MB", ""]
     np.savez_compressed(lots_dir / "lots.npz", scored=known)
 
-    (paths.zonereader_dir(s) / "solve" / "runs").mkdir(parents=True)
+    (paths.zonereader_dir(s) / "assemble" / "runs").mkdir(parents=True)
     np.savez_compressed(
-        paths.zonereader_dir(s) / "solve" / "runs" / "final.npz",
+        paths.zonereader_dir(s) / "assemble" / "runs" / "final.npz",
         names=np.array(["40-X", "50-X", "110-MB"]),
         pred=np.array([0, 1, 0, 0]),  # 110-MB wrong -> 40-X
     )

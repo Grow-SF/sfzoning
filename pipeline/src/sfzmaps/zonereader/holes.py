@@ -137,7 +137,7 @@ def report_causes(run, picture=None, save_data_errors=False):
     errors = data_errors(rows)
     print(f"data errors: {len(errors)} holes, {len({lot for r in errors for lot in r['wrong_lots']})} parcels")
     if save_data_errors:
-        write_data_errors(errors, load_run(run), runs.solve_dir(run))
+        write_data_errors(errors, load_run(run), runs.assemble_dir(run))
     if picture:
         _picture(rows, load_run(run), picture)
 

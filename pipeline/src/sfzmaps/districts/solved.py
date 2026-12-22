@@ -105,7 +105,7 @@ def solve_of(series: str = SERIES, root: Path | str | None = None) -> Solve:
     lots_dir = r / "lots"
     if paths.is_pattern(series) and root is None and not (lots_dir / "lots.npz").is_file():
         lots_dir = default_root(SERIES) / "lots"
-    return Solve(series, r / "solve", lots_dir)
+    return Solve(series, r / "assemble", lots_dir)
 
 
 def is_solved(series: str) -> bool:
@@ -151,9 +151,9 @@ def inputs(series: str = SERIES) -> list[Path]:
 
 
 def solved_codes(series: str = SERIES) -> np.ndarray:
-    """The solve's code per solve lot, in the one spelling ("" where it gave none)."""
+    """The assembled code per lot, in the one spelling (`"UNKNOWN"` preserved for unassigned bounded districts, `""` for blank)."""
     R = np.load(run_file(series))
-    return np.array([canon(x) for x in R["names"].astype(str)], dtype=object)[R["pred"]].astype(str)
+    return np.array(["UNKNOWN" if x == "UNKNOWN" else canon(x) for x in R["names"].astype(str)], dtype=object)[R["pred"]].astype(str)
 
 
 def score(series: str = SERIES) -> float | None:
@@ -184,7 +184,7 @@ def posterior(series: str = SERIES) -> np.ndarray | None:
         p, pred, names = R["posterior"].astype(float), R["pred"], R["names"].astype(str)
     if p.shape != pred.shape:
         raise ValueError(f"{run_file(series)}: posterior has {p.shape} values and pred {pred.shape}")
-    coded = np.array([canon(x) for x in names], dtype=object)[pred] != ""
+    coded = np.array(["" if x == "UNKNOWN" else canon(x) for x in names], dtype=object)[pred] != ""
     if not (np.isfinite(p[coded]).all() and ((p[coded] >= 0) & (p[coded] <= 1)).all()):
         raise ValueError(f"{run_file(series)}: posterior outside [0, 1] where the solve gave a code")
     return p
@@ -212,8 +212,10 @@ def provenance(series: str = SERIES) -> dict:
         out["confidence"] = score(series)
     else:
         p = posterior(series)
+        sc = solved_codes(series)
+        coded = (sc != "") & (sc != "UNKNOWN")
         out["confidence_from"] = "posterior"
-        out["mean_confidence"] = round(float(np.nanmean(p[solved_codes(series) != ""])), 3)
+        out["mean_confidence"] = round(float(np.nanmean(p[coded])), 3) if coded.any() else 0.0
     return out
 
 
@@ -279,11 +281,16 @@ def _majority(lots, table, codes, values) -> tuple[np.ndarray, np.ndarray, np.nd
         val[best["lot"].to_numpy()] = (best["weighted"] / best["area"]).to_numpy()
     rest = np.flatnonzero(has & (how == ""))
     if len(rest):
-        qi, qt = tree.query_nearest(_valid(lots[rest]), all_matches=False)
-        out[rest[qi]] = tc[qt]
-        how[rest[qi]] = "nearest"
-        if val is not None:
-            val[rest[qi]] = tv[qt]
+        coded_m = tc != "UNKNOWN"
+        if coded_m.any():
+            ntree = STRtree(tg[coded_m])
+            ntc = tc[coded_m]
+            ntv = None if tv is None else tv[coded_m]
+            qi, qt = ntree.query_nearest(_valid(lots[rest]), all_matches=False)
+            out[rest[qi]] = ntc[qt]
+            how[rest[qi]] = "nearest"
+            if val is not None:
+                val[rest[qi]] = ntv[qt]
     return out.astype(str), how.astype(str), val
 
 
@@ -308,7 +315,7 @@ def solved_read(raw: pd.DataFrame, parcels, year: int, series: str = SERIES) -> 
     table = gpd.read_parquet(s.table_file())
     codes = solved_codes(series)
     if len(codes) != len(table):
-        how = ("`sfzmaps zonereader solve final` after `sfzmaps zonereader lots`" if series == SERIES else
+        how = ("`sfzmaps zonereader assemble final` after `sfzmaps zonereader lots`" if series == SERIES else
                f"{series}'s solve after its lots")
         raise ValueError(f"{s.run_file()} codes {len(codes):,} lots and {s.table_file()} has {len(table):,}: rerun "
                          f"{how}")
@@ -317,7 +324,7 @@ def solved_read(raw: pd.DataFrame, parcels, year: int, series: str = SERIES) -> 
     lots = geom.reindex(raw["blklot"].astype(str)).to_numpy()
     code, _, post = _majority(lots, table.geometry.to_numpy(), codes,
                               posterior(series) if source == "posterior" else None)
-    spelled = {c: published_code(c, year, strict=series == SERIES) for c in set(code) if c}
+    spelled = {c: published_code(c, year, strict=series == SERIES) for c in set(code) if c and c != "UNKNOWN"}
     out = raw.copy()
     out["code"] = pd.Series([spelled.get(c) for c in code], index=out.index, dtype=object)
     given = score(series) if source == "score" else post

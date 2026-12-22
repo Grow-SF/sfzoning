@@ -215,13 +215,25 @@ class Draw:
         self.incident = list(m["incident"].values())
 
 
+def _polish(U, a, b, odds, same, p, compound_fusion=False):
+    for _ in range(8 if compound_fusion else 4):
+        e0 = E.energy(U, a, b, odds, p, same)
+        p = search.region_moves(U, a, b, odds, same, p)
+        p = search.compound_moves(U, a, b, odds, same, p)
+        if compound_fusion:
+            p = search.compound_fusion_moves(U, a, b, odds, same, p)
+        p = search.expansion_moves(U, a, b, odds, same, p)
+        if E.energy(U, a, b, odds, p, same) >= e0 - 1e-6:
+            break
+    return p
+
+
 def basin(case, incident, seed, spread=True):
-    """one draw of the case: each incident block's share right after the stage's loop from x with the option off
+    """one draw of the case: each incident block's share right after the loop from x with the option off
     and on, and the energies of x, y (every changed lot at its y code, the map's lower answer) and the two ends"""
-    from sfzmaps.zonereader.solve import polish
     d = Draw(case, incident, seed, spread)
-    off = polish(d.U, d.a, d.b, d.odds, 1.0, d.x.copy())
-    on = polish(d.U, d.a, d.b, d.odds, 1.0, d.x.copy(), compound_fusion=True)
+    off = _polish(d.U, d.a, d.b, d.odds, 1.0, d.x.copy())
+    on = _polish(d.U, d.a, d.b, d.odds, 1.0, d.x.copy(), compound_fusion=True)
     right = {k: (float(np.mean(off[d.lots[k]] == d.y[d.lots[k]])), float(np.mean(on[d.lots[k]] == d.y[d.lots[k]])))
              for k in d.incident}
     e = {name: E.energy(d.U, d.a, d.b, d.odds, p, 1.0) for name, p in (("x", d.x), ("y", d.y), ("off", off),

@@ -108,7 +108,7 @@ def test_a_required_output_missing_on_one_side_differs(tmp_path):
 
 
 def test_json_of_an_exact_stage_is_byte_exact(tmp_path):
-    assert _both(tmp_path, "zonereader-solve-2000-digital-zoning", "r.json",
+    assert _both(tmp_path, "zonereader-assemble-2000-digital-zoning", "r.json",
                  _json({"a": 1.0}), _json({"a": 1.0000001})).status == "differs"
 
 

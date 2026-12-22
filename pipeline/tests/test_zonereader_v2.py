@@ -183,11 +183,82 @@ def test_cli_boundary_command_calls_build_boundary_models(monkeypatch):
     assert called == [("cpu", 5)]
 
 
-def test_solve_costs_handles_empty_readings_cleanly():
-    from sfzmaps.zonereader import labels, solve
+def test_assemble_regions_handles_empty_readings_cleanly():
+    from sfzmaps.zonereader import assemble, labels
 
     e_i = np.empty(0, dtype=np.int64)
     rd = labels.Readings(e_i, e_i, np.empty(0), e_i, np.empty(0, dtype=bool), [])
-    U, nl, nt = solve.costs(5, np.array([0]), np.array([1]), np.array([-1.0]), rd)
-    assert U.shape == (5, 0) and nl == 0 and nt == 0
+    pred, post, reg, names = assemble.assemble_quarter_regions(5, np.array([0]), np.array([1]), np.array([-1.0]), rd)
+    assert names == [assemble.UNKNOWN_CODE]
+    assert np.all(pred == 0) and np.all(post == 0.0) and len(reg) == 5
+
+
+def test_joint_boundary_sampling_balances_zoning_and_height():
+    from sfzmaps.zonereader.boundary.train import sheet_sampling_probs
+
+    series = [paths.SERIES_2000, paths.SERIES_2000, paths.SERIES_2000_HEIGHT]
+    probs = sheet_sampling_probs(series, [100, 300, 100])
+    assert abs(float(probs.sum()) - 1.0) < 1e-9
+    assert abs(float(probs[:2].sum()) - 0.65) < 1e-9
+    assert abs(float(probs[2]) - 0.35) < 1e-9
+    assert abs(float(probs[1] / probs[0]) - 3.0) < 1e-9
+
+    # Single-series fallback preserves raw cut-count weights
+    p_single = sheet_sampling_probs([paths.SERIES_2000, paths.SERIES_2000], [100, 300])
+    assert np.allclose(p_single, [0.25, 0.75])
+
+
+def test_walls_default_weights_prefers_height_weights_when_present(tmp_path, monkeypatch):
+    from sfzmaps.zonereader import walls
+
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path)
+    z_w = tmp_path / paths.SERIES_2000 / "walls" / "weights.npz"
+    h_w = tmp_path / paths.SERIES_2000_HEIGHT / "walls" / "weights.npz"
+    z_w.parent.mkdir(parents=True)
+    z_w.write_bytes(b"z")
+    # Before 2000-digital-height weights exist, height transfer falls back to 2000-digital-zoning
+    assert walls.default_weights_file("1996-2000-height") == z_w
+    assert walls.default_weights_file("1996-2000-zoning") == z_w
+    # Once 2000-digital-height weights exist, height transfer prefers them while zoning stays on zoning
+    h_w.parent.mkdir(parents=True)
+    h_w.write_bytes(b"h")
+    assert walls.default_weights_file("1996-2000-height") == h_w
+    assert walls.default_weights_file("1996-2000-zoning") == z_w
+
+
+def test_codenet_synth_includes_april2000_height_codes():
+    from sfzmaps.zonereader.codenet.synth import SynthStripGenerator
+
+    gen = SynthStripGenerator()
+    for code in ("28-X", "65-J", "50-N", "80-130-F", "40-X/85-B", "110-MB", "350-S", "200-400-S"):
+        assert code in gen.all_codes, code
+    assert all(c in gen.all_codes for c in gen.priority_heights)
+
+
+def test_single_char_ctc_guard_and_keep_print_mask_reject_hallucinated_p():
+    import pandas as pd
+    from sfzmaps.zonereader import labels
+    from sfzmaps.zonereader.codenet import infer as cinfer
+
+    # Blank CTC matrix must return p_in_vocab=0.0 (never hallucinate 1-char "P"!)
+    T = 20
+    lp_blank = np.full((T, VOCAB_SIZE), -12.0, dtype=np.float32)
+    lp_blank[:, BLANK_IDX] = -0.01
+    lp_blank -= np.log(np.exp(lp_blank).sum(axis=-1, keepdims=True))
+    vocab = ["P", "RH-1", "NC-2"]
+    vtoks = [encode_text(c) for c in vocab]
+    _, _, p_inv = cinfer._score_top_k_codes(lp_blank, "2000-digital-zoning", vocab, vtoks)
+    assert p_inv == 0.0
+
+    # `keep_print_mask` enforces stricter floor & non-NaN verify_score for 1-char "P"
+    df = pd.DataFrame({"verify_score": [0.90, 0.90, 0.50, np.nan, 0.50]})
+    sc = {
+        "p_not": np.array([0.05, 0.05, 0.05, 0.05, 0.05], dtype=np.float32),
+        "top_prob": np.array([0.85, 0.65, 0.85, 0.85, 0.65], dtype=np.float32),
+        "top_code": np.array(["P", "P", "P", "P", "RH-1"]),
+    }
+    mask = labels.keep_print_mask(df, sc, "2000-digital-zoning")
+    assert mask.tolist() == [True, False, False, False, True]
+
+
 

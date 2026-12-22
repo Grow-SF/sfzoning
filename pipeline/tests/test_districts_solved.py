@@ -97,7 +97,7 @@ def city(tmp_path, monkeypatch):
         monkeypatch.setattr(config, name, tmp_path / name.lower())
     monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path / "zonereader")
     monkeypatch.setattr(paths, "ZONEREADER_DIR", tmp_path / "zonereader" / S)
-    monkeypatch.setattr(runs, "SOLVE_DIR", tmp_path / "zonereader" / S / "solve")
+    monkeypatch.setattr(runs, "ASSEMBLE_DIR", tmp_path / "zonereader" / S / "assemble")
     monkeypatch.setattr(paths, "LOTS_DIR", tmp_path / "zonereader" / S / "lots")
     config.DATA_DIR.mkdir()
     parcels = gpd.GeoDataFrame({"blklot": list(PARCELS), "block_num": [b[:4] for b in PARCELS], "active": True},
@@ -219,17 +219,17 @@ ERA_PARCELS = {**PARCELS, "9900001": (600, 0, 700, 100)}
 def _solve_at(root, names, pred, table, posterior=None, scored=None, wrong=None):
     """A series' solver files under `root`, in 2000's layout: unscored unless `scored` and `wrong` are given."""
     (root / "lots").mkdir(parents=True, exist_ok=True)
-    (root / "solve" / "runs").mkdir(parents=True, exist_ok=True)
+    (root / "assemble" / "runs").mkdir(parents=True, exist_ok=True)
     gpd.GeoDataFrame({"blklot": [b for b, _ in table], "zoning": [""] * len(table)},
                      geometry=[box(*g) for _, g in table], crs="EPSG:2227").to_parquet(root / "lots" / "table.parquet")
     run = {"names": np.array(names), "pred": np.array(pred)}
     if posterior is not None:
         run["posterior"] = np.array(posterior, float)
-    np.savez_compressed(root / "solve" / "runs" / "final.npz", **run)
+    np.savez_compressed(root / "assemble" / "runs" / "final.npz", **run)
     np.savez_compressed(root / "lots" / "lots.npz", scored=np.array(scored or [False] * len(table)),
                         pairs=np.array([[0, 1, 1, 0], [2, 3, 1, 0], [3, 4, 1, 0]]))
     report = {"measures": {"every_lot": {"wrong_lots": wrong}}} if wrong is not None else {"measures": {}}
-    (root / "solve" / "report.json").write_text(json.dumps(report))
+    (root / "assemble" / "report.json").write_text(json.dumps(report))
 
 
 # 1000001 under R-1 (0.9); 1000002 40% R-1, 60% C2 (0.6); 1001001 20% M-1 at 0.8 and 80% M-1 at 0.4; 1001002 under
@@ -435,9 +435,9 @@ def test_solve_of_and_ship_dir_ignore_active_series_env(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path / "zonereader")
     monkeypatch.setattr(paths, "SERIES", "1996-2000-zoning")
     monkeypatch.setattr(paths, "LOTS_DIR", tmp_path / "zonereader" / "1996-2000-zoning" / "lots")
-    monkeypatch.setattr(runs, "SOLVE_DIR", tmp_path / "zonereader" / "1996-2000-zoning" / "solve")
+    monkeypatch.setattr(runs, "ASSEMBLE_DIR", tmp_path / "zonereader" / "1996-2000-zoning" / "assemble")
     s2000 = solved.solve_of(S)
-    assert s2000.solve_dir == tmp_path / "zonereader" / S / "solve"
+    assert s2000.solve_dir == tmp_path / "zonereader" / S / "assemble"
     assert s2000.lots_dir == tmp_path / "zonereader" / S / "lots"
     assert differences.ship_dir(S) == tmp_path / "zonereader" / S / "experiments" / "ship"
     assert differences.ship_dir("1996-2000-zoning") == tmp_path / "zonereader" / "1996-2000-zoning" / "experiments" / "ship"

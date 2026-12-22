@@ -42,7 +42,7 @@ STAGE_DIRS = {
     "zonereader-printnet": "data/zonereader/printnet",
     "zonereader-codenet-score-2000-digital-zoning": "data/zonereader/2000-digital-zoning/codenet",
     "zonereader-walls-2000-digital-zoning": "data/zonereader/2000-digital-zoning/walls",
-    "zonereader-solve-2000-digital-zoning": "data/zonereader/2000-digital-zoning/solve",
+    "zonereader-assemble-2000-digital-zoning": "data/zonereader/2000-digital-zoning/assemble",
 }
 # what each stage must have made, on both sides (patterns under its folder): a pass needs these present
 REQUIRED = {
@@ -55,7 +55,7 @@ REQUIRED = {
     "zonereader-printnet": ["printnet_*.pt", "verify_*.pt", "training.json"],
     "zonereader-codenet-score-2000-digital-zoning": ["scores.npz", "summary.json"],
     "zonereader-walls-2000-digital-zoning": ["walls_*.npz"],
-    "zonereader-solve-2000-digital-zoning": ["runs/final.npz", "report.json"],
+    "zonereader-assemble-2000-digital-zoning": ["runs/final.npz", "report.json"],
 }
 TEXT_MODEL_STAGES = {"zonereader-boundary", "zonereader-codenet", "zonereader-printnet"}
 TEXT_CHANCE_STAGES: set[str] = set()

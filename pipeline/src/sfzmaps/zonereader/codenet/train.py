@@ -291,14 +291,14 @@ def train_fold(
         if step in (100, 350) and len(pool_pos):
             rot_arr = _align_upright_rotations(reader, crops, pool_pos, encoded, rot_arr, device)
 
-        # Composition per batch (72 total, balanced across real AND synthetic domains so `is_code`
+        # Composition per batch (76 total, balanced across real AND synthetic domains so `is_code`
         # cannot take a real-vs-synthetic shortcut!):
         #   28 real upright positives (CTC + is_code=1 + is_upright=1)
-        #   10 synthetic map-font upright positives (CTC + is_code=1 + is_upright=1)
+        #   14 synthetic map-font upright positives (CTC + is_code=1 + is_upright=1; covers all 171 SF height codes!)
         #    8 real rotated non-upright positives {45..315} (is_code=1, is_upright=0)
         #   16 real negatives: 12 human `not_a_code` + 4 far-shifted (is_code=0, is_upright=0)
         #   10 synthetic hard negatives: block numbers + street names + bare lines (is_code=0, is_upright=0)
-        n_real, n_syn, n_rot = 28, 10, 8
+        n_real, n_syn, n_rot = 28, 14, 8
         n_neg_h = 12 if len(pool_neg) else 0
         n_neg_s = 4
         n_neg_syn = 10

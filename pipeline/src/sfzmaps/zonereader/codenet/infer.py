@@ -89,6 +89,9 @@ def load_models(model_dir: Path, device: torch.device) -> list[tuple[CodeReader,
 
 OOV_MIN_LL = -6.5     # Bayesian OOV floor on best in-vocab CTC log-likelihood (calibrated on 1,238 held-out human codes)
 OOV_MAX_GAP = 4.5     # Bayesian OOV max gap (greedy_ll - best_vocab_ll) before rejecting as non-code text
+SHORT_MIN_LL = -2.5   # Stricter OOV floor for 1-char codes (`P`, `S`, `C`) so blank/noisy crops never hallucinate `P`
+SHORT_MAX_GAP = 1.8   # Stricter gap for 1-char codes so street names containing `P` (PINE, POLK) are rejected
+CTC_SOFTMAX_TEMP = 1.6  # Sequence-level CTC temperature (calibrated for both ~50 zoning & ~170 height vocabularies)
 
 
 def _score_top_k_codes(
@@ -102,7 +105,9 @@ def _score_top_k_codes(
     Returns `(top_k_codes, top_k_probs, p_in_vocab)` where `p_in_vocab` is the Bayesian probability that the
     strip's CTC alignment actually belongs to the era vocabulary rather than street-name/block-number noise."""
     greedy_raw, _ = decode_ctc_greedy(lp_tv)
-    greedy_can = codes.canon_for_series(greedy_raw, series) if greedy_raw else ""
+    if not greedy_raw:
+        return ([""] * k), ([0.0] * k), 0.0
+    greedy_can = codes.canon_for_series(greedy_raw, series)
 
     cands = list(vocab)
     toks = list(vocab_tokens)
@@ -118,13 +123,20 @@ def _score_top_k_codes(
 
     raw_ll = ctc_vocab_log_probs(lp_tv, toks)
     order = np.argsort(raw_ll)[::-1]
+    top_str = cands[int(order[0])]
     m = float(raw_ll[order[0]])
     g_ll = float(lp_tv.max(axis=1).sum())
     gap = g_ll - m
-    margin = min(m - OOV_MIN_LL, OOV_MAX_GAP - gap)
+    if len(top_str) == 1:
+        # A 1-char code (`P`, `S`, `C`) only needs 1 non-blank CTC frame and easily aligns to street-name initials
+        # or corner noise; require the greedy decode itself to be concise and closely aligned.
+        if len(greedy_raw) > 2 or (greedy_can and greedy_can != top_str):
+            return ([top_str] + [""] * (k - 1))[:k], ([0.0] * k), 0.0
+        margin = min(m - SHORT_MIN_LL, SHORT_MAX_GAP - gap)
+    else:
+        margin = min(m - OOV_MIN_LL, OOV_MAX_GAP - gap)
     p_in_vocab = float(1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, margin)))))
-    # Sequence-level CTC temperature scaling (summed char log-probs are over-peaked at T=1.0)
-    exps = np.exp(np.clip((raw_ll - m) / 2.5, -50.0, 0.0))
+    exps = np.exp(np.clip((raw_ll - m) / CTC_SOFTMAX_TEMP, -50.0, 0.0))
     probs = exps / max(exps.sum(), 1e-12)
     out_c, out_p = [], []
     for idx in order[:k]:
@@ -270,7 +282,7 @@ def deduplicate_scores(
         for j in kept_by_q[qi]:
             d = math.hypot(xi - float(xy[j, 0]), yi - float(xy[j, 1]))
             if (ci == str(top_code[j]) and d < same_code_ft and float(ldr[j]) < labels.LEADER_PROB_MIN) or (
-                d < tail_ft and pi < 0.35 and float(top_prob[j]) >= 0.55
+                d < tail_ft and pi < labels.MIN_TOP_PROB and float(top_prob[j]) >= 0.65
             ):
                 dup = True
                 break

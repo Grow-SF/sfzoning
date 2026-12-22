@@ -78,7 +78,7 @@ def test_plan_adds_downstream_and_limits_to_targets():
         "zonereader-codenet",
         "zonereader-printnet",
         *(f"zonereader-{p}-1990-1996-zoning" for p in ("page", "lots", "prints", "codenet-score", "walls",
-                                                       "solve", "publish")),
+                                                       "assemble", "publish")),
         "publish-1990-1996-zoning"]
     with pytest.raises(ValueError):
         build.plan_run(set(), ["edition-1999"], t)
@@ -450,7 +450,7 @@ def test_the_walls_read_what_build_walls_reads_and_follow_boundarynet():
               "src/sfzmaps/zonereader/boundary/features.py", "src/sfzmaps/zonereader/boundary/model.py"):
         assert d in deps, d
     assert [d for d in deps if d.startswith("inputs/")] == []
-    assert not any(d.endswith(("zonereader/solve.py", "zonereader/search.py", "zonereader/labels.py")) for d in deps)
+    assert not any(d.endswith(("zonereader/assemble.py", "zonereader/search.py", "zonereader/labels.py")) for d in deps)
     assert build.stage_outs(st) == [f"{r2000}/walls"]
 
 
@@ -459,18 +459,18 @@ def test_the_solve_reads_what_the_solve_and_its_report_read():
     t = build.stages()
     s2000 = paths.SERIES_2000
     r2000 = f"data/zonereader/{s2000}"
-    st = t[f"zonereader-solve-{s2000}"]
-    assert build.stage_commands(f"zonereader-solve-{s2000}") == [["zonereader", "--series", s2000, "solve", "final"]]
+    st = t[f"zonereader-assemble-{s2000}"]
+    assert build.stage_commands(f"zonereader-assemble-{s2000}") == [["zonereader", "--series", s2000, "assemble", "final"]]
     assert {f"zonereader-walls-{s2000}", f"zonereader-codenet-score-{s2000}"} <= set(st.upstream)
     deps = build.stage_deps(st)
     for d in (f"{r2000}/lots", f"{r2000}/page/ink.png", f"{r2000}/prints/prints.parquet",
               f"{r2000}/codenet", f"{r2000}/walls",
-              "src/sfzmaps/zonereader/solve.py", "src/sfzmaps/zonereader/labels.py", "src/sfzmaps/zonereader/holes.py",
+              "src/sfzmaps/zonereader/assemble.py", "src/sfzmaps/zonereader/labels.py", "src/sfzmaps/zonereader/holes.py",
               "src/sfzmaps/zonereader/measures.py", "src/sfzmaps/zonereader/report.py"):
         assert d in deps, d
     assert "inputs/zoning-2000/table-corrections.csv" in deps
     assert not any(d.endswith("zonereader/walls.py") or d.startswith("data/work/") for d in deps)
-    assert build.stage_outs(st) == [f"{r2000}/solve"]
+    assert build.stage_outs(st) == [f"{r2000}/assemble"]
 
 
 def test_the_2000_map_is_published_after_the_solve_by_its_own_stage():
@@ -479,7 +479,7 @@ def test_the_2000_map_is_published_after_the_solve_by_its_own_stage():
     s = solved.SERIES
     st = t[f"zonereader-publish-{s}"]
     assert build.stage_commands(f"zonereader-publish-{s}") == [["zonereader", "publish", "--series", s]]
-    assert {f"zonereader-solve-{s}", "period-2000-digital"} <= set(st.upstream)
+    assert {f"zonereader-assemble-{s}", "period-2000-digital"} <= set(st.upstream)
     deps = build.stage_deps(st)
     assert [p.relative_to(config.PIPELINE_DIR).as_posix() for p in solved.inputs()] == [
         d for d in deps if d.startswith("data/zonereader/")]
@@ -543,11 +543,11 @@ def test_a_series_published_from_its_solve_gets_its_own_stage_and_its_edition_ha
     t = _with_a_solve(series, monkeypatch)
     st = t[f"zonereader-publish-{series}"]
     assert st.command == ("zonereader", "publish", "--series", series)
-    assert st.upstream == ("refdata", owner, f"zonereader-lots-{series}", f"zonereader-solve-{series}")
+    assert st.upstream == ("refdata", owner, f"zonereader-lots-{series}", f"zonereader-assemble-{series}")
     deps = build.stage_deps(st)
     root = f"data/zonereader/{series}"
     assert [d for d in deps if d.startswith("data/zonereader/")] == [
-        f"{root}/solve/runs/final.npz", f"{root}/solve/report.json", f"{root}/lots/table.parquet",
+        f"{root}/assemble/runs/final.npz", f"{root}/assemble/report.json", f"{root}/lots/table.parquet",
         f"{root}/lots/lots.npz"]
     for d in (f"data/work/{series}/districts_raw.parquet", f"inputs/{series}", "inputs/parks.csv",
               "data/ref/parcels.parquet", "../docs/research/zoning-districts.csv", "src/sfzmaps/districts/solved.py"):
