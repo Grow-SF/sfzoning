@@ -1019,26 +1019,25 @@ def zonereader_lots() -> None:
                f"scored lots ({s['median_x']:.3f}, {s['median_y']:.3f}), {s['seconds']} s")
 
 
-@zonereader_app.command("prints")
-def zonereader_prints() -> None:
-    """Find every printed zoning code on the series' sheets with its saved reads (no model is asked):
-    data/zonereader/<series>/prints/prints.parquet, terra_boxes.json and summary.json."""
-    from sfzmaps.zonereader import prints
-    s = prints.build_prints()
-    kinds = s["by_kind"]
-    typer.echo(f"{s['prints']:,} prints: Terra and Sol {kinds['0']}, Terra only {kinds['1']}, Sol only {kinds['2']}, "
-               f"turned pass only {kinds['3']}; {s['seconds']} s")
-    for read, c in s["saved_answers"].items():
-        typer.echo(f"  {read}: {c['found']:,} of {c['asked']:,} keys found ({c['missing']:,} missing); "
-                   f"{c['unused']:,} of {c['saved']:,} saved answers asked by no print")
-
-
 _DEVICE_OPTION = typer.Option(None, "--device", help="cpu or mps (default: mps where available, else cpu).")
 
 
 def _check_device(device: str | None) -> None:
     if device not in (None, "cpu", "mps"):
         raise typer.BadParameter("cpu or mps", param_hint="--device")
+
+
+@zonereader_app.command("prints")
+def zonereader_prints(device: str = _DEVICE_OPTION) -> None:
+    """Detect every printed zoning/height code on the series' sheets with held-out PrintNet + CodeVerifyNet:
+    data/zonereader/<series>/prints/prints.parquet and summary.json."""
+    import logging
+
+    from sfzmaps.zonereader import prints
+    _check_device(device)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    s = prints.build_prints(device=device)
+    typer.echo(f"{s['prints']:,} prints ({s['in_street']:,} in street) across {s['sheets']} sheets; {s['seconds']} s")
 
 
 @zonereader_app.command("boundary")
@@ -1084,6 +1083,20 @@ def zonereader_codenet_score(device: str = _DEVICE_OPTION) -> None:
     _check_device(device)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     typer.echo(json.dumps(cinfer.score_series(device=device), indent=1))
+
+
+@zonereader_app.command("printnet-train")
+def zonereader_printnet_train(
+    device: str = _DEVICE_OPTION,
+    steps: int = typer.Option(750, "--steps", min=1, help="Training steps per quarter fold."),
+) -> None:
+    """Train the 4 held-out `PrintNet` printed-code detectors strictly on human labels + basemap hard negatives: data/zonereader/printnet/."""
+    import logging
+
+    from sfzmaps.zonereader.codenet import detect as pdet
+    _check_device(device)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    typer.echo(json.dumps(pdet.train_printnet(device=device, steps=steps), indent=1))
 
 
 @zonereader_app.command("pattern-train")

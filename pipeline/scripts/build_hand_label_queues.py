@@ -355,9 +355,14 @@ def build_codes_queue() -> list[dict]:
         pf = paths.zonereader_dir(series) / "prints" / "prints.parquet"
         if pf.is_file():
             df = pd.read_parquet(pf)
-            # Balance across coarse candidate strings (purely for diversity of characters/codes; NEVER shown to user!)
+            # Balance across coarse candidate strings from CodeNet scores (purely for diversity; NEVER shown to user!)
             df = df.copy()
-            df["_bucket"] = np.where(df["terra_code"] != "", df["terra_code"], df["sol_code"])
+            sf = paths.zonereader_dir(series) / "codenet" / "scores.npz"
+            if sf.is_file():
+                sc = np.load(sf, allow_pickle=True)
+                df["_bucket"] = sc["top_code"].astype(str) if len(sc["top_code"]) == len(df) else "all"
+            else:
+                df["_bucket"] = df["sheet"].astype(str)
             # Sample round-robin across buckets so rare codes (R-1-D, R-3.5, C-3-O, NC-3, SLR, RED, etc.) are well represented!
             groups = {b: RNG.permutation(g.index.values).tolist() for b, g in df.groupby("_bucket") if str(b)}
             bkeys = sorted(groups.keys())
@@ -377,27 +382,16 @@ def build_codes_queue() -> list[dict]:
                 candidates.append({"sheet": str(r["sheet"]), "wx": float(r["x"]), "wy": float(r["y"]),
                                    "page_x": float(r["page_x"]), "page_y": float(r["page_y"]), "print_idx": int(idx)})
 
-            # Add hard non-code text boxes from terra_boxes.json
-            tb_path = pf.with_name("terra_boxes.json")
-            if n_neg > 0 and tb_path.is_file():
-                tb_all = json.loads(tb_path.read_text())
-                neg_cands = []
-                for sh, boxes in tb_all.items():
-                    for b in boxes:
-                        if b.get("kind") != "zoning code":
-                            bx0, by0, bx1, by1 = b["box"]
-                            neg_cands.append((sh, 0.5 * (bx0 + bx1), 0.5 * (by0 + by1)))
-                if neg_cands:
-                    RNG.shuffle(neg_cands)
-                    for sh, px, py in neg_cands[:n_neg]:
-                        wf = config.DATA_DIR / "warp" / series / sh / "transform.json"
-                        if not wf.is_file():
-                            continue
-                        tr = SheetTransform.from_json(json.loads(wf.read_text()), folder=wf.parent)
-                        wxy = tr.to_world(np.array([[px, py]]))[0]
-                        if np.all(np.isfinite(wxy)):
-                            candidates.append({"sheet": sh, "wx": float(wxy[0]), "wy": float(wxy[1]),
-                                               "page_x": float(px), "page_y": float(py), "print_idx": -1})
+            # Add low-confidence / rejected detections as hard non-code candidates when n_neg > 0
+            if n_neg > 0 and sf.is_file():
+                sc = np.load(sf, allow_pickle=True)
+                neg_idx = np.flatnonzero(sc["p_not"] >= 0.35) if len(sc["p_not"]) == len(df) else np.empty(0, dtype=np.int64)
+                if len(neg_idx):
+                    RNG.shuffle(neg_idx)
+                    for idx in neg_idx[:n_neg]:
+                        r = df.iloc[int(idx)]
+                        candidates.append({"sheet": str(r["sheet"]), "wx": float(r["x"]), "wy": float(r["y"]),
+                                           "page_x": float(r["page_x"]), "page_y": float(r["page_y"]), "print_idx": -1})
         else:
             # Height series from district_labels.json
             all_h = []

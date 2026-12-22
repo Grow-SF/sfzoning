@@ -291,14 +291,17 @@ def train_fold(
         if step in (100, 350) and len(pool_pos):
             rot_arr = _align_upright_rotations(reader, crops, pool_pos, encoded, rot_arr, device)
 
-        # Composition per batch (64 total):
-        #   32 real upright positives (CTC + is_code=1 + is_upright=1)
-        #   10 synthetic map-font upright replay (prevents rare-char forgetting!)
-        #   10 real rotated non-upright positives {90,180,270} (is_code=1, is_upright=0)
-        #   12 negatives (9 real human `not_a_code` + 3 far-shifted off-center) (is_code=0, is_upright=0)
-        n_real, n_syn, n_rot = 32, 10, 10
-        n_neg_h = 9 if len(pool_neg) else 0
-        n_neg_s = 3
+        # Composition per batch (72 total, balanced across real AND synthetic domains so `is_code`
+        # cannot take a real-vs-synthetic shortcut!):
+        #   28 real upright positives (CTC + is_code=1 + is_upright=1)
+        #   10 synthetic map-font upright positives (CTC + is_code=1 + is_upright=1)
+        #    8 real rotated non-upright positives {45..315} (is_code=1, is_upright=0)
+        #   16 real negatives: 12 human `not_a_code` + 4 far-shifted (is_code=0, is_upright=0)
+        #   10 synthetic hard negatives: block numbers + street names + bare lines (is_code=0, is_upright=0)
+        n_real, n_syn, n_rot = 28, 10, 8
+        n_neg_h = 12 if len(pool_neg) else 0
+        n_neg_s = 4
+        n_neg_syn = 10
         b_real = rng.choice(pool_pos, size=n_real, replace=True, p=pos_w)
         b_rot = rng.choice(pool_pos, size=n_rot, replace=True, p=pos_w)
         b_neg_h = rng.choice(pool_neg, size=n_neg_h, replace=True) if n_neg_h else np.empty(0, dtype=np.int64)
@@ -327,9 +330,10 @@ def train_fold(
         x_real = warp_strip_batch(raw, angles, scales, torch.from_numpy(jx).to(device), torch.from_numpy(jy).to(device))
         syn_np, syn_texts = synth.render_batch(n_syn, rng)
         x_syn = torch.from_numpy(syn_np).to(device)
+        x_nsyn = torch.from_numpy(synth.render_negative_batch(n_neg_syn, rng)).to(device)
 
-        # Order: [real_upright (24), syn_upright (18), real_rotated (10), neg (12)]
-        x = torch.cat([x_real[:n_real], x_syn, x_real[n_real:]], dim=0)
+        # Order: [real_upright (28), syn_upright (10), real_rotated (8), real_neg (16), syn_neg (10)]
+        x = torch.cat([x_real[:n_real], x_syn, x_real[n_real:], x_nsyn], dim=0)
         x = augment_photometric(x)
 
         ctc_lp, code_logit, up_logit = reader(x)
@@ -345,13 +349,12 @@ def train_fold(
         y_code[: n_ctc + n_rot] = 1.0
         y_up = torch.zeros(B, dtype=torch.float32, device=device)
         y_up[:n_ctc] = 1.0
-        # Evaluate is_code on real crops only (avoid synthetic distribution leak into is_code)
-        real_mask = torch.ones(B, dtype=torch.bool, device=device)
-        real_mask[n_real:n_ctc] = False
-        loss_code = F.binary_cross_entropy_with_logits(code_logit[real_mask], y_code[real_mask])
-        loss_up = F.binary_cross_entropy_with_logits(up_logit[real_mask], y_up[real_mask])
+        # Train `is_code` and `is_upright` on ALL items (both real and synthetic positives + negatives)
+        # so the network learns genuine code vs block-number/street-name discrimination with zero domain shortcut.
+        loss_code = F.binary_cross_entropy_with_logits(code_logit, y_code)
+        loss_up = F.binary_cross_entropy_with_logits(up_logit, y_up)
 
-        loss = loss_ctc + 0.5 * loss_code + 0.6 * loss_up
+        loss = loss_ctc + 0.75 * loss_code + 0.6 * loss_up
         opt_r.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(reader.parameters(), 2.0)
@@ -495,7 +498,7 @@ def train_fold(
             for k in np.flatnonzero(pos_m):
                 gi = int(val_idx[k])
                 gt = code_arr[gi]
-                ser = series_arr[gi]
+                ser = "2000-digital-height" if is_height[gi] else series_arr[gi]
                 pr_g = codes.canon_for_series(best_text[k], ser)
                 ok_g = pr_g == gt
                 hits_g.append(ok_g)
@@ -508,7 +511,7 @@ def train_fold(
                 lp_k = best_lp[k]
                 if lp_k is not None and vc:
                     cands, toks = list(vc), list(vt)
-                    if pr_g and codes.is_valid_code(pr_g, ser) and pr_g not in cands:
+                    if not is_height[gi] and pr_g and codes.is_valid_code(pr_g, ser) and pr_g not in cands:
                         cands.append(pr_g)
                         toks.append(encode_text(pr_g))
                     scores = ctc_vocab_log_probs(lp_k, toks)
@@ -521,6 +524,7 @@ def train_fold(
                 by_dom_g[dom].append(ok_g)
                 by_dom_v[dom].append(ok_v)
             metrics["pos_n"] = int(len(hits_g))
+            metrics["pos_keep_acc"] = round(float((best_pcode[pos_m] >= 0.5).mean()), 4)
             metrics["greedy_acc"] = round(float(np.mean(hits_g)), 4)
             metrics["vocab_acc"] = round(float(np.mean(hits_v)), 4)
             metrics["cer"] = round(float(ed_sum / max(ch_sum, 1)), 4)

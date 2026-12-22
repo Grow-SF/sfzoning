@@ -37,10 +37,10 @@ while [ $# -gt 0 ]; do
     *) STAGES+=("$1"); shift ;;
   esac
 done
-[ ${#STAGES[@]} -gt 0 ] || STAGES=(zonereader-page-2000-digital-zoning zonereader-lots-2000-digital-zoning zonereader-prints-2000-digital-zoning zonereader-boundary zonereader-codenet zonereader-codenet-score-2000-digital-zoning zonereader-walls-2000-digital-zoning zonereader-solve-2000-digital-zoning)
+[ ${#STAGES[@]} -gt 0 ] || STAGES=(zonereader-page-2000-digital-zoning zonereader-lots-2000-digital-zoning zonereader-boundary zonereader-codenet zonereader-printnet zonereader-prints-2000-digital-zoning zonereader-codenet-score-2000-digital-zoning zonereader-walls-2000-digital-zoning zonereader-solve-2000-digital-zoning)
 [ -n "$CLONE" ] || CLONE="$REF/data/fresh-clone"
 
-known="warp-2000-digital-zoning zonereader-page-2000-digital-zoning zonereader-lots-2000-digital-zoning zonereader-prints-2000-digital-zoning zonereader-boundary zonereader-codenet zonereader-codenet-score-2000-digital-zoning zonereader-walls-2000-digital-zoning zonereader-solve-2000-digital-zoning"
+known="warp-2000-digital-zoning zonereader-page-2000-digital-zoning zonereader-lots-2000-digital-zoning zonereader-boundary zonereader-codenet zonereader-printnet zonereader-prints-2000-digital-zoning zonereader-codenet-score-2000-digital-zoning zonereader-walls-2000-digital-zoning zonereader-solve-2000-digital-zoning"
 for s in "${STAGES[@]}"; do
   case " $known " in *" $s "*) ;; *) echo "unknown stage $s; known: $known" >&2; exit 2 ;; esac
 done

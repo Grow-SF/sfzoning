@@ -76,6 +76,7 @@ def test_plan_adds_downstream_and_limits_to_targets():
     assert build.plan_run({"warp-1990-1996-zoning"}, ["publish-1990-1996-zoning"], t) == [
         "warp-1990-1996-zoning",
         "zonereader-codenet",
+        "zonereader-printnet",
         *(f"zonereader-{p}-1990-1996-zoning" for p in ("page", "lots", "prints", "codenet-score", "walls",
                                                        "solve", "publish")),
         "publish-1990-1996-zoning"]
@@ -624,7 +625,8 @@ def test_the_placement_stages_read_and_write_what_their_commands_do():
         "frame",
         *(f"streets-{s}" for s in placed),
         *(f"warp-{s}" for s in placed),
-        "zonereader-boundary", "zonereader-codenet", "zonereader-pattern",
+        "zonereader-boundary", "zonereader-codenet", "zonereader-printnet", "zonereader-pattern",
+        *(f"zonereader-prints-{s}" for s in zr_paths.PUBLISHED_SERIES if not zr_paths.is_pattern(s)),
         *(f"zonereader-codenet-score-{s}" for s in zr_paths.PUBLISHED_SERIES if not zr_paths.is_pattern(s)),
         *(f"zonereader-walls-{s}" for s in zr_paths.PUBLISHED_SERIES if not zr_paths.is_pattern(s)),
         *(f"zonereader-pattern-infer-{s}" for s in zr_paths.PUBLISHED_SERIES if zr_paths.is_pattern(s)),

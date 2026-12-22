@@ -39,6 +39,7 @@ STAGE_DIRS = {
     "zonereader-prints-2000-digital-zoning": "data/zonereader/2000-digital-zoning/prints",
     "zonereader-boundary": "data/zonereader/boundary",
     "zonereader-codenet": "data/zonereader/codenet",
+    "zonereader-printnet": "data/zonereader/printnet",
     "zonereader-codenet-score-2000-digital-zoning": "data/zonereader/2000-digital-zoning/codenet",
     "zonereader-walls-2000-digital-zoning": "data/zonereader/2000-digital-zoning/walls",
     "zonereader-solve-2000-digital-zoning": "data/zonereader/2000-digital-zoning/solve",
@@ -48,14 +49,15 @@ REQUIRED = {
     "warp-2000-digital-zoning": ["*/transform.json", "*/warped.tif"],
     "zonereader-page-2000-digital-zoning": ["ink.png", "sheets.png", "frames.json"],
     "zonereader-lots-2000-digital-zoning": ["lots.npz", "table.parquet"],
-    "zonereader-prints-2000-digital-zoning": ["prints.parquet", "summary.json", "terra_boxes.json"],
+    "zonereader-prints-2000-digital-zoning": ["prints.parquet", "summary.json"],
     "zonereader-boundary": ["boundary_*.pt", "training.json"],
     "zonereader-codenet": ["codenet_*.pt", "training.json"],
+    "zonereader-printnet": ["printnet_*.pt", "verify_*.pt", "training.json"],
     "zonereader-codenet-score-2000-digital-zoning": ["scores.npz", "summary.json"],
     "zonereader-walls-2000-digital-zoning": ["walls_*.npz"],
     "zonereader-solve-2000-digital-zoning": ["runs/final.npz", "report.json"],
 }
-TEXT_MODEL_STAGES = {"zonereader-boundary", "zonereader-codenet"}
+TEXT_MODEL_STAGES = {"zonereader-boundary", "zonereader-codenet", "zonereader-printnet"}
 TEXT_CHANCE_STAGES: set[str] = set()
 LOOSE_JSON: set[str] = set()
 

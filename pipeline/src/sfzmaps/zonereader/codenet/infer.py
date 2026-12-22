@@ -16,7 +16,7 @@ import torch
 
 from sfzmaps import gpu
 from sfzmaps.find import device as find_device
-from sfzmaps.zonereader import codes, grid, paths, runs
+from sfzmaps.zonereader import codes, grid, labels, paths, runs
 from sfzmaps.zonereader.codenet.data import extract_dual_crop, load_ink_and_transform
 from sfzmaps.zonereader.codenet.model import (
     ArrowNet,
@@ -43,13 +43,13 @@ def era_code_vocabulary(series: str) -> list[str]:
         heights = [
             "OS", "26-X", "26-40-X", "30-X", "32-X", "40-X", "45-X", "50-X", "55-X", "65-A", "65-A-1", "65-B", "65-D",
             "65-D-2", "65-E", "65-N", "65-X", "65-85-N", "75-X", "80-A", "80-B", "80-D", "80-E", "80-F", "80-J", "80-K",
-            "80-T", "80-X", "80-130-F", "84-E", "84-J", "84-R", "85-B", "85-X", "88-X", "90-X", "96-X",
-            "100-G", "105-A", "105-D", "105-E", "105-F", "105-J", "105-K", "105-R", "105-X",
+            "80-T", "80-X", "80-130-E", "80-130-F", "84-E", "84-J", "84-R", "84-X", "85-B", "85-X", "88-X", "90-X", "96-X",
+            "100-G", "105-A", "105-D", "105-E", "105-F", "105-J", "105-K", "105-R", "105-X", "118-K",
             "120-F", "120-X", "130-D", "130-E", "130-F", "130-G", "130-L", "130-V", "140-H",
             "150-R", "150-S", "160-B", "160-E", "160-F", "160-H", "160-I", "160-S", "180-S",
-            "200-E", "200-I", "200-R", "200-S", "220-F", "225-S", "240-F", "240-G", "240-S", "250-S", "275-E",
-            "300-G", "300-H", "300-S", "320-E", "320-I", "340-I", "350-S", "400-I", "400-S",
-            "450-S", "500-I", "500-S", "550-S", "40-X/65-B", "40-X/85-B",
+            "200-E", "200-I", "200-R", "200-S", "200-400-S", "220-F", "225-S", "240-F", "240-G", "240-S", "250-S", "275-E",
+            "300-G", "300-H", "300-S", "320-E", "320-I", "330-S", "340-I", "350-S", "400-I", "400-S",
+            "450-S", "500-I", "500-S", "550-S", "40-X/50-X", "40-X/65-A", "40-X/65-B", "40-X/85-B",
             "HZ-1A", "HZ-3", "HZ-4A", "HZ-5", "HZ-6",
         ]
         return sorted(set(heights))
@@ -85,15 +85,20 @@ def load_models(model_dir: Path, device: torch.device) -> list[tuple[CodeReader,
     return models
 
 
+OOV_MIN_LL = -6.5     # Bayesian OOV floor on best in-vocab CTC log-likelihood (calibrated on 1,238 held-out human codes)
+OOV_MAX_GAP = 4.5     # Bayesian OOV max gap (greedy_ll - best_vocab_ll) before rejecting as non-code text
+
+
 def _score_top_k_codes(
     lp_tv: np.ndarray,
     series: str,
     vocab: list[str],
     vocab_tokens: list[list[int]],
     k: int = 3,
-) -> tuple[list[str], list[float]]:
+) -> tuple[list[str], list[float], float]:
     """Score valid era vocabulary + open-vocab canonical greedy CTC candidate on one `(T, V)` log-prob matrix.
-    Returns `(top_k_codes, top_k_probs)` sorted descending."""
+    Returns `(top_k_codes, top_k_probs, p_in_vocab)` where `p_in_vocab` is the Bayesian probability that the
+    strip's CTC alignment actually belongs to the era vocabulary rather than street-name/block-number noise."""
     greedy_raw, _ = decode_ctc_greedy(lp_tv)
     greedy_can = codes.canon_for_series(greedy_raw, series) if greedy_raw else ""
 
@@ -101,17 +106,21 @@ def _score_top_k_codes(
     toks = list(vocab_tokens)
     # On height series, constrain strictly to the SF Article 2.5 height/bulk vocabulary so CTC never invents
     # non-existent height-bulk pairs like `500-X`, `300-X`, `400-G`, or `40-S`.
-    if series not in paths.HEIGHT_SERIES and greedy_can and codes.is_valid_code(greedy_can, series) and greedy_can not in cands:
+    if not paths.is_height(series) and greedy_can and codes.is_valid_code(greedy_can, series) and greedy_can not in cands:
         t = encode_text(greedy_can)
         if t:
             cands.append(greedy_can)
             toks.append(t)
     if not cands:
-        return ([greedy_can] + [""] * (k - 1))[:k], ([0.0] * k)
+        return ([greedy_can] + [""] * (k - 1))[:k], ([0.0] * k), 0.0
 
     raw_ll = ctc_vocab_log_probs(lp_tv, toks)
     order = np.argsort(raw_ll)[::-1]
-    m = raw_ll[order[0]]
+    m = float(raw_ll[order[0]])
+    g_ll = float(lp_tv.max(axis=1).sum())
+    gap = g_ll - m
+    margin = min(m - OOV_MIN_LL, OOV_MAX_GAP - gap)
+    p_in_vocab = float(1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, margin)))))
     # Sequence-level CTC temperature scaling (summed char log-probs are over-peaked at T=1.0)
     exps = np.exp(np.clip((raw_ll - m) / 2.5, -50.0, 0.0))
     probs = exps / max(exps.sum(), 1e-12)
@@ -122,7 +131,7 @@ def _score_top_k_codes(
     while len(out_c) < k:
         out_c.append("")
         out_p.append(0.0)
-    return out_c, out_p
+    return out_c, out_p, p_in_vocab
 
 
 @torch.no_grad()
@@ -137,8 +146,13 @@ def predict_crops(
     Returns `(top_code, top_prob, p_not, p_leader, arrow_ft, top3_code, top3_prob)`."""
     reader, arrow = model_pair
     N = len(raw_crops)
-    vocab = era_code_vocabulary(series)
-    vocab_tokens = [encode_text(c) for c in vocab]
+    raw_vocab = era_code_vocabulary(series)
+    vocab, vocab_tokens = [], []
+    for c in raw_vocab:
+        t = encode_text(c)
+        if t:
+            vocab.append(c)
+            vocab_tokens.append(t)
 
     top_code = np.full(N, "", dtype=object)
     top_prob = np.zeros(N, dtype=np.float32)
@@ -177,6 +191,9 @@ def predict_crops(
                 pc = torch.sigmoid(clog).cpu().numpy()
                 pu = torch.sigmoid(ulog).cpu().numpy()
                 for k in range(n):
+                    # Exact branch-and-bound: `sc` is bounded above by `pu[k]`, so skip CTC decode when unreachable
+                    if float(pu[k]) <= float(best_sc[k]):
+                        continue
                     txt, gconf = decode_ctc_greedy(lp_np[:, k, :])
                     c_can = codes.canon_for_series(txt, series) if txt else ""
                     v_bonus = 1.0 if (c_can and codes.is_valid_code(c_can, series)) else 0.50
@@ -198,19 +215,68 @@ def predict_crops(
         for k in range(n):
             lp_k = best_lp[k]
             if lp_k is not None:
-                cs, ps = _score_top_k_codes(lp_k, series, vocab, vocab_tokens, k=3)
+                cs, ps, p_inv = _score_top_k_codes(lp_k, series, vocab, vocab_tokens, k=3)
+                p_valid = float(best_pc[k] * p_inv)
                 top_code[s + k] = cs[0]
-                top_prob[s + k] = float(best_pc[k] * ps[0])
+                top_prob[s + k] = float(p_valid * ps[0])
                 for r_i in range(3):
                     top3_code[s + k, r_i] = cs[r_i]
-                    top3_prob[s + k, r_i] = float(best_pc[k] * ps[r_i])
-                p_not[s + k] = float(1.0 - best_pc[k])
+                    top3_prob[s + k, r_i] = float(p_valid * ps[r_i])
+                p_not[s + k] = float(1.0 - p_valid)
 
         p_ldr[s:e] = l_acc / 4.0
         uv[s:e, 0] = u_acc / 4.0
         uv[s:e, 1] = v_acc / 4.0
 
     return top_code.astype(str), top_prob, p_not, p_ldr, uv * WIDE_HALF_FT, top3_code.astype(str), top3_prob
+
+
+def deduplicate_scores(
+    xy: np.ndarray,
+    top_code: np.ndarray,
+    top_prob: np.ndarray,
+    p_not: np.ndarray,
+    p_leader: np.ndarray | None = None,
+    same_code_ft: float = 130.0,
+    tail_ft: float = 75.0,
+    cutoff: float = labels.NON_CODE_CUTOFF,
+) -> np.ndarray:
+    """Suppress duplicate PrintNet hits on wide multi-part codes (`400-S`, `300-S`, `40-X/85-B`) strictly
+    within the same holdout quarter without suppressing leader-arrow prints:
+      - Lower-confidence duplicate reading the exact same `top_code` within `same_code_ft`
+      - Low-confidence tail hit (`top_prob < 0.35`) within `tail_ft` of a strong read (`top_prob >= 0.55`)
+    Returns an updated copy of `p_not` with suppressed duplicates set to `1.0`."""
+    out = p_not.astype(np.float32).copy()
+    if len(out) <= 1:
+        return out
+    q_arr = grid.quarter_of(np.asarray(xy, dtype=np.float64))
+    ldr = np.zeros(len(out), dtype=np.float32) if p_leader is None else np.asarray(p_leader, dtype=np.float32)
+    order = np.argsort(-top_prob)
+    kept_by_q: dict[int, list[int]] = {q: [] for q in range(4)}
+    for i in order:
+        ii = int(i)
+        if out[ii] >= cutoff:
+            continue
+        qi = int(q_arr[ii])
+        # Never suppress a print with an active leader arrow pointing into another district
+        if float(ldr[ii]) >= labels.LEADER_PROB_MIN:
+            kept_by_q[qi].append(ii)
+            continue
+        xi, yi = float(xy[ii, 0]), float(xy[ii, 1])
+        ci, pi = str(top_code[ii]), float(top_prob[ii])
+        dup = False
+        for j in kept_by_q[qi]:
+            d = math.hypot(xi - float(xy[j, 0]), yi - float(xy[j, 1]))
+            if (ci == str(top_code[j]) and d < same_code_ft and float(ldr[j]) < labels.LEADER_PROB_MIN) or (
+                d < tail_ft and pi < 0.35 and float(top_prob[j]) >= 0.55
+            ):
+                dup = True
+                break
+        if dup:
+            out[ii] = 1.0
+        else:
+            kept_by_q[qi].append(ii)
+    return out
 
 
 def score_series(
@@ -255,6 +321,9 @@ def score_series(
                 top_code[idx], top_prob[idx], p_not[idx], p_ldr[idx], arrow_ft[idx] = tc, tp, pn, pl, aft
                 top3_code[idx], top3_prob[idx] = t3c, t3p
 
+    if N > 1:
+        p_not = deduplicate_scores(prints[["x", "y"]].to_numpy(dtype=np.float64), top_code, top_prob, p_not, p_leader=p_ldr)
+
     part = runs.fresh_folder(target)
     np.savez_compressed(
         part / "scores.npz",
@@ -270,8 +339,8 @@ def score_series(
         "series": s,
         "prints": int(N),
         "era_vocab": len(era_code_vocabulary(s)),
-        "flagged_leaders": int((p_ldr >= 0.85).sum()),
-        "flagged_non_codes": int((p_not >= 0.90).sum()),
+        "flagged_leaders": int((p_ldr >= labels.LEADER_PROB_MIN).sum()),
+        "flagged_non_codes": int((p_not >= labels.NON_CODE_CUTOFF).sum()),
     }
     (part / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")
     runs.replace_folder(part, target)

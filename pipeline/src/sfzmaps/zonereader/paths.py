@@ -98,11 +98,11 @@ PATTERN_DIR = ZONEREADER_DIR / "pattern"
 # Shared cross-series learned model directories under ZONEREADER_ROOT.
 BOUNDARY_MODEL_DIR = ZONEREADER_ROOT / "boundary"
 CODENET_MODEL_DIR = ZONEREADER_ROOT / "codenet"
+PRINTNET_MODEL_DIR = ZONEREADER_ROOT / "printnet"
 PATTERN_MODEL_DIR = ZONEREADER_ROOT / "pattern"
 
 TABLE_DIR = config.INPUTS_DIR / "zoning-2000"
 REVIEWS_DIR = config.INPUTS_DIR / "zonereader-reviews"
-SAVED_ANSWERS = config.PIPELINE_DIR / "saved-reads" / "answers"
 
 
 def sheet_names(series: str | None = None) -> list[str]:

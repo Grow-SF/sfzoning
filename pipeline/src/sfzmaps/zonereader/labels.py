@@ -19,7 +19,7 @@ import pandas as pd
 from sfzmaps.zonereader import codes, grid, lots as lots_mod, paths, runs
 from sfzmaps.zonereader.codes import canon_for_series, is_overlay, is_valid_code
 
-NON_CODE_CUTOFF = 0.90
+NON_CODE_CUTOFF = 0.35
 LEADER_PROB_MIN = 0.75
 FAR_SIDE_MAX_FT = 75.0
 FAR_SIDE_WEIGHT = 0.75
