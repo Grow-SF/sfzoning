@@ -91,7 +91,9 @@ def build_lots() -> dict:
     lots = table.load_table()
     if not paths.has_table():                # another series gets the table's lots, never its codes
         lots["zoning"] = ""
-    known, codes = table.known_and_codes(lots)
+        if "height_lim" in lots.columns:
+            lots["height_lim"] = ""
+    known, codes = table.known_and_codes(lots, series=paths.SERIES)
     lot, grown = lot_rasters(lots)
     pairs = neighbour_pairs(lot, grown)
     mapped = page.load_sheets() > 0

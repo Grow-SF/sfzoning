@@ -2,10 +2,12 @@
 gives each lot.  Downloaded once from DataSF and checked in (`inputs/zoning-2000/`); the lot index everywhere in the
 solver is the row order of that file."""
 import csv
+import functools
 import gzip
 import hashlib
 import io
 import json
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -59,32 +61,74 @@ def fetch_table(dest: Path | None = None) -> dict:
 
 
 def load_table() -> gpd.GeoDataFrame:
-    """The checked-in table in EPSG:2227 feet, in file order: `zoning` upper-cased and stripped ("" where blank),
-    valid geometry, and an `area` column (square feet)."""
+    """The checked-in table in EPSG:2227 feet, in file order: `zoning` and `height_lim` upper-cased and stripped
+    ("" where blank), valid geometry, and an `area` column (square feet)."""
     with gzip.open(paths.TABLE_DIR / TABLE_FILE, "rb") as f:
         t = gpd.read_file(io.BytesIO(f.read())).to_crs(TABLE_CRS)
     t["zoning"] = t["zoning"].fillna("").str.strip().str.upper()
+    if "height_lim" in t.columns:
+        t["height_lim"] = t["height_lim"].fillna("").str.strip().str.upper()
     t["geometry"] = shapely.make_valid(t.geometry.values)
     t["area"] = t.geometry.area
     return t
 
 
-def known_and_codes(table: gpd.GeoDataFrame, *, force_table: bool = False) -> tuple[np.ndarray, np.ndarray]:
-    """`known`: lots whose zoning is a single district (not blank, no "/").  `codes`: each lot's code in the one
-    spelling, "" where not known.  For any series but the 2000 map (`paths.has_table`) no lot is known unless
-    `force_table=True` (used by out-of-sample scoring on the April 2000 table)."""
-    tidied = table["zoning"].map(codes.tidy)
-    known = ((tidied != "") & ~tidied.str.contains("/")).values
-    if not (force_table or paths.has_table()):
-        known = np.zeros(len(tidied), bool)
-    code = np.array([codes.canon(c) for c in tidied.values], dtype=object)
+@functools.lru_cache(maxsize=1)
+def load_height_vocabulary(min_lots: int = 2) -> tuple[str, ...]:
+    """Canonical SF Planning height/bulk district codes from `april2000.geojson.gz['height_lim']`
+    (valid Article 2.5 height codes appearing on at least `min_lots` parcels)."""
+    p = paths.TABLE_DIR / TABLE_FILE
+    if not p.is_file():
+        return ()
+    with gzip.open(p, "rt") as f:
+        data = json.load(f)
+    counts: Counter[str] = Counter()
+    for feat in data.get("features", []):
+        raw = str(feat.get("properties", {}).get("height_lim") or "").strip()
+        if not raw:
+            continue
+        c = codes.canon_for_series(raw, paths.SERIES_2000_HEIGHT)
+        if c and codes.is_valid_code(c, paths.SERIES_2000_HEIGHT):
+            counts[c] += 1
+    return tuple(sorted(c for c, n in counts.items() if n >= min_lots))
+
+
+def known_and_codes(
+    table: gpd.GeoDataFrame,
+    *,
+    force_table: bool = False,
+    series: str | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """`known`: lots whose zoning (or `height_lim` on a height series) is a single district (not blank; no "/"
+    on zoning, valid SF height code on height).  `codes`: each lot's canonical code, "" where not known."""
+    s = series or paths.SERIES
+    is_h = paths.is_height(s)
+    if is_h:
+        col = table["height_lim"] if "height_lim" in table.columns else table["zoning"]
+        raw = col.fillna("").astype(str).values
+        code = np.array([codes.canon_for_series(c, s) if c.strip() else "" for c in raw], dtype=object)
+        known = np.array([bool(c and codes.is_valid_code(c, s)) for c in code], dtype=bool)
+    else:
+        tidied = table["zoning"].map(codes.tidy)
+        known = ((tidied != "") & ~tidied.str.contains("/")).values
+        code = np.array([codes.canon(c) for c in tidied.values], dtype=object)
+    if not (force_table or (s in paths.TABLE_SERIES)):
+        known = np.zeros(len(code), bool)
     return known, np.where(known, code, "").astype(str)
 
 
-def corrected_codes(table: gpd.GeoDataFrame, *, force_table: bool = False) -> np.ndarray:
-    """The table's codes with the by-eye checks of `table-corrections.csv` applied (a verdict "A" sets column A on
-    the listed lots).  Used only to score; the solver never reads it."""
-    known, code = known_and_codes(table, force_table=force_table)
+def corrected_codes(
+    table: gpd.GeoDataFrame,
+    *,
+    force_table: bool = False,
+    series: str | None = None,
+) -> np.ndarray:
+    """The table's codes with the by-eye checks of `table-corrections.csv` applied (zoning only; a verdict "A"
+    sets column A on the listed lots).  Used only to score; the solver never reads it."""
+    s = series or paths.SERIES
+    known, code = known_and_codes(table, force_table=force_table, series=s)
+    if paths.is_height(s):
+        return code
     code = code.astype(object)
     row = {b: i for i, b in enumerate(table["blklot"].astype(str).values)}
     with open(paths.TABLE_DIR / CORRECTIONS_FILE, newline="") as f:

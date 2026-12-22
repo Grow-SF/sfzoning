@@ -20,6 +20,7 @@ from sfzmaps.zonereader import codes, grid, lots as lots_mod, paths, runs
 from sfzmaps.zonereader.codes import canon_for_series, is_overlay, is_valid_code
 
 NON_CODE_CUTOFF = 0.35
+MIN_TOP_PROB = 0.35       # drop low-confidence OCR guesses (<0.35, ~90% noise on height & ~83% noise on zoning)
 LEADER_PROB_MIN = 0.75
 FAR_SIDE_MAX_FT = 75.0
 FAR_SIDE_WEIGHT = 0.75
@@ -124,6 +125,7 @@ def readings(
     under = df["lab_lot"].to_numpy(dtype=np.int64)
     p_not = sc["p_not"].astype(np.float64)
     p_ldr = sc["p_leader"].astype(np.float64)
+    top_p = sc["top_prob"].astype(np.float64)
     if "top3_code" in sc and "top3_prob" in sc:
         cand_codes = sc["top3_code"].astype(str)
         cand_probs = sc["top3_prob"].astype(np.float64)
@@ -138,7 +140,7 @@ def readings(
     rows_label: list[int] = []
 
     for i in range(n):
-        if under[i] < 0 or p_not[i] >= NON_CODE_CUTOFF:
+        if under[i] < 0 or p_not[i] >= NON_CODE_CUTOFF or top_p[i] < MIN_TOP_PROB:
             continue
         seen_c: set[str] = set()
         for r_k in range(cand_codes.shape[1]):
@@ -201,11 +203,15 @@ def arrow_options(
 
     p_ldr = sc["p_leader"].astype(np.float64)
     p_not = sc["p_not"].astype(np.float64)
+    top_p = sc["top_prob"].astype(np.float64)
     aft = sc["arrow_ft"].astype(np.float64)
     under = df["lab_lot"].to_numpy(dtype=np.int64)
     xy = df[["x", "y"]].to_numpy(dtype=np.float64)
 
-    cand = np.flatnonzero((p_ldr >= LEADER_PROB_MIN) & (p_not < NON_CODE_CUTOFF) & (under >= 0) & np.all(np.isfinite(aft), axis=1))
+    cand = np.flatnonzero(
+        (p_ldr >= LEADER_PROB_MIN) & (p_not < NON_CODE_CUTOFF) & (top_p >= MIN_TOP_PROB)
+        & (under >= 0) & np.all(np.isfinite(aft), axis=1)
+    )
     if not len(cand):
         return {}
 
@@ -241,9 +247,10 @@ def top_readings(q: str, source: Source, series: str | None = None) -> list[tupl
     under = df["lab_lot"].to_numpy(dtype=np.int64)
     raw_codes = sc["top_code"].astype(str)
     p_not = sc["p_not"].astype(np.float64)
+    top_p = sc["top_prob"].astype(np.float64)
     out: list[tuple[int, int, str]] = []
     for i in range(len(df)):
-        if under[i] < 0 or p_not[i] >= NON_CODE_CUTOFF:
+        if under[i] < 0 or p_not[i] >= NON_CODE_CUTOFF or top_p[i] < MIN_TOP_PROB:
             continue
         c = canon_for_series(raw_codes[i], s)
         if c and not is_overlay(c):

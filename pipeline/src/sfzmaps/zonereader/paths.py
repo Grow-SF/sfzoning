@@ -13,12 +13,13 @@ from sfzmaps import config
 
 SERIES_ENV = "SFZMAPS_ZONEREADER_SERIES"
 SERIES_2000 = "2000-digital-zoning"
+SERIES_2000_HEIGHT = "2000-digital-height"
 SERIES = os.environ.get(SERIES_ENV) or SERIES_2000
 QUARTERS = ("nw", "ne", "sw", "se")
 
-# Only 2000-digital-zoning carries April 2000 ground-truth codes in table.parquet for model fitting.
-TABLE_SERIES = (SERIES_2000,)
-TABLE_SCORED_SERIES = (SERIES_2000, "1996-2000-zoning")
+# 2000-digital-zoning (`zoning`) and 2000-digital-height (`height_lim`) carry April 2000 ground-truth codes.
+TABLE_SERIES = (SERIES_2000, SERIES_2000_HEIGHT)
+TABLE_SCORED_SERIES = (SERIES_2000, "1996-2000-zoning", SERIES_2000_HEIGHT, "1996-2000-height")
 
 # All 18 maps in scope: 4 pattern maps + 10 line zoning maps + 4 line height maps.
 PATTERN_SERIES = ("1921", "1929", "1935", "1948")

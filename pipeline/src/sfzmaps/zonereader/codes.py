@@ -13,7 +13,7 @@ _DASH = re.compile(r"^(NC|RH|RM|RC|M|C)([0-9]+|S)$")
 # Rejects impossible digits (<30 or >650) and invalid bulk letters (e.g. `25-Y`, `10-P`, `300-1`).
 _HEIGHT_BULK = r"[ABCDEFGHIKJLMNRSTVXZ]"
 _HEIGHT_NUM = r"(?:[2-9][05]|26|28|32|84|88|96|10[058]|11[058]|12[05]|13[056]|14[05]|15[05]|16[05]|17[05]|18[05]|200|220|225|230|240|250|275|300|320|325|330|340|350|360|370|375|400|450|500|550|600)"
-_HEIGHT_PART = rf"(?:{_HEIGHT_NUM}(?:-{_HEIGHT_NUM})?-{_HEIGHT_BULK}(?:-[12])?)"
+_HEIGHT_PART = rf"(?:{_HEIGHT_NUM}(?:-{_HEIGHT_NUM})?-(?:{_HEIGHT_BULK}(?:-[12])?|MB))"
 _HEIGHT_CODE = re.compile(rf"^(?:OS|HZ-[1-6][A-B]?|{_HEIGHT_PART}(?:/{_HEIGHT_PART})?)$")
 _NON_ZONING = frozenset({"NCD", "SUD", "B.H.", "O.S.", "OS", "HEIGHT", "BULK"})
 PATTERN_CLASSES = ("1R", "2R", "C", "LI", "HI", "U")
@@ -54,6 +54,7 @@ def canon_for_series(code: str, series: str) -> str:
     if info is None:
         return c_h
     if info.role == "height" or _HEIGHT_CODE.fullmatch(c_h):
+        c_h = re.sub(r"\s*\(MB\)$", "", c_h).strip()
         return c_h
     norm = normalise_code(c, info.year)
     return norm if (norm is not None and is_known_code(norm)) else c

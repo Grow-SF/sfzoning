@@ -147,3 +147,50 @@ def test_benchmark_series_handles_unbuilt_zonereader_while_scoring_published(tmp
     res = benchmark.benchmark_series("1921")
     assert res["zonereader"] is None
     assert res["published"]["random"]["right"] == 1 and res["published"]["random"]["n"] == 1
+
+
+def test_benchmark_series_scores_height_series_with_non_40x_and_direct_prints(tmp_path, monkeypatch):
+    from sfzmaps.zonereader import paths, table
+
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path / "zonereader")
+    monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
+
+    s = paths.SERIES_2000_HEIGHT
+    lots_dir = paths.zonereader_dir(s) / "lots"
+    lots_dir.mkdir(parents=True)
+    df_table = pd.DataFrame({
+        "blklot": ["0001001", "0001002", "0001003", "0001004"],
+        "zoning": ["RH-1", "C-3-O", "M-1", "P"],
+        "height_lim": ["40-X", "50-X (MB)", "110-MB", "SEE MAP"],
+    })
+    df_table.to_parquet(lots_dir / "table.parquet")
+    known, codes_arr = table.known_and_codes(df_table, force_table=True, series=s)
+    assert known.tolist() == [True, True, True, False]
+    assert codes_arr.tolist() == ["40-X", "50-X", "110-MB", ""]
+    np.savez_compressed(lots_dir / "lots.npz", scored=known)
+
+    (paths.zonereader_dir(s) / "solve" / "runs").mkdir(parents=True)
+    np.savez_compressed(
+        paths.zonereader_dir(s) / "solve" / "runs" / "final.npz",
+        names=np.array(["40-X", "50-X", "110-MB"]),
+        pred=np.array([0, 1, 0, 0]),  # 110-MB wrong -> 40-X
+    )
+    # Direct prints: lot 0 right (conf 0.8), lot 1 right (conf 0.7), lot 2 wrong but below MIN_TOP_PROB (0.2 -> filtered!)
+    (paths.zonereader_dir(s) / "prints").mkdir(parents=True)
+    pd.DataFrame({"lab_lot": [0, 1, 2], "street": [False, False, False]}).to_parquet(
+        paths.zonereader_dir(s) / "prints" / "prints.parquet"
+    )
+    (paths.zonereader_dir(s) / "codenet").mkdir(parents=True)
+    np.savez_compressed(
+        paths.zonereader_dir(s) / "codenet" / "scores.npz",
+        top_code=np.array(["40-X", "50-X", "40-X"]),
+        top_prob=np.array([0.80, 0.70, 0.20], dtype=np.float32),
+        p_not=np.array([0.02, 0.05, 0.10], dtype=np.float32),
+    )
+
+    res = benchmark.benchmark_series(s, include_published=False)
+    tbl = res["zonereader"]["april2000_table"]
+    assert tbl["n"] == 3 and tbl["wrong"] == 1
+    assert tbl["non_40-X_n"] == 2 and tbl["non_40-X_wrong"] == 1 and tbl["non_40-X_accuracy"] == 0.5
+    dp = res["zonereader"]["direct_prints"]
+    assert dp["n"] == 2 and dp["exact"] == 2 and dp["accuracy"] == 1.0
