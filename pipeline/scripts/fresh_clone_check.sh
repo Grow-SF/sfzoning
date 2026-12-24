@@ -7,10 +7,10 @@
 # empty), installs the pinned tools, pulls what is shipped, builds the warp of 2000-digital-zoning if the pull did not
 # bring it, then every STAGE in order, and compares each stage's outputs with the checkout in --ref (default: the
 # pipeline/ this script lives in). Each stage is held to its own epsilon (scripts/compare_outputs.py):
-#   byte-identical     the warp (deterministic on the GPU), zonereader-{page,lots,prints,codenet-score,walls,assemble}-2000-digital-zoning
+#   byte-identical     the warp (deterministic on the GPU), zonereader-{page,lots,codenet-score,walls,assemble}-2000-digital-zoning
 #                      (an .npz by its arrays, a .parquet by its table)
-#   zonereader-boundary, zonereader-codenet   *.pt present and non-empty (weights not byte-compared)
-# Default STAGEs: zonereader-page-2000-digital-zoning zonereader-lots-2000-digital-zoning zonereader-prints-2000-digital-zoning zonereader-boundary zonereader-codenet zonereader-codenet-score-2000-digital-zoning zonereader-walls-2000-digital-zoning zonereader-assemble-2000-digital-zoning.
+#   zonereader-boundary, zonereader-inknet, zonereader-codenet   *.pt present and non-empty (weights not byte-compared)
+# Default STAGEs: zonereader-page-2000-digital-zoning zonereader-lots-2000-digital-zoning zonereader-boundary zonereader-inknet zonereader-codenet zonereader-codenet-score-2000-digital-zoning zonereader-walls-2000-digital-zoning zonereader-assemble-2000-digital-zoning.
 # zonereader-boundary, zonereader-codenet, zonereader-codenet-score-*, and zonereader-walls-* use the GPU: run when it is free.
 # After each stage is compared (or fails), its outputs in the clone are replaced by --ref's
 # (`compare_outputs.py --use-reference`), so every later stage runs on the same inputs as --ref's own run of it did:
@@ -37,10 +37,10 @@ while [ $# -gt 0 ]; do
     *) STAGES+=("$1"); shift ;;
   esac
 done
-[ ${#STAGES[@]} -gt 0 ] || STAGES=(zonereader-page-2000-digital-zoning zonereader-lots-2000-digital-zoning zonereader-boundary zonereader-codenet zonereader-printnet zonereader-prints-2000-digital-zoning zonereader-codenet-score-2000-digital-zoning zonereader-walls-2000-digital-zoning zonereader-assemble-2000-digital-zoning)
+[ ${#STAGES[@]} -gt 0 ] || STAGES=(zonereader-page-2000-digital-zoning zonereader-lots-2000-digital-zoning zonereader-boundary zonereader-inknet zonereader-codenet zonereader-codenet-score-2000-digital-zoning zonereader-walls-2000-digital-zoning zonereader-assemble-2000-digital-zoning)
 [ -n "$CLONE" ] || CLONE="$REF/data/fresh-clone"
 
-known="warp-2000-digital-zoning zonereader-page-2000-digital-zoning zonereader-lots-2000-digital-zoning zonereader-boundary zonereader-codenet zonereader-printnet zonereader-prints-2000-digital-zoning zonereader-codenet-score-2000-digital-zoning zonereader-walls-2000-digital-zoning zonereader-assemble-2000-digital-zoning"
+known="warp-2000-digital-zoning zonereader-page-2000-digital-zoning zonereader-lots-2000-digital-zoning zonereader-boundary zonereader-inknet zonereader-codenet zonereader-codenet-score-2000-digital-zoning zonereader-walls-2000-digital-zoning zonereader-assemble-2000-digital-zoning"
 for s in "${STAGES[@]}"; do
   case " $known " in *" $s "*) ;; *) echo "unknown stage $s; known: $known" >&2; exit 2 ;; esac
 done

@@ -19,11 +19,9 @@ import pandas as pd
 from sfzmaps.zonereader import codes, grid, lots as lots_mod, paths, runs
 from sfzmaps.zonereader.codes import canon_for_series, is_overlay, is_valid_code
 
-NON_CODE_CUTOFF = 0.35
-MIN_TOP_PROB = 0.52             # calibrated for CTC_SOFTMAX_TEMP=1.6 (drops low-conf noise while keeping real codes)
-MIN_SINGLE_CHAR_PROB = 0.78     # stricter floor for 1-char codes (`P`, `S`, `C`) so corners/initials never hallucinate `P`
-MIN_SINGLE_CHAR_VERIFY = 0.65   # stricter CodeVerifyNet floor for 1-char codes when `verify_score` is present
-LEADER_PROB_MIN = 0.75
+# Exact Bayes decision boundaries (0.5) on OOF-calibrated posteriors (`P_cal(code | x)` and `P_cal(leader | x)`).
+NON_CODE_CUTOFF = 0.50
+LEADER_PROB_MIN = 0.50
 FAR_SIDE_MAX_FT = 75.0
 FAR_SIDE_WEIGHT = 0.75
 TRUST_MIN = 0.03
@@ -52,16 +50,13 @@ def scoring_source(series: str | None = None) -> Source:
 
 
 def keep_print_mask(df: pd.DataFrame, sc: dict[str, np.ndarray], series: str | None = None) -> np.ndarray:
-    """Boolean mask of prints passing non-code rejection, confidence floor, and 1-char hallucination guard."""
+    """Boolean mask of prints passing the exact calibrated Bayes decision boundary `P_cal(code | x) > 0.5`."""
     s = series or paths.SERIES
     p_not = sc["p_not"].astype(np.float64)
-    top_p = sc["top_prob"].astype(np.float64)
     top_c = sc["top_code"].astype(str)
-    vs = df["verify_score"].to_numpy(dtype=np.float64) if "verify_score" in df.columns else np.ones(len(df), dtype=np.float64)
-    keep = (p_not < NON_CODE_CUTOFF) & (top_p >= MIN_TOP_PROB)
+    keep = p_not < NON_CODE_CUTOFF
     for i in np.flatnonzero(keep):
-        c = canon_for_series(top_c[i], s)
-        if len(c) == 1 and (not (top_p[i] >= MIN_SINGLE_CHAR_PROB) or not (vs[i] >= MIN_SINGLE_CHAR_VERIFY)):
+        if not canon_for_series(top_c[i], s):
             keep[i] = False
     return keep
 

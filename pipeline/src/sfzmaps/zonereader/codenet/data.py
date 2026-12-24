@@ -3,17 +3,20 @@ ground-truth dataset loader for `CodeReader` (CTC) and `ArrowNet`.
 
 ZERO LLM reads (`Terra`/`Sol`/`third`) are ever used for training labels!  All supervision comes strictly from
 committed human answers under `pipeline/inputs/`:
-  1. `inputs/hand-labels-training/code_crops.csv`     (multi-era early zoning + height codes + not_a_code)
-  2. `inputs/hand-labels-training/leader_arrows.csv`  (multi-era leader arrows + none + not_a_code)
-  3. `inputs/code-check-2000/codecheck_answers.json`  (2000 verified zoning codes + nolabel)
-  4. `inputs/code-check-2000/labeler_answers.json`    (2000 verified leader arrows + none + nolabel)
-  5. `inputs/hand-labels-2000/label_fixes.csv`        (2000 verified arrow vectors + code fixes + not_a_code)
+  1. `inputs/hand-labels-training/code_crops.csv`         (multi-era early zoning + height codes + not_a_code)
+  2. `inputs/hand-labels-training/leader_arrows.csv`      (multi-era leader arrows + none + not_a_code)
+  3. `inputs/code-check-2000/codecheck_answers.json`      (2000 verified zoning codes + nolabel)
+  4. `inputs/code-check-2000/labeler_answers.json`        (2000 verified leader arrows + none + nolabel)
+  5. `inputs/hand-labels-2000/label_fixes.csv`            (2000 verified arrow vectors + code fixes + not_a_code)
+  6. `inputs/hand-labels-training/ocr_training_boxes.csv` (highest-priority audited exact centers, oriented boxes,
+                                                           corrected codes, verified negatives, and drops)
 """
 from __future__ import annotations
 
 import csv
 import json
 import logging
+import math
 import time
 from pathlib import Path
 
@@ -24,12 +27,33 @@ import pandas as pd
 from sfzmaps import config
 from sfzmaps.transform import SheetTransform
 from sfzmaps.zonereader import codes, grid, page as page_mod, paths, runs
-from sfzmaps.zonereader.codenet.model import CLOSE_FT_PER_PX, RAW_SIZE, WIDE_FT_PER_PX, encode_text
+from sfzmaps.zonereader.codenet import inknet as inknet_mod
+from sfzmaps.zonereader.codenet.model import (
+    CLOSE_FT_PER_PX,
+    RAW_SIZE,
+    WIDE_FT_PER_PX,
+    encode_text,
+)
 
 log = logging.getLogger(__name__)
 
 TRAIN_LABELS_DIR = config.INPUTS_DIR / "hand-labels-training"
 CODECHECK_2000_DIR = config.INPUTS_DIR / "code-check-2000"
+
+
+def sheet_ft_per_px(tr: SheetTransform, shape: tuple[int, int]) -> float:
+    """Measure approximate feet-per-pixel of a sheet from its `SheetTransform` near the image center."""
+    h, w = shape
+    cx, cy = w * 0.5, h * 0.5
+    pts = np.array([[cx, cy], [cx + 200.0, cy], [cx, cy + 200.0]], dtype=np.float64)
+    wpts = np.asarray(tr.to_world(pts), dtype=np.float64)
+    if np.all(np.isfinite(wpts)):
+        dx = float(np.hypot(wpts[1, 0] - wpts[0, 0], wpts[1, 1] - wpts[0, 1])) / 200.0
+        dy = float(np.hypot(wpts[2, 0] - wpts[0, 0], wpts[2, 1] - wpts[0, 1])) / 200.0
+        fpp = 0.5 * (dx + dy)
+        if 0.2 <= fpp <= 20.0:
+            return fpp
+    return 2.5
 
 
 def load_ink_and_transform(series: str, sheet: str) -> tuple[np.ndarray, np.ndarray, SheetTransform]:
@@ -48,16 +72,33 @@ def load_ink_and_transform(series: str, sheet: str) -> tuple[np.ndarray, np.ndar
     return ink_u8, crop, tr
 
 
+def load_ink_stripped_and_transform(
+    series: str, sheet: str, device: str | None = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, SheetTransform]:
+    """Return `(ink_u8, layers_u8, keep_mask, SheetTransform)` where `layers_u8` is `(H, W, 3)` uint8
+    `[text, zoning_border, block_line]` predicted by `InkNet` and cached per sheet."""
+    ink_u8, crop, tr = load_ink_and_transform(series, sheet)
+    fpp = sheet_ft_per_px(tr, ink_u8.shape)
+    layers_u8 = inknet_mod.load_or_predict_ink_layers(series, sheet, ink_u8, fpp, device=device)
+    return ink_u8, layers_u8, crop, tr
+
+
 def extract_dual_crop(
     ink_u8: np.ndarray,
     tr: SheetTransform,
     wx: float,
     wy: float,
     size: int = RAW_SIZE,
+    stripped_u8: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Extract north-up `(2, size, size)` uint8 crop `[close(2.5 ft/px), wide(5.0 ft/px)]` centered at `(wx, wy)`."""
+    """Extract north-up dual-scale uint8 crop centered at `(wx, wy)`:
+      - `stripped_u8` is None: `(2, size, size)` `[raw_close, raw_wide]`
+      - `stripped_u8` is `(H, W)`: `(4, size, size)` `[raw_close, raw_wide, text_close, text_wide]`
+      - `stripped_u8` is `(H, W, 3)`: `(8, size, size)` `[raw_c, raw_w, text_c, text_w, border_c, border_w, block_c, block_w]`."""
     h, w = ink_u8.shape
-    out = np.zeros((2, size, size), dtype=np.uint8)
+    extra_c = 0 if stripped_u8 is None else (int(stripped_u8.shape[2]) if stripped_u8.ndim == 3 else 1)
+    n_ch = 2 * (1 + extra_c)
+    out = np.zeros((n_ch, size, size), dtype=np.uint8)
     dst_pts = np.array([[0.0, 0.0], [size - 1.0, 0.0], [0.0, size - 1.0]], dtype=np.float32)
 
     for ch, scale_ft in enumerate((CLOSE_FT_PER_PX, WIDE_FT_PER_PX)):
@@ -77,10 +118,20 @@ def extract_dual_crop(
         y1 = min(h, int(np.ceil(px_pts[:, 1].max())) + 5)
         if x1 <= x0 or y1 <= y0:
             continue
-        sub = ink_u8[y0:y1, x0:x1]
         src_pts = (px_pts[:3] - np.array([x0, y0], dtype=np.float64)).astype(np.float32)
         M = cv2.getAffineTransform(src_pts, dst_pts)
-        out[ch] = cv2.warpAffine(sub, M, (size, size), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        out[ch] = cv2.warpAffine(ink_u8[y0:y1, x0:x1], M, (size, size), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        if stripped_u8 is not None:
+            if stripped_u8.ndim == 3:
+                warped_rgb = cv2.warpAffine(
+                    stripped_u8[y0:y1, x0:x1], M, (size, size), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0)
+                )
+                for k in range(extra_c):
+                    out[2 * (k + 1) + ch] = warped_rgb[..., k]
+            else:
+                out[ch + 2] = cv2.warpAffine(
+                    stripped_u8[y0:y1, x0:x1], M, (size, size), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0
+                )
     return out
 
 
@@ -102,12 +153,12 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
     cc_dir = in_root / "code-check-2000"
     lf_path = in_root / "hand-labels-2000" / "label_fixes.csv"
 
-    sheet_cache: dict[tuple[str, str], tuple[np.ndarray, np.ndarray, SheetTransform]] = {}
+    sheet_cache: dict[tuple[str, str], tuple[np.ndarray, np.ndarray, np.ndarray, SheetTransform]] = {}
 
     def get_sheet(series: str, sheet: str):
         key = (series, sheet)
         if key not in sheet_cache:
-            sheet_cache[key] = load_ink_and_transform(series, sheet)
+            sheet_cache[key] = load_ink_stripped_and_transform(series, sheet)
         return sheet_cache[key]
 
     # Collect raw human annotations grouped by `(series, sheet)` so we can deduplicate nearby points cleanly.
@@ -186,7 +237,7 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
             sheet = _sheet_name_2000(c["sid"])
             if not (config.DATA_DIR / "warp" / paths.SERIES_2000 / sheet / "transform.json").is_file():
                 continue
-            _, _, tr = get_sheet(paths.SERIES_2000, sheet)
+            _, _, _, tr = get_sheet(paths.SERIES_2000, sheet)
             wxy = tr.to_world(np.array([[float(c["x"]), float(c["y"])]]))[0]
             if not np.all(np.isfinite(wxy)):
                 continue
@@ -223,7 +274,7 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
             sheet = _sheet_name_2000(c["sheet"])
             if not (config.DATA_DIR / "warp" / paths.SERIES_2000 / sheet / "transform.json").is_file():
                 continue
-            _, _, tr = get_sheet(paths.SERIES_2000, sheet)
+            _, _, _, tr = get_sheet(paths.SERIES_2000, sheet)
             wxy = tr.to_world(np.array([[float(c["x"]), float(c["y"])]]))[0]
             if not np.all(np.isfinite(wxy)):
                 continue
@@ -257,7 +308,7 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
             sheet = _sheet_name_2000(str(r["sheet"]))
             if not (config.DATA_DIR / "warp" / paths.SERIES_2000 / sheet / "transform.json").is_file():
                 continue
-            _, _, tr = get_sheet(paths.SERIES_2000, sheet)
+            _, _, _, tr = get_sheet(paths.SERIES_2000, sheet)
             wxy = tr.to_world(np.array([[float(r["x"]), float(r["y"])]]))[0]
             if not np.all(np.isfinite(wxy)):
                 continue
@@ -316,25 +367,228 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
                 hit["dx_ft"] = it["dx_ft"]
                 hit["dy_ft"] = it["dy_ft"]
 
-    # Extract dual-scale crops for every deduplicated human-labeled point
+    # 6. Apply audited overrides from `inputs/hand-labels-training/ocr_training_boxes.csv` (highest priority!):
+    #    - `drop`: remove corrupt/clipped/ambiguous examples completely
+    #    - `not_a_code`: flip to verified negative (`is_code=0, has_leader=0`)
+    #    - `ok`: override exact center `(cx_ft, cy_ft)` (shifting any leader vector to keep its world tip fixed),
+    #            override code, attach exact oriented bounding box `(box_w_ft, box_h_ft, box_angle_deg, stacked)`,
+    #            and append brand-new manually reframed items (`manual_reframe`).
+    for it in merged:
+        it["has_box"] = False
+        it["box_w_ft"] = np.nan
+        it["box_h_ft"] = np.nan
+        it["box_angle_deg"] = np.nan
+        it["stacked"] = False
+        it["ctc_text"] = it["code"]
+
+    audit_csv = train_dir / "ocr_training_boxes.csv"
+    if audit_csv.is_file():
+        drop_indices: set[int] = set()
+        n_ok = n_neg = n_drop = n_added = 0
+        for r in csv.DictReader(audit_csv.open(newline="")):
+            st = str(r.get("status", "")).strip()
+            if st not in ("ok", "not_a_code", "drop"):
+                continue
+            ser = str(r["series"]).strip()
+            sh = str(r["sheet"]).strip()
+            src = str(r.get("source", "")).strip()
+            owx, owy = float(r["orig_wx"]), float(r["orig_wy"])
+
+            # Find exact matching item in `merged` (first by `(series, sheet, source)` within 2 ft, then within 5 ft)
+            cands = by_ss.get((ser, sh), [])
+            match_idx = None
+            best_d2 = 4.0  # 2.0 ft^2
+            for mi in cands:
+                if mi in drop_indices:
+                    continue
+                m = merged[mi]
+                if m["source"] == src and m["is_code"] >= 0:
+                    d2 = (m["wx"] - owx) ** 2 + (m["wy"] - owy) ** 2
+                    if d2 <= best_d2:
+                        best_d2 = d2
+                        match_idx = mi
+            if match_idx is None:
+                best_d2 = 25.0  # 5.0 ft^2 fallback
+                for mi in cands:
+                    if mi in drop_indices:
+                        continue
+                    m = merged[mi]
+                    if m["is_code"] >= 0:
+                        d2 = (m["wx"] - owx) ** 2 + (m["wy"] - owy) ** 2
+                        if d2 <= best_d2:
+                            best_d2 = d2
+                            match_idx = mi
+
+            if st == "drop":
+                if match_idx is not None:
+                    drop_indices.add(match_idx)
+                    n_drop += 1
+                continue
+
+            if st == "not_a_code":
+                if match_idx is not None:
+                    m = merged[match_idx]
+                    m["is_code"] = 0
+                    m["code"] = ""
+                    m["ctc_text"] = ""
+                    m["has_leader"] = 0
+                    m["dx_ft"] = np.nan
+                    m["dy_ft"] = np.nan
+                    m["has_box"] = False
+                    m["box_w_ft"] = np.nan
+                    m["box_h_ft"] = np.nan
+                    m["box_angle_deg"] = np.nan
+                    m["stacked"] = False
+                    n_neg += 1
+                elif (config.DATA_DIR / "warp" / ser / sh / "transform.json").is_file():
+                    cx_ft = float(r["cx_ft"]) if r.get("cx_ft") else owx
+                    cy_ft = float(r["cy_ft"]) if r.get("cy_ft") else owy
+                    is_h_item = (str(r.get("is_height", "0")) == "1") or (ser in paths.HEIGHT_SERIES)
+                    idx = len(merged)
+                    merged.append({
+                        "series": ser, "sheet": sh, "wx": cx_ft, "wy": cy_ft, "is_height": is_h_item,
+                        "is_code": 0, "code": "", "ctc_text": "", "rot_deg": 0,
+                        "has_leader": 0, "dx_ft": np.nan, "dy_ft": np.nan,
+                        "source": src or "ocr_audit", "prio": 4,
+                        "has_box": False, "box_w_ft": np.nan, "box_h_ft": np.nan, "box_angle_deg": np.nan,
+                        "stacked": False,
+                    })
+                    by_ss.setdefault((ser, sh), []).append(idx)
+                    n_neg += 1
+                continue
+
+            # st == "ok"
+            raw_txt = codes.tidy(str(r.get("code", "")))
+            can = codes.canon_for_series(raw_txt, ser)
+            if can == "NOE VALLEY" and ser == paths.SERIES_2000:
+                can = "24TH-NOE VALLEY"
+            is_h_item = (str(r.get("is_height", "0")) == "1") or (ser in paths.HEIGHT_SERIES) or bool(codes._HEIGHT_CODE.fullmatch(can))
+            valid_ok = bool(can and not codes.is_overlay(can) and encode_text(can) and (codes.is_valid_code(can, ser) or codes._HEIGHT_CODE.fullmatch(can)))
+            if not valid_ok:
+                # Non-district overlays (e.g. `3RD` from `3RD & A.F. SUD`) are omitted from zoning/height code positives
+                if match_idx is not None:
+                    drop_indices.add(match_idx)
+                    n_drop += 1
+                continue
+
+            cx_ft = float(r["cx_ft"]) if r.get("cx_ft") else owx
+            cy_ft = float(r["cy_ft"]) if r.get("cy_ft") else owy
+            w_ft = float(r["w_ft"]) if r.get("w_ft") else np.nan
+            h_ft = float(r["h_ft"]) if r.get("h_ft") else np.nan
+            ang_deg = float(r["angle_deg"]) if r.get("angle_deg") else np.nan
+            has_b = bool(np.isfinite(w_ft) and np.isfinite(h_ft) and w_ft > 0.0 and h_ft > 0.0 and np.isfinite(ang_deg))
+            stacked_b = str(r.get("stacked", "0")).strip() == "1"
+            # Preserve printed `... NCD` text for CTC when the box explicitly includes `NCD`
+            ctc_txt = raw_txt if (raw_txt.endswith(" NCD") and can in codes.NAMED_NCDS and encode_text(raw_txt)) else can
+
+            if match_idx is not None:
+                m = merged[match_idx]
+                shift_x = cx_ft - m["wx"]
+                shift_y = cy_ft - m["wy"]
+                m["wx"] = cx_ft
+                m["wy"] = cy_ft
+                # Keep leader arrow world tip invariant when recentering the code box!
+                if m["has_leader"] == 1 and np.isfinite(m["dx_ft"]) and np.isfinite(m["dy_ft"]):
+                    m["dx_ft"] = float(m["dx_ft"] - shift_x)
+                    m["dy_ft"] = float(m["dy_ft"] - shift_y)
+                m["is_height"] = is_h_item
+                m["is_code"] = 1
+                m["code"] = can
+                m["ctc_text"] = ctc_txt
+                if has_b:
+                    m["rot_deg"] = int(round(ang_deg))
+                    m["has_box"] = True
+                    m["box_w_ft"] = w_ft
+                    m["box_h_ft"] = h_ft
+                    m["box_angle_deg"] = ang_deg
+                m["stacked"] = stacked_b
+                m["at"] = str(r.get("at", ""))
+                n_ok += 1
+            else:
+                if not (config.DATA_DIR / "warp" / ser / sh / "transform.json").is_file():
+                    continue
+                idx = len(merged)
+                merged.append({
+                    "series": ser, "sheet": sh, "wx": cx_ft, "wy": cy_ft, "is_height": is_h_item,
+                    "is_code": 1, "code": can, "ctc_text": ctc_txt,
+                    "rot_deg": int(round(ang_deg)) if has_b else 0,
+                    "has_leader": -1, "dx_ft": np.nan, "dy_ft": np.nan,
+                    "source": src or "ocr_audit", "prio": 4,
+                    "has_box": has_b, "box_w_ft": w_ft if has_b else np.nan,
+                    "box_h_ft": h_ft if has_b else np.nan,
+                    "box_angle_deg": ang_deg if has_b else np.nan,
+                    "stacked": stacked_b,
+                    "at": str(r.get("at", "")),
+                })
+                by_ss.setdefault((ser, sh), []).append(idx)
+                n_added += 1
+
+        if drop_indices:
+            merged = [it for i, it in enumerate(merged) if i not in drop_indices]
+        # Deduplicate overlapping same-sheet, same-canonical-code audited boxes (e.g. legacy codecheck + label_fixes
+        # entries pointing to the same physical label, keeping the most recently audited box!)
+        from sfzmaps.zonereader.codenet.spotter import obb_overlap
+
+        dedup_drop: set[int] = set()
+        boxed_by_ss: dict[tuple[str, str], list[int]] = {}
+        for i, it in enumerate(merged):
+            if it["is_code"] == 1 and it.get("has_box"):
+                boxed_by_ss.setdefault((it["series"], it["sheet"]), []).append(i)
+        for idxs in boxed_by_ss.values():
+            for a_k in range(len(idxs)):
+                i = idxs[a_k]
+                if i in dedup_drop:
+                    continue
+                mi = merged[i]
+                for b_k in range(a_k + 1, len(idxs)):
+                    j = idxs[b_k]
+                    if j in dedup_drop:
+                        continue
+                    mj = merged[j]
+                    if mi["code"] != mj["code"]:
+                        continue
+                    iou, _ = obb_overlap(
+                        mi["wx"], mi["wy"], mi["box_w_ft"], mi["box_h_ft"], mi["box_angle_deg"],
+                        mj["wx"], mj["wy"], mj["box_w_ft"], mj["box_h_ft"], mj["box_angle_deg"],
+                    )
+                    if iou >= 0.30:
+                        # Prefer the newer audit timestamp (or higher priority)
+                        if str(mj.get("at", "")) > str(mi.get("at", "")):
+                            dedup_drop.add(i)
+                            break
+                        dedup_drop.add(j)
+        if dedup_drop:
+            merged = [it for i, it in enumerate(merged) if i not in dedup_drop]
+            log.info("Deduplicated %d overlapping duplicate boxes on same (series, sheet, code)", len(dedup_drop))
+        log.info("Applied ocr_training_boxes.csv: %d ok, %d added, %d not_a_code, %d dropped", n_ok, n_added, n_neg, n_drop)
+
+    # Extract 4-channel dual-scale crops `[raw_close, raw_wide, strip_close, strip_wide]`
     records: list[dict] = []
     crops_list: list[np.ndarray] = []
     for it in merged:
-        ink_u8, _, tr = get_sheet(it["series"], it["sheet"])
-        crop = extract_dual_crop(ink_u8, tr, it["wx"], it["wy"], size=RAW_SIZE)
+        ink_u8, stripped_u8, _, tr = get_sheet(it["series"], it["sheet"])
+        crop = extract_dual_crop(ink_u8, tr, it["wx"], it["wy"], size=RAW_SIZE, stripped_u8=stripped_u8)
         if crop[0].max() < 15 and it["is_code"] != 0:
             continue
         q = int(grid.quarter_of(np.array([[it["wx"], it["wy"]]]))[0])
+        ofold = int(grid.ocr_fold_of(np.array([[it["wx"], it["wy"]]]))[0])
         records.append({
             "series": it["series"],
             "sheet": it["sheet"],
             "wx": float(it["wx"]),
             "wy": float(it["wy"]),
             "quarter": q,
+            "ocr_fold": ofold,
             "is_height": bool(it["is_height"]),
             "is_code": int(it["is_code"]),
             "code": str(it["code"]),
+            "ctc_text": str(it.get("ctc_text") or it["code"]),
             "rot_deg": int(it["rot_deg"]),
+            "has_box": bool(it.get("has_box", False)),
+            "box_w_ft": float(it.get("box_w_ft", np.nan)),
+            "box_h_ft": float(it.get("box_h_ft", np.nan)),
+            "box_angle_deg": float(it.get("box_angle_deg", np.nan)),
+            "stacked": bool(it.get("stacked", False)),
             "has_leader": int(it["has_leader"]),
             "dx_ft": float(it["dx_ft"]),
             "dy_ft": float(it["dy_ft"]),
@@ -343,7 +597,7 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
         crops_list.append(crop)
 
     meta = pd.DataFrame(records)
-    crops = np.stack(crops_list, axis=0) if crops_list else np.empty((0, 2, RAW_SIZE, RAW_SIZE), dtype=np.uint8)
+    crops = np.stack(crops_list, axis=0) if crops_list else np.empty((0, 8, RAW_SIZE, RAW_SIZE), dtype=np.uint8)
     log.info("Built 100%% human CodeNet dataset: %d crops in %.1fs", len(meta), time.perf_counter() - t0)
     return meta, crops
 
@@ -359,17 +613,25 @@ def load_or_build_human_dataset(inputs_dir: Path | None = None, cache_dir: Path 
     watch = [
         in_root / "hand-labels-training" / "code_crops.csv",
         in_root / "hand-labels-training" / "leader_arrows.csv",
+        in_root / "hand-labels-training" / "ocr_training_boxes.csv",
         in_root / "code-check-2000" / "codecheck_answers.json",
         in_root / "code-check-2000" / "codecheck_cases_published.json",
         in_root / "code-check-2000" / "labeler_answers.json",
         in_root / "code-check-2000" / "labeler_cases_published.json",
         in_root / "hand-labels-2000" / "label_fixes.csv",
     ]
-    sig = {
-        str(p.relative_to(in_root)): hashlib.sha256(p.read_bytes()).hexdigest()
-        for p in watch
-        if p.is_file()
+    sig: dict[str, str | int | float] = {
+        "schema_version": 9,
+        "raw_size": RAW_SIZE,
+        "ocr_kdtree_version": grid.OCR_KDTREE_VERSION,
+        "inknet_version": inknet_mod.INKNET_VERSION,
     }
+    ink_ckpt = paths.INKNET_MODEL_DIR / "inknet.pt"
+    if ink_ckpt.is_file():
+        sig["inknet_sha256"] = hashlib.sha256(ink_ckpt.read_bytes()).hexdigest()
+    for p in watch:
+        if p.is_file():
+            sig[str(p.relative_to(in_root))] = hashlib.sha256(p.read_bytes()).hexdigest()
     sig_f = cdir / "_human_cache.sig.json"
     meta_f = cdir / "_human_cache.parquet"
     crops_f = cdir / "_human_cache.npy"

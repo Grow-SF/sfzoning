@@ -9,45 +9,40 @@ import torch
 
 from sfzmaps.zonereader import grid, paths, reviews, temporal
 from sfzmaps.zonereader.codenet.model import (
-    BLANK_IDX,
-    VOCAB_SIZE,
-    ctc_vocab_log_probs,
-    decode_ctc_greedy,
+    ATTN_BOS,
+    ATTN_EOS,
+    ATTN_VOCAB_SIZE,
+    decode_tokens,
     encode_text,
-    warp_strip_batch,
 )
 from sfzmaps.zonereader.pattern import infer as pinfer, train as ptrain
 from sfzmaps.zonereader.pattern.model import CLASSES, N_CLASSES
 
 
-def test_codenet_ctc_encode_decode_and_vocab_log_probs():
+def test_codenet_seq2seq_encode_decode():
     code = "RH-1(D)"
     toks = encode_text(code)
-    assert len(toks) == len(code) and all(1 <= t < VOCAB_SIZE for t in toks)
-    # Build sharp synthetic CTC log-probabilities peaking along `code` separated by blanks
-    T = 24
-    lp = np.full((T, VOCAB_SIZE), -12.0, dtype=np.float32)
-    lp[:, BLANK_IDX] = -0.02
-    for i, t in enumerate(toks):
-        lp[2 * i + 1, BLANK_IDX] = -12.0
-        lp[2 * i + 1, t] = -0.02
-    lp -= np.log(np.exp(lp).sum(axis=-1, keepdims=True))
-    decoded, conf = decode_ctc_greedy(lp)
-    assert decoded == code and conf > 0.9
-
-    cands = ["RH-1(D)", "RH-1(S)", "RH-2", "NC-1", "40-X"]
-    scores = ctc_vocab_log_probs(lp, [encode_text(c) for c in cands])
-    assert cands[int(np.argmax(scores))] == "RH-1(D)"
-    assert scores[0] > scores[1] + 5.0
+    assert len(toks) == len(code) and all(1 <= t < ATTN_BOS < ATTN_EOS < ATTN_VOCAB_SIZE for t in toks)
+    assert decode_tokens([ATTN_BOS, *toks, ATTN_EOS, 1, 2]) == code
+    assert decode_tokens([ATTN_BOS, ATTN_EOS]) == ""
 
 
-def test_warp_strip_batch_preserves_shape_and_range():
-    raw = torch.rand(3, 2, 128, 128)
-    z = torch.zeros(3)
-    ones = torch.ones(3)
-    out = warp_strip_batch(raw, z, ones, z, z)
-    assert out.shape == (3, 1, 80, 160)
-    assert float(out.min()) >= 0.0 and float(out.max()) <= 1.0
+def test_zonespotter_roi_rotate_differentiable_preserves_shape_and_backprops():
+    from sfzmaps.zonereader.codenet import spotter
+
+    feat = torch.randn(2, 32, 48, 48, requires_grad=True)
+    x_pair = torch.rand(2, 2, 96, 96)
+    cx = torch.tensor([48.0, 40.0], requires_grad=True)
+    cy = torch.tensor([48.0, 52.0], requires_grad=True)
+    w_ft = torch.tensor([180.0, 240.0], requires_grad=True)
+    h_ft = torch.tensor([70.0, 80.0], requires_grad=True)
+    ang = torch.tensor([0.2, -0.5], requires_grad=True)
+    rx, ru = spotter.roi_rotate_differentiable(feat, x_pair, torch.tensor([0, 1]), cx, cy, w_ft, h_ft, ang)
+    assert rx.shape == (2, 3, spotter.ROI_H, spotter.ROI_W)
+    assert ru.shape == (2, 32, spotter.ROI_H // 2, spotter.ROI_W // 2)
+    (rx.pow(2).mean() + ru.pow(2).mean()).backward()
+    for t in (feat, cx, cy, w_ft, h_ft, ang):
+        assert t.grad is not None and torch.isfinite(t.grad).all() and float(t.grad.abs().sum()) > 0.0
 
 
 def test_pattern_supervision_weights_supervise_same_zone_streets_and_ignore_cross_zone_seams():
@@ -226,39 +221,29 @@ def test_walls_default_weights_prefers_height_weights_when_present(tmp_path, mon
     assert walls.default_weights_file("1996-2000-zoning") == z_w
 
 
-def test_codenet_synth_includes_april2000_height_codes():
-    from sfzmaps.zonereader.codenet.synth import SynthStripGenerator
+def test_zonespotter_synth_scene_includes_april2000_height_codes():
+    from sfzmaps.zonereader.codenet import spotter
 
-    gen = SynthStripGenerator()
+    gen = spotter._SynthSceneGen()
     for code in ("28-X", "65-J", "50-N", "80-130-F", "40-X/85-B", "110-MB", "350-S", "200-400-S"):
-        assert code in gen.all_codes, code
-    assert all(c in gen.all_codes for c in gen.priority_heights)
+        assert code in gen.codes, code
+    tile = gen.sample_tile(np.random.default_rng(7))
+    assert tile["x"].shape == (3, spotter.PATCH_PX, spotter.PATCH_PX)
+    assert len(tile["pos_boxes"]) >= 1
 
 
-def test_single_char_ctc_guard_and_keep_print_mask_reject_hallucinated_p():
+def test_keep_print_mask_uses_exact_bayes_boundary():
     import pandas as pd
     from sfzmaps.zonereader import labels
-    from sfzmaps.zonereader.codenet import infer as cinfer
 
-    # Blank CTC matrix must return p_in_vocab=0.0 (never hallucinate 1-char "P"!)
-    T = 20
-    lp_blank = np.full((T, VOCAB_SIZE), -12.0, dtype=np.float32)
-    lp_blank[:, BLANK_IDX] = -0.01
-    lp_blank -= np.log(np.exp(lp_blank).sum(axis=-1, keepdims=True))
-    vocab = ["P", "RH-1", "NC-2"]
-    vtoks = [encode_text(c) for c in vocab]
-    _, _, p_inv = cinfer._score_top_k_codes(lp_blank, "2000-digital-zoning", vocab, vtoks)
-    assert p_inv == 0.0
-
-    # `keep_print_mask` enforces stricter floor & non-NaN verify_score for 1-char "P"
-    df = pd.DataFrame({"verify_score": [0.90, 0.90, 0.50, np.nan, 0.50]})
+    df = pd.DataFrame({"det_score": [0.90, 0.90, 0.50, 0.80]})
     sc = {
-        "p_not": np.array([0.05, 0.05, 0.05, 0.05, 0.05], dtype=np.float32),
-        "top_prob": np.array([0.85, 0.65, 0.85, 0.85, 0.65], dtype=np.float32),
-        "top_code": np.array(["P", "P", "P", "P", "RH-1"]),
+        "p_not": np.array([0.05, 0.55, 0.25, 0.10], dtype=np.float32),
+        "top_prob": np.array([0.85, 0.40, 0.65, 0.80], dtype=np.float32),
+        "top_code": np.array(["P", "P", "RH-1", ""]),
     }
     mask = labels.keep_print_mask(df, sc, "2000-digital-zoning")
-    assert mask.tolist() == [True, False, False, False, True]
+    assert mask.tolist() == [True, False, True, False]
 
 
 

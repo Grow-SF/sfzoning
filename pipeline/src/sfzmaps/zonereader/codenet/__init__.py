@@ -1,1 +1,1 @@
-"""Multi-era local PyTorch CodeNet (`CodeReader` + `ArrowNet`) for zoning and height line maps."""
+"""Unified End-to-End Rotated Text Spotter (`ZoneSpotter`) + `ArrowNet` + `InkNet` for SF zoning & height line maps."""

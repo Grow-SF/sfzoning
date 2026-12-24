@@ -1,29 +1,24 @@
-"""Printed zoning & height code detections (`prints.parquet`) directly from `PrintNet` + `CodeVerifyNet`.
+"""Printed zoning & height code detections (`prints.parquet`) produced jointly by unified `ZoneSpotter` over `InkNet`.
 
-Replaces legacy saved LLM reads (`Terra` boxes, `Sol` label points, turned pass, third read, and re-check) with
-a 100% local, zero-LLM two-stage detector trained strictly on human labels, basemap hard negatives, and 2000
-zoning boundaries:
-  - Stage 1 (`PrintNet`): 4-level 2D U-Net predicting a `3.0 ft/px` printed-code center heatmap across every warped
-    sheet, filtered to mapped land within `MAX_PARCEL_DIST_FT` (120 ft) of a real parcel.
-  - Stage 2 (`CodeVerifyNet`): 4-way rotation-averaged centered 2D ResNet rejecting thick boundary corners,
-    off-center bleeds, block numbers, and street names before `CodeNet` OCR runs.
-
-Writes atomically into `paths.PRINTS_DIR` (`data/zonereader/<series>/prints/`):
-  prints.parquet  columns: `sheet, page_x, page_y, x, y, det_score, verify_score, lab_lot, street`
+Writes atomically into `paths.PRINTS_DIR` (`data/zonereader/<series>/prints/`) alongside `codenet/scores.npz`:
+  prints.parquet  columns: `sheet, page_x, page_y, x, y, det_score, box_w_ft, box_h_ft, box_angle_deg, box_orient_conf, lab_lot, street`
   summary.json    total detections, per-sheet counts, street count, elapsed seconds
 """
 from __future__ import annotations
 
-import json
-import time
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from sfzmaps.zonereader import grid, paths, runs
+from sfzmaps.zonereader import grid, paths
 
-COLUMNS = ["sheet", "page_x", "page_y", "x", "y", "det_score", "verify_score", "lab_lot", "street"]
+COLUMNS = [
+    "sheet", "page_x", "page_y", "x", "y",
+    "det_score",
+    "box_w_ft", "box_h_ft", "box_angle_deg", "box_orient_conf",
+    "lab_lot", "street",
+]
 
 
 def under(xy: np.ndarray, lot: np.ndarray, grown: np.ndarray, mapped: np.ndarray):
@@ -44,7 +39,7 @@ def under(xy: np.ndarray, lot: np.ndarray, grown: np.ndarray, mapped: np.ndarray
 def _frame(df: pd.DataFrame) -> pd.DataFrame:
     """Normalize `prints.parquet` column order and dtypes."""
     out = df.reindex(columns=COLUMNS).copy()
-    for c in ("page_x", "page_y", "x", "y", "det_score", "verify_score"):
+    for c in ("page_x", "page_y", "x", "y", "det_score", "box_w_ft", "box_h_ft", "box_angle_deg", "box_orient_conf"):
         out[c] = out[c].astype("float64")
     out["street"] = out["street"].astype(bool)
     out["lab_lot"] = out["lab_lot"].astype("int32")
@@ -57,34 +52,16 @@ def build_prints(
     model_dir: Path | None = None,
     device: str | None = None,
 ) -> dict:
-    """Detect all printed zoning/height codes for `series` (default `paths.SERIES`) using strictly held-out
-    quarter `PrintNet` + `CodeVerifyNet` and write `prints.parquet` + `summary.json` atomically."""
-    from sfzmaps.zonereader.codenet import detect
+    """Detect and read all printed zoning/height codes for `series` (default `paths.SERIES`) in ONE unified
+    `ZoneSpotter` (+ `ArrowNet`) pass, writing both `prints/prints.parquet` and `codenet/scores.npz` atomically."""
+    from sfzmaps.zonereader.codenet import spotter
 
     s = series or paths.SERIES
     if paths.is_pattern(s):
         raise ValueError(f"{s} is a fill-pattern series: use `sfzmaps zonereader --series {s} pattern-infer`")
-    t0 = time.perf_counter()
-    names = paths.sheet_names(s)
-    if not names:
+    if not paths.sheet_names(s):
         raise FileNotFoundError(f"no warped sheets for {s}: run the warp-{s} stage first")
-
-    df = _frame(detect.detect_series(s, model_dir=model_dir, device=device))
-    target = paths.zonereader_dir(s) / "prints"
-    part = runs.fresh_folder(target)
-    df.to_parquet(part / "prints.parquet", index=False)
-    by_sheet = {str(k): int(v) for k, v in df["sheet"].value_counts().sort_index().items()}
-    summary = {
-        "series": s,
-        "prints": int(len(df)),
-        "in_street": int(df["street"].sum()),
-        "sheets": len(names),
-        "by_sheet": by_sheet,
-        "seconds": round(time.perf_counter() - t0, 1),
-    }
-    (part / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")
-    runs.replace_folder(part, target)
-    return summary
+    return spotter.spot_series(s, model_dir=model_dir, device=device)
 
 
 def load_prints(series: str | None = None) -> pd.DataFrame:

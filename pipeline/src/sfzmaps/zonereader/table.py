@@ -75,14 +75,16 @@ def load_table() -> gpd.GeoDataFrame:
 
 @functools.lru_cache(maxsize=1)
 def load_height_vocabulary(min_lots: int = 2) -> tuple[str, ...]:
-    """Canonical SF Planning height/bulk district codes from `april2000.geojson.gz['height_lim']`
-    (valid Article 2.5 height codes appearing on at least `min_lots` parcels)."""
+    """Canonical SF Planning height/bulk district codes from `april2000.geojson.gz['height_lim']`:
+    all single-district valid Article 2.5 height codes (even 1-lot municipal districts like `105-K` or
+    split-parcel components), plus dual slash codes appearing on at least `min_lots` parcels."""
     p = paths.TABLE_DIR / TABLE_FILE
     if not p.is_file():
         return ()
     with gzip.open(p, "rt") as f:
         data = json.load(f)
     counts: Counter[str] = Counter()
+    singles: set[str] = set()
     for feat in data.get("features", []):
         raw = str(feat.get("properties", {}).get("height_lim") or "").strip()
         if not raw:
@@ -90,7 +92,13 @@ def load_height_vocabulary(min_lots: int = 2) -> tuple[str, ...]:
         c = codes.canon_for_series(raw, paths.SERIES_2000_HEIGHT)
         if c and codes.is_valid_code(c, paths.SERIES_2000_HEIGHT):
             counts[c] += 1
-    return tuple(sorted(c for c, n in counts.items() if n >= min_lots))
+            if "/" not in c:
+                singles.add(c)
+        for part in raw.split("/"):
+            cp = codes.canon_for_series(part.strip(), paths.SERIES_2000_HEIGHT)
+            if cp and "/" not in cp and codes.is_valid_code(cp, paths.SERIES_2000_HEIGHT):
+                singles.add(cp)
+    return tuple(sorted(singles | {c for c, n in counts.items() if n >= min_lots}))
 
 
 def known_and_codes(

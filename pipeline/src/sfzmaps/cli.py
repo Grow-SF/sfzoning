@@ -1029,15 +1029,14 @@ def _check_device(device: str | None) -> None:
 
 @zonereader_app.command("prints")
 def zonereader_prints(device: str = _DEVICE_OPTION) -> None:
-    """Detect every printed zoning/height code on the series' sheets with held-out PrintNet + CodeVerifyNet:
-    data/zonereader/<series>/prints/prints.parquet and summary.json."""
+    """Detect and read every printed zoning/height code with unified held-out `ZoneSpotter` over `InkNet`:
+    data/zonereader/<series>/prints/prints.parquet and data/zonereader/<series>/codenet/scores.npz."""
     import logging
 
     from sfzmaps.zonereader import prints
     _check_device(device)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    s = prints.build_prints(device=device)
-    typer.echo(f"{s['prints']:,} prints ({s['in_street']:,} in street) across {s['sheets']} sheets; {s['seconds']} s")
+    typer.echo(json.dumps(prints.build_prints(device=device), indent=1))
 
 
 @zonereader_app.command("boundary")
@@ -1057,46 +1056,48 @@ def zonereader_boundary(
 @zonereader_app.command("codenet-train")
 def zonereader_codenet_train(
     device: str = _DEVICE_OPTION,
-    pretrain_steps: int = typer.Option(3200, "--pretrain-steps", min=0, help="Synthetic map-font CTC pretrain steps."),
-    reader_steps: int = typer.Option(900, "--reader-steps", min=1, help="CodeReader fine-tune steps per fold."),
-    arrow_steps: int = typer.Option(550, "--arrow-steps", min=1, help="ArrowNet train steps per fold."),
+    pretrain_steps: int = typer.Option(1200, "--pretrain-steps", min=0, help="Synthetic scene pretrain ceiling (early-stopped on synth val)."),
+    steps: int = typer.Option(2400, "--steps", min=1, help="ZoneSpotter end-to-end fine-tune ceiling per K-D tree fold (early-stopped on inner val)."),
+    arrow_steps: int = typer.Option(700, "--arrow-steps", min=1, help="ArrowNet train steps per fold."),
     keep_existing_arrow: bool = typer.Option(False, "--keep-existing-arrow", help="Reuse existing ArrowNet weights."),
 ) -> None:
-    """Train the 4 held-out `CodeNet` (`CodeReader` + `ArrowNet`) models strictly on human labels: data/zonereader/codenet/."""
+    """Train the 4 held-out unified `ZoneSpotter` (+ `ArrowNet`) models on human labels: data/zonereader/codenet/."""
     import logging
 
-    from sfzmaps.zonereader.codenet import train as ctrain
+    from sfzmaps.zonereader.codenet import spotter
     _check_device(device)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    typer.echo(json.dumps(ctrain.train_codenet(
-        device=device, pretrain_steps=pretrain_steps, reader_steps=reader_steps,
+    typer.echo(json.dumps(spotter.train_spotter(
+        device=device, pretrain_steps=pretrain_steps, steps=steps,
         arrow_steps=arrow_steps, keep_existing_arrow=keep_existing_arrow,
     ), indent=1))
 
 
 @zonereader_app.command("codenet-score")
 def zonereader_codenet_score(device: str = _DEVICE_OPTION) -> None:
-    """Score the series' `prints.parquet` with held-out `CodeNet`: data/zonereader/<series>/codenet/scores.npz."""
+    """Detect and read every printed code on the series' sheets with unified held-out `ZoneSpotter`:
+    data/zonereader/<series>/{prints/prints.parquet, codenet/scores.npz}."""
     import logging
 
-    from sfzmaps.zonereader.codenet import infer as cinfer
+    from sfzmaps.zonereader.codenet import spotter
     _check_device(device)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    typer.echo(json.dumps(cinfer.score_series(device=device), indent=1))
+    typer.echo(json.dumps(spotter.spot_series(device=device), indent=1))
 
 
-@zonereader_app.command("printnet-train")
-def zonereader_printnet_train(
+@zonereader_app.command("inknet-train")
+def zonereader_inknet_train(
     device: str = _DEVICE_OPTION,
-    steps: int = typer.Option(750, "--steps", min=1, help="Training steps per quarter fold."),
+    steps: int = typer.Option(1200, "--steps", min=1, help="Synthetic training steps for InkNet."),
+    width: int = typer.Option(20, "--width", min=8, help="Base U-Net channel width."),
 ) -> None:
-    """Train the 4 held-out `PrintNet` printed-code detectors strictly on human labels + basemap hard negatives: data/zonereader/printnet/."""
+    """Train the synthetic 3-channel pixel separator `InkNet` ([text, zoning_border, block_line]): data/zonereader/inknet/."""
     import logging
 
-    from sfzmaps.zonereader.codenet import detect as pdet
+    from sfzmaps.zonereader.codenet import inknet as inknet_mod
     _check_device(device)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    typer.echo(json.dumps(pdet.train_printnet(device=device, steps=steps), indent=1))
+    typer.echo(json.dumps(inknet_mod.train_inknet(device=device, steps=steps, width=width), indent=1))
 
 
 @zonereader_app.command("pattern-train")

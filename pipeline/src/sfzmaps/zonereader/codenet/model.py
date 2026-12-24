@@ -1,7 +1,8 @@
-"""CodeNet architectures:
-  - Character-level CTC CRNN `CodeReader` (+ `is_code` + `is_upright` heads) over a `480 x 240 ft` (`160 x 80 px`
-    at `3.0 ft/px`) centered ink strip, reading arbitrary zoning & height codes across all 14 line maps.
-  - 360-degree + mirror-equivariant `ArrowNet` (leader-arrow detection + 32x32 spatial arrow-tip heatmap).
+"""Shared CodeNet / ZoneSpotter building blocks:
+  - Character-level Seq2Seq alphabet (`ATTN_PAD`, `CHARS`, `ATTN_BOS`, `ATTN_EOS`, `ATTN_VOCAB_SIZE`).
+  - `ResBlock` backbone block used by both `ZoneSpotter` and `ArrowNet`.
+  - 360-degree + mirror-equivariant `ArrowNet` (leader-arrow detection + 32x32 spatial arrow-tip heatmap)
+    plus `warp_batch` for dual-scale 8-channel linework crops.
 """
 from __future__ import annotations
 
@@ -10,62 +11,83 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-RAW_SIZE = 184
+RAW_SIZE = 256  # wide crop spans 256 * 5.0 = 1,280 ft (covers 1,170-ft NCDs without truncation!)
 IN_SIZE = 128
 CLOSE_FT_PER_PX = 2.5
 WIDE_FT_PER_PX = 5.0
 WIDE_HALF_FT = (IN_SIZE * 0.5) * WIDE_FT_PER_PX  # 320.0 ft
 
-# Dedicated CodeReader strip geometry: 160 x 80 px at 3.0 ft/px = 480 x 240 ft
-# Fits huge 425-ft height codes (`300-H`, `500-I`), tall vertical `RH-1(D)`, and multi-line NCDs (`HAYES-GOUGH`)!
-STRIP_W = 160
-STRIP_H = 80
-STRIP_FT_PER_PX = 3.0
+CANDIDATE_FONTS = (
+    # 1960-1975 classic serif zoning fonts (R-5, R-4, C-M, M-2, C-3)
+    "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+    "/System/Library/Fonts/Supplemental/Times New Roman Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Georgia.ttf",
+    "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Baskerville.ttc",
+    "/System/Library/Fonts/Palatino.ttc",
+    "/System/Library/Fonts/Supplemental/Bodoni 72.ttc",
+    "/System/Library/Fonts/Supplemental/Didot.ttc",
+    # 1980-2000 bold, italic, and narrow sans-serif zoning & height fonts (RH-2, RM-1, NC-2, 300-H, 500-I)
+    "/System/Library/Fonts/Supplemental/Arial Narrow Bold Italic.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Narrow Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Bold Italic.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Black.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+    "/System/Library/Fonts/HelveticaNeue.ttc",
+    "/System/Library/Fonts/Avenir Next Condensed.ttc",
+    "/System/Library/Fonts/Avenir Next.ttc",
+    "/System/Library/Fonts/Courier.ttc",
+)
 
-# CTC character alphabet: index 0 is CTC blank, 1..42 are printable code characters.
+# Representative SF zoning & height strings covering every era's syntax (1960..2000 zoning + 1980..2000 height)
+BASE_CODES = (
+    "R-1", "R-1-D", "R-2", "R-3", "R-3.5", "R-4", "R-5", "R-5-C",
+    "RH-1", "RH-1(D)", "RH-1(S)", "RH-2", "RH-3", "RM-1", "RM-2", "RM-3", "RM-4",
+    "RC-3", "RC-4", "NC-1", "NC-2", "NC-3", "NC-S",
+    "C-1", "C-2", "C-3", "C-3-O", "C-3-R", "C-3-G", "C-3-S", "C-3-O(SD)", "C-M",
+    "M-1", "M-2", "P", "SLR", "SLI", "RED", "SSO", "RSD", "SPD", "WSR", "OS", "CCB", "CRNC", "CVR",
+    "25-X", "26-X", "26-40-X", "28-X", "30-X", "32-X", "40-X", "45-X", "50-X", "55-X", "65-A", "65-A-1", "65-B", "65-D", "65-D-2", "65-E", "65-N", "65-X",
+    "65-85-N", "75-X", "80-A", "80-B", "80-D", "80-E", "80-F", "80-J", "80-K", "80-T", "80-X", "80-130-E", "80-130-F",
+    "84-E", "84-J", "84-R", "84-X", "85-B", "85-X", "88-X", "90-X", "96-X",
+    "100-G", "105-A", "105-D", "105-E", "105-F", "105-J", "105-K", "105-R", "105-X", "118-K",
+    "120-F", "120-X", "128-K", "130-D", "130-E", "130-F", "130-G", "130-L", "130-V", "140-H",
+    "150-R", "150-S", "160-B", "160-E", "160-F", "160-H", "160-I", "160-S", "180-S",
+    "200-E", "200-I", "200-R", "200-S", "200-400-S", "220-F", "225-S", "240-F", "240-G", "240-S", "250-S", "275-E",
+    "300-G", "300-H", "300-S", "320-E", "320-I", "330-S", "340-I", "350-S", "400-I",
+    "400-S", "450-S", "500-I", "500-S", "550-S", "40-X/50-X", "40-X/65-A", "40-X/65-B", "40-X/85-B",
+    "HZ-1A", "HZ-3", "HZ-4A", "HZ-5", "HZ-6",
+    "24TH MISSION", "HAYES-GOUGH", "NORTH BEACH", "UPPER MARKET", "UPPER FILLMORE",
+    "INNER CLEMENT", "OUTER CLEMENT", "CASTRO", "VALENCIA", "HAIGHT", "POLK", "UNION",
+    "SACRAMENTO", "BROADWAY", "WEST PORTAL", "24TH-NOE VALLEY",
+)
+
+# Character-level Seq2Seq alphabet: 0=PAD, 1..42=printable code chars, 43=BOS, 44=EOS.
 CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-/(). "
-BLANK_IDX = 0
+ATTN_PAD = 0
 CHAR_TO_IDX = {ch: i + 1 for i, ch in enumerate(CHARS)}
 IDX_TO_CHAR = {i + 1: ch for i, ch in enumerate(CHARS)}
-VOCAB_SIZE = len(CHARS) + 1  # 43
+ATTN_BOS = len(CHARS) + 1          # 43
+ATTN_EOS = len(CHARS) + 2          # 44
+ATTN_VOCAB_SIZE = len(CHARS) + 3   # 45
+MAX_DEC_STEPS = 28                 # supports up to 27-char spellings (`WEST PORTAL AVENUE NCD` = 22) + EOS
 
 
 def encode_text(text: str) -> list[int]:
-    """Encode canonical code string into CTC token indices (ignoring unknown punctuation)."""
+    """Encode canonical code string into character token indices `1..len(CHARS)` (ignoring unknown punctuation)."""
     return [CHAR_TO_IDX[ch] for ch in str(text).upper() if ch in CHAR_TO_IDX]
 
 
-def decode_ctc_greedy(log_probs_tv: np.ndarray) -> tuple[str, float]:
-    """Greedy CTC decode on `(T, V)` log-probabilities -> `(text, mean_char_prob)`."""
-    ids = log_probs_tv.argmax(axis=1)
-    best_lp = log_probs_tv[np.arange(len(ids)), ids]
+def decode_tokens(tokens: list[int] | np.ndarray) -> str:
+    """Decode sequence token IDs into canonical uppercase string, stopping at `ATTN_EOS` or `ATTN_PAD`."""
     out: list[str] = []
-    char_lps: list[float] = []
-    prev = BLANK_IDX
-    for idx, lp in zip(ids, best_lp):
-        iv = int(idx)
-        if iv != BLANK_IDX and iv != prev:
+    for tok in tokens:
+        iv = int(tok)
+        if iv == ATTN_EOS or iv == ATTN_PAD:
+            break
+        if iv in IDX_TO_CHAR:
             out.append(IDX_TO_CHAR[iv])
-            char_lps.append(float(lp))
-        prev = iv
-    conf = float(np.exp(np.mean(char_lps))) if char_lps else 0.0
-    return "".join(out).strip(), conf
-
-
-def ctc_vocab_log_probs(log_probs_tv: np.ndarray, token_lists: list[list[int]]) -> np.ndarray:
-    """Exact vectorized C++ CTC log-likelihood `log P(cand | log_probs_tv)` for all candidate codes in one call."""
-    if not token_lists:
-        return np.empty(0, dtype=np.float64)
-    M = len(token_lists)
-    T, V = log_probs_tv.shape
-    lp_t = torch.from_numpy(np.ascontiguousarray(log_probs_tv, dtype=np.float32))
-    lp_rep = lp_t.unsqueeze(1).expand(T, M, V)
-    tgt_flat = torch.tensor([tok for tl in token_lists for tok in tl], dtype=torch.long)
-    tgt_lens = torch.tensor([len(tl) for tl in token_lists], dtype=torch.long)
-    in_lens = torch.full((M,), T, dtype=torch.long)
-    with torch.no_grad():
-        neg_ll = F.ctc_loss(lp_rep, tgt_flat, in_lens, tgt_lens, blank=BLANK_IDX, reduction="none", zero_infinity=True)
-    return -neg_ll.numpy().astype(np.float64)
+    return "".join(out).strip()
 
 
 class ResBlock(nn.Module):
@@ -88,87 +110,16 @@ class ResBlock(nn.Module):
         return F.silu(h + self.skip(x), inplace=True)
 
 
-class CodeReader(nn.Module):
-    """Character-level CTC CRNN over a single-scale `480 x 240 ft` (`160 x 80 px`) ink strip + center focus.
-
-    Forward returns:
-      ctc_log_probs:    `(T=40, B, VOCAB_SIZE)` log-softmax probabilities along horizontal reading axis
-      is_code_logit:    `(B,)` logit predicting whether a real zoning/height code sits at the crosshair
-      is_upright_logit: `(B,)` logit predicting whether the code is right-side-up (`0 deg`) vs `90/180/270 deg`
-    """
-
-    def __init__(self, vocab_size: int = VOCAB_SIZE):
-        super().__init__()
-        self.vocab_size = vocab_size
-        self.stem = nn.Sequential(
-            nn.Conv2d(2, 32, 3, stride=2, padding=1, bias=False),                      # (32, 40, 80)
-            nn.BatchNorm2d(32),
-            nn.SiLU(inplace=True),
-        )
-        self.layer1 = nn.Sequential(ResBlock(32, 64, 1), ResBlock(64, 64, 1))          # (64, 40, 80)
-        self.layer2 = nn.Sequential(ResBlock(64, 128, 2), ResBlock(128, 128, 1))       # (128, 20, 40)
-        self.layer3 = nn.Sequential(ResBlock(128, 192, (2, 1)), ResBlock(192, 192, 1)) # (192, 10, 40)
-        self.layer4 = nn.Sequential(ResBlock(192, 256, (2, 1)), ResBlock(256, 256, 1)) # (256,  5, 40)
-
-        # Preserve vertical structure across the 5 height rows (upper band, center band, lower band, and center-max)
-        # so 2-line stacked codes (`350-\nS`, `NORTH BEACH\nNCD`) and overlapping block numbers (`266` over `450-S`)
-        # are NOT smashed into a single 1D average before the BiGRU!
-        self.seq_proj = nn.Sequential(
-            nn.Linear(256 * 4, 320),
-            nn.LayerNorm(320),
-            nn.SiLU(inplace=True),
-            nn.Dropout(0.15),
-        )
-        self.rnn = nn.GRU(320, 192, num_layers=2, batch_first=False, bidirectional=True, dropout=0.15)
-        self.ctc_head = nn.Linear(384, vocab_size)
-
-        # Dual classification heads: (1) is_code (rejects streets/blocks/noise), (2) is_upright (rejects 90/180/270)
-        self.cls_head = nn.Sequential(
-            nn.Dropout(0.25),
-            nn.Linear(256 * 3, 192),
-            nn.SiLU(inplace=True),
-            nn.Linear(192, 2),
-        )
-
-        # Center-row emphasis over the 5 height rows
-        row_w = torch.tensor([0.12, 0.22, 0.32, 0.22, 0.12], dtype=torch.float32).view(1, 1, 5, 1).contiguous().clone()
-        self.register_buffer("row_w", row_w)
-
-        fu = torch.linspace(-1.0, 1.0, STRIP_W)
-        fv = torch.linspace(-1.0, 1.0, STRIP_H)
-        gfv, gfu = torch.meshgrid(fv, fu, indexing="ij")
-        focus = torch.exp(-(gfu ** 2 / (2.0 * 0.55 ** 2) + gfv ** 2 / (2.0 * 0.45 ** 2))).contiguous().clone()
-        self.register_buffer("focus_map", focus.view(1, 1, STRIP_H, STRIP_W))
-
-    def forward(self, x1: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        focus = self.focus_map.expand(x1.shape[0], -1, -1, -1)
-        f = self.layer4(self.layer3(self.layer2(self.layer1(self.stem(torch.cat([x1, focus], dim=1))))))
-        # f: (B, 256, 5, 40) -> 4 vertical bands: top (0:2), middle (1:4 weighted), bottom (3:5), center max (1:4)
-        h_top = f[:, :, 0:2, :].mean(dim=2)           # (B, 256, 40)
-        h_mid = (f * self.row_w).sum(dim=2)           # (B, 256, 40)
-        h_bot = f[:, :, 3:5, :].mean(dim=2)           # (B, 256, 40)
-        h_cmax = f[:, :, 1:4, :].amax(dim=2)          # (B, 256, 40)
-        seq = torch.cat([h_top, h_mid, h_bot, h_cmax], dim=1).permute(2, 0, 1)  # (T=40, B, 1024)
-        seq = self.seq_proj(seq)
-        rnn_out, _ = self.rnn(seq)
-        ctc_log_probs = F.log_softmax(self.ctc_head(rnn_out), dim=-1)
-
-        cls_feat = torch.cat([
-            f.mean(dim=(2, 3)),
-            f.amax(dim=(2, 3)),
-            f[:, :, 1:4, 12:28].mean(dim=(2, 3)),
-        ], dim=1)
-        cls_out = self.cls_head(cls_feat)
-        return ctc_log_probs, cls_out[:, 0], cls_out[:, 1]
-
-
 class ArrowNet(nn.Module):
-    """360-degree + mirror-equivariant leader-arrow detector and 32x32 spatial arrow-tip predictor."""
+    """360-degree + mirror-equivariant leader-arrow detector and 32x32 spatial arrow-tip predictor.
+    Takes dual-scale `InkNet` channels (`in_ch=8`: `[raw, text, zoning_border, block_line]` x `{close, wide}`,
+    plus centered `focus_map`) so it directly distinguishes leader arrows from block/street lines and walls."""
 
-    def __init__(self):
+    def __init__(self, in_ch: int = 8):
         super().__init__()
+        self.in_ch = in_ch
         self.stem = nn.Sequential(
-            nn.Conv2d(3, 32, 3, stride=2, padding=1, bias=False),
+            nn.Conv2d(in_ch + 1, 32, 3, stride=2, padding=1, bias=False),
             nn.BatchNorm2d(32),
             nn.SiLU(inplace=True),
         )
@@ -206,9 +157,14 @@ class ArrowNet(nn.Module):
         focus = torch.exp(-(gfu ** 2 + gfv ** 2) / (2.0 * 0.18 ** 2)).contiguous().clone()
         self.register_buffer("focus_map", focus.view(1, 1, IN_SIZE, IN_SIZE))
 
-    def forward(self, x2: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        focus = self.focus_map.expand(x2.shape[0], -1, -1, -1)
-        f1 = self.layer1(self.stem(torch.cat([x2, focus], dim=1)))
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        if x.shape[1] < self.in_ch:
+            pad = torch.zeros((x.shape[0], self.in_ch - x.shape[1], x.shape[2], x.shape[3]), device=x.device, dtype=x.dtype)
+            x = torch.cat([x, pad], dim=1)
+        elif x.shape[1] > self.in_ch:
+            x = x[:, : self.in_ch]
+        focus = self.focus_map.expand(x.shape[0], -1, -1, -1)
+        f1 = self.layer1(self.stem(torch.cat([x, focus], dim=1)))
         f2 = self.layer2(f1)
         f3 = self.layer3(f2)
         f4 = self.layer4(f3)
@@ -227,49 +183,6 @@ class ArrowNet(nn.Module):
         return leader_logit, arrow_logits, torch.stack([pred_u, pred_v], dim=-1)
 
 
-def warp_strip_batch(
-    raw: torch.Tensor,
-    angles_rad: torch.Tensor,
-    scales: torch.Tensor,
-    jx_ft: torch.Tensor,
-    jy_ft: torch.Tensor,
-) -> torch.Tensor:
-    """Extract a `STRIP_H x STRIP_W` (`80 x 160 px` = `240 x 480 ft` at `3.0 ft/px`) ink strip from
-    `(B, 2, RAW_SIZE, RAW_SIZE)` `[close(2.5 ft/px), wide(5.0 ft/px)]`.
-    Samples high-res `close` everywhere inside its footprint and seamlessly falls back to `wide` near the far
-    `+/-240 ft` wings so huge 425-ft codes (`300-H`, `500-I`, `RH-1(D)`) are never clipped!"""
-    B = raw.shape[0]
-    device = raw.device
-    cos_t = torch.cos(angles_rad).view(B, 1, 1)
-    sin_t = torch.sin(angles_rad).view(B, 1, 1)
-    sc = scales.view(B, 1, 1)
-
-    half_w_ft = (STRIP_W - 1) * 0.5 * STRIP_FT_PER_PX
-    half_h_ft = (STRIP_H - 1) * 0.5 * STRIP_FT_PER_PX
-    xs = torch.linspace(-half_w_ft, half_w_ft, STRIP_W, device=device)
-    ys = torch.linspace(half_h_ft, -half_h_ft, STRIP_H, device=device)
-    gy, gx = torch.meshgrid(ys, xs, indexing="ij")
-
-    rx_p = gx.unsqueeze(0) / sc
-    ry_p = gy.unsqueeze(0) / sc
-    px_ft = rx_p * cos_t + ry_p * sin_t + jx_ft.view(B, 1, 1)
-    py_ft = -rx_p * sin_t + ry_p * cos_t + jy_ft.view(B, 1, 1)
-
-    raw_half_px = (RAW_SIZE - 1) * 0.5
-    c_col = (px_ft / CLOSE_FT_PER_PX) / raw_half_px
-    c_row = -(py_ft / CLOSE_FT_PER_PX) / raw_half_px
-    grid_c = torch.stack([c_col, c_row], dim=-1)
-    in_c = (c_col.abs() <= 0.98) & (c_row.abs() <= 0.98)
-    s_close = F.grid_sample(raw[:, 0:1], grid_c, mode="bilinear", padding_mode="zeros", align_corners=True)
-
-    w_col = (px_ft / WIDE_FT_PER_PX) / raw_half_px
-    w_row = -(py_ft / WIDE_FT_PER_PX) / raw_half_px
-    grid_w = torch.stack([w_col, w_row], dim=-1)
-    s_wide = F.grid_sample(raw[:, 1:2], grid_w, mode="bilinear", padding_mode="zeros", align_corners=True)
-
-    return torch.where(in_c.unsqueeze(1), s_close, s_wide)
-
-
 def warp_batch(
     raw: torch.Tensor,
     angles_rad: torch.Tensor,
@@ -280,21 +193,22 @@ def warp_batch(
     dy_ft: torch.Tensor | None = None,
     flip_x: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
-    """Vectorized affine crop `(B, 2, RAW_SIZE, RAW_SIZE) -> (B, 2, IN_SIZE, IN_SIZE)` for `ArrowNet`,
-    with exact matching world-coordinate arrow vector transform `(dx_ft, dy_ft) -> (u, v)` in `[-1, 1]`."""
-    B = raw.shape[0]
+    """Vectorized affine crop `(B, C, RAW_SIZE, RAW_SIZE) -> (B, C, IN_SIZE, IN_SIZE)` (`C=8` for `ArrowNet`
+    `[raw, text, border, block]` x `{close, wide}`, or `C=2` for raw-only), with exact matching world-coordinate
+    arrow vector transform `(dx_ft, dy_ft) -> (u, v)` in `[-1, 1]`."""
+    B, C = raw.shape[0], raw.shape[1]
     device = raw.device
     cos_t = torch.cos(angles_rad)
     sin_t = torch.sin(angles_rad)
     fx = torch.where(flip_x, -1.0, 1.0) if flip_x is not None else torch.ones(B, device=device)
 
     out_half_px = (IN_SIZE - 1) * 0.5
-    raw_half_px = (RAW_SIZE - 1) * 0.5
+    raw_half_px = (raw.shape[-1] - 1) * 0.5
     lin = torch.linspace(-1.0, 1.0, IN_SIZE, device=device)
     g_row, g_col = torch.meshgrid(lin, lin, indexing="ij")
 
-    outs = []
-    for ch, scale_ft in enumerate((CLOSE_FT_PER_PX, WIDE_FT_PER_PX)):
+    grids = []
+    for scale_ft in (CLOSE_FT_PER_PX, WIDE_FT_PER_PX):
         rx_p = (g_col.unsqueeze(0) * fx.view(B, 1, 1) * out_half_px) * (scale_ft / scales.view(B, 1, 1))
         ry_p = -(g_row.unsqueeze(0) * out_half_px) * (scale_ft / scales.view(B, 1, 1))
         rx = rx_p * cos_t.view(B, 1, 1) + ry_p * sin_t.view(B, 1, 1)
@@ -303,8 +217,12 @@ def warp_batch(
         py_ft = ry + jy_ft.view(B, 1, 1)
         src_g_col = (px_ft / scale_ft) / raw_half_px
         src_g_row = -(py_ft / scale_ft) / raw_half_px
-        grid = torch.stack([src_g_col, src_g_row], dim=-1)
-        outs.append(F.grid_sample(raw[:, ch : ch + 1], grid, mode="bilinear", padding_mode="zeros", align_corners=True))
+        grids.append(torch.stack([src_g_col, src_g_row], dim=-1))
+
+    outs = [
+        F.grid_sample(raw[:, ch : ch + 1], grids[ch % 2], mode="bilinear", padding_mode="zeros", align_corners=True)
+        for ch in range(C)
+    ]
     out = torch.cat(outs, dim=1)
 
     uv = None

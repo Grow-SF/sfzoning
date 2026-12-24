@@ -70,10 +70,10 @@ def test_changed_npz_array_differs(tmp_path):
 
 def test_parquet_compared_by_content(tmp_path):
     df = pd.DataFrame({"a": [1, 2]})
-    same = _both(tmp_path, "zonereader-prints-2000-digital-zoning", "p.parquet",
+    same = _both(tmp_path, "zonereader-lots-2000-digital-zoning", "p.parquet",
                  lambda p: df.to_parquet(p), lambda p: df.to_parquet(p))
     assert same.status == "identical"
-    r = _both(tmp_path / "x", "zonereader-prints-2000-digital-zoning", "p.parquet", lambda p: df.to_parquet(p),
+    r = _both(tmp_path / "x", "zonereader-lots-2000-digital-zoning", "p.parquet", lambda p: df.to_parquet(p),
               lambda p: df.assign(a=[1, 3]).to_parquet(p))
     assert r.status == "differs"
 

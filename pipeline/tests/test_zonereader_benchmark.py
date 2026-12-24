@@ -179,7 +179,7 @@ def test_benchmark_series_scores_height_series_with_non_40x_and_direct_prints(tm
         names=np.array(["40-X", "50-X", "110-MB"]),
         pred=np.array([0, 1, 0, 0]),  # 110-MB wrong -> 40-X
     )
-    # Direct prints: lot 0 right (conf 0.8), lot 1 right (conf 0.7), lot 2 wrong but below MIN_TOP_PROB (0.2 -> filtered!)
+    # Direct prints: lot 0 right, lot 1 right, lot 2 rejected by exact Bayes cutoff (`p_not >= 0.50`)!
     (paths.zonereader_dir(s) / "prints").mkdir(parents=True)
     pd.DataFrame({"lab_lot": [0, 1, 2], "street": [False, False, False]}).to_parquet(
         paths.zonereader_dir(s) / "prints" / "prints.parquet"
@@ -188,8 +188,8 @@ def test_benchmark_series_scores_height_series_with_non_40x_and_direct_prints(tm
     np.savez_compressed(
         paths.zonereader_dir(s) / "codenet" / "scores.npz",
         top_code=np.array(["40-X", "50-X", "40-X"]),
-        top_prob=np.array([0.80, 0.70, 0.20], dtype=np.float32),
-        p_not=np.array([0.02, 0.05, 0.10], dtype=np.float32),
+        top_prob=np.array([0.80, 0.70, 0.15], dtype=np.float32),
+        p_not=np.array([0.02, 0.05, 0.80], dtype=np.float32),
     )
 
     res = benchmark.benchmark_series(s, include_published=False)

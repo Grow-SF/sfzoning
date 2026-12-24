@@ -16,6 +16,7 @@ SERIES_2000 = "2000-digital-zoning"
 SERIES_2000_HEIGHT = "2000-digital-height"
 SERIES = os.environ.get(SERIES_ENV) or SERIES_2000
 QUARTERS = ("nw", "ne", "sw", "se")
+OCR_FOLDS = ("f0", "f1", "f2", "f3")
 
 # 2000-digital-zoning (`zoning`) and 2000-digital-height (`height_lim`) carry April 2000 ground-truth codes.
 TABLE_SERIES = (SERIES_2000, SERIES_2000_HEIGHT)
@@ -99,7 +100,7 @@ PATTERN_DIR = ZONEREADER_DIR / "pattern"
 # Shared cross-series learned model directories under ZONEREADER_ROOT.
 BOUNDARY_MODEL_DIR = ZONEREADER_ROOT / "boundary"
 CODENET_MODEL_DIR = ZONEREADER_ROOT / "codenet"
-PRINTNET_MODEL_DIR = ZONEREADER_ROOT / "printnet"
+INKNET_MODEL_DIR = ZONEREADER_ROOT / "inknet"
 PATTERN_MODEL_DIR = ZONEREADER_ROOT / "pattern"
 
 TABLE_DIR = config.INPUTS_DIR / "zoning-2000"

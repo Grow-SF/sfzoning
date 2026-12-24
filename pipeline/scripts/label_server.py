@@ -14,17 +14,20 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
+import io
 import json
 import mimetypes
 import os
 import threading
 from datetime import datetime, timezone
+from functools import lru_cache
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import cv2
 import numpy as np
 from PIL import Image
 
@@ -35,7 +38,95 @@ PROPOSALS_DIR = QUEUE_DIR / "pattern_areas" / "proposals"
 SAVE_DIR = config.INPUTS_DIR / "hand-labels-training"
 AREAS_DIR = SAVE_DIR / "pattern_areas"
 LOCK = threading.Lock()
+SHEET_LOCK = threading.Lock()
 AUTH_TOKEN = ""
+
+from collections import OrderedDict
+import math
+
+_AUDIT_CACHE_LOCK = threading.Lock()
+_AUDIT_CASES_MTIME: float = 0.0
+_AUDIT_CASES_BY_ID: dict[str, dict] = {}
+_AUDIT_CROP_CACHE: OrderedDict[tuple[str, float], bytes] = OrderedDict()
+
+
+@lru_cache(maxsize=6)
+def _load_sheet_ink(series: str, sheet: str):
+    from sfzmaps.zonereader.codenet import data as data_mod
+    return data_mod.load_ink_and_transform(series, sheet)
+
+
+def _get_audit_case(cid: str) -> dict | None:
+    global _AUDIT_CASES_MTIME, _AUDIT_CASES_BY_ID
+    cf = QUEUE_DIR / "cases_ocr_audit.json"
+    if not cf.is_file():
+        return None
+    mt = cf.stat().st_mtime
+    with _AUDIT_CACHE_LOCK:
+        if mt != _AUDIT_CASES_MTIME or not _AUDIT_CASES_BY_ID:
+            items = json.loads(cf.read_text())
+            _AUDIT_CASES_BY_ID = {str(x["id"]): x for x in items}
+            _AUDIT_CASES_MTIME = mt
+        return _AUDIT_CASES_BY_ID.get(cid)
+
+
+def _render_audit_crop_png(cid: str, zoom: float) -> bytes | None:
+    zf = float(zoom)
+    if not math.isfinite(zf):
+        return None
+    zoom = round(max(1.0, min(4.0, zf)), 2)
+    key = (cid, zoom)
+    with _AUDIT_CACHE_LOCK:
+        cached = _AUDIT_CROP_CACHE.get(key)
+        if cached is not None:
+            _AUDIT_CROP_CACHE.move_to_end(key)
+            return cached
+    c = _get_audit_case(cid)
+    if c is None:
+        return None
+    crop_px = int(c.get("crop_px", 512))
+    fpp = float(c.get("ft_per_px", 1.25)) * zoom
+    wx = float(c["orig_wx"])
+    wy = float(c["orig_wy"])
+    with SHEET_LOCK:
+        ink_u8, _, tr = _load_sheet_ink(str(c["series"]), str(c["sheet"]))
+        h, w = ink_u8.shape
+        half = (crop_px - 1) * 0.5 * fpp
+        world_pts = np.array([
+            [wx - half, wy + half],
+            [wx + half, wy + half],
+            [wx - half, wy - half],
+            [wx + half, wy - half],
+        ], dtype=np.float64)
+        px_pts = np.asarray(tr.to_pixel(world_pts), dtype=np.float64)
+        if not np.all(np.isfinite(px_pts)):
+            paper = np.full((crop_px, crop_px), 255, dtype=np.uint8)
+        else:
+            x0 = max(0, int(np.floor(px_pts[:, 0].min())) - 4)
+            y0 = max(0, int(np.floor(px_pts[:, 1].min())) - 4)
+            x1 = min(w, int(np.ceil(px_pts[:, 0].max())) + 5)
+            y1 = min(h, int(np.ceil(px_pts[:, 1].max())) + 5)
+            if x1 <= x0 or y1 <= y0:
+                paper = np.full((crop_px, crop_px), 255, dtype=np.uint8)
+            else:
+                sub = ink_u8[y0:y1, x0:x1]
+                src_pts = (px_pts[:3] - np.array([x0, y0], dtype=np.float64)).astype(np.float32)
+                dst_pts = np.array([[0.0, 0.0], [crop_px - 1.0, 0.0], [0.0, crop_px - 1.0]], dtype=np.float32)
+                M = cv2.getAffineTransform(src_pts, dst_pts)
+                warped_ink = cv2.warpAffine(
+                    sub, M, (crop_px, crop_px), flags=cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_CONSTANT, borderValue=0,
+                )
+                paper = (255 - warped_ink).astype(np.uint8)
+    buf = io.BytesIO()
+    Image.fromarray(paper, mode="L").save(buf, format="PNG")
+    raw = buf.getvalue()
+    with _AUDIT_CACHE_LOCK:
+        _AUDIT_CROP_CACHE[key] = raw
+        _AUDIT_CROP_CACHE.move_to_end(key)
+        while len(_AUDIT_CROP_CACHE) > 200:
+            _AUDIT_CROP_CACHE.popitem(last=False)
+    return raw
 
 AREA_CLASSES = ["1R", "2R", "C", "LI", "HI", "U"]
 
@@ -49,6 +140,13 @@ SCHEMAS = {
         "code_crops.csv",
         ["id", "series", "sheet", "wx", "wy", "page_x", "page_y", "quarter", "print_idx",
          "is_height", "code", "rot_deg", "status", "at"],
+    ),
+    "ocr_audit": (
+        "ocr_training_boxes.csv",
+        ["id", "series", "sheet", "quarter", "source", "is_height",
+         "orig_wx", "orig_wy", "orig_code",
+         "cx_ft", "cy_ft", "w_ft", "h_ft", "angle_deg",
+         "code", "stacked", "status", "at"],
     ),
 }
 
@@ -241,6 +339,7 @@ INDEX_HTML = r"""<!doctype html>
   <button class="tab active" data-q="areas" onclick="switchQueue('areas')">1. Pattern Areas <span id="cnt-areas"></span></button>
   <button class="tab" data-q="leaders" onclick="switchQueue('leaders')">2. Leader Arrows <span id="cnt-leaders"></span></button>
   <button class="tab" data-q="codes" onclick="switchQueue('codes')">3. Printed Codes <span id="cnt-codes"></span></button>
+  <button class="tab" data-q="ocr_audit" onclick="switchQueue('ocr_audit')">4. OCR Audit & Boxes <span id="cnt-ocr_audit"></span></button>
   <div class="pill">Saved immediately to <b>pipeline/inputs/hand-labels-training/</b></div>
 </header>
 <main>
@@ -271,11 +370,20 @@ const AREA_CLASSES = [
 
 const STATE = {
   queue: "areas",
-  cases: { areas: [], leaders: [], codes: [] },
-  answers: { areas: {}, leaders: {}, codes: {} },
-  idx: { areas: 0, leaders: 0, codes: 0 },
+  cases: { areas: [], leaders: [], codes: [], ocr_audit: [] },
+  answers: { areas: {}, leaders: {}, codes: {}, ocr_audit: {} },
+  idx: { areas: 0, leaders: 0, codes: 0, ocr_audit: 0 },
   showOverlay: true,
   rotDeg: 0,
+  // Tab 4: OCR Training Data Audit & Oriented Bounding-Box Editor state
+  auditFilter: { view: "suspects", series: "all", source: "all", search: "" },
+  auditBox: null,       // { cx, cy, w, h, angleDeg } in 512x512 crop pixel coordinates
+  auditHasBox: false,
+  auditImg: null,
+  auditLoadedId: null,
+  auditZoom: 1,         // 1 = 640 ft crop, 2 = 1280 ft zoomed-out crop
+  auditLoading: false,
+  auditDrag: null,      // { mode: "draw"|"move"|"corner"|"rotate", ... }
   // Clean zero-heuristic area painter state
   areaClass: 0,
   areaTool: "rect",    // "rect" (click-drag straight rectangle), "polygon", or "brush"
@@ -314,14 +422,14 @@ async function init() {
   const data = await res.json();
   STATE.cases = data.cases;
   STATE.answers = data.answers;
-  for (const q of ["areas", "leaders", "codes"]) {
-    const first = STATE.cases[q].findIndex(c => !STATE.answers[q][c.id]);
+  for (const q of ["areas", "leaders", "codes", "ocr_audit"]) {
+    const first = (STATE.cases[q] || []).findIndex(c => !(STATE.answers[q] || {})[c.id]);
     STATE.idx[q] = first >= 0 ? first : 0;
   }
   updateHeaderCounts();
   const params = new URLSearchParams(window.location.search);
   const startTab = params.get("tab");
-  if (startTab && ["areas", "leaders", "codes"].includes(startTab)) {
+  if (startTab && ["areas", "leaders", "codes", "ocr_audit"].includes(startTab)) {
     switchQueue(startTab);
   } else {
     render();
@@ -329,11 +437,36 @@ async function init() {
 }
 
 function updateHeaderCounts() {
-  for (const q of ["areas", "leaders", "codes"]) {
-    const done = Object.keys(STATE.answers[q]).length;
-    const tot = STATE.cases[q].length;
-    document.getElementById("cnt-" + q).textContent = `(${done}/${tot})`;
+  for (const q of ["areas", "leaders", "codes", "ocr_audit"]) {
+    const done = Object.keys(STATE.answers[q] || {}).length;
+    const tot = (STATE.cases[q] || []).length;
+    const el = document.getElementById("cnt-" + q);
+    if (el) el.textContent = `(${done}/${tot})`;
   }
+}
+
+function activeList(q) {
+  if (q !== "ocr_audit") return STATE.cases[q] || [];
+  const f = STATE.auditFilter;
+  const ans = STATE.answers.ocr_audit || {};
+  const srch = (f.search || "").trim().toUpperCase();
+  return (STATE.cases.ocr_audit || []).filter(c => {
+    const a = ans[c.id];
+    if (f.view === "suspects" && !c.suspect) return false;
+    if (f.view === "unreviewed" && a) return false;
+    if (f.view === "ok" && (!a || a.status !== "ok")) return false;
+    if (f.view === "not_a_code" && (!a || a.status !== "not_a_code")) return false;
+    if (f.view === "drop" && (!a || a.status !== "drop")) return false;
+    if (f.series !== "all" && c.series !== f.series) return false;
+    if (f.source !== "all" && c.source !== f.source) return false;
+    if (srch) {
+      const codeMatch = (c.orig_code || "").toUpperCase().includes(srch)
+        || (c.model_code || "").toUpperCase().includes(srch)
+        || (a && (a.code || "").toUpperCase().includes(srch));
+      if (!codeMatch) return false;
+    }
+    return true;
+  });
 }
 
 function switchQueue(q) {
@@ -342,6 +475,7 @@ function switchQueue(q) {
   STATE.polyPts = [];
   STATE.rectStart = null;
   STATE.loadedTileId = null;
+  STATE.auditLoadedId = null;
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.q === q));
   document.getElementById("btn-rot").style.display = q === "codes" ? "" : "none";
   render();
@@ -351,6 +485,7 @@ function toggleOverlay() {
   STATE.showOverlay = !STATE.showOverlay;
   document.getElementById("btn-outline").innerHTML = `<kbd>O</kbd> Overlay: ${STATE.showOverlay ? "ON" : "OFF"}`;
   if (STATE.queue === "areas") drawAreaCanvas();
+  else if (STATE.queue === "ocr_audit") drawAuditCanvas();
   else render();
 }
 
@@ -361,25 +496,26 @@ function rotateCode(delta) {
 
 function goPrev() {
   const q = STATE.queue;
-  if (STATE.idx[q] > 0) { STATE.idx[q]--; STATE.rotDeg = 0; STATE.polyPts = []; STATE.rectStart = null; STATE.loadedTileId = null; render(); }
+  if (STATE.idx[q] > 0) { STATE.idx[q]--; STATE.rotDeg = 0; STATE.polyPts = []; STATE.rectStart = null; STATE.loadedTileId = null; STATE.auditLoadedId = null; render(); }
 }
 
 function goNext() {
   const q = STATE.queue;
-  if (STATE.idx[q] + 1 < STATE.cases[q].length) { STATE.idx[q]++; STATE.rotDeg = 0; STATE.polyPts = []; STATE.rectStart = null; STATE.loadedTileId = null; render(); }
+  const arr = activeList(q);
+  if (STATE.idx[q] + 1 < arr.length) { STATE.idx[q]++; STATE.rotDeg = 0; STATE.polyPts = []; STATE.rectStart = null; STATE.loadedTileId = null; STATE.auditLoadedId = null; render(); }
 }
 
 function jumpNextUnlabeled() {
   const q = STATE.queue;
-  const arr = STATE.cases[q];
-  const ans = STATE.answers[q];
+  const arr = activeList(q);
+  const ans = STATE.answers[q] || {};
   for (let i = STATE.idx[q] + 1; i < arr.length; i++) {
-    if (!ans[arr[i].id]) { STATE.idx[q] = i; STATE.rotDeg = 0; STATE.polyPts = []; STATE.rectStart = null; STATE.loadedTileId = null; render(); return; }
+    if (!ans[arr[i].id]) { STATE.idx[q] = i; STATE.rotDeg = 0; STATE.polyPts = []; STATE.rectStart = null; STATE.loadedTileId = null; STATE.auditLoadedId = null; render(); return; }
   }
   for (let i = 0; i <= STATE.idx[q]; i++) {
-    if (!ans[arr[i].id]) { STATE.idx[q] = i; STATE.rotDeg = 0; STATE.polyPts = []; STATE.rectStart = null; STATE.loadedTileId = null; render(); return; }
+    if (!ans[arr[i].id]) { STATE.idx[q] = i; STATE.rotDeg = 0; STATE.polyPts = []; STATE.rectStart = null; STATE.loadedTileId = null; STATE.auditLoadedId = null; render(); return; }
   }
-  flash("All items in this queue are labeled!");
+  flash("All items in this view are reviewed!");
 }
 
 function advanceAfterSave() {
@@ -401,8 +537,18 @@ async function saveRow(q, row, labelMsg) {
 
 function render() {
   const q = STATE.queue;
-  const arr = STATE.cases[q];
+  const arr = activeList(q);
   const el = document.getElementById("content");
+  if (q === "ocr_audit") {
+    if (STATE.idx[q] >= arr.length) STATE.idx[q] = Math.max(0, arr.length - 1);
+    const done = Object.keys(STATE.answers.ocr_audit || {}).length;
+    const totAll = (STATE.cases.ocr_audit || []).length;
+    document.getElementById("progress-text").textContent = arr.length
+      ? `View ${STATE.idx[q] + 1} / ${arr.length}  ·  Audited ${done} / ${totAll}`
+      : `0 matching items  ·  Audited ${done} / ${totAll}`;
+    renderOcrAudit(el, arr[STATE.idx[q]] || null, arr.length);
+    return;
+  }
   if (!arr.length) { el.innerHTML = "<p>No cases in queue yet.</p>"; return; }
   const i = STATE.idx[q];
   const c = arr[i];
@@ -1094,6 +1240,506 @@ async function pickCodeStatus(status) {
 }
 
 // =========================================================================
+// TAB 4: OCR TRAINING DATA AUDIT & ORIENTED BOUNDING-BOX + CENTER EDITOR
+// =========================================================================
+const AUDIT_PX = 512;
+
+function auditFilterBarHtml() {
+  const all = STATE.cases.ocr_audit || [];
+  const f = STATE.auditFilter;
+  const seriesList = [...new Set(all.map(x => x.series))].sort();
+  const sourceList = [...new Set(all.map(x => x.source))].sort();
+  const selStyle = "padding:6px 8px;border-radius:5px;border:1px solid #3d4656;background:#0f172a;color:#e6ebf5;font-size:13px;";
+  return `
+    <div class="toolbar" style="margin-bottom:10px;gap:8px">
+      <select style="${selStyle}" onchange="setAuditFilter('view', this.value)">
+        <option value="suspects" ${f.view==="suspects"?"selected":""}>Suspects (disagreements)</option>
+        <option value="unreviewed" ${f.view==="unreviewed"?"selected":""}>Unreviewed only</option>
+        <option value="all" ${f.view==="all"?"selected":""}>All training items</option>
+        <option value="ok" ${f.view==="ok"?"selected":""}>Reviewed OK</option>
+        <option value="not_a_code" ${f.view==="not_a_code"?"selected":""}>Marked Not a Code</option>
+        <option value="drop" ${f.view==="drop"?"selected":""}>Dropped</option>
+      </select>
+      <select style="${selStyle}" onchange="setAuditFilter('series', this.value)">
+        <option value="all">All series</option>
+        ${seriesList.map(s => `<option value="${s}" ${f.series===s?"selected":""}>${s}</option>`).join("")}
+      </select>
+      <select style="${selStyle}" onchange="setAuditFilter('source', this.value)">
+        <option value="all">All sources</option>
+        ${sourceList.map(s => `<option value="${s}" ${f.source===s?"selected":""}>${s}</option>`).join("")}
+      </select>
+      <input type="text" placeholder="Filter code (e.g. P, 350-S)…" value="${f.search}"
+             style="${selStyle};width:185px"
+             oninput="setAuditFilter('search', this.value)">
+    </div>
+  `;
+}
+
+function setAuditFilter(key, val) {
+  STATE.auditFilter[key] = val;
+  STATE.idx.ocr_audit = 0;
+  STATE.auditLoadedId = null;
+  render();
+}
+
+function auditFpp(c) {
+  return (c.ft_per_px || 1.25) * (STATE.auditZoom || 1);
+}
+
+function loadAuditImage(c) {
+  const reqId = c.id;
+  const reqZoom = STATE.auditZoom || 1;
+  STATE.auditLoading = true;
+  drawAuditCanvas();
+  const img = new Image();
+  img.onload = () => {
+    if (STATE.auditLoadedId !== reqId || STATE.auditZoom !== reqZoom) return;
+    STATE.auditImg = img;
+    STATE.auditLoading = false;
+    drawAuditCanvas();
+  };
+  img.onerror = () => {
+    if (STATE.auditLoadedId !== reqId || STATE.auditZoom !== reqZoom) return;
+    STATE.auditLoading = false;
+    flash("Failed to load crop image");
+    drawAuditCanvas();
+  };
+  img.src = reqZoom === 1
+    ? ("/img/" + c.img)
+    : ("/api/audit_crop/" + encodeURIComponent(c.id) + "?zoom=" + reqZoom);
+}
+
+function toggleAuditZoom() {
+  const arr = activeList("ocr_audit");
+  const c = arr[STATE.idx.ocr_audit];
+  if (!c) return;
+  const half = (AUDIT_PX - 1) * 0.5;
+  const oldFpp = auditFpp(c);
+  STATE.auditZoom = STATE.auditZoom === 1 ? 2 : 1;
+  const newFpp = auditFpp(c);
+  if (STATE.auditBox) {
+    const b = STATE.auditBox;
+    const dxFt = (b.cx - half) * oldFpp;
+    const dyFt = (half - b.cy) * oldFpp;
+    const wFt = b.w * oldFpp;
+    const hFt = b.h * oldFpp;
+    b.cx = half + dxFt / newFpp;
+    b.cy = half - dyFt / newFpp;
+    b.w = Math.max(8, wFt / newFpp);
+    b.h = Math.max(6, hFt / newFpp);
+  }
+  const btn = document.getElementById("btn-audit-zoom");
+  if (btn) {
+    btn.classList.toggle("active-tool", STATE.auditZoom > 1);
+    btn.innerHTML = STATE.auditZoom > 1
+      ? `Zoom In (1×) (<kbd>Z</kbd>)`
+      : `Zoom Out (2×) (<kbd>Z</kbd>)`;
+  }
+  loadAuditImage(c);
+}
+
+function initAuditBoxForCase(c, cur) {
+  const half = (c.crop_px - 1) * 0.5;
+  STATE.auditZoom = 1;
+  const baseFpp = c.ft_per_px || 1.25;
+  if (cur && cur.status === "ok" && cur.w_ft && cur.h_ft) {
+    // Auto-select 2x zoom if a previously saved box extends past the 1x frame
+    const cx1 = half + (parseFloat(cur.cx_ft) - c.orig_wx) / baseFpp;
+    const cy1 = half - (parseFloat(cur.cy_ft) - c.orig_wy) / baseFpp;
+    const hw1 = Math.max(12, parseFloat(cur.w_ft) / baseFpp) * 0.5;
+    const hh1 = Math.max(10, parseFloat(cur.h_ft) / baseFpp) * 0.5;
+    if (cx1 - hw1 < 6 || cx1 + hw1 > c.crop_px - 6 || cy1 - hh1 < 6 || cy1 + hh1 > c.crop_px - 6) {
+      STATE.auditZoom = 2;
+    }
+    const fpp = auditFpp(c);
+    const cx = half + (parseFloat(cur.cx_ft) - c.orig_wx) / fpp;
+    const cy = half - (parseFloat(cur.cy_ft) - c.orig_wy) / fpp;
+    STATE.auditBox = {
+      cx, cy,
+      w: Math.max(10, parseFloat(cur.w_ft) / fpp),
+      h: Math.max(8, parseFloat(cur.h_ft) / fpp),
+      angleDeg: parseFloat(cur.angle_deg) || 0,
+    };
+    STATE.auditHasBox = true;
+  } else if (c.orig_is_code === 1) {
+    // Starter box centered on orig point so user can drag corners/center or redraw anywhere
+    STATE.auditBox = { cx: half, cy: half, w: 110, h: 52, angleDeg: c.orig_rot_deg || 0 };
+    STATE.auditHasBox = true;
+  } else {
+    STATE.auditBox = { cx: half, cy: half, w: 96, h: 48, angleDeg: 0 };
+    STATE.auditHasBox = false;
+  }
+}
+
+function renderOcrAudit(el, c, totalInView) {
+  if (!c) {
+    el.innerHTML = auditFilterBarHtml() + `<p style="color:#94a3b8">No training items match the current filter.</p>`;
+    return;
+  }
+  const cur = (STATE.answers.ocr_audit || {})[c.id] || null;
+  if (STATE.auditLoadedId !== c.id) {
+    STATE.auditLoadedId = c.id;
+    initAuditBoxForCase(c, cur);
+    STATE.auditImg = null;
+    loadAuditImage(c);
+  }
+
+  const origLabel = c.orig_is_code === 1 ? (c.orig_code || "(empty)") : "NOT_A_CODE";
+  const curText = cur ? `${cur.status.toUpperCase()}${cur.code ? ": " + cur.code : ""}` : "unreviewed";
+  const curColor = !cur ? "#fbbf24" : (cur.status === "ok" ? "#4ade80" : "#f87171");
+  const modelDis = c.suspect ? "#f87171" : "#4ade80";
+  const initCode = cur ? (cur.code || "") : (c.orig_code || "");
+  const isStacked = cur ? (cur.stacked === "1") : false;
+  const presets = [-45, -37, -9, -7.5, 0, 37, 45, 90];
+  const curAng = STATE.auditBox ? STATE.auditBox.angleDeg : 0;
+
+  el.innerHTML = `
+    ${auditFilterBarHtml()}
+    <div class="stage">
+      <div class="canvas-box" style="width:min(100%, 560px);aspect-ratio:1/1;border-radius:6px;touch-action:none;">
+        <canvas id="audit-canvas" width="${AUDIT_PX}" height="${AUDIT_PX}"
+                style="width:100%;height:100%;cursor:crosshair;touch-action:none;"></canvas>
+      </div>
+      <div class="side">
+        <p class="meta-line">
+          <b>Series:</b> ${c.series} (${c.is_height ? "HEIGHT" : "ZONING"}) · <b>Quarter:</b> ${c.quarter.toUpperCase()}<br>
+          <b>Source:</b> <code>${c.source}</code> · <b>Sheet:</b> ${c.sheet}<br>
+          <b>Stored label:</b> <span style="color:#93c5fd;font-weight:700">${origLabel}</span>
+          &nbsp;·&nbsp; <b>Model read:</b> <span style="color:${modelDis};font-weight:700">${c.model_p_not >= 0.5 ? "NON-CODE" : c.model_code} (${Math.round(c.model_prob*100)}%)</span><br>
+          <b>Audit status:</b> <span style="color:${curColor};font-weight:700">${curText}</span>
+        </p>
+        <div id="audit-geom-readout" style="font-family:ui-monospace,monospace;font-size:12px;color:#94a3b8;margin-bottom:8px;"></div>
+        <div class="row-controls">
+          <span style="font-size:12px;color:#94a3b8">Angle:</span>
+          ${presets.map(a => `<button type="button" class="btn ${Math.abs(curAng-a)<=0.6?'active-tool':''}" onclick="setAuditAngle(${a})">${a > 0 ? '+'+a : a}°</button>`).join("")}
+          <button type="button" class="btn" onclick="nudgeAuditAngle(-5)">Q -5°</button>
+          <button type="button" class="btn" onclick="nudgeAuditAngle(5)">E +5°</button>
+        </div>
+        <form onsubmit="submitAuditOk(event)">
+          <input id="audit-code-in" class="code-input" autocomplete="off" autocorrect="off" autocapitalize="characters" enterkeyhint="next" spellcheck="false"
+                 placeholder="Type true code (e.g. 350-S, 40-X/85-B, RH-1)…"
+                 value="${initCode}">
+          <div class="row-controls" style="margin-top:8px">
+            <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
+              <input type="checkbox" id="audit-stacked" ${isStacked ? "checked" : ""}> Stacked 2-line code (e.g. 350- / S)
+            </label>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+            <button type="submit" class="btn ok" style="flex:2">Save Box + Code (<kbd>Enter</kbd>)</button>
+            <button type="button" class="btn danger" onclick="saveAuditStatus('not_a_code')">Not a Code (<kbd>=</kbd>)</button>
+            <button type="button" class="btn" style="background:#475569;border-color:#94a3b8" onclick="saveAuditStatus('drop')">Drop (<kbd>\`</kbd>)</button>
+          </div>
+        </form>
+        <div class="row-controls" style="margin-top:10px">
+          <button type="button" id="btn-audit-zoom" class="btn ${STATE.auditZoom > 1 ? 'active-tool' : ''}" onclick="toggleAuditZoom()">${STATE.auditZoom > 1 ? 'Zoom In (1×)' : 'Zoom Out (2×)'} (<kbd>Z</kbd>)</button>
+          ${c.model_code && c.model_p_not < 0.5 ? `<button type="button" class="btn" onclick="useAuditCode('${c.model_code}')">Use Model: ${c.model_code}</button>` : ""}
+          ${c.orig_code ? `<button type="button" class="btn" onclick="useAuditCode('${c.orig_code}')">Use Stored: ${c.orig_code}</button>` : ""}
+          <button type="button" class="btn" onclick="resetAuditBox()">Reset Box</button>
+        </div>
+        <div class="status-banner">
+          <b>Controls:</b> Drag anywhere on canvas to draw a fresh box. Drag the <b>red center dot</b> to move, any <b>blue corner</b> to resize, or the <b>green top handle</b> (or angle buttons / <kbd>Q</kbd>/<kbd>E</kbd>) to rotate.<br>
+          Faint dashed crosshair = original stored point. Bright red crosshair = saved exact center point.
+        </div>
+      </div>
+    </div>
+  `;
+  bindAuditCanvas(c);
+  drawAuditCanvas();
+  if (window.innerWidth > 720) {
+    setTimeout(() => { const inp = document.getElementById("audit-code-in"); if (inp) { inp.focus(); inp.select(); } }, 20);
+  }
+}
+
+function useAuditCode(txt) {
+  const inp = document.getElementById("audit-code-in");
+  if (inp) { inp.value = txt; inp.focus(); }
+}
+
+function setAuditAngle(deg) {
+  if (!STATE.auditBox) return;
+  STATE.auditBox.angleDeg = deg;
+  STATE.auditHasBox = true;
+  drawAuditCanvas();
+}
+
+function nudgeAuditAngle(delta) {
+  if (!STATE.auditBox) return;
+  STATE.auditBox.angleDeg = ((STATE.auditBox.angleDeg + delta + 180) % 360) - 180;
+  STATE.auditHasBox = true;
+  drawAuditCanvas();
+}
+
+function resetAuditBox() {
+  const arr = activeList("ocr_audit");
+  const c = arr[STATE.idx.ocr_audit];
+  if (!c) return;
+  const half = (c.crop_px - 1) * 0.5;
+  const fpp = auditFpp(c);
+  STATE.auditBox = { cx: half, cy: half, w: 138 / fpp, h: 65 / fpp, angleDeg: 0 };
+  STATE.auditHasBox = true;
+  drawAuditCanvas();
+}
+
+function auditBoxCorners(box) {
+  const rad = (box.angleDeg * Math.PI) / 180.0;
+  const ca = Math.cos(rad), sa = Math.sin(rad);
+  const hw = box.w * 0.5, hh = box.h * 0.5;
+  const locals = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
+  return locals.map(([lx, ly]) => ({
+    x: box.cx + lx * ca - ly * sa,
+    y: box.cy + lx * sa + ly * ca,
+  }));
+}
+
+function auditRotateHandle(box) {
+  const rad = (box.angleDeg * Math.PI) / 180.0;
+  const ca = Math.cos(rad), sa = Math.sin(rad);
+  const dist = box.h * 0.5 + 26;
+  return { x: box.cx + dist * sa, y: box.cy - dist * ca };
+}
+
+function drawAuditCanvas() {
+  const cv = document.getElementById("audit-canvas");
+  if (!cv) return;
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, AUDIT_PX, AUDIT_PX);
+  if (STATE.auditImg) {
+    ctx.drawImage(STATE.auditImg, 0, 0, AUDIT_PX, AUDIT_PX);
+  } else {
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(0, 0, AUDIT_PX, AUDIT_PX);
+  }
+  const arr = activeList("ocr_audit");
+  const c = arr[STATE.idx.ocr_audit];
+  if (!c) return;
+
+  // Faint dashed original center crosshair
+  if (STATE.showOverlay) {
+    const mid = (AUDIT_PX - 1) * 0.5;
+    ctx.save();
+    ctx.strokeStyle = "rgba(100,116,139,0.7)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(mid - 18, mid); ctx.lineTo(mid + 18, mid);
+    ctx.moveTo(mid, mid - 18); ctx.lineTo(mid, mid + 18);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (STATE.auditLoading) {
+    ctx.save();
+    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+    ctx.fillRect(10, 10, 142, 26);
+    ctx.fillStyle = "#e6ebf5";
+    ctx.font = "600 12px -apple-system, system-ui, sans-serif";
+    ctx.fillText(`Loading ${STATE.auditZoom}× view…`, 20, 27);
+    ctx.restore();
+  }
+
+  const b = STATE.auditBox;
+  const ro = document.getElementById("audit-geom-readout");
+  if (b && STATE.auditHasBox && STATE.showOverlay) {
+    const pts = auditBoxCorners(b);
+    const rh = auditRotateHandle(b);
+    // Box fill + outline
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let k = 1; k < 4; k++) ctx.lineTo(pts[k].x, pts[k].y);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(37, 99, 235, 0.14)";
+    ctx.fill();
+    ctx.strokeStyle = "#2563eb";
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Reading-direction top edge highlight (brighter teal) + rotation lollipop
+    const topMidX = (pts[0].x + pts[1].x) * 0.5, topMidY = (pts[0].y + pts[1].y) * 0.5;
+    ctx.strokeStyle = "#16a34a";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(topMidX, topMidY);
+    ctx.lineTo(rh.x, rh.y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(rh.x, rh.y, 7, 0, Math.PI * 2);
+    ctx.fillStyle = "#22c55e";
+    ctx.fill();
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // 4 corner resize handles
+    for (const pt of pts) {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 6, 0, Math.PI * 2);
+      ctx.fillStyle = "#fff";
+      ctx.fill();
+      ctx.strokeStyle = "#2563eb";
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    }
+
+    // Exact center crosshair + red handle dot
+    ctx.strokeStyle = "#dc2626";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(b.cx - 12, b.cy); ctx.lineTo(b.cx + 12, b.cy);
+    ctx.moveTo(b.cx, b.cy - 12); ctx.lineTo(b.cx, b.cy + 12);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(b.cx, b.cy, 5, 0, Math.PI * 2);
+    ctx.fillStyle = "#ef4444";
+    ctx.fill();
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+
+    if (ro) {
+      const fpp = auditFpp(c);
+      const half = (AUDIT_PX - 1) * 0.5;
+      const dxFt = ((b.cx - half) * fpp).toFixed(1);
+      const dyFt = ((half - b.cy) * fpp).toFixed(1);
+      ro.textContent = `Box: ${(b.w * fpp).toFixed(0)} × ${(b.h * fpp).toFixed(0)} ft · Angle: ${b.angleDeg.toFixed(1)}° · Shift: (${dxFt}, ${dyFt}) ft · Zoom: ${STATE.auditZoom}× (${Math.round(AUDIT_PX * fpp)} ft)`;
+    }
+  } else if (ro) {
+    ro.textContent = "No bounding box (drag on image to draw one, or mark Not a Code / Drop)";
+  }
+}
+
+function bindAuditCanvas(c) {
+  const cv = document.getElementById("audit-canvas");
+  if (!cv) return;
+  const toPt = (ev) => {
+    const r = cv.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(AUDIT_PX - 1, ((ev.clientX - r.left) / r.width) * AUDIT_PX)),
+      y: Math.max(0, Math.min(AUDIT_PX - 1, ((ev.clientY - r.top) / r.height) * AUDIT_PX)),
+    };
+  };
+
+  cv.onpointerdown = (ev) => {
+    ev.preventDefault();
+    if (STATE.auditLoading) return;
+    cv.setPointerCapture(ev.pointerId);
+    const pt = toPt(ev);
+
+    const b = STATE.auditBox;
+    if (b && STATE.auditHasBox) {
+      const rh = auditRotateHandle(b);
+      if (Math.hypot(pt.x - rh.x, pt.y - rh.y) <= 16) {
+        STATE.auditDrag = { mode: "rotate" };
+        return;
+      }
+      const corners = auditBoxCorners(b);
+      for (let k = 0; k < 4; k++) {
+        if (Math.hypot(pt.x - corners[k].x, pt.y - corners[k].y) <= 16) {
+          const opp = corners[(k + 2) % 4];
+          STATE.auditDrag = { mode: "corner", oppX: opp.x, oppY: opp.y, angleDeg: b.angleDeg };
+          return;
+        }
+      }
+      if (Math.hypot(pt.x - b.cx, pt.y - b.cy) <= 18) {
+        STATE.auditDrag = { mode: "move", dx: b.cx - pt.x, dy: b.cy - pt.y };
+        return;
+      }
+    }
+    // Draw a brand-new bounding box starting from drag point (keeping current angle or 0 deg)
+    const ang = (b && STATE.auditHasBox) ? b.angleDeg : 0;
+    STATE.auditBox = { cx: pt.x, cy: pt.y, w: 4, h: 4, angleDeg: ang };
+    STATE.auditHasBox = true;
+    STATE.auditDrag = { mode: "corner", oppX: pt.x, oppY: pt.y, angleDeg: ang };
+    drawAuditCanvas();
+  };
+
+  cv.onpointermove = (ev) => {
+    if (STATE.auditLoading || !STATE.auditDrag || !STATE.auditBox) return;
+    ev.preventDefault();
+    const pt = toPt(ev);
+    const d = STATE.auditDrag;
+
+    const b = STATE.auditBox;
+    if (d.mode === "move") {
+      b.cx = pt.x + d.dx;
+      b.cy = pt.y + d.dy;
+    } else if (d.mode === "rotate") {
+      // Handle sits along local -Y axis: atan2(pt.x - cx, -(pt.y - cy)) gives clockwise angleDeg
+      let deg = (Math.atan2(pt.x - b.cx, -(pt.y - b.cy)) * 180.0) / Math.PI;
+      b.angleDeg = Math.round(deg * 2) / 2;
+    } else if (d.mode === "corner") {
+      // Opposite corner pinned at (oppX, oppY); project diagonal onto rotated axes
+      const rad = (d.angleDeg * Math.PI) / 180.0;
+      const ca = Math.cos(rad), sa = Math.sin(rad);
+      const vx = pt.x - d.oppX, vy = pt.y - d.oppY;
+      const projW = Math.abs(vx * ca + vy * sa);
+      const projH = Math.abs(-vx * sa + vy * ca);
+      b.cx = (d.oppX + pt.x) * 0.5;
+      b.cy = (d.oppY + pt.y) * 0.5;
+      b.w = Math.max(6, projW);
+      b.h = Math.max(5, projH);
+    }
+    drawAuditCanvas();
+  };
+
+  cv.onpointerup = (ev) => {
+    if (!STATE.auditDrag) return;
+    try { cv.releasePointerCapture(ev.pointerId); } catch (_) {}
+    STATE.auditDrag = null;
+    drawAuditCanvas();
+  };
+}
+
+async function submitAuditOk(ev) {
+  ev.preventDefault();
+  const arr = activeList("ocr_audit");
+  const c = arr[STATE.idx.ocr_audit];
+  if (!c) return;
+  const code = (document.getElementById("audit-code-in").value || "").trim().toUpperCase();
+  if (!code) { flash("Enter a code or click Not a Code / Drop"); return; }
+  const fpp = auditFpp(c);
+  if (!STATE.auditBox || !STATE.auditHasBox || STATE.auditBox.w * fpp < 12 || STATE.auditBox.h * fpp < 10) {
+    flash("Draw a bounding box around the text first");
+    return;
+  }
+  const half = (AUDIT_PX - 1) * 0.5;
+  if (STATE.auditLoading) {
+    flash("Wait for zoom view to finish loading…");
+    return;
+  }
+
+  const b = STATE.auditBox;
+  const cxFt = c.orig_wx + (b.cx - half) * fpp;
+  const cyFt = c.orig_wy - (b.cy - half) * fpp;
+  const stacked = document.getElementById("audit-stacked")?.checked ? "1" : "0";
+  await saveRow("ocr_audit", {
+    id: c.id, series: c.series, sheet: c.sheet, quarter: c.quarter, source: c.source,
+    is_height: c.is_height ? "1" : "0",
+    orig_wx: c.orig_wx, orig_wy: c.orig_wy, orig_code: c.orig_code,
+    cx_ft: cxFt.toFixed(2), cy_ft: cyFt.toFixed(2),
+    w_ft: (b.w * fpp).toFixed(2), h_ft: (b.h * fpp).toFixed(2),
+    angle_deg: b.angleDeg.toFixed(1),
+    code, stacked, status: "ok",
+  }, `Saved ${code}`);
+  advanceAfterSave();
+}
+
+async function saveAuditStatus(status) {
+  const arr = activeList("ocr_audit");
+  const c = arr[STATE.idx.ocr_audit];
+  if (!c) return;
+  await saveRow("ocr_audit", {
+    id: c.id, series: c.series, sheet: c.sheet, quarter: c.quarter, source: c.source,
+    is_height: c.is_height ? "1" : "0",
+    orig_wx: c.orig_wx, orig_wy: c.orig_wy, orig_code: c.orig_code,
+    cx_ft: c.orig_wx, cy_ft: c.orig_wy, w_ft: "", h_ft: "", angle_deg: "",
+    code: "", stacked: "0", status,
+  }, status === "not_a_code" ? "Marked NOT A CODE" : "Dropped from training");
+  advanceAfterSave();
+}
+
+// =========================================================================
 // KEYBOARD SHORTCUTS
 // =========================================================================
 document.addEventListener("keydown", ev => {
@@ -1105,6 +1751,11 @@ document.addEventListener("keydown", ev => {
     } else {
       const val = ev.target.value || "";
       if (ev.key === "Escape") { ev.target.blur(); return; }
+      if (STATE.queue === "ocr_audit") {
+        if (ev.key === "=") { ev.preventDefault(); saveAuditStatus("not_a_code"); return; }
+        if (ev.key === "`") { ev.preventDefault(); saveAuditStatus("drop"); return; }
+        return;
+      }
       if (ev.key === "Tab") { ev.preventDefault(); rotateCode(90); return; }
       if (ev.key === "=") { ev.preventDefault(); pickCodeStatus("not_a_code"); return; }
       if (ev.key === "`") { ev.preventDefault(); pickCodeStatus("skip"); return; }
@@ -1149,6 +1800,12 @@ document.addEventListener("keydown", ev => {
     if (ev.key === "r" || ev.key === "R") { ev.preventDefault(); rotateCode(90); }
     else if (ev.key === "x" || ev.key === "X") { ev.preventDefault(); pickCodeStatus("not_a_code"); }
     else if (ev.key === "s" || ev.key === "S") { ev.preventDefault(); pickCodeStatus("skip"); }
+  } else if (STATE.queue === "ocr_audit") {
+    if (ev.key === "q" || ev.key === "Q") { ev.preventDefault(); nudgeAuditAngle(-5); }
+    else if (ev.key === "e" || ev.key === "E") { ev.preventDefault(); nudgeAuditAngle(5); }
+    else if (ev.key === "z" || ev.key === "Z") { ev.preventDefault(); toggleAuditZoom(); }
+    else if (ev.key === "=") { ev.preventDefault(); saveAuditStatus("not_a_code"); }
+    else if (ev.key === "`") { ev.preventDefault(); saveAuditStatus("drop"); }
   }
 });
 
@@ -1208,10 +1865,10 @@ class Handler(BaseHTTPRequestHandler):
             cases = {}
             cf_areas = QUEUE_DIR / "cases_pattern_areas.json"
             cases["areas"] = json.loads(cf_areas.read_text()) if cf_areas.is_file() else []
-            for q in ("leaders", "codes"):
+            for q in ("leaders", "codes", "ocr_audit"):
                 cf = QUEUE_DIR / f"cases_{q}.json"
                 cases[q] = json.loads(cf.read_text()) if cf.is_file() else []
-            answers = {q: _load_answers(q) for q in ("areas", "leaders", "codes")}
+            answers = {q: _load_answers(q) for q in ("areas", "leaders", "codes", "ocr_audit")}
             self._json({"cases": cases, "answers": answers})
             return
         if p.startswith("/api/area_mask/"):
@@ -1223,6 +1880,27 @@ class Handler(BaseHTTPRequestHandler):
                 "mask_b64": _load_area_mask_b64(tid),
                 "proposal_b64": _load_area_proposal_b64(tid),
             })
+            return
+        if p.startswith("/api/audit_crop/"):
+            cid = p[len("/api/audit_crop/"):].strip("/")
+            if "/" in cid or ".." in cid:
+                self.send_error(HTTPStatus.BAD_REQUEST)
+                return
+            qs = parse_qs(parsed.query)
+            try:
+                zoom = float((qs.get("zoom") or ["2"])[0])
+            except ValueError:
+                zoom = 2.0
+            raw = _render_audit_crop_png(cid, zoom)
+            if raw is None:
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
             return
         if p.startswith("/img/"):
             rel = p[len("/img/"):].lstrip("/")
