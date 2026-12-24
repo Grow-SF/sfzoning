@@ -60,16 +60,18 @@ def main(max_height: int = 45, max_zoning: int = 35) -> None:
 
     aud_csv = config.INPUTS_DIR / "hand-labels-training" / "ocr_training_boxes.csv"
     aud_pts: dict[tuple[str, str], list[tuple[float, float]]] = {}
+    aud_ids: set[str] = set()
     if aud_csv.is_file():
         adf = pd.read_csv(aud_csv)
+        aud_ids = {str(x) for x in adf["id"].dropna().tolist()}
         for _, r in adf.iterrows():
             wx_a = float(r["cx_ft"]) if pd.notna(r.get("cx_ft")) else float(r["orig_wx"])
             wy_a = float(r["cy_ft"]) if pd.notna(r.get("cy_ft")) else float(r["orig_wy"])
             aud_pts.setdefault((str(r["series"]), str(r["sheet"])), []).append((wx_a, wy_a))
 
     existing: list[dict] = json.loads(OUT_JSON.read_text()) if OUT_JSON.is_file() else []
-    # Strip any prior `hard_neg_batch3` entries before rebuilding cleanly
-    existing = [c for c in existing if c.get("source") != SOURCE_TAG]
+    # Preserve any already-audited `hard_neg_batch3` entries; strip only unreviewed ones before rebuilding
+    existing = [c for c in existing if c.get("source") != SOURCE_TAG or str(c.get("id")) in aud_ids]
     existing_ids = {str(c["id"]) for c in existing}
     # Also exclude points already present anywhere in the existing audit queue so we never duplicate unreviewed items
     for c in existing:
@@ -91,7 +93,8 @@ def main(max_height: int = 45, max_zoning: int = 35) -> None:
         pl = sc["p_leader"].astype(np.float32)
         keep_idx = np.flatnonzero((p_not < 0.50) & (pl < 0.50) & (tc != ""))
 
-        geoms = [Point(float(pr["x"].iloc[i]), float(pr["y"].iloc[i])).buffer(120.0) for i in keep_idx]
+        # 250 ft GT match radius catches street-centerline and park-edge codes without flagging real labels
+        geoms = [Point(float(pr["x"].iloc[i]), float(pr["y"].iloc[i])).buffer(250.0) for i in keep_idx]
         pts_buf = gpd.GeoDataFrame({"idx": keep_idx}, geometry=geoms, crs="EPSG:2227")
         joined = gpd.sjoin(pts_buf, gt[[col, "geometry"]], how="left", predicate="intersects")
         gt_by_idx: dict[int, set[str]] = {}
@@ -114,18 +117,25 @@ def main(max_height: int = 45, max_zoning: int = 35) -> None:
             pred = codes.canon_for_series(str(tc[i_int]), ser)
             if pred in gt_by_idx.get(i_int, set()):
                 continue
+            prob_v = float(tp[i_int])
+            pnot_v = float(p_not[i_int])
+            # Parks/plazas/waterfront lack parcel polygons in `april2000.geojson.gz`, so high-confidence
+            # `OS` / `P` prints there look "unmatched" even though they are genuine printed codes.
+            if pred in ("OS", "P") and prob_v >= 0.88 and pnot_v < 0.08:
+                continue
             wx = float(pr["x"].iloc[i_int])
             wy = float(pr["y"].iloc[i_int])
             sh = str(pr["sheet"].iloc[i_int])
             if any((wx - ax) ** 2 + (wy - ay) ** 2 <= 120.0 ** 2 for ax, ay in aud_pts.get((ser, sh), ())):
                 continue
             ofold = int(grid.ocr_fold_of(np.array([[wx, wy]]))[0])
-            # Prioritize confident blue false alarms (`OS`, `P`, etc.) so we hit the highest-leverage negatives first
-            prio_boost = 1.0 if pred in ("OS", "P", "NC-1", "WEST PORTAL AVENUE") else 0.0
-            score = prio_boost + float(tp[i_int]) * (1.0 - float(p_not[i_int]))
+            # Rank by highest uncertainty (`p_not + (1 - prob)`), plus boost for multi-word title-block
+            # hallucinations (e.g. `WEST PORTAL AVENUE` / `NORTH BEACH` with no GT within 250 ft).
+            multi_boost = 0.55 if (" " in pred or "-" in pred and len(pred) >= 8) else 0.0
+            score = pnot_v + (1.0 - prob_v) + multi_boost
             cands.append({
                 "series": ser, "sheet": sh, "wx": wx, "wy": wy, "fold": ofold,
-                "pred": pred, "prob": float(tp[i_int]), "p_not": float(p_not[i_int]),
+                "pred": pred, "prob": prob_v, "p_not": pnot_v,
                 "score": score, "is_height": "height" in ser,
             })
 
@@ -204,7 +214,7 @@ def main(max_height: int = 45, max_zoning: int = 35) -> None:
                 "suspect_score": round(8.0 + d["score"], 3),
             })
 
-    new_cases.sort(key=lambda d: (0 if d["is_height"] else 1, -d["suspect_score"], d["id"]))
+    new_cases.sort(key=lambda d: (-d["suspect_score"], d["id"]))
     merged = new_cases + existing
     tmp_j = OUT_JSON.with_name(f".{OUT_JSON.name}.{os.getpid()}.tmp")
     tmp_j.write_text(json.dumps(merged, indent=1) + "\n")
