@@ -363,67 +363,102 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 1996-2000-height_f716b98d35,1996-2000-height,1996-2000-height-p07,ne,human_codes,1,6006777.5,2106501.5,105-E,6006768.15,2106507.01,362.21,125.85,-5.0,105-E,0,ok,2026-12-24T17:37:08Z
 1996-2000-height_fddf6c4bf1,1996-2000-height,1996-2000-height-p08,ne,human_codes,1,6016411.3,2108673.7,OS,6016408.58,2108677.38,142.95,72.35,0.0,OS,0,ok,2026-12-22T20:04:41Z
 2000-digital-height_00b0102a5f,2000-digital-height,2000-digital-height-p05,nw,human_codes,1,5989541.3,2106494.5,105-A,5989551.41,2106500.93,429.81,128.24,-1.5,105-A,0,ok,2026-12-23T18:45:44Z
+2000-digital-height_01d8d42e37,2000-digital-height,2000-digital-height-p06,sw,hard_neg_batch3,1,5998854.52,2099002.35,OS,5998856.62,2099003.67,209.17,146.94,0.0,OS,0,ok,2026-12-24T21:52:45Z
+2000-digital-height_041f1451ca,2000-digital-height,2000-digital-height-p12,sw,hard_neg_batch3,1,5991811.2,2089543.6,105-K,5991811.2,2089543.6,,,,,0,not_a_code,2026-12-24T22:02:40Z
 2000-digital-height_080ebb5fc2,2000-digital-height,2000-digital-height-p01,ne,human_codes,1,6015395,2115253.1,105-R,6015432.27,2115234.90,261.92,85.17,-45.0,105-R,0,ok,2026-12-23T19:15:03Z
 2000-digital-height_0a2690793b,2000-digital-height,2000-digital-height-p08,ne,human_codes,1,6015053.4,2107007.5,HZ-6,6015050.92,2107012.11,165.92,56.53,-5.0,HZ-6,0,ok,2026-12-23T18:46:16Z
 2000-digital-height_0ad6c2c529,2000-digital-height,2000-digital-height-p07,ne,targeted_batch2,1,6007693.7,2108362.67,55-X,6007693.7,2108362.67,,,,,0,not_a_code,2026-12-23T18:09:19Z
 2000-digital-height_0bc6c76cc5,2000-digital-height,2000-digital-height-p02,ne,targeted_batch2,1,6004806.65,2117260.3,40-X,6004819.31,2117266.60,354.49,128.29,-7.5,40-X,0,ok,2026-12-23T18:25:49Z
+2000-digital-height_0c8a3c2cfe,2000-digital-height,2000-digital-height-p08,ne,hard_neg_batch3,1,6009063.14,2106627.34,84-X,6009063.14,2106627.34,,,,,0,not_a_code,2026-12-24T21:58:12Z
+2000-digital-height_0e20e4ff6b,2000-digital-height,2000-digital-height-p04,nw,hard_neg_batch3,1,5986063.1,2113561.67,OS,5986063.10,2113561.67,137.50,65.00,0.0,OS,0,ok,2026-12-24T21:48:53Z
 2000-digital-height_10e2ccaf79,2000-digital-height,2000-digital-height-p02,nw,targeted_batch2,1,6000114.47,2112895.47,55-X,6000114.07,2112895.54,138.56,52.32,-5.0,55-X,0,ok,2026-12-23T18:25:52Z
+2000-digital-height_11f97a5a04,2000-digital-height,2000-digital-height-p10,se,hard_neg_batch3,1,6010488.97,2099456.85,150-S,6010488.97,2099456.85,,,,,0,not_a_code,2026-12-24T22:02:42Z
+2000-digital-height_1463ab3394,2000-digital-height,2000-digital-height-p10,se,hard_neg_batch3,1,6013971.22,2099809.37,OS,6013971.22,2099809.37,,,,,0,not_a_code,2026-12-24T22:14:50Z
 2000-digital-height_190df7c89a,2000-digital-height,2000-digital-height-p08,ne,human_codes,1,6016087.4,2107673,HZ-5,6016089.74,2107679.72,160.34,57.27,-3.0,HZ-5,0,ok,2026-12-23T18:46:29Z
+2000-digital-height_1e19377a0b,2000-digital-height,2000-digital-height-p12,sw,hard_neg_batch3,1,5998571.56,2088030.7,100-G,5998571.56,2088030.7,,,,,0,not_a_code,2026-12-24T21:56:50Z
 2000-digital-height_1e1b83c9a2,2000-digital-height,2000-digital-height-p10,se,human_codes,1,6013968,2087184.9,140-H,6013967.06,2087187.21,240.26,68.79,0.0,140-H,0,ok,2026-12-23T18:46:33Z
 2000-digital-height_1f00e69479,2000-digital-height,2000-digital-height-p11,se,targeted_batch2,1,6006698.56,2094153.05,118-K,6006698.56,2094153.05,,,,,0,not_a_code,2026-12-23T18:09:52Z
 2000-digital-height_21f1494c74,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6009493.81,2112183.65,90-X,6009483.74,2112177.46,260.53,98.45,-45.0,90-X,0,ok,2026-12-23T18:26:02Z
 2000-digital-height_24212d47d9,2000-digital-height,2000-digital-height-p13,sw,targeted_batch2,1,5985323.61,2092617.86,OS,5985347.06,2092617.44,217.66,139.52,0.0,OS,0,ok,2026-12-23T18:10:05Z
+2000-digital-height_25cb9bcb07,2000-digital-height,2000-digital-height-p01,ne,hard_neg_batch3,1,6010695.69,2116402.08,80-130-T,6010710.61,2116409.58,278.16,63.18,-9.0,80-130-X,0,ok,2026-12-24T21:55:39Z
 2000-digital-height_267791db03,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6013261.87,2110896.83,65-X,6013258.09,2110899.66,238.55,78.93,-5.0,65-X,0,ok,2026-12-23T18:26:10Z
 2000-digital-height_27a435a8e5,2000-digital-height,2000-digital-height-p01,ne,human_codes,1,6011930.9,2117841,65-D-2,6011908.89,2117838.63,415.78,94.88,-5.5,65-D-2,0,ok,2026-12-23T18:46:44Z
+2000-digital-height_2850b581ea,2000-digital-height,2000-digital-height-p08,ne,hard_neg_batch3,1,6010307.2,2104278.4,40-I,6010307.2,2104278.4,,,,,0,not_a_code,2026-12-24T21:58:07Z
 2000-digital-height_28be25c70c,2000-digital-height,2000-digital-height-p01,ne,human_codes,1,6014634.4,2114565.2,250-R,6014598.80,2114556.15,268.81,82.18,-45.0,250-R,0,ok,2026-12-23T18:46:56Z
 2000-digital-height_28e253cbe4,2000-digital-height,2000-digital-height-p08,ne,human_codes,1,6015105.9,2108986,HZ-3,6015104.40,2108990.61,151.52,58.60,0.0,HZ-3,0,ok,2026-12-23T18:47:00Z
 2000-digital-height_29e17e86a9,2000-digital-height,2000-digital-height-p08,ne,targeted_batch2,1,6017061.95,2102842.8,40-X,6016994.71,2102840.99,414.80,136.31,-3.0,40-X,0,ok,2026-12-23T18:10:21Z
 2000-digital-height_2a587242e4,2000-digital-height,2000-digital-height-p06,nw,targeted_batch2,1,5996176.55,2106438.61,65-D,5996177.49,2106438.57,206.27,82.09,-5.0,65-D,0,ok,2026-12-23T18:26:19Z
 2000-digital-height_2be53caf43,2000-digital-height,2000-digital-height-p02,ne,human_codes,1,6002684.5,2115264.2,40-X,6002673.52,2115275.79,375.73,128.28,-7.5,40-X,0,ok,2026-12-23T18:47:08Z
 2000-digital-height_2e3fe003f7,2000-digital-height,2000-digital-height-p02,ne,human_codes,1,6006666.2,2110975,160-H,6006692.18,2110981.23,234.40,72.55,-7.0,160-H,0,ok,2026-12-22T20:49:59Z
+2000-digital-height_2eaf9f2cf5,2000-digital-height,2000-digital-height-p12,sw,hard_neg_batch3,1,5994173.51,2095621.85,110-X,5994173.51,2095621.85,,,,,0,not_a_code,2026-12-24T22:06:50Z
 2000-digital-height_2f3b9b50a4,2000-digital-height,2000-digital-height-p01,ne,human_codes,1,6015013.2,2115160.8,200-R,6015015.58,2115172.44,246.60,92.47,-45.0,200-R,0,ok,2026-12-23T18:47:21Z
 2000-digital-height_300496f50d,2000-digital-height,2000-digital-height-p07,ne,targeted_batch2,1,6000905.48,2107513.8,80-E,6000905.48,2107513.8,,,,,0,drop,2026-12-23T18:26:44Z
+2000-digital-height_317e9a672e,2000-digital-height,2000-digital-height-p12,sw,hard_neg_batch3,1,5995592.04,2096311.47,65-A,5995592.04,2096311.47,,,,,0,not_a_code,2026-12-24T22:03:33Z
 2000-digital-height_3222c38575,2000-digital-height,2000-digital-height-p06,sw,targeted_batch2,1,5993491.62,2098198.2,25-X,5993482.59,2098198.30,171.35,69.57,-3.0,26-X,0,ok,2026-12-23T18:26:55Z
 2000-digital-height_323877f736,2000-digital-height,2000-digital-height-p10,se,human_codes,1,6013672.8,2087183.3,100-G,6013666.13,2087190.70,234.40,75.34,0.0,100-G,0,ok,2026-12-23T18:47:23Z
 2000-digital-height_326782b2d3,2000-digital-height,2000-digital-height-p04,nw,targeted_batch2,1,5982952.96,2109100.5,OS,5982952.96,2109100.5,,,,,0,not_a_code,2026-12-23T18:12:09Z
+2000-digital-height_33b7526f2a,2000-digital-height,2000-digital-height-p03,nw,hard_neg_batch3,1,5998336.37,2115417.14,OS,5998336.37,2115417.14,137.50,65.00,0.0,OS,0,ok,2026-12-24T21:53:05Z
 2000-digital-height_344f61efd0,2000-digital-height,2000-digital-height-p08,ne,human_codes,1,6011202.1,2110358.1,105-K,6011184.83,2110343.40,231.61,192.54,0.0,105-K,1,ok,2026-12-22T20:04:17Z
 2000-digital-height_36cd751549,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6015241.75,2114379.72,84-X,6015229.99,2114366.34,270.63,84.06,-42.0,84-X,0,ok,2026-12-23T18:27:11Z
+2000-digital-height_38cc82abe8,2000-digital-height,2000-digital-height-p09,se,hard_neg_batch3,1,6019274.74,2099594.69,OS,6019274.74,2099594.69,,,,,0,not_a_code,2026-12-24T22:07:50Z
 2000-digital-height_39857a11d1,2000-digital-height,2000-digital-height-p07,ne,human_codes,1,6007196.3,2109886.1,120-F,6007187.04,2109892.42,251.10,77.51,-5.0,120-F,0,ok,2026-12-23T18:47:32Z
 2000-digital-height_39f226fd83,2000-digital-height,2000-digital-height-p01,ne,human_codes,1,6014362.4,2119233,65-D-1,6014356.50,2119242.16,526.43,144.27,-5.0,65-D-1,0,ok,2026-12-22T20:44:52Z
+2000-digital-height_3d2bc64ac8,2000-digital-height,2000-digital-height-p08,se,hard_neg_batch3,1,6009600.64,2098960.61,OS,6009600.64,2098960.61,,,,,0,not_a_code,2026-12-24T22:03:40Z
+2000-digital-height_3fab0998f5,2000-digital-height,2000-digital-height-p12,sw,hard_neg_batch3,1,5997671.88,2095706.89,80-A,5997671.88,2095706.89,,,,,0,not_a_code,2026-12-24T22:03:20Z
 2000-digital-height_3fcc80c9ec,2000-digital-height,2000-digital-height-p01,ne,human_codes,1,6015054.3,2117760.7,84-J,6015031.59,2117766.00,352.34,135.05,-7.5,84-J,0,ok,2026-12-23T18:47:40Z
 2000-digital-height_400044398b,2000-digital-height,2000-digital-height-p10,se,targeted_batch2,1,6016761.19,2091610.34,OS,6016773.03,2091608.93,195.10,122.30,0.0,OS,0,ok,2026-12-23T18:27:17Z
+2000-digital-height_402c70e788,2000-digital-height,2000-digital-height-p12,sw,hard_neg_batch3,1,5992871.49,2090157.66,105-K,5992871.49,2090157.66,,,,,0,not_a_code,2026-12-24T22:01:23Z
 2000-digital-height_40313c9bb2,2000-digital-height,2000-digital-height-p12,sw,targeted_batch2,1,5990844.87,2093974.29,40-X,5990851.57,2093973.02,309.88,102.87,0.0,40-X,0,ok,2026-12-23T18:27:25Z
 2000-digital-height_40b7d34aad,2000-digital-height,2000-digital-height-p01,ne,human_leaders_neg,1,6012100.6,2115133.6,,6012100.6,2115133.6,,,,,0,not_a_code,2026-12-23T18:47:42Z
+2000-digital-height_42121a734e,2000-digital-height,2000-digital-height-p08,ne,hard_neg_batch3,1,6015110.92,2103925.09,100-A,6015110.92,2103925.09,,,,,0,not_a_code,2026-12-24T21:57:27Z
+2000-digital-height_47bc816a8f,2000-digital-height,2000-digital-height-p08,ne,hard_neg_batch3,1,6009282.11,2107578.96,OS,6009282.11,2107578.96,,,,,0,not_a_code,2026-12-24T22:03:41Z
 2000-digital-height_49b9bc595f,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6013109.03,2116729.4,400-S,6013092.29,2116730.03,429.64,113.26,-7.5,400-S,0,ok,2026-12-23T18:27:43Z
 2000-digital-height_4a1c1a6c02,2000-digital-height,2000-digital-height-p06,nw,targeted_batch2,1,5992411.36,2103262.19,35-X,5992411.36,2103262.19,,,,,0,not_a_code,2026-12-23T18:12:36Z
 2000-digital-height_4d8de5e97b,2000-digital-height,2000-digital-height-p07,se,human_codes,1,6007074.6,2101657,80-B,6007088.86,2101668.58,265.10,94.88,-1.0,80-B,0,ok,2026-12-23T18:47:48Z
 2000-digital-height_4e65312329,2000-digital-height,2000-digital-height-p08,ne,human_codes,1,6014555.8,2111004.4,HZ-1A,6014544.71,2111018.41,227.76,68.89,-45.0,HZ-1A,0,ok,2026-12-23T18:52:49Z
+2000-digital-height_50b1386bfc,2000-digital-height,2000-digital-height-p08,ne,hard_neg_batch3,1,6015872.4,2106059.44,80-X,6015872.4,2106059.44,,,,,0,not_a_code,2026-12-24T22:03:37Z
 2000-digital-height_51534ea0c4,2000-digital-height,2000-digital-height-p10,se,targeted_batch2,1,6014262,2087221.29,200-I,6014268.62,2087218.90,223.10,68.63,1.5,200-I,0,ok,2026-12-23T18:28:05Z
+2000-digital-height_5205a6e85c,2000-digital-height,2000-digital-height-p12,sw,hard_neg_batch3,1,5997905.07,2088699.93,105-K,5997905.07,2088699.93,,,,,0,not_a_code,2026-12-24T21:57:55Z
 2000-digital-height_52f596ee72,2000-digital-height,2000-digital-height-p01,ne,human_codes,1,6010568.1,2113059.1,90-X,6010559.20,2113068.12,203.71,106.04,-45.0,90-X,0,ok,2026-12-22T20:45:52Z
 2000-digital-height_54c8dabc81,2000-digital-height,2000-digital-height-p02,ne,human_codes,1,6007582.2,2111446.8,80-X,6007572.63,2111450.65,388.49,162.73,-3.5,80-X,0,ok,2026-12-22T20:47:43Z
 2000-digital-height_55dd502e9d,2000-digital-height,2000-digital-height-p03,nw,targeted_batch2,1,5998154.19,2119912.86,40-X,5998155.28,2119914.16,402.55,129.59,-2.0,40-X,0,ok,2026-12-23T18:28:17Z
+2000-digital-height_578a0f879f,2000-digital-height,2000-digital-height-p01,ne,hard_neg_batch3,1,6009446.51,2122593.05,OS,6009436.72,2122593.40,201.27,131.65,-11.0,OS,0,ok,2026-12-24T21:50:40Z
+2000-digital-height_58189ca556,2000-digital-height,2000-digital-height-p12,sw,hard_neg_batch3,1,5992053,2088871.08,OS,5992053,2088871.08,,,,,0,not_a_code,2026-12-24T22:06:52Z
 2000-digital-height_5a50383c79,2000-digital-height,2000-digital-height-p11,se,targeted_batch2,1,6002519.63,2096780.41,180-S,6002519.63,2096780.41,,,,,0,not_a_code,2026-12-23T18:12:54Z
 2000-digital-height_5bd54e220f,2000-digital-height,2000-digital-height-p03,nw,targeted_batch2,1,5999501.37,2113355.56,50-X,5999521.14,2113362.96,213.39,88.70,-5.0,50-X,0,ok,2026-12-23T18:28:50Z
+2000-digital-height_5fa598a61e,2000-digital-height,2000-digital-height-p07,ne,hard_neg_batch3,1,6009136.24,2105216.48,40-X,6009136.24,2105216.48,,,,,0,not_a_code,2026-12-24T22:06:49Z
 2000-digital-height_5fbb7c3cd5,2000-digital-height,2000-digital-height-p07,ne,human_codes,1,6005904.9,2110102.7,50-X,6005923.14,2110109.55,307.46,113.00,-3.5,50-X,0,ok,2026-12-23T18:47:58Z
+2000-digital-height_620b0813d9,2000-digital-height,2000-digital-height-p11,se,hard_neg_batch3,1,6000555.09,2096192.02,OS,6000547.47,2096194.27,205.18,137.38,0.0,OS,0,ok,2026-12-24T21:49:59Z
+2000-digital-height_6330230802,2000-digital-height,2000-digital-height-p06,nw,hard_neg_batch3,1,5995467.96,2103638.92,OS,5995463.83,2103642.52,229.40,129.24,0.0,OS,0,ok,2026-12-24T21:52:41Z
+2000-digital-height_64630e540c,2000-digital-height,2000-digital-height-p12,sw,hard_neg_batch3,1,5999358.79,2098299.22,OS,5999349.28,2098299.83,202.45,135.70,0.0,OS,0,ok,2026-12-24T21:50:28Z
 2000-digital-height_6580050de0,2000-digital-height,2000-digital-height-p01,ne,human_codes,1,6012882.8,2116359.4,450-S,6012904.60,2116364.23,443.69,136.73,-5.5,450-S,0,ok,2026-12-22T20:05:51Z
 2000-digital-height_65ef28ee25,2000-digital-height,2000-digital-height-p08,ne,targeted_batch2,1,6008845.03,2108335.34,55-X,6008845.03,2108335.34,,,,,0,not_a_code,2026-12-23T18:12:59Z
+2000-digital-height_667c15210f,2000-digital-height,2000-digital-height-p11,se,hard_neg_batch3,1,6003177.69,2086617.31,120-X,6003177.69,2086617.31,,,,,0,not_a_code,2026-12-24T21:58:18Z
+2000-digital-height_66e541e550,2000-digital-height,2000-digital-height-p12,sw,hard_neg_batch3,1,5997950.23,2088042.28,OS,5997950.23,2088042.28,,,,,0,not_a_code,2026-12-24T22:04:13Z
 2000-digital-height_68eb06b905,2000-digital-height,2000-digital-height-p07,ne,human_codes,1,6008088.7,2111110.9,120-X,6008091.80,2111114.11,337.65,106.04,-3.0,120-X,0,ok,2026-12-23T18:48:06Z
 2000-digital-height_6911a63d47,2000-digital-height,2000-digital-height-p07,ne,human_codes,1,6007037.5,2108707,80-J,6007050.95,2108712.05,352.87,124.57,-1.5,80-J,0,ok,2026-12-23T18:48:13Z
 2000-digital-height_6936beee78,2000-digital-height,2000-digital-height-p08,ne,targeted_batch2,1,6011470.07,2110465.59,65-X,6011472.89,2110467.90,154.04,54.00,0.0,118-K,0,ok,2026-12-23T18:32:04Z
+2000-digital-height_6affc484fb,2000-digital-height,2000-digital-height-p06,nw,hard_neg_batch3,1,5995277.23,2106045.65,130-D,5995278.14,2106041.54,424.49,129.92,0.0,130-D,0,ok,2026-12-24T22:14:57Z
 2000-digital-height_6b089208ea,2000-digital-height,2000-digital-height-p06,nw,targeted_batch2,1,5996011.64,2106580.27,130-D,5996028.97,2106578.04,328.73,117.30,-2.0,130-D,0,ok,2026-12-23T18:29:36Z
 2000-digital-height_6d33f3731d,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6014182.38,2117074.02,130-D,6014179.90,2117071.65,165.68,59.31,-5.0,150-X,0,ok,2026-12-23T18:29:54Z
 2000-digital-height_6d5ebe8644,2000-digital-height,2000-digital-height-p05,sw,targeted_batch2,1,5983292.21,2099799.9,40-X,5983223.53,2099797.88,421.04,132.67,-2.0,40-X,0,ok,2026-12-23T18:30:33Z
 2000-digital-height_6d6a78f977,2000-digital-height,2000-digital-height-p08,ne,targeted_batch2,1,6014911.37,2102644.61,HZ-3,6014911.37,2102644.61,,,,,0,not_a_code,2026-12-23T18:13:16Z
+2000-digital-height_6de511dbaf,2000-digital-height,2000-digital-height-p04,nw,hard_neg_batch3,1,5983711.12,2110032.87,OS,5983711.12,2110032.87,137.50,65.00,0.0,OS,0,ok,2026-12-24T21:48:54Z
 2000-digital-height_6e8cb6ff35,2000-digital-height,2000-digital-height-p02,ne,targeted_batch2,1,6007893.44,2112514.73,50-X,6007893.44,2112514.73,,,,,0,not_a_code,2026-12-23T18:13:18Z
 2000-digital-height_6ec8553292,2000-digital-height,2000-digital-height-p07,ne,targeted_batch2,1,6006050.21,2105182.61,130-L,6006050.21,2105182.61,,,,,0,not_a_code,2026-12-23T18:13:20Z
 2000-digital-height_6fa695a2cd,2000-digital-height,2000-digital-height-p03,nw,targeted_batch2,1,5990111.23,2112287.15,50-X,5990119.91,2112290.36,164.64,100.46,0.0,OS,0,ok,2026-12-23T18:30:57Z
 2000-digital-height_705bd2ee89,2000-digital-height,2000-digital-height-p09,se,targeted_batch2,1,6018399.14,2095358.76,65-J,6018399.14,2095358.76,,,,,0,not_a_code,2026-12-23T18:13:23Z
 2000-digital-height_70654e8f18,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6012422.03,2114493.39,350-S,6012419.98,2114494.17,192.51,63.84,-45.0,350-S,0,ok,2026-12-23T19:09:26Z
 2000-digital-height_754da2295c,2000-digital-height,2000-digital-height-p06,nw,human_codes,1,5997059.7,2110269.6,130-E,5997046.62,2110278.62,256.73,78.13,0.0,130-E,0,ok,2026-12-22T20:50:08Z
+2000-digital-height_784d156b04,2000-digital-height,2000-digital-height-p12,sw,hard_neg_batch3,1,5995503.68,2089015.24,OS,5995499.24,2089006.52,213.01,132.49,0.0,OS,0,ok,2026-12-24T21:50:19Z
+2000-digital-height_7b548f58d8,2000-digital-height,2000-digital-height-p02,ne,hard_neg_batch3,1,6005938.87,2119837.32,105-K,6005938.87,2119837.32,,,,,0,not_a_code,2026-12-24T21:58:54Z
+2000-digital-height_7bcc05b2c6,2000-digital-height,2000-digital-height-p07,ne,hard_neg_batch3,1,6002735.33,2106030.18,350-S,6002735.33,2106030.18,,,,,0,not_a_code,2026-12-24T21:58:05Z
 2000-digital-height_7cf4f27160,2000-digital-height,2000-digital-height-p10,se,targeted_batch2,1,6014628.26,2087128.74,65-J,6014614.62,2087131.95,203.71,72.55,0.0,165-I,0,ok,2026-12-23T18:31:30Z
 2000-digital-height_7e74b6a0b5,2000-digital-height,2000-digital-height-p01,ne,human_codes,1,6008880.7,2111522.8,240-S,6008878.41,2111520.06,290.80,87.68,-45.0,240-S,0,ok,2026-12-23T19:15:23Z
 2000-digital-height_7fa0ca9884,2000-digital-height,2000-digital-height-p02,ne,targeted_batch2,1,6003106.65,2115349.15,35-X,6003106.65,2115349.15,,,,,0,not_a_code,2026-12-23T18:13:39Z
 2000-digital-height_806ee22ab7,2000-digital-height,2000-digital-height-p06,nw,targeted_batch2,1,5997082.76,2109730.06,65-A,5997101.56,2109743.04,366.23,125.84,-3.5,65-A,0,ok,2026-12-23T18:32:29Z
+2000-digital-height_806ef8e4fe,2000-digital-height,2000-digital-height-p02,ne,hard_neg_batch3,1,6005048.09,2119716.63,50-X,6005048.09,2119716.63,,,,,0,not_a_code,2026-12-24T22:00:52Z
+2000-digital-height_82123e7915,2000-digital-height,2000-digital-height-p06,nw,hard_neg_batch3,1,5995823.18,2105014.92,OS,5995820.15,2105016.95,203.76,125.66,0.0,OS,0,ok,2026-12-24T21:52:22Z
 2000-digital-height_849ac77af7,2000-digital-height,2000-digital-height-p03,nw,targeted_batch2,1,5995817.09,2118691.75,40-X,5995835.47,2118689.38,390.81,133.94,0.0,40-X,0,ok,2026-12-23T18:32:36Z
 2000-digital-height_8545a9501b,2000-digital-height,2000-digital-height-p02,ne,human_codes,1,6004813.6,2113890,160-B,6004804.59,2113892.14,301.65,96.37,-7.5,160-B,0,ok,2026-12-23T18:48:32Z
 2000-digital-height_87efa2c2b3,2000-digital-height,2000-digital-height-p10,se,human_codes,1,6016753.9,2095445,160-D,6016744.44,2095453.79,429.74,133.94,0.0,160-D,0,ok,2026-12-23T18:48:34Z
@@ -431,18 +466,27 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-height_8b9658fe5b,2000-digital-height,2000-digital-height-p13,sw,targeted_batch2,1,5988851.3,2094042.84,40-X,5988851.61,2094041.87,404.62,131.15,0.0,40-X,0,ok,2026-12-23T18:32:38Z
 2000-digital-height_8c7a0d0aea,2000-digital-height,2000-digital-height-p07,ne,targeted_batch2,1,6005719.9,2108794.44,105-A,6005719.9,2108794.44,,,,,0,not_a_code,2026-12-23T18:13:47Z
 2000-digital-height_8d44154733,2000-digital-height,2000-digital-height-p07,ne,human_codes,1,6007473.9,2110563.5,320-S,6007464.44,2110570.90,387.83,113.44,-1.5,320-S,0,ok,2026-12-23T18:48:50Z
+2000-digital-height_90a5de3994,2000-digital-height,2000-digital-height-p13,sw,hard_neg_batch3,1,5991350.64,2091137.03,OS,5991350.64,2091137.03,,,,,0,not_a_code,2026-12-24T22:04:36Z
 2000-digital-height_924ee094f4,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6011726,2116536.62,300-S,6011711.73,2116537.18,342.39,103.07,-5.0,300-S,0,ok,2026-12-23T18:32:52Z
 2000-digital-height_93cfb66bd8,2000-digital-height,2000-digital-height-p02,ne,targeted_batch2,1,6006510.73,2112010.36,96-X,6006511.04,2112007.99,317.95,111.85,-5.0,96-X,0,ok,2026-12-23T18:32:56Z
 2000-digital-height_94277d9a33,2000-digital-height,2000-digital-height-p03,nw,targeted_batch2,1,5991215.16,2120480.16,40-X,5991244.77,2120479.19,422.00,127.38,-1.0,40-X,0,ok,2026-12-23T18:33:01Z
 2000-digital-height_9495613a17,2000-digital-height,2000-digital-height-p07,ne,targeted_batch2,1,6007633.87,2110393.81,300-S,6007570.29,2110336.19,238.48,71.00,-44.0,200-S,0,ok,2026-12-23T18:35:46Z
 2000-digital-height_9568acdc55,2000-digital-height,2000-digital-height-p02,ne,targeted_batch2,1,6008295.77,2116603.46,105-R,6008295.77,2116603.46,,,,,0,not_a_code,2026-12-23T18:13:58Z
+2000-digital-height_96541cd97a,2000-digital-height,2000-digital-height-p12,sw,hard_neg_batch3,1,5997609.35,2098338.81,105-K,5997609.35,2098338.81,,,,,0,not_a_code,2026-12-24T22:01:18Z
 2000-digital-height_981b87d8d1,2000-digital-height,2000-digital-height-p02,ne,human_codes,1,6000455.5,2110100,80-E,6000457.49,2110111.79,359.19,132.15,-7.5,80-E,0,ok,2026-12-23T18:48:58Z
 2000-digital-height_98f26a3d25,2000-digital-height,2000-digital-height-p12,sw,targeted_batch2,1,5998743.78,2091268.28,160-E,5998730.14,2091281.26,393.46,136.73,0.0,160-E,0,ok,2026-12-23T18:33:12Z
+2000-digital-height_9a26b89af1,2000-digital-height,2000-digital-height-p07,ne,hard_neg_batch3,1,6009090.35,2106151.39,150-X,6009090.35,2106151.39,,,,,0,not_a_code,2026-12-24T21:57:29Z
 2000-digital-height_9b9e0a692d,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6011171.37,2111199.33,50-X,6011176.12,2111201.08,147.27,62.34,-5.0,50-X,0,ok,2026-12-23T18:36:06Z
+2000-digital-height_9d02eeddca,2000-digital-height,2000-digital-height-p06,nw,hard_neg_batch3,1,5996630.2,2104416.76,40-X,5996627.52,2104417.66,401.85,134.49,0.0,40-X,0,ok,2026-12-24T22:14:54Z
 2000-digital-height_9eb3e0bc59,2000-digital-height,2000-digital-height-p07,ne,targeted_batch2,1,6000464.35,2104801.34,65-D,6000464.35,2104801.34,,,,,0,not_a_code,2026-12-23T18:14:03Z
 2000-digital-height_a0a541d787,2000-digital-height,2000-digital-height-p13,sw,targeted_batch2,1,5989595.22,2097424.18,40-X,5989525.77,2097427.39,449.27,133.94,0.0,40-X,0,ok,2026-12-23T18:33:22Z
 2000-digital-height_a28527a9a6,2000-digital-height,2000-digital-height-p10,se,targeted_batch2,1,6017355.15,2097847.14,65-J,6017306.63,2097871.28,390.67,136.73,0.0,65-J,0,ok,2026-12-23T18:33:25Z
+2000-digital-height_a386acdd6e,2000-digital-height,2000-digital-height-p04,nw,hard_neg_batch3,1,5987896.77,2114301.88,OS,5987896.77,2114301.88,137.50,65.00,0.0,OS,0,ok,2026-12-24T21:49:50Z
+2000-digital-height_a438efac3f,2000-digital-height,2000-digital-height-p01,ne,hard_neg_batch3,1,6010369.74,2122350.45,OS,6010359.28,2122345.99,223.35,122.56,-8.0,OS,0,ok,2026-12-24T21:53:02Z
 2000-digital-height_a45bbcfe02,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6011327.16,2113074.37,160-F,6011312.31,2113058.47,319.52,91.10,-45.0,160-F,0,ok,2026-12-23T19:09:52Z
+2000-digital-height_a5aee5ca8b,2000-digital-height,2000-digital-height-p02,ne,hard_neg_batch3,1,6006265.36,2117491.89,OS,6006265.36,2117491.89,,,,,0,not_a_code,2026-12-24T22:04:14Z
+2000-digital-height_a5b1994f8a,2000-digital-height,2000-digital-height-p01,ne,hard_neg_batch3,1,6012203.69,2116427.8,50-X,6012224.09,2116435.34,189.70,63.04,-6.0,150-S,0,ok,2026-12-24T22:08:36Z
+2000-digital-height_a5d9cbe241,2000-digital-height,2000-digital-height-p11,se,hard_neg_batch3,1,6009778.69,2096602.58,65-N,6009778.69,2096602.58,,,,,0,not_a_code,2026-12-24T21:58:14Z
 2000-digital-height_a635a2a0d5,2000-digital-height,2000-digital-height-p12,sw,targeted_batch2,1,5998042.18,2097169.18,65-X,5998010.16,2097167.44,116.72,73.81,0.0,OS,0,ok,2026-12-23T19:09:56Z
 2000-digital-height_a97631251d,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6016304.02,2112336.08,105-X,6016304.02,2112336.08,,,,,0,not_a_code,2026-12-23T18:14:16Z
 2000-digital-height_a9a3587d87,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6010295.04,2115300.91,130-F,6010294.35,2115312.11,386.28,114.73,-10.5,130-F,0,ok,2026-12-23T19:10:17Z
@@ -452,10 +496,17 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-height_ac58aa1f63,2000-digital-height,2000-digital-height-p02,ne,human_codes,1,6002064.7,2112758.4,65-A,6002075.71,2112769.90,353.86,122.13,-7.5,65-A,0,ok,2026-12-23T18:49:16Z
 2000-digital-height_ac75100bf6,2000-digital-height,2000-digital-height-p03,nw,human_codes,1,5996542.2,2114754.7,80-E,5996541.12,2114764.89,412.99,125.57,-2.5,80-E,0,ok,2026-12-23T18:49:25Z
 2000-digital-height_ad9b4340a9,2000-digital-height,2000-digital-height-p07,ne,targeted_batch2,1,6003964.45,2103964.54,88-X,6003964.45,2103964.54,,,,,0,not_a_code,2026-12-23T18:36:26Z
+2000-digital-height_b01e615d60,2000-digital-height,2000-digital-height-p01,ne,hard_neg_batch3,1,6009947.52,2112200.47,160-D,6009924.40,2112173.90,170.41,73.93,-43.5,160-F,0,ok,2026-12-24T21:59:21Z
 2000-digital-height_b2675c55e5,2000-digital-height,2000-digital-height-p02,ne,targeted_batch2,1,6004662.75,2110771.86,OS,6004664.00,2110775.53,107.10,66.92,-8.0,OS,0,ok,2026-12-23T18:36:36Z
+2000-digital-height_b457b9edd9,2000-digital-height,2000-digital-height-p08,ne,hard_neg_batch3,1,6011844.42,2107244.71,105-K,6011844.42,2107244.71,,,,,0,not_a_code,2026-12-24T22:02:34Z
 2000-digital-height_b8aa8b0df9,2000-digital-height,2000-digital-height-p10,se,targeted_batch2,1,6010476.16,2093041.44,40-X,6010505.66,2093033.88,390.53,129.09,1.0,40-X,0,ok,2026-12-23T18:36:47Z
+2000-digital-height_b8f2d0bd02,2000-digital-height,2000-digital-height-p12,sw,hard_neg_batch3,1,5994225.53,2088085.72,80-D,5994225.53,2088085.72,,,,,0,not_a_code,2026-12-24T22:02:33Z
 2000-digital-height_bf283a2bd8,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6013951.84,2117271.16,200-S,6013956.40,2117230.78,354.68,214.17,-6.5,200-S,1,ok,2026-12-23T18:36:58Z
+2000-digital-height_bf378f00eb,2000-digital-height,2000-digital-height-p10,se,hard_neg_batch3,1,6009952.39,2091444.14,OS,6009952.39,2091444.14,,,,,0,not_a_code,2026-12-24T22:03:35Z
 2000-digital-height_bf630094cb,2000-digital-height,2000-digital-height-p08,se,human_codes,1,6015869.9,2099021,65-J,6015866.03,2099028.40,373.93,125.57,-1.5,65-J,0,ok,2026-12-23T18:49:31Z
+2000-digital-height_c231ee1af5,2000-digital-height,2000-digital-height-p08,ne,hard_neg_batch3,1,6010609.08,2104113.65,40-X,6010609.08,2104113.65,,,,,0,not_a_code,2026-12-24T22:03:43Z
+2000-digital-height_c436d79f97,2000-digital-height,2000-digital-height-p12,sw,hard_neg_batch3,1,5998212.73,2089135.46,160-F,5998212.73,2089135.46,,,,,0,not_a_code,2026-12-24T22:03:44Z
+2000-digital-height_c48a83471b,2000-digital-height,2000-digital-height-p07,sw,hard_neg_batch3,1,5999974.59,2101672.88,OS,5999969.91,2101676.07,69.23,46.60,0.0,OS,0,ok,2026-12-24T22:07:13Z
 2000-digital-height_c66eb4988a,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6008548.95,2115066.44,80-A,6008575.00,2115069.72,361.59,131.80,-7.5,80-A,0,ok,2026-12-23T18:37:41Z
 2000-digital-height_c7cb9ba37d,2000-digital-height,2000-digital-height-p02,ne,human_codes,1,6007907.1,2113846,80-T,6007905.19,2113859.98,396.89,138.89,-7.5,80-T,0,ok,2026-12-23T18:49:40Z
 2000-digital-height_c86f32df6a,2000-digital-height,2000-digital-height-p01,ne,human_codes,1,6011478.1,2112744,130-F,6011481.52,2112748.51,294.28,97.08,-45.0,130-F,0,ok,2026-12-23T18:49:57Z
@@ -466,10 +517,13 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-height_ceccd086f4,2000-digital-height,2000-digital-height-p02,ne,human_codes,1,6005925.2,2117801.6,80-D,6005919.30,2117801.55,311.56,128.92,-5.0,80-D,0,ok,2026-12-22T20:44:58Z
 2000-digital-height_d048d61906,2000-digital-height,2000-digital-height-p05,sw,human_codes,1,5987069.2,2098925.1,50-X,5987068.44,2098934.67,412.07,129.88,-3.5,50-X,0,ok,2026-12-23T18:50:03Z
 2000-digital-height_d0ca5c95fb,2000-digital-height,2000-digital-height-p02,ne,human_codes,1,6007568.7,2115589.2,80-A,6007565.90,2115602.87,410.24,138.15,-5.0,80-A,0,ok,2026-12-23T18:50:10Z
+2000-digital-height_d187353107,2000-digital-height,2000-digital-height-p01,ne,hard_neg_batch3,1,6010045.09,2113500.7,80-X,6010045.09,2113500.70,138.00,65.00,0.0,80-X,0,ok,2026-12-24T22:03:19Z
 2000-digital-height_d2c0a1ba14,2000-digital-height,2000-digital-height-p06,nw,targeted_batch2,1,5997835.23,2109705.73,80-E,5997835.23,2109705.73,,,,,0,not_a_code,2026-12-23T18:14:40Z
 2000-digital-height_d6037824f9,2000-digital-height,2000-digital-height-p01,ne,human_codes,1,6011420.4,2114141.9,400-I,6011426.34,2114158.59,323.40,107.28,-45.0,400-I,0,ok,2026-12-23T18:50:22Z
 2000-digital-height_d7f6dff91d,2000-digital-height,2000-digital-height-p05,nw,targeted_batch2,1,5989013.5,2106478.21,65-A,5989009.97,2106486.00,363.92,129.37,-2.0,65-A,0,ok,2026-12-23T19:10:35Z
+2000-digital-height_d80c3aa415,2000-digital-height,2000-digital-height-p11,se,hard_neg_batch3,1,6006431.52,2096730.46,OS,6006428.07,2096729.24,197.98,122.26,0.0,OS,0,ok,2026-12-24T21:50:07Z
 2000-digital-height_d86241dbec,2000-digital-height,2000-digital-height-p12,sw,targeted_batch2,1,5997643.12,2093233.39,65-A,5997669.94,2093235.21,381.93,135.67,1.0,65-A,0,ok,2026-12-23T18:38:50Z
+2000-digital-height_d9ff13a987,2000-digital-height,2000-digital-height-p11,se,hard_neg_batch3,1,6009751.05,2087390.71,60-X,6009751.05,2087390.71,,,,,0,not_a_code,2026-12-24T21:57:53Z
 2000-digital-height_db6ec0e5b8,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6009731.28,2112345.51,130-G,6009731.31,2112343.00,154.27,65.84,-45.0,120-F,0,ok,2026-12-23T19:10:45Z
 2000-digital-height_dc200e36e5,2000-digital-height,2000-digital-height-p06,nw,targeted_batch2,1,5995615.67,2106489.86,80-D,5995635.51,2106486.10,358.82,134.29,-0.5,80-D,0,ok,2026-12-23T18:39:02Z
 2000-digital-height_e14580a372,2000-digital-height,2000-digital-height-p01,ne,human_codes,1,6008875.1,2111959.5,120-X,6008863.04,2111968.27,293.25,116.91,-45.0,120-X,0,ok,2026-12-23T18:50:35Z
@@ -479,11 +533,16 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-height_e6c2a8a3f4,2000-digital-height,2000-digital-height-p07,ne,targeted_batch2,1,6006635.05,2110519.53,500-S,6006636.73,2110509.32,194.40,65.41,-5.0,80-E,0,ok,2026-12-23T19:11:01Z
 2000-digital-height_e97b85503f,2000-digital-height,2000-digital-height-p02,ne,human_codes,1,6008341.6,2113021.5,80-T,6008290.85,2113029.12,202.99,80.79,-6.5,80-T,0,ok,2026-12-22T20:03:26Z
 2000-digital-height_ea437d6142,2000-digital-height,2000-digital-height-p05,nw,targeted_batch2,1,5985688.95,2101915,100-A,5985688.95,2101915,,,,,0,not_a_code,2026-12-23T18:15:02Z
+2000-digital-height_ec6dfd4b3c,2000-digital-height,2000-digital-height-p12,sw,hard_neg_batch3,1,5992712.71,2094436.31,OS,5992712.71,2094436.31,,,,,0,not_a_code,2026-12-24T22:04:34Z
+2000-digital-height_ed861a9361,2000-digital-height,2000-digital-height-p11,se,hard_neg_batch3,1,6001165.03,2093312.43,400-S,6001165.03,2093312.43,,,,,0,not_a_code,2026-12-24T21:58:52Z
 2000-digital-height_ee11915d7f,2000-digital-height,2000-digital-height-p07,ne,human_codes,1,6008550.3,2109313.6,50-X,6008531.08,2109321.00,365.55,125.57,-2.5,50-X,0,ok,2026-12-23T18:50:40Z
+2000-digital-height_ee9c7150d1,2000-digital-height,2000-digital-height-p02,nw,hard_neg_batch3,1,5999627.14,2112383.35,90-X,5999632.37,2112394.70,148.65,43.89,-93.5,30-X,0,ok,2026-12-24T21:57:48Z
 2000-digital-height_efbdd2c23d,2000-digital-height,2000-digital-height-p01,ne,human_codes,1,6013381.5,2114647.2,350-S,6013454.66,2114708.57,327.81,102.00,-45.0,350-S,0,ok,2026-12-22T20:05:37Z
+2000-digital-height_f01ceee2cd,2000-digital-height,2000-digital-height-p08,ne,hard_neg_batch3,1,6013609,2105931.16,100-X,6013609,2105931.16,,,,,0,not_a_code,2026-12-24T21:58:49Z
 2000-digital-height_f3b5e27ebc,2000-digital-height,2000-digital-height-p12,sw,human_codes,1,5997745.4,2094612.2,32-X,5997730.36,2094636.34,245.56,86.51,0.0,32-X,0,ok,2026-12-23T18:50:44Z
 2000-digital-height_f5c379fc16,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6009947.34,2111785.16,40-X,6009962.43,2111780.74,244.29,86.62,-7.0,40-X,0,ok,2026-12-23T19:11:09Z
 2000-digital-height_f6ce110d54,2000-digital-height,2000-digital-height-p07,se,targeted_batch2,1,6007927.74,2098709.04,40-X,6007933.63,2098715.04,140.95,53.94,-1.5,40-I,0,ok,2026-12-23T18:39:41Z
+2000-digital-height_f818596d14,2000-digital-height,2000-digital-height-p04,nw,hard_neg_batch3,1,5987125.85,2110145.78,OS,5987125.85,2110145.78,137.50,65.00,0.0,OS,0,ok,2026-12-24T21:49:52Z
 2000-digital-height_fa36f4f5d1,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6009845.02,2111379.65,50-X,6009859.38,2111380.64,254.47,81.22,-7.0,50-X,0,ok,2026-12-23T19:11:18Z
 2000-digital-height_faf6c261d0,2000-digital-height,2000-digital-height-p01,ne,human_codes,1,6011570.7,2116927.6,250-S,6011691.56,2116958.94,245.56,83.71,-8.5,250-S,0,ok,2026-12-22T20:04:38Z
 2000-digital-height_fdf39da268,2000-digital-height,2000-digital-height-p01,ne,targeted_batch2,1,6008842.94,2114754.44,105-F,6008842.94,2114754.44,,,,,0,not_a_code,2026-12-23T18:15:16Z
@@ -570,11 +629,13 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_2224bdf4a4,2000-digital-zoning,2000-digital-zoning-p02,ne,label_fixes_2000,0,6004654.5,2112057.65,NC-1,6004659.32,2112044.65,211.41,80.12,-7.0,NC-1,0,ok,2026-12-22T21:57:50Z
 2000-digital-zoning_2255f0f5e4,2000-digital-zoning,2000-digital-zoning-p13,sw,codecheck_2000,0,5984260.94,2096264.06,RH-1,5984255.50,2096273.62,513.45,192.54,-5.0,RH-1,0,ok,2026-12-24T18:11:46Z
 2000-digital-zoning_230eab8652,2000-digital-zoning,2000-digital-zoning-p12,sw,targeted_batch2,0,5995324.65,2087096.25,C-M,5995358.99,2087103.69,125.85,116.27,0.0,P,0,ok,2026-12-23T18:24:55Z
+2000-digital-zoning_237a7665b3,2000-digital-zoning,2000-digital-zoning-p01,ne,hard_neg_batch3,0,6008984.28,2115010.6,P,6008984.28,2115010.6,,,,,0,not_a_code,2026-12-24T21:58:56Z
 2000-digital-zoning_23b01d8609,2000-digital-zoning,2000-digital-zoning-p10,se,human_leaders_none,0,6017174.5,2091974.9,P,6017176.03,2091977.48,103.25,106.04,0.0,P,0,ok,2026-12-24T17:49:01Z
 2000-digital-zoning_23f9862fd8,2000-digital-zoning,2000-digital-zoning-p02,ne,codecheck_2000,0,6007811.28,2115242.73,RC-4,6007818.57,2115240.36,446.48,133.94,-5.0,RC-4,0,ok,2026-12-23T18:54:49Z
 2000-digital-zoning_24af983909,2000-digital-zoning,2000-digital-zoning-p11,sw,codecheck_2000,0,5999464.02,2093147.52,P,5999440.44,2093173.82,86.51,86.51,0.0,P,0,ok,2026-12-24T17:38:27Z
 2000-digital-zoning_25452e3e77,2000-digital-zoning,2000-digital-zoning-p04,nw,codecheck_2000,0,5986885.7,2113685.91,RH-2,5986934.67,2113694.08,505.08,150.69,0.0,RH-2,0,ok,2026-12-24T18:16:36Z
 2000-digital-zoning_2588992a81,2000-digital-zoning,2000-digital-zoning-p03,nw,label_fixes_2000,0,5990526.77,2111341.53,NC-1,5990717.32,2111378.32,228.68,79.81,0.0,NC-1,0,ok,2026-12-22T21:02:17Z
+2000-digital-zoning_25af1786d0,2000-digital-zoning,2000-digital-zoning-p07,nw,hard_neg_batch3,0,5998866.27,2108500.63,WEST PORTAL AVENUE,5998863.11,2108472.67,812.49,308.02,-6.5,"HAIGHT ALCOHOL, RESTRICTED USE SUBDISTRICT",1,ok,2026-12-24T22:02:28Z
 2000-digital-zoning_25dd2a22b9,2000-digital-zoning,2000-digital-zoning-p02,ne,label_fixes_2000,0,6001642.86,2120000.12,RH-2,6001637.42,2120011.08,318.12,94.88,-7.5,RH-2,0,ok,2026-12-24T18:04:16Z
 2000-digital-zoning_25dee19f7a,2000-digital-zoning,2000-digital-zoning-p06,nw,targeted_batch2,0,5997097.7,2109199.7,P,5997097.7,2109199.7,,,,,0,not_a_code,2026-12-23T18:15:31Z
 2000-digital-zoning_25efeecda8,2000-digital-zoning,2000-digital-zoning-p02,nw,label_fixes_2000,0,5999072.39,2110429.05,RM-1,5999054.39,2110434.42,203.71,83.71,0.0,RM-1,0,ok,2026-12-24T17:57:40Z
@@ -586,8 +647,10 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_2916f5449b,2000-digital-zoning,2000-digital-zoning-p04,nw,label_fixes_2000,0,5980785.29,2110730.55,NC-2,5980779.85,2110769.41,368.35,94.88,-90.0,NC-2,0,ok,2026-12-24T18:04:38Z
 2000-digital-zoning_293f029aff,2000-digital-zoning,2000-digital-zoning-p04,nw,codecheck_2000,0,5988995.51,2112617.99,NC-3,5989006.81,2112617.78,379.51,128.36,0.0,NC-3,0,ok,2026-12-24T18:16:39Z
 2000-digital-zoning_295486d721,2000-digital-zoning,2000-digital-zoning-p01,ne,codecheck_2000,0,6010146.54,2119034.38,NORTH BEACH,6010168.25,2119023.64,857.19,279.29,-8.5,NORTH BEACH NCD,1,ok,2026-12-22T21:25:58Z
+2000-digital-zoning_2a4a4ca698,2000-digital-zoning,2000-digital-zoning-p13,sw,hard_neg_batch3,0,5986533.88,2096645.47,HAYES-GOUGH,5986533.88,2096645.47,,,,,0,not_a_code,2026-12-24T21:56:48Z
 2000-digital-zoning_2b4661d63d,2000-digital-zoning,2000-digital-zoning-p07,se,codecheck_2000,0,6006486.77,2101048.56,VALENCIA,6006473.49,2101064.74,821.28,78.67,-93.5,VALENCIA NCD,0,ok,2026-12-23T19:16:23Z
 2000-digital-zoning_2be9ef32ba,2000-digital-zoning,2000-digital-zoning-p02,ne,label_fixes_2000,0,6001903.91,2114362.36,RH-3,6001878.44,2114377.08,167.29,64.46,-7.5,RH-3,0,ok,2026-12-24T17:30:26Z
+2000-digital-zoning_2bef9efa78,2000-digital-zoning,2000-digital-zoning-p02,nw,hard_neg_batch3,0,5999079.33,2123206.85,24TH-NOE VALLEY,5999079.33,2123206.85,,,,,0,not_a_code,2026-12-24T21:57:51Z
 2000-digital-zoning_2c46e67cde,2000-digital-zoning,2000-digital-zoning-p07,se,codecheck_2000,0,6006806.98,2100393.97,NC-3,6006819.67,2100400.74,471.59,147.90,-5.0,NC-3,0,ok,2026-12-24T18:03:12Z
 2000-digital-zoning_2c771b7534,2000-digital-zoning,2000-digital-zoning-p02,ne,label_fixes_2000,0,6003336.37,2111617.32,RM-4,6003444.63,2111642.05,361.02,107.78,-9.0,RM-4,0,ok,2026-12-22T21:36:57Z
 2000-digital-zoning_2c7bd25996,2000-digital-zoning,2000-digital-zoning-p11,se,codecheck_2000,0,6007629.66,2097032.22,P,6007620.03,2097047.36,92.09,97.67,0.0,P,0,ok,2026-12-24T18:03:06Z
@@ -601,6 +664,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_2f86538013,2000-digital-zoning,2000-digital-zoning-p02,ne,codecheck_2000,0,6002610.51,2121086.03,RH-2,6002593.90,2121112.33,318.12,97.67,-5.0,RH-2,0,ok,2026-12-24T18:07:16Z
 2000-digital-zoning_30f3c0ca93,2000-digital-zoning,2000-digital-zoning-p13,sw,codecheck_2000,0,5989285.97,2097632.13,NC-1,5989297.27,2097644.48,267.89,80.92,-5.0,NC-1,0,ok,2026-12-24T18:00:22Z
 2000-digital-zoning_32903e0ce2,2000-digital-zoning,2000-digital-zoning-p02,ne,codecheck_2000,0,6000709.15,2118905.15,RH-2,6000714.87,2118911.92,256.73,75.34,-7.5,RH-2,0,ok,2026-12-24T18:13:59Z
+2000-digital-zoning_32cba5970a,2000-digital-zoning,2000-digital-zoning-p07,ne,hard_neg_batch3,0,6006225.32,2105602.64,P,6006214.80,2105810.76,518.96,117.24,-91.0,VALENCIA,0,ok,2026-12-24T22:07:40Z
 2000-digital-zoning_3302a4a18a,2000-digital-zoning,2000-digital-zoning-p07,ne,label_fixes_2000,0,6003573.78,2101840.02,24TH-NOE VALLEY,6003618.91,2101844.12,1104.55,90.31,-3.0,24TH-NOE VALLEY,0,ok,2026-12-22T22:07:01Z
 2000-digital-zoning_33455d59b7,2000-digital-zoning,2000-digital-zoning-p02,ne,label_fixes_2000,0,6005464.31,2115324.4,RM-4,6005438.53,2115332.08,258.38,76.44,-99.5,RM-4,0,ok,2026-12-23T18:56:22Z
 2000-digital-zoning_33489f5fa0,2000-digital-zoning,2000-digital-zoning-p07,se,codecheck_2000,0,6008566.45,2099946.71,NC-1,6008577.75,2099971.62,195.33,78.13,-5.0,NC-1,0,ok,2026-12-24T17:55:41Z
@@ -614,6 +678,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_35af3ced93,2000-digital-zoning,2000-digital-zoning-p06,nw,label_fixes_2000,0,5996856.79,2107232.53,RM-1,5996812.28,2107247.67,228.82,75.34,-7.5,RM-1,0,ok,2026-12-24T18:08:16Z
 2000-digital-zoning_36464f95a0,2000-digital-zoning,2000-digital-zoning-p07,se,codecheck_2000,0,6009416.75,2099430.92,RH-1,6009405.72,2099446.06,312.54,103.25,-7.5,RH-1,0,ok,2026-12-24T18:09:14Z
 2000-digital-zoning_365d5ccae3,2000-digital-zoning,2000-digital-zoning-p06,nw,codecheck_2000,0,5995295.69,2103121.69,RH-1(D),5995306.64,2103145.71,659.58,143.16,0.0,RH-1(D),0,ok,2026-12-22T22:05:42Z
+2000-digital-zoning_378ae2fa16,2000-digital-zoning,2000-digital-zoning-p08,ne,hard_neg_batch3,0,6015158.2,2109110.19,WEST PORTAL AVENUE,6015158.2,2109110.19,,,,,0,not_a_code,2026-12-24T21:58:11Z
 2000-digital-zoning_37e04f06f0,2000-digital-zoning,2000-digital-zoning-p13,sw,codecheck_2000,0,5988770.83,2097812.69,P,5988779.34,2097823.65,122.78,128.36,0.0,P,0,ok,2026-12-24T17:47:24Z
 2000-digital-zoning_38304a08d7,2000-digital-zoning,2000-digital-zoning-p11,se,label_fixes_2000,0,6010053.68,2098509.83,RH-1,6010059.22,2098558.64,300.84,125.97,-90.0,RH-1,0,ok,2026-12-22T22:00:58Z
 2000-digital-zoning_3891818e45,2000-digital-zoning,2000-digital-zoning-p02,ne,targeted_batch2,0,6003908.7,2118079.46,RM-2,6003956.73,2118086.93,333.82,116.18,-5.0,RM-2,0,ok,2026-12-23T18:24:11Z
@@ -632,6 +697,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_408b17d26d,2000-digital-zoning,2000-digital-zoning-p02,ne,codecheck_2000,0,6000327.75,2120797.27,P,6000311.14,2120798.46,78.13,103.25,0.0,P,0,ok,2026-12-24T17:59:43Z
 2000-digital-zoning_4104dd1bcd,2000-digital-zoning,2000-digital-zoning-p11,se,codecheck_2000,0,6008097.07,2095110.98,NC-1,6008070.03,2095086.51,156.27,66.97,0.0,NC-1,0,ok,2026-12-22T21:00:43Z
 2000-digital-zoning_41be7cc711,2000-digital-zoning,2000-digital-zoning-p13,sw,codecheck_2000,0,5985278.92,2093891.95,P,5985281.85,2093898.72,150.69,159.06,0.0,P,0,ok,2026-12-24T17:33:41Z
+2000-digital-zoning_4210c528ea,2000-digital-zoning,2000-digital-zoning-p08,ne,hard_neg_batch3,0,6017055.75,2111403.34,NORTH BEACH,6017055.75,2111403.34,,,,,0,not_a_code,2026-12-24T21:55:10Z
 2000-digital-zoning_426ed3c436,2000-digital-zoning,2000-digital-zoning-p01,ne,label_fixes_neg,0,6011145.05,2118633.35,,6011251.26,2118645.80,863.43,79.94,-8.0,BROADWAY NCD,0,ok,2026-12-23T19:19:39Z
 2000-digital-zoning_427c6ee4a1,2000-digital-zoning,2000-digital-zoning-p04,nw,label_fixes_2000,0,5984017.45,2111062.06,NC-2,5984132.00,2111057.67,390.67,103.25,0.0,NC-2,0,ok,2026-12-24T17:52:16Z
 2000-digital-zoning_433142bf5e,2000-digital-zoning,2000-digital-zoning-p13,sw,label_fixes_2000,0,5985727.39,2097729,RH-2,5985755.43,2097732.98,239.98,80.92,0.0,RH-2,0,ok,2026-12-24T17:51:36Z
@@ -643,11 +709,13 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_460502f030,2000-digital-zoning,2000-digital-zoning-p11,se,codecheck_2000,0,6003854.12,2091000.9,RH-2,6003910.93,2091015.45,356.93,98.66,32.0,RH-2,0,ok,2026-12-22T21:37:52Z
 2000-digital-zoning_461697888c,2000-digital-zoning,2000-digital-zoning-p03,nw,codecheck_2000,0,5996000.95,2112076.79,P,5996001.09,2112071.00,128.36,128.36,0.0,P,0,ok,2026-12-24T18:07:26Z
 2000-digital-zoning_461e7a222c,2000-digital-zoning,2000-digital-zoning-p11,sw,codecheck_2000,0,5999884.54,2090855.01,P,5999895.14,2090865.13,125.85,128.92,0.0,P,0,ok,2026-12-24T17:46:11Z
+2000-digital-zoning_46d061a349,2000-digital-zoning,2000-digital-zoning-p07,ne,hard_neg_batch3,0,6003846.69,2107101.11,P,6003846.69,2107101.11,,,,,0,not_a_code,2026-12-24T22:07:04Z
 2000-digital-zoning_46e47cca20,2000-digital-zoning,2000-digital-zoning-p11,se,label_fixes_2000,0,6002864.09,2087633.5,NC-1,6002819.58,2087648.64,228.82,80.92,0.0,NC-1,0,ok,2026-12-24T18:07:55Z
 2000-digital-zoning_473a4a8236,2000-digital-zoning,2000-digital-zoning-p03,nw,label_fixes_2000,0,5999313.47,2114123.16,RM-2,5999332.80,2114127.65,246.14,82.43,-94.5,RM-2,0,ok,2026-12-23T18:56:56Z
 2000-digital-zoning_47611270b8,2000-digital-zoning,2000-digital-zoning-p09,se,codecheck_2000,0,6019776.04,2092443.38,M-1,6019776.18,2092452.94,234.40,103.25,0.0,M-1,0,ok,2026-12-24T18:11:51Z
 2000-digital-zoning_477a93d17c,2000-digital-zoning,2000-digital-zoning-p08,ne,codecheck_2000,0,6010900.37,2105754.89,P,6010911.01,2105759.44,127.47,146.40,0.0,P,0,ok,2026-12-22T22:01:13Z
 2000-digital-zoning_47f3a7c761,2000-digital-zoning,2000-digital-zoning-p11,se,label_fixes_2000,0,6000904.34,2090498.93,RH-2,6001011.01,2090476.22,248.15,85.12,0.0,RH-2,0,ok,2026-12-22T21:08:27Z
+2000-digital-zoning_4868193a21,2000-digital-zoning,2000-digital-zoning-p08,se,hard_neg_batch3,0,6010490.84,2101608.58,NC-3,6010501.87,2101612.04,192.26,75.97,0.0,NC-3,0,ok,2026-12-24T22:04:32Z
 2000-digital-zoning_48d6aa8c09,2000-digital-zoning,2000-digital-zoning-p06,nw,label_fixes_2000,0,5997596.49,2109619.03,RM-1,5997591.05,2109617.43,245.56,80.92,-7.5,RM-1,0,ok,2026-12-24T17:59:08Z
 2000-digital-zoning_490af13ab5,2000-digital-zoning,2000-digital-zoning-p04,nw,label_fixes_2000,0,5988487.14,2109910.34,RH-3,5988490.87,2109911.00,251.55,71.96,-4.5,RH-3,0,ok,2026-12-22T21:14:27Z
 2000-digital-zoning_4913fd244c,2000-digital-zoning,2000-digital-zoning-p07,ne,codecheck_2000,0,6007908.04,2104420.53,NC-2,6007901.20,2104437.07,393.46,100.46,-5.0,NC-2,0,ok,2026-12-24T17:30:13Z
@@ -669,10 +737,12 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_51919ea734,2000-digital-zoning,2000-digital-zoning-p11,se,label_fixes_2000,0,6001515.15,2095488.47,RH-2,6001521.40,2095494.11,220.45,83.63,9.5,RH-2,0,ok,2026-12-22T21:30:23Z
 2000-digital-zoning_51e67d2622,2000-digital-zoning,2000-digital-zoning-p04,nw,codecheck_2000,0,5980241.96,2110747.84,P,5980249.07,2110753.21,119.99,133.94,0.0,P,0,ok,2026-12-24T17:49:58Z
 2000-digital-zoning_527ccf8d37,2000-digital-zoning,2000-digital-zoning-p07,ne,label_fixes_2000,0,6005731.65,2106119.26,RM-2,6005775.16,2106139.13,182.86,81.71,0.0,NC-1,0,ok,2026-12-22T21:54:52Z
+2000-digital-zoning_52a16b4cc0,2000-digital-zoning,2000-digital-zoning-p01,ne,hard_neg_batch3,0,6007290.91,2110396.3,WEST PORTAL AVENUE,6007290.91,2110396.3,,,,,0,not_a_code,2026-12-24T22:07:42Z
 2000-digital-zoning_531f360fc5,2000-digital-zoning,2000-digital-zoning-p10,se,label_fixes_2000,0,6011645.9,2094003.99,NC-1,6011659.09,2094008.54,237.95,81.71,0.0,NC-1,0,ok,2026-12-22T21:33:13Z
 2000-digital-zoning_5326e82d0a,2000-digital-zoning,2000-digital-zoning-p03,nw,labeler_2000_arrow,0,5999233.09,2115702.85,RH-2,5999290.47,2115882.74,197.16,74.90,-5.0,RH-2,0,ok,2026-12-22T21:56:25Z
 2000-digital-zoning_5440b40a61,2000-digital-zoning,2000-digital-zoning-p08,ne,label_fixes_2000,0,6013399.27,2104780.88,NC-2,6013388.24,2104782.07,273.47,86.51,-5.0,NC-2,0,ok,2026-12-24T17:56:15Z
 2000-digital-zoning_548c4a2b88,2000-digital-zoning,2000-digital-zoning-p07,ne,label_fixes_2000,0,6006857.31,2103737.31,RH-3,6006910.47,2103744.08,256.73,92.09,0.0,RH-3,0,ok,2026-12-24T17:52:22Z
+2000-digital-zoning_54c4dca686,2000-digital-zoning,2000-digital-zoning-p08,ne,hard_neg_batch3,0,6015355.83,2110119.05,HAYES-GOUGH,6015363.44,2110059.25,323.89,165.38,-41.0,HOTEL MIX USE,0,ok,2026-12-24T21:56:39Z
 2000-digital-zoning_54ed95832c,2000-digital-zoning,2000-digital-zoning-p06,nw,codecheck_2000,0,5999546.9,2101736.78,RH-1,5999577.51,2101745.48,224.10,87.22,-71.0,RH-1,0,ok,2026-12-22T21:28:01Z
 2000-digital-zoning_55874436a3,2000-digital-zoning,2000-digital-zoning-p01,ne,codecheck_2000,0,6007867.17,2119819.94,P,6007868.56,2119840.80,67.53,73.67,0.0,P,0,ok,2026-12-24T17:50:09Z
 2000-digital-zoning_56311ef442,2000-digital-zoning,2000-digital-zoning-p12,sw,codecheck_2000,0,5991511.36,2094765.65,P,5991511.50,2094778.00,111.62,125.57,0.0,P,0,ok,2026-12-24T17:38:30Z
@@ -681,6 +751,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_56e93f3b9f,2000-digital-zoning,2000-digital-zoning-p02,ne,label_fixes_2000,0,6005323.91,2115946.28,RM-3,6005303.12,2115972.68,343.61,105.86,-99.0,RM-3,0,ok,2026-12-22T21:35:53Z
 2000-digital-zoning_571b98d285,2000-digital-zoning,2000-digital-zoning-p04,nw,codecheck_2000,0,5983970.46,2110033.54,P,5983947.61,2110039.77,69.76,72.55,0.0,P,0,ok,2026-12-22T21:00:25Z
 2000-digital-zoning_575903d0fe,2000-digital-zoning,2000-digital-zoning-p11,sw,codecheck_2000,0,5999705.25,2088377.55,NC-2,5999715.15,2088402.46,281.84,89.30,-45.0,NC-2,0,ok,2026-12-24T18:10:19Z
+2000-digital-zoning_581d09b99b,2000-digital-zoning,2000-digital-zoning-p06,nw,hard_neg_batch3,0,5993622.32,2108270.66,C-2,5993622.32,2108270.66,,,,,0,not_a_code,2026-12-24T22:08:06Z
 2000-digital-zoning_5852afb11e,2000-digital-zoning,2000-digital-zoning-p02,ne,targeted_batch2,0,6004757.64,2115511.26,RM-2,6004743.55,2115514.87,363.42,98.94,-8.0,RM-2,0,ok,2026-12-23T19:12:01Z
 2000-digital-zoning_586e0492c0,2000-digital-zoning,2000-digital-zoning-p02,ne,codecheck_2000,0,6003282.53,2114746.28,RM-1,6003291.04,2114757.24,223.24,94.88,-5.0,RM-1,0,ok,2026-12-24T18:16:46Z
 2000-digital-zoning_58b3a767dd,2000-digital-zoning,2000-digital-zoning-p10,se,label_fixes_2000,0,6012019.47,2087397.47,NC-1,6012050.30,2087407.03,217.66,75.34,0.0,NC-1,0,ok,2026-12-24T18:03:17Z
@@ -694,6 +765,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_5bb8100983,2000-digital-zoning,2000-digital-zoning-p04,nw,label_fixes_2000,0,5981532.07,2112547.69,RH-1,5981576.85,2112562.83,379.51,125.57,-5.0,RH-1,0,ok,2026-12-24T18:14:14Z
 2000-digital-zoning_5bbd369587,2000-digital-zoning,2000-digital-zoning-p07,ne,codecheck_2000,0,6008110.69,2102977.84,P,6008125.37,2102950.40,98.51,117.12,0.0,P,0,ok,2026-12-23T18:51:09Z
 2000-digital-zoning_5bef0571ba,2000-digital-zoning,2000-digital-zoning-p06,nw,codecheck_2000,0,5995711.04,2106511.7,P,5995711.18,2106511.49,128.36,139.52,0.0,P,0,ok,2026-12-24T18:03:57Z
+2000-digital-zoning_5c6d1c9d70,2000-digital-zoning,2000-digital-zoning-p02,nw,hard_neg_batch3,0,5999662.78,2121792.48,NORTH BEACH,5999662.78,2121792.48,,,,,0,not_a_code,2026-12-24T22:03:27Z
 2000-digital-zoning_5cc7e1e548,2000-digital-zoning,2000-digital-zoning-p08,ne,codecheck_2000,0,6012606.8,2103635.44,P,6012604.15,2103651.98,94.88,106.04,0.0,P,0,ok,2026-12-24T17:57:32Z
 2000-digital-zoning_5ccb71bd4e,2000-digital-zoning,2000-digital-zoning-p07,ne,label_fixes_2000,0,6004562.67,2107456.24,RM-1,6004556.31,2107479.52,260.04,102.14,-90.0,RM-1,0,ok,2026-12-22T21:38:49Z
 2000-digital-zoning_5ccc21f76d,2000-digital-zoning,2000-digital-zoning-p07,nw,label_fixes_2000,0,5999662.96,2108883.01,NCD,5999395.30,2108747.41,316.13,85.12,-9.0,HAIGHT,0,ok,2026-12-22T21:26:52Z
@@ -703,12 +775,14 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_5d96edaa46,2000-digital-zoning,2000-digital-zoning-p07,ne,codecheck_2000,0,6003861.18,2106202.42,P,6003890.62,2106196.63,80.92,106.04,0.0,P,0,ok,2026-12-24T17:57:43Z
 2000-digital-zoning_5f80fa0ec9,2000-digital-zoning,2000-digital-zoning-p03,nw,label_fixes_2000,0,5990166.26,2112549.45,P,5990180.52,2112566.61,69.76,83.71,0.0,P,0,ok,2026-12-23T18:57:01Z
 2000-digital-zoning_603182173d,2000-digital-zoning,2000-digital-zoning-p01,ne,codecheck_2000,0,6010653.89,2116999.3,P,6010645.83,2117002.15,73.08,81.71,0.0,P,0,ok,2026-12-22T21:54:59Z
+2000-digital-zoning_6035b9b3bf,2000-digital-zoning,2000-digital-zoning-p06,nw,hard_neg_batch3,0,5997213.71,2107748,RH-1,5997213.71,2107748,,,,,0,not_a_code,2026-12-24T21:58:16Z
 2000-digital-zoning_604ca439c8,2000-digital-zoning,2000-digital-zoning-p05,nw,codecheck_2000,0,5987573.7,2108533.77,P,5987579.42,2108537.75,145.11,159.06,0.0,P,0,ok,2026-12-24T17:34:48Z
 2000-digital-zoning_60a5104e2d,2000-digital-zoning,2000-digital-zoning-p06,sw,codecheck_2000,0,5999666.24,2100063.96,RM-1,5999684.51,2100057.20,217.94,82.88,0.0,RM-1,0,ok,2026-12-24T17:48:12Z
 2000-digital-zoning_6102c93fe7,2000-digital-zoning,2000-digital-zoning-p07,ne,codecheck_2000,0,6003978.3,2101864.4,NOE VALLEY,6003953.69,2101858.18,1048.69,115.31,-3.5,NOE VALLEY NCD,0,ok,2026-12-22T21:29:21Z
 2000-digital-zoning_61774faa04,2000-digital-zoning,2000-digital-zoning-p07,ne,codecheck_2000,0,6002109.54,2108863.85,RM-1,6002104.10,2108878.99,195.33,80.92,-5.0,RM-1,0,ok,2026-12-24T17:53:21Z
 2000-digital-zoning_6191da80e0,2000-digital-zoning,2000-digital-zoning-p07,ne,codecheck_2000,0,6007074.35,2109208.53,C-M,6007094.19,2109204.77,376.72,142.32,-2.5,C-M,0,ok,2026-12-23T18:57:10Z
 2000-digital-zoning_61a529ea36,2000-digital-zoning,2000-digital-zoning-p07,se,codecheck_2000,0,6003213.23,2098455.72,P,6003213.37,2098456.91,89.30,92.09,0.0,P,0,ok,2026-12-24T17:58:08Z
+2000-digital-zoning_61ade8b9e6,2000-digital-zoning,2000-digital-zoning-p08,ne,hard_neg_batch3,0,6010730.01,2102238.26,NC-1,6010722.86,2102238.20,230.15,83.46,-4.0,NCD,0,ok,2026-12-24T22:04:08Z
 2000-digital-zoning_61ca15e707,2000-digital-zoning,2000-digital-zoning-p05,sw,label_fixes_2000,0,5981281.59,2101355.78,RH-2,5981280.33,2101343.02,354.39,108.83,-90.0,RH-2,0,ok,2026-12-24T18:16:55Z
 2000-digital-zoning_6282eda5b5,2000-digital-zoning,2000-digital-zoning-p07,ne,label_fixes_2000,0,6006072.58,2108975.71,RM-1,6006016.91,2108969.92,251.14,78.13,0.0,RM-1,0,ok,2026-12-24T18:10:27Z
 2000-digital-zoning_62d051493c,2000-digital-zoning,2000-digital-zoning-p08,se,codecheck_2000,0,6010928.44,2099379.58,P,6010920.62,2099378.96,144.27,131.99,0.0,P,0,ok,2026-12-24T17:49:07Z
@@ -730,6 +804,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_674bd1f42c,2000-digital-zoning,2000-digital-zoning-p10,se,codecheck_2000,0,6015182.67,2093336.91,RH-1,6015187.36,2093364.44,387.52,134.49,0.0,RH-1,0,ok,2026-12-22T21:45:42Z
 2000-digital-zoning_686b0ed28e,2000-digital-zoning,2000-digital-zoning-p02,ne,label_fixes_neg,0,6005644.22,2110989.31,,6005627.05,2111006.48,1132.66,85.95,-7.5,HAYES-GOUGH NCD,0,ok,2026-12-24T17:32:42Z
 2000-digital-zoning_6a67a1c276,2000-digital-zoning,2000-digital-zoning-p07,ne,label_fixes_2000,0,6003626.6,2107511.34,P,6003593.72,2107511.64,71.74,76.61,0.0,P,0,ok,2026-12-22T21:33:09Z
+2000-digital-zoning_6adaeeabf3,2000-digital-zoning,2000-digital-zoning-p08,ne,hard_neg_batch3,0,6014612.01,2105145.22,HAYES-GOUGH,6014612.01,2105145.22,,,,,0,not_a_code,2026-12-24T21:58:00Z
 2000-digital-zoning_6ae3083b5a,2000-digital-zoning,2000-digital-zoning-p02,ne,codecheck_2000,0,6004640.32,2110777.44,P,6004644.01,2110778.35,87.48,98.23,0.0,P,0,ok,2026-12-24T18:06:07Z
 2000-digital-zoning_6b48906959,2000-digital-zoning,2000-digital-zoning-p07,ne,label_fixes_2000,0,6004932.66,2108723.36,RM-3,6004945.85,2108734.72,193.76,68.09,-1.5,RM-3,0,ok,2026-12-22T21:30:55Z
 2000-digital-zoning_6be8b1cf2f,2000-digital-zoning,2000-digital-zoning-p02,ne,label_fixes_2000,0,6003418.03,2118356.1,RM-1,6003443.28,2118375.43,223.24,72.55,-7.5,RM-1,0,ok,2026-12-24T18:07:47Z
@@ -741,6 +816,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_6e726b2f73,2000-digital-zoning,2000-digital-zoning-p08,ne,label_fixes_2000,0,6010731.69,2101730.87,M-1,6010726.25,2101732.06,195.33,86.51,-5.0,M-1,0,ok,2026-12-24T18:00:13Z
 2000-digital-zoning_6ea8b28cae,2000-digital-zoning,2000-digital-zoning-p01,ne,codecheck_2000,0,6011023.91,2114559.82,C-3-R,6011022.23,2114560.73,592.42,165.76,-7.5,C-3-R,0,ok,2026-12-24T17:46:03Z
 2000-digital-zoning_6f8d200efe,2000-digital-zoning,2000-digital-zoning-p10,se,label_fixes_2000,0,6010522.74,2094824.7,NC-2,6010580.12,2094667.53,305.94,115.76,75.0,NC-2,0,ok,2026-12-22T21:56:55Z
+2000-digital-zoning_700577b17e,2000-digital-zoning,2000-digital-zoning-p02,ne,hard_neg_batch3,0,6000234.33,2115220.52,RH-1,6000249.35,2115216.80,146.66,149.15,0.0,RM-1,1,ok,2026-12-24T22:00:07Z
 2000-digital-zoning_706e933169,2000-digital-zoning,2000-digital-zoning-p10,se,codecheck_2000,0,6015388.25,2097646.55,M-1,6015377.22,2097660.30,284.63,139.52,0.0,M-1,0,ok,2026-12-24T17:59:48Z
 2000-digital-zoning_70b6b34547,2000-digital-zoning,2000-digital-zoning-p13,sw,codecheck_2000,0,5989323.39,2087594.65,RH-1(D),5989326.45,2087599.82,798.08,200.92,0.0,RH-1(D),0,ok,2026-12-24T17:59:36Z
 2000-digital-zoning_720b205231,2000-digital-zoning,2000-digital-zoning-p09,se,label_fixes_2000,0,6018432.48,2093658.35,NC-2,6018425.60,2093651.85,231.03,84.95,-54.0,NC-S,0,ok,2026-12-22T21:18:01Z
@@ -780,6 +856,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_7f20995cf4,2000-digital-zoning,2000-digital-zoning-p01,ne,targeted_batch2,0,6011825.78,2112781.45,RM-4,6011828.04,2112787.62,216.28,73.33,-42.0,RC-4,0,ok,2026-12-23T19:12:28Z
 2000-digital-zoning_7f8063dba4,2000-digital-zoning,2000-digital-zoning-p13,sw,codecheck_2000,0,5987917.34,2090799.07,RM-4,5987906.49,2090806.47,371.14,114.41,2.5,RM-4,0,ok,2026-12-23T18:57:50Z
 2000-digital-zoning_81458dab43,2000-digital-zoning,2000-digital-zoning-p08,ne,codecheck_2000,0,6011537.82,2104660.91,RM-1,6011454.58,2104651.09,233.83,78.44,-1.5,RM-1,0,ok,2026-12-22T21:13:20Z
+2000-digital-zoning_83a5c70ad2,2000-digital-zoning,2000-digital-zoning-p08,ne,hard_neg_batch3,0,6009949.89,2102195.62,HAYES-GOUGH,6009939.44,2102190.01,915.24,102.12,-3.5,24TH MISSION,0,ok,2026-12-24T22:00:47Z
 2000-digital-zoning_83f3e90b63,2000-digital-zoning,2000-digital-zoning-p11,se,label_fixes_2000,0,6010127.83,2090095.09,P,6010155.87,2090122.79,72.55,78.13,0.0,P,0,ok,2026-12-24T17:31:29Z
 2000-digital-zoning_8441a6d492,2000-digital-zoning,2000-digital-zoning-p07,ne,label_fixes_2000,0,6000506.48,2103293.7,RM-2,6000480.24,2103284.34,248.22,81.24,-65.0,RM-1,0,ok,2026-12-22T21:08:12Z
 2000-digital-zoning_8504bba6b1,2000-digital-zoning,2000-digital-zoning-p11,se,codecheck_2000,0,6006511,2087194.37,RM-1,6006516.72,2087205.33,502.29,167.43,0.0,RM-1,0,ok,2026-12-24T18:09:16Z
@@ -787,10 +864,12 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_85be9f006a,2000-digital-zoning,2000-digital-zoning-p01,ne,codecheck_2000,0,6009277.17,2113355.4,RC-4,6009273.30,2113350.24,346.02,117.20,-5.0,RC-4,0,ok,2026-12-23T18:57:59Z
 2000-digital-zoning_85fd802c75,2000-digital-zoning,2000-digital-zoning-p06,sw,codecheck_2000,0,5999733.11,2101684.03,P,5999743.01,2101703.36,97.67,106.04,0.0,P,0,ok,2026-12-24T17:49:56Z
 2000-digital-zoning_866b6b9a2c,2000-digital-zoning,2000-digital-zoning-p06,nw,codecheck_2000,0,5996467.01,2105700.33,RH-1(D),5996478.31,2105719.66,463.22,111.62,-85.0,RH-1(D),0,ok,2026-12-24T17:51:53Z
+2000-digital-zoning_86fca9a1e3,2000-digital-zoning,2000-digital-zoning-p02,nw,hard_neg_batch3,0,5999691.03,2123268.25,WEST PORTAL AVENUE,5999691.03,2123268.25,,,,,0,not_a_code,2026-12-24T21:57:30Z
 2000-digital-zoning_884d216362,2000-digital-zoning,2000-digital-zoning-p12,sw,codecheck_2000,0,5990799.65,2092314.09,P,5990794.21,2092325.05,106.04,94.88,0.0,P,0,ok,2026-12-24T17:48:18Z
 2000-digital-zoning_889352d4ea,2000-digital-zoning,2000-digital-zoning-p02,ne,label_fixes_2000,0,6005436.93,2120794.03,RM-2,6005439.86,2120795.71,242.49,81.34,-95.0,RM-2,0,ok,2026-12-24T18:15:58Z
 2000-digital-zoning_8928dfd4ab,2000-digital-zoning,2000-digital-zoning-p06,nw,codecheck_2000,0,5993503.98,2108676.95,P,5993509.70,2108688.24,150.69,164.64,0.0,P,0,ok,2026-12-24T17:29:16Z
 2000-digital-zoning_892bf38693,2000-digital-zoning,2000-digital-zoning-p01,ne,targeted_batch2,0,6008039.8,2110555.47,NC-S,6008039.8,2110555.47,,,,,0,not_a_code,2026-12-23T18:16:04Z
+2000-digital-zoning_89ce244003,2000-digital-zoning,2000-digital-zoning-p06,nw,hard_neg_batch3,0,5996921.28,2102968.75,P,5996921.28,2102968.75,,,,,0,not_a_code,2026-12-24T22:14:49Z
 2000-digital-zoning_89f1cdcc2a,2000-digital-zoning,2000-digital-zoning-p11,se,codecheck_2000,0,6005564.76,2097877.36,NC-3,6005604.29,2097898.91,260.04,95.33,0.0,NC-3,0,ok,2026-12-22T21:18:11Z
 2000-digital-zoning_8a7c54b059,2000-digital-zoning,2000-digital-zoning-p13,sw,codecheck_2000,0,5986276.34,2096117.54,RH-1(D),5986265.45,2096122.71,792.50,189.75,0.0,RH-1(D),0,ok,2026-12-24T17:51:56Z
 2000-digital-zoning_8ab3903092,2000-digital-zoning,2000-digital-zoning-p02,ne,codecheck_2000,0,6006274.07,2122020.06,P,6006278.39,2122012.88,131.15,159.06,0.0,P,0,ok,2026-12-24T17:34:04Z
@@ -817,6 +896,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_91d478dbe5,2000-digital-zoning,2000-digital-zoning-p07,ne,codecheck_2000,0,6007559.2,2110555.8,C-3-G,6007559.34,2110580.71,440.90,156.27,5.0,C-3-G,0,ok,2026-12-24T18:03:36Z
 2000-digital-zoning_92193f6e53,2000-digital-zoning,2000-digital-zoning-p04,nw,label_fixes_2000,0,5987402.06,2111127.35,NC-1,5987438.47,2111136.91,212.08,75.34,0.0,NC-1,0,ok,2026-12-24T17:38:34Z
 2000-digital-zoning_92561df39c,2000-digital-zoning,2000-digital-zoning-p03,nw,codecheck_2000,0,5995982.37,2110418.75,RM-1,5996045.15,2110439.80,279.33,107.43,-7.5,RM-1,0,ok,2026-12-24T17:29:21Z
+2000-digital-zoning_934004c759,2000-digital-zoning,2000-digital-zoning-p01,ne,hard_neg_batch3,0,6014716.32,2114439.62,UNION,6014763.88,2114436.15,762.75,212.41,-5.0,RINCON HILL RES SUD,0,ok,2026-12-24T21:59:51Z
 2000-digital-zoning_93ed65610c,2000-digital-zoning,2000-digital-zoning-p02,ne,targeted_batch2,0,6006014.6,2116831.54,RC-4,6006012.85,2116831.04,366.40,129.19,-5.0,RC-4,0,ok,2026-12-23T18:19:20Z
 2000-digital-zoning_94831c1455,2000-digital-zoning,2000-digital-zoning-p03,nw,codecheck_2000,0,5998561.81,2113819.99,RH-3,5998568.92,2113839.32,326.49,117.20,-9.0,RH-3,0,ok,2026-12-24T17:57:19Z
 2000-digital-zoning_94fb7f5437,2000-digital-zoning,2000-digital-zoning-p07,ne,codecheck_2000,0,6008631.85,2104635.59,P,6008630.59,2104645.15,86.51,97.67,0.0,P,0,ok,2026-12-24T17:47:22Z
@@ -836,6 +916,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_99c921d67b,2000-digital-zoning,2000-digital-zoning-p01,ne,codecheck_2000,0,6011862.54,2118399.65,C-2,6011827.80,2118416.19,348.81,161.85,-7.5,C-2,0,ok,2026-12-24T17:49:27Z
 2000-digital-zoning_9a5b35ea0a,2000-digital-zoning,2000-digital-zoning-p07,se,label_fixes_2000,0,6004745.92,2100538.57,NC-1,6004687.46,2100546.74,195.33,83.71,0.0,NC-1,0,ok,2026-12-24T18:03:03Z
 2000-digital-zoning_9a61b80510,2000-digital-zoning,2000-digital-zoning-p07,ne,codecheck_2000,0,6008303.11,2107566.49,P,6008311.62,2107560.70,128.36,133.94,0.0,P,0,ok,2026-12-24T17:52:02Z
+2000-digital-zoning_9a9f5b3b8d,2000-digital-zoning,2000-digital-zoning-p10,se,hard_neg_batch3,0,6012469.32,2088123.2,HAYES-GOUGH,6012461.46,2088137.21,218.47,187.29,0.0,BH SUD,1,ok,2026-12-24T21:57:23Z
 2000-digital-zoning_9ac66c4868,2000-digital-zoning,2000-digital-zoning-p01,ne,label_fixes_2000,0,6011379.42,2117907.53,NC,6011335.64,2117912.71,108.78,105.55,-3.5,CRNC,1,ok,2026-12-22T21:04:35Z
 2000-digital-zoning_9acf9c043f,2000-digital-zoning,2000-digital-zoning-p07,se,codecheck_2000,0,6000294.36,2099959.41,RM-4,6000308.62,2099982.16,298.58,89.30,-15.0,RM-4,0,ok,2026-12-23T18:58:27Z
 2000-digital-zoning_9b2cf4d4f6,2000-digital-zoning,2000-digital-zoning-p02,nw,codecheck_2000,0,5999668.05,2112294.44,RH-2,5999687.86,2112298.42,340.72,110.50,-5.0,RH-2,0,ok,2026-12-24T17:49:34Z
@@ -857,6 +938,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_a0ec518f7b,2000-digital-zoning,2000-digital-zoning-p07,ne,codecheck_2000,0,6009230.68,2104426.69,RM-1,6009236.40,2104429.27,167.43,89.30,0.0,RM-1,0,ok,2026-12-24T18:02:01Z
 2000-digital-zoning_a107c74366,2000-digital-zoning,2000-digital-zoning-p01,ne,labeler_2000_arrow,0,6010606.75,2113355.49,C-3-O,6010648.83,2113411.96,251.55,80.01,-5.0,C-3-O,0,ok,2026-12-22T21:39:50Z
 2000-digital-zoning_a151853890,2000-digital-zoning,2000-digital-zoning-p05,sw,codecheck_2000,0,5985557.04,2101351.93,P,5985559.97,2101358.70,94.88,103.25,0.0,P,0,ok,2026-12-24T17:35:50Z
+2000-digital-zoning_a156fa13d2,2000-digital-zoning,2000-digital-zoning-p08,se,hard_neg_batch3,0,6010225.69,2101382.99,P,6010225.69,2101382.99,,,,,0,not_a_code,2026-12-24T22:01:16Z
 2000-digital-zoning_a1bc13877c,2000-digital-zoning,2000-digital-zoning-p03,nw,label_fixes_2000,0,5991134.67,2113319.4,NC-1,5991148.76,2113344.31,212.08,78.13,-5.0,NC-1,0,ok,2026-12-24T17:56:17Z
 2000-digital-zoning_a251949186,2000-digital-zoning,2000-digital-zoning-p08,ne,codecheck_2000,0,6015782.07,2110315.92,MB-OS,6015757.27,2110317.74,335.42,89.74,-1.5,MB-OS,0,ok,2026-12-23T18:51:21Z
 2000-digital-zoning_a25aa76db1,2000-digital-zoning,2000-digital-zoning-p08,ne,human_leaders_none,0,6010860.9,2101928.1,RH-3,6010858.25,2101933.47,379.51,106.04,-5.0,RH-3,0,ok,2026-12-24T18:16:17Z
@@ -894,15 +976,18 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_aefc5e9a31,2000-digital-zoning,2000-digital-zoning-p12,sw,label_fixes_2000,0,6000111.84,2096455.26,RH-1,6000084.06,2096453.91,215.53,71.84,-90.0,RH-1,0,ok,2026-12-22T21:46:52Z
 2000-digital-zoning_af15a06f06,2000-digital-zoning,2000-digital-zoning-p05,sw,human_leaders_none,0,5982982.5,2098828.7,RM-1,5982981.24,2098829.89,343.23,103.25,-2.5,RM-1,0,ok,2026-12-24T18:17:16Z
 2000-digital-zoning_af275f1e77,2000-digital-zoning,2000-digital-zoning-p09,se,codecheck_2000,0,6020513.5,2086689.78,P,6020589.71,2086655.55,78.13,108.83,0.0,P,0,ok,2026-12-22T21:01:40Z
+2000-digital-zoning_af7650541e,2000-digital-zoning,2000-digital-zoning-p04,nw,hard_neg_batch3,0,5982356.37,2113695.05,24TH-NOE VALLEY,5982356.37,2113695.05,,,,,0,not_a_code,2026-12-24T21:58:48Z
 2000-digital-zoning_afad6deeb3,2000-digital-zoning,2000-digital-zoning-p02,ne,label_fixes_2000,0,6005610.51,2117445.14,RH-2,6005583.27,2117497.68,250.44,87.84,-97.0,RH-2,0,ok,2026-12-22T22:02:30Z
 2000-digital-zoning_b022f9fff0,2000-digital-zoning,2000-digital-zoning-p07,se,label_fixes_2000,0,6003864.94,2100695.89,NC-2,6003882.38,2100702.14,212.46,88.52,-2.0,NC-1,0,ok,2026-12-22T21:54:15Z
 2000-digital-zoning_b02318f114,2000-digital-zoning,2000-digital-zoning-p03,nw,codecheck_2000,0,5998326.21,2115449.41,P,5998328.37,2115451.09,66.00,78.27,0.0,P,0,ok,2026-12-24T17:49:41Z
 2000-digital-zoning_b069eeae52,2000-digital-zoning,2000-digital-zoning-p08,ne,codecheck_2000,0,6013579.55,2101863.86,P,6013604.31,2101863.51,88.32,89.57,0.0,P,0,ok,2026-12-24T17:56:29Z
+2000-digital-zoning_b06d1f36b2,2000-digital-zoning,2000-digital-zoning-p01,ne,hard_neg_batch3,0,6015552.86,2115257.78,RH-3,6015563.47,2115227.77,159.51,150.72,-3.5,RC-4,1,ok,2026-12-24T21:58:32Z
 2000-digital-zoning_b0fc22a712,2000-digital-zoning,2000-digital-zoning-p07,ne,label_fixes_2000,0,6006655.46,2106956.33,RC-4,6006685.24,2106961.86,197.06,76.06,0.0,RC-4,0,ok,2026-12-22T21:46:05Z
 2000-digital-zoning_b17b441eec,2000-digital-zoning,2000-digital-zoning-p12,sw,codecheck_2000,0,5992793.31,2091997.17,RH-1(D),5992786.89,2092011.27,767.39,196.45,0.0,RH-1(D),0,ok,2026-12-24T17:48:49Z
 2000-digital-zoning_b1957b478c,2000-digital-zoning,2000-digital-zoning-p12,sw,codecheck_2000,0,5998561.84,2088848.28,RH-1,5998585.70,2088848.07,477.17,150.69,0.0,RH-1,0,ok,2026-12-24T17:38:15Z
 2000-digital-zoning_b1c3afd0fb,2000-digital-zoning,2000-digital-zoning-p07,ne,codecheck_2000,0,6006880.23,2103391.43,NC-3,6006879.19,2103398.41,432.03,147.47,-5.0,NC-3,0,ok,2026-12-24T18:06:27Z
 2000-digital-zoning_b1c941f669,2000-digital-zoning,2000-digital-zoning-p07,ne,codecheck_2000,0,6004811.8,2109720.97,P,6004802.45,2109736.46,67.53,72.13,0.0,P,0,ok,2026-12-24T17:52:53Z
+2000-digital-zoning_b25944ac63,2000-digital-zoning,2000-digital-zoning-p02,ne,hard_neg_batch3,0,6001752.32,2119713.23,INNER CLEMENT,6001726.20,2119704.88,960.74,93.01,-8.0,FINANCIAL RUSD,0,ok,2026-12-24T22:06:46Z
 2000-digital-zoning_b28287b5ad,2000-digital-zoning,2000-digital-zoning-p06,nw,codecheck_2000,0,5993627.06,2104145.9,RH-1,5993646.73,2104161.04,346.02,125.57,0.0,RH-1,0,ok,2026-12-24T18:13:50Z
 2000-digital-zoning_b2c641f68b,2000-digital-zoning,2000-digital-zoning-p01,ne,label_fixes_neg,0,6009797.05,2121296.12,,6009797.05,2121296.12,,,,,0,not_a_code,2026-12-22T20:56:35Z
 2000-digital-zoning_b2cc856e5c,2000-digital-zoning,2000-digital-zoning-p05,nw,codecheck_2000,0,5987950.39,2104455.1,RH-2,5987963.98,2104454.31,212.71,71.09,0.0,RH-2,0,ok,2026-12-22T22:00:07Z
@@ -911,6 +996,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_b341a57224,2000-digital-zoning,2000-digital-zoning-p12,sw,codecheck_2000,0,5995416.65,2093779.3,RH-1(D),5995411.34,2093787.26,803.66,173.01,0.0,RH-1(D),0,ok,2026-12-24T18:04:00Z
 2000-digital-zoning_b39a72c06c,2000-digital-zoning,2000-digital-zoning-p06,nw,codecheck_2000,0,5994915.87,2105020.23,RM-2,5994920.37,2105029.02,351.60,111.62,-2.0,RM-2,0,ok,2026-12-23T18:58:47Z
 2000-digital-zoning_b3efc21b48,2000-digital-zoning,2000-digital-zoning-p07,ne,codecheck_2000,0,6000284.02,2104434.39,P,6000334.56,2104380.40,97.67,108.83,0.0,P,0,ok,2026-12-23T18:58:50Z
+2000-digital-zoning_b4233c5906,2000-digital-zoning,2000-digital-zoning-p06,ne,hard_neg_batch3,0,6000183.51,2108795.81,WEST PORTAL AVENUE,6000183.51,2108795.81,,,,,0,drop,2026-12-24T22:06:59Z
 2000-digital-zoning_b423e571ca,2000-digital-zoning,2000-digital-zoning-p02,ne,label_fixes_2000,0,6007036.45,2118503.77,RH-2,6006942.27,2118469.66,239.08,77.20,-5.5,RH-2,0,ok,2026-12-22T21:05:45Z
 2000-digital-zoning_b4397cfae2,2000-digital-zoning,2000-digital-zoning-p10,se,label_fixes_2000,0,6013743.9,2093765.34,RH-2,6013802.64,2093737.23,290.21,83.71,5.0,RH-2,0,ok,2026-12-24T18:05:17Z
 2000-digital-zoning_b4f313eafe,2000-digital-zoning,2000-digital-zoning-p07,ne,codecheck_2000,0,6003970.59,2109567.13,RH-3,6003925.14,2109621.90,246.45,76.61,-5.0,RH-3,0,ok,2026-12-22T21:32:59Z
@@ -922,6 +1008,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_b7e717856d,2000-digital-zoning,2000-digital-zoning-p06,nw,codecheck_2000,0,5998186.34,2109466.37,P,5998189.27,2109481.51,122.78,131.15,0.0,P,0,ok,2026-12-24T18:05:55Z
 2000-digital-zoning_b82c35080a,2000-digital-zoning,2000-digital-zoning-p03,nw,label_fixes_2000,0,5998541.02,2112184.31,RH-1,5998577.43,2112189.68,323.70,94.88,-7.5,RH-1,0,ok,2026-12-24T17:56:21Z
 2000-digital-zoning_b8772d9304,2000-digital-zoning,2000-digital-zoning-p05,nw,codecheck_2000,0,5982942.65,2104730.57,P,5982946.97,2104737.34,92.09,97.67,0.0,P,0,ok,2026-12-24T17:57:07Z
+2000-digital-zoning_b8a222ab59,2000-digital-zoning,2000-digital-zoning-p10,se,hard_neg_batch3,0,6016929.89,2095582.53,P,6016929.89,2095582.53,,,,,0,not_a_code,2026-12-24T22:02:39Z
 2000-digital-zoning_b90c8f4df7,2000-digital-zoning,2000-digital-zoning-p06,nw,codecheck_2000,0,5999577.69,2102700.41,RH-3,5999606.17,2102728.79,231.15,85.12,-81.0,RH-3,0,ok,2026-12-22T21:32:37Z
 2000-digital-zoning_b9208cd5eb,2000-digital-zoning,2000-digital-zoning-p11,se,codecheck_2000,0,6006206.77,2086188.71,NC-1,6006210.17,2086185.38,249.76,81.55,22.0,NC-1,0,ok,2026-12-22T22:01:42Z
 2000-digital-zoning_b970ae7348,2000-digital-zoning,2000-digital-zoning-p01,ne,label_fixes_2000,0,6012644.96,2111788.21,P,6012643.70,2111780.84,158.07,173.64,0.0,P,0,ok,2026-12-22T21:37:56Z
@@ -979,6 +1066,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_d0a3dd965f,2000-digital-zoning,2000-digital-zoning-p10,se,label_fixes_2000,0,6011157.15,2094885.62,NC-1,6011233.89,2094882.00,214.59,73.81,0.0,NC-1,0,ok,2026-12-24T18:07:01Z
 2000-digital-zoning_d0ae34de26,2000-digital-zoning,2000-digital-zoning-p01,ne,labeler_2000_none,0,6014950.19,2113728.74,M-1,6014974.05,2113745.28,231.61,89.30,-5.0,M-1,0,ok,2026-12-24T18:12:15Z
 2000-digital-zoning_d15f6be287,2000-digital-zoning,2000-digital-zoning-p04,nw,codecheck_2000,0,5981985.38,2110930.26,NC-1,5981981.62,2110938.06,189.20,65.23,0.0,NC-1,0,ok,2026-12-22T21:31:34Z
+2000-digital-zoning_d1637d45ce,2000-digital-zoning,2000-digital-zoning-p02,nw,hard_neg_batch3,0,5999756.87,2123372.95,WEST PORTAL AVENUE,5999756.87,2123372.95,,,,,0,not_a_code,2026-12-24T22:07:16Z
 2000-digital-zoning_d1d4a38e4a,2000-digital-zoning,2000-digital-zoning-p01,ne,codecheck_2000,0,6010399.58,2122359.59,P,6010409.41,2122368.17,145.80,168.82,0.0,P,0,ok,2026-12-24T17:46:37Z
 2000-digital-zoning_d21be38ff7,2000-digital-zoning,2000-digital-zoning-p02,ne,codecheck_2000,0,6007418.34,2120116.28,RH-3,6007398.25,2120123.33,211.80,76.74,-7.5,RH-3,0,ok,2026-12-24T18:15:37Z
 2000-digital-zoning_d24a2e64b8,2000-digital-zoning,2000-digital-zoning-p12,sw,codecheck_2000,0,5993517.34,2088505.2,RH-2,5993501.85,2088516.09,346.86,99.76,0.0,RH-2,0,ok,2026-12-24T18:12:28Z
@@ -986,11 +1074,13 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_d2b46deca2,2000-digital-zoning,2000-digital-zoning-p09,se,label_fixes_2000,0,6019597,2094175.2,NC-2,6019611.09,2094163.83,279.05,89.30,37.0,NC-2,0,ok,2026-12-24T18:14:23Z
 2000-digital-zoning_d35c98bf5e,2000-digital-zoning,2000-digital-zoning-p05,nw,codecheck_2000,0,5986246.07,2102029.48,P,5986222.49,2102027.88,92.09,92.09,0.0,P,0,ok,2026-12-24T17:56:59Z
 2000-digital-zoning_d41f63124e,2000-digital-zoning,2000-digital-zoning-p11,se,codecheck_2000,0,6002330.08,2086852.25,P,6002339.87,2086901.06,101.98,105.55,0.0,P,0,ok,2026-12-22T21:28:35Z
+2000-digital-zoning_d45e65a86d,2000-digital-zoning,2000-digital-zoning-p08,ne,hard_neg_batch3,0,6014636.84,2107363.99,WEST PORTAL AVENUE,6014636.84,2107363.99,,,,,0,not_a_code,2026-12-24T21:56:45Z
 2000-digital-zoning_d4798f1834,2000-digital-zoning,2000-digital-zoning-p10,se,codecheck_2000,0,6016691.13,2095592.54,RH-2,6016691.13,2095592.54,,,,,0,not_a_code,2026-12-23T18:53:06Z
 2000-digital-zoning_d4e52bc337,2000-digital-zoning,2000-digital-zoning-p03,nw,label_fixes_2000,0,5996507.41,2110995.31,RH-1,5996592.66,2110989.52,231.61,72.55,-7.5,RH-1,0,ok,2026-12-24T17:53:31Z
 2000-digital-zoning_d5202e4755,2000-digital-zoning,2000-digital-zoning-p01,ne,codecheck_2000,0,6008296.04,2119248.08,RM-2,6008296.18,2119261.83,452.06,139.52,-7.5,RM-2,0,ok,2026-12-24T18:08:49Z
 2000-digital-zoning_d566901705,2000-digital-zoning,2000-digital-zoning-p12,sw,codecheck_2000,0,5992497.97,2087152.31,NC-S,5992500.90,2087163.27,340.44,106.04,0.0,NC-S,0,ok,2026-12-24T18:01:05Z
 2000-digital-zoning_d582cddae4,2000-digital-zoning,2000-digital-zoning-p05,sw,label_fixes_2000,0,5989023.66,2099619.16,RH-2,5989039.14,2099621.74,242.77,83.71,0.0,RH-2,0,ok,2026-12-24T17:56:39Z
+2000-digital-zoning_d604297c79,2000-digital-zoning,2000-digital-zoning-p02,ne,hard_neg_batch3,0,6002221.01,2123326.15,RH-1,6002221.01,2123326.15,,,,,0,not_a_code,2026-12-24T21:58:35Z
 2000-digital-zoning_d60ca11314,2000-digital-zoning,2000-digital-zoning-p02,ne,targeted_batch2,0,6003287.6,2121265.03,NC-S,6003296.28,2121269.78,346.86,110.50,-7.5,NC-S,0,ok,2026-12-23T18:40:55Z
 2000-digital-zoning_d66043d735,2000-digital-zoning,2000-digital-zoning-p05,nw,codecheck_2000,0,5988732.04,2103571.45,RH-1,5988736.36,2103583.80,449.27,159.06,-5.0,RH-1,0,ok,2026-12-24T18:11:21Z
 2000-digital-zoning_d81eb617ab,2000-digital-zoning,2000-digital-zoning-p03,nw,label_fixes_2000,0,5999278.85,2115873.08,RH-2,5999297.12,2115883.97,196.45,90.55,0.0,RH-2,0,ok,2026-12-24T17:52:08Z
@@ -1015,6 +1105,8 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_e2a0c4b914,2000-digital-zoning,2000-digital-zoning-p02,ne,codecheck_2000,0,6003393.5,2110455.43,RM-1,6003589.46,2110492.55,442.68,166.17,-9.0,RM-1,0,ok,2026-12-23T19:01:49Z
 2000-digital-zoning_e2fae716af,2000-digital-zoning,2000-digital-zoning-p06,sw,label_fixes_2000,0,5995436.8,2100563.21,NC-1,5995411.82,2100597.88,256.73,80.92,0.0,NC-1,0,ok,2026-12-24T18:07:53Z
 2000-digital-zoning_e3071dfa3e,2000-digital-zoning,2000-digital-zoning-p06,nw,codecheck_2000,0,5996523.22,2102435.48,P,5996531.73,2102435.27,128.36,139.52,0.0,P,0,ok,2026-12-24T18:03:28Z
+2000-digital-zoning_e30b8da045,2000-digital-zoning,2000-digital-zoning-p12,sw,hard_neg_batch3,0,5994102.44,2090885.55,P,5994102.44,2090885.55,,,,,0,not_a_code,2026-12-24T22:01:22Z
+2000-digital-zoning_e34b4e3fc6,2000-digital-zoning,2000-digital-zoning-p08,ne,hard_neg_batch3,0,6011273.29,2103917.58,RM-1,6011287.28,2103923.48,228.03,103.07,0.0,RH-1,0,ok,2026-12-24T22:14:46Z
 2000-digital-zoning_e44f2c21ac,2000-digital-zoning,2000-digital-zoning-p06,sw,targeted_batch2,0,5992300.75,2099989.59,C-M,5992296.88,2099971.87,128.36,136.73,0.0,P,0,ok,2026-12-23T18:41:07Z
 2000-digital-zoning_e51eb97a6e,2000-digital-zoning,2000-digital-zoning-p07,se,codecheck_2000,0,6007680.21,2101289.46,RM-1,6007662.80,2101388.49,261.74,93.63,-89.5,RM-1,0,ok,2026-12-22T22:01:03Z
 2000-digital-zoning_e584cbe6d6,2000-digital-zoning,2000-digital-zoning-p06,nw,label_fixes_2000,0,5998433.26,2110065.36,RM-1,5998385.54,2110062.43,236.35,87.48,-5.0,RM-1,0,ok,2026-12-24T17:59:41Z
@@ -1032,6 +1124,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_ec9d5960e6,2000-digital-zoning,2000-digital-zoning-p11,se,codecheck_2000,0,6002452.09,2095096.3,RH-3,6002491.08,2095096.44,231.75,78.27,0.0,RH-3,0,ok,2026-12-24T17:48:54Z
 2000-digital-zoning_ecc28138a0,2000-digital-zoning,2000-digital-zoning-p08,ne,codecheck_2000,0,6014854.89,2103567.73,M-1,6014867.03,2103566.34,181.10,121.25,0.0,M-1,0,ok,2026-12-24T18:07:07Z
 2000-digital-zoning_ed7f3db9d9,2000-digital-zoning,2000-digital-zoning-p05,sw,codecheck_2000,0,5983768.88,2098902,NC-1,5983774.60,2098917.14,256.73,80.92,-5.0,NC-1,0,ok,2026-12-24T18:10:15Z
+2000-digital-zoning_ee3cbbec8c,2000-digital-zoning,2000-digital-zoning-p13,sw,hard_neg_batch3,0,5987827.47,2094951.76,NORTH BEACH,5987827.47,2094951.76,,,,,0,not_a_code,2026-12-24T21:55:10Z
 2000-digital-zoning_ef1127454b,2000-digital-zoning,2000-digital-zoning-p01,ne,codecheck_2000,0,6015760.09,2111335.83,M-2,6015756.04,2111350.97,415.78,170.22,-5.0,M-2,0,ok,2026-12-24T17:58:01Z
 2000-digital-zoning_ef3a094125,2000-digital-zoning,2000-digital-zoning-p06,nw,codecheck_2000,0,5997524.67,2103446.32,P,5997513.64,2103439.14,133.94,131.15,0.0,P,0,ok,2026-12-24T18:01:08Z
 2000-digital-zoning_ef46c7966b,2000-digital-zoning,2000-digital-zoning-p05,sw,label_fixes_2000,0,5989024.38,2099213.23,RM-1,5989053.82,2099225.58,220.45,80.92,0.0,RM-1,0,ok,2026-12-24T18:05:23Z
@@ -1063,6 +1156,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_f980531b1c,2000-digital-zoning,2000-digital-zoning-p01,ne,codecheck_2000,0,6011799.31,2118827.65,P,6011802.24,2118827.44,61.39,66.97,0.0,P,0,ok,2026-12-24T17:50:00Z
 2000-digital-zoning_f9ff381ca4,2000-digital-zoning,2000-digital-zoning-p02,ne,codecheck_2000,0,6006327.27,2121685.89,C-2,6006337.17,2121708.01,281.84,156.27,-5.0,C-2,0,ok,2026-12-24T17:59:55Z
 2000-digital-zoning_fa17adc198,2000-digital-zoning,2000-digital-zoning-p01,ne,labeler_2000_neg,0,6009628.48,2118291.55,,6009688.41,2118376.94,215.85,80.01,-8.5,RH-3,0,ok,2026-12-22T21:17:21Z
+2000-digital-zoning_fa89e27e14,2000-digital-zoning,2000-digital-zoning-p08,ne,hard_neg_batch3,0,6012941.7,2108749.11,UPPER MARKET,6012941.7,2108749.11,,,,,0,not_a_code,2026-12-24T21:58:44Z
 2000-digital-zoning_fb062b3cf4,2000-digital-zoning,2000-digital-zoning-p10,se,codecheck_2000,0,6014510.02,2093915.35,NC-3,6014462.01,2093941.89,357.74,106.81,-73.5,NC-3,1,ok,2026-12-23T19:23:58Z
 2000-digital-zoning_fb2e1d69a7,2000-digital-zoning,2000-digital-zoning-p02,ne,label_fixes_2000,0,6007279.13,2118934.69,NC-1,6007249.20,2118997.36,295.89,124.36,-97.0,NC-1,0,ok,2026-12-22T20:55:51Z
 2000-digital-zoning_fb411a099c,2000-digital-zoning,2000-digital-zoning-p06,nw,codecheck_2000,0,5997534.15,2102422.83,RH-1,5997553.96,2102426.81,423.60,138.13,0.0,RH-1,0,ok,2026-12-24T17:56:05Z
