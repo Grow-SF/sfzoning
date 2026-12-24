@@ -1902,11 +1902,11 @@ def _sample_real_spotter_patches(
         valid_d = in_w_d[b]
 
         if not bool(is_pos[b]):
-            # Expanded 220-ft (`37` dense px) ink-scoped negative mask covers full street names!
+            # 120-ft (`20` dense px) ink-scoped negative mask covers street text without bleeding onto nearby codes!
             seed_neg = np.zeros((DENSE_PATCH_PX, DENSE_PATCH_PX), dtype=np.uint8)
             cv2.circle(seed_neg, (icx_d, icy_d), 5, 1, thickness=-1)
             cap_neg = np.zeros((DENSE_PATCH_PX, DENSE_PATCH_PX), dtype=np.uint8)
-            cv2.circle(cap_neg, (icx_d, icy_d), 37, 1, thickness=-1)
+            cv2.circle(cap_neg, (icx_d, icy_d), 20, 1, thickness=-1)
             txt_dil = cv2.dilate(((x_txt_d >= 0.22) & (cap_neg > 0)).astype(np.uint8), np.ones((5, 5), dtype=np.uint8), iterations=1)
             n_cc, cc_l = cv2.connectedComponents(txt_dil, connectivity=8)
             neg_m = (seed_neg > 0) & valid_d
@@ -3185,9 +3185,12 @@ def train_spotter(
     arrow_steps: int = DEFAULT_ARROW_STEPS,
     seed: int = DEFAULT_SEED,
     keep_existing_arrow: bool = False,
+    audited_only: bool = True,
 ) -> dict:
     """Train all 4 strictly held-out Spatial K-D Tree unified `ZoneSpotter v2` (+ `ArrowNet`) models
-    with inner-validation `ReduceLROnPlateau` + best-checkpoint early stopping and nested OOF calibration."""
+    with inner-validation `ReduceLROnPlateau` + best-checkpoint early stopping and nested OOF calibration.
+    When `audited_only=True` (default), OCR training and OOF calibration strictly use only rows adjudicated
+    in `ocr_training_boxes.csv` (zero unaudited legacy positives/negatives or Stage-1 pseudo-boxes)."""
     dev = torch.device(device or find_device.default_device())
     meta, crops = data_mod.load_or_build_human_dataset(inputs_dir=inputs_dir)
     if meta.empty:
@@ -3212,6 +3215,8 @@ def train_spotter(
     code_arr = meta["code"].astype(str).to_numpy()
     ctc_arr = meta["ctc_text"].astype(str).to_numpy() if "ctc_text" in meta.columns else code_arr
     has_box = meta["has_box"].to_numpy(dtype=bool) if "has_box" in meta.columns else np.zeros(len(meta), dtype=bool)
+    audited = meta["audited"].to_numpy(dtype=bool) if "audited" in meta.columns else (has_box | (is_code == 0))
+    ocr_elig = audited if audited_only else np.ones(len(meta), dtype=bool)
     bw_arr = meta["box_w_ft"].to_numpy(dtype=np.float32) if "box_w_ft" in meta.columns else np.full(len(meta), np.nan, dtype=np.float32)
     bh_arr = meta["box_h_ft"].to_numpy(dtype=np.float32) if "box_h_ft" in meta.columns else np.full(len(meta), np.nan, dtype=np.float32)
     ba_arr = meta["box_angle_deg"].to_numpy(dtype=np.float32) if "box_angle_deg" in meta.columns else np.full(len(meta), np.nan, dtype=np.float32)
@@ -3587,8 +3592,8 @@ def train_spotter(
             is_train = (folds != fi) & (~touches_fi)
             is_val = folds == fi
 
-            all_tr_boxed = np.flatnonzero(is_train & (is_code == 1) & has_box & np.isfinite(bw_arr) & np.isfinite(bh_arr) & np.isfinite(ba_arr))
-            tr_neg = np.flatnonzero(is_train & (is_code == 0))
+            all_tr_boxed = np.flatnonzero(is_train & ocr_elig & (is_code == 1) & has_box & np.isfinite(bw_arr) & np.isfinite(bh_arr) & np.isfinite(ba_arr))
+            tr_neg = np.flatnonzero(is_train & ocr_elig & (is_code == 0))
 
             # Carve a stratified 10% inner-validation split strictly inside `all_tr_boxed` (excluded from GlyphBank & pseudo-boxes!)
             inner_val_idx = np.empty(0, dtype=np.int64)
@@ -3621,8 +3626,8 @@ def train_spotter(
             sib_map_s1 = _build_sib_map(tr_pos_boxed, wx_arr, wy_arr, bw_arr, bh_arr, ba_arr, encoded, wt_aud)
 
             # --- Stage 1 (Audited Boxes Only) -> Leak-Free Self-Aligned Pseudo-Boxes -> Stage 2 ---
-            unboxed_tr_cand = np.flatnonzero((folds != fi) & (is_code == 1) & (~has_box))
-            use_two_stage = (steps >= 400) and (len(unboxed_tr_cand) >= 40) and (len(tr_pos_boxed) >= 30)
+            unboxed_tr_cand = np.flatnonzero((folds != fi) & ocr_elig & (is_code == 1) & (~has_box))
+            use_two_stage = (not audited_only) and (steps >= 400) and (len(unboxed_tr_cand) >= 40) and (len(tr_pos_boxed) >= 30)
             if use_two_stage:
                 s1_steps = min(steps, 1100)
                 s1_cache = target / f"zonespotter_stage1_{fname}.pt"
@@ -3838,7 +3843,7 @@ def train_spotter(
                     dense_e, u1_e = net.forward_dense_tta4(xp)
                     dense_np = dense_e[0].cpu().numpy()
 
-                    if is_code[gi] not in (0, 1):
+                    if is_code[gi] not in (0, 1) or not ocr_elig[gi]:
                         continue
                     trie = _get_trie(series_arr[gi], bool(is_height[gi]))
 

@@ -560,3 +560,55 @@ def test_spot_series_writes_exact_prints_and_scores_contract(tmp_path, monkeypat
     assert sc["top_code"].dtype.kind == "U" and sc["top3_code"].dtype.kind == "U"
     keep = labels.keep_print_mask(df_pr, sc, ser)
     assert keep.tolist() == [True]
+
+
+def test_build_human_dataset_marks_audited_flag_without_purging_legacy_rows(tmp_path, monkeypatch):
+    """`build_human_dataset` must preserve all legacy rows for human auditing while marking `audited=True`
+    strictly on rows explicitly adjudicated in `ocr_training_boxes.csv`."""
+    from sfzmaps import config
+    from sfzmaps.transform import GCP, SheetTransform
+    from sfzmaps.zonereader.codenet import data as data_mod
+
+    in_dir = tmp_path / "inputs"
+    (in_dir / "hand-labels-training").mkdir(parents=True)
+    (in_dir / "hand-labels-2000").mkdir(parents=True)
+    warp_dir = tmp_path / "data" / "warp" / "2000-digital-zoning" / "2000-digital-zoning-p01"
+    warp_dir.mkdir(parents=True)
+    (warp_dir / "transform.json").write_text("{}")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+
+    tr = SheetTransform(
+        [
+            GCP(0.0, 0.0, 6000000.0, 2110000.0, "manual"),
+            GCP(100.0, 0.0, 6000250.0, 2110000.0, "manual"),
+            GCP(0.0, 100.0, 6000000.0, 2109750.0, "manual"),
+            GCP(100.0, 100.0, 6000250.0, 2109750.0, "manual"),
+        ],
+        1.0,
+    )
+    ink = np.full((128, 128), 255, dtype=np.uint8)
+    layers = np.full((128, 128, 3), 255, dtype=np.uint8)
+    crop = np.ones((128, 128), dtype=bool)
+    monkeypatch.setattr(data_mod, "load_ink_stripped_and_transform", lambda s, sh, device=None: (ink, layers, crop, tr))
+
+    # One audited positive (`ok`), one audited negative (`not_a_code`), one unaudited legacy positive
+    (in_dir / "hand-labels-training" / "code_crops.csv").write_text(
+        "id,series,sheet,wx,wy,page_x,page_y,quarter,print_idx,is_height,code,rot_deg,status,at\n"
+        "c1,2000-digital-zoning,2000-digital-zoning-p01,6000050.0,2109950.0,20,20,0,0,0,RH-1,0,ok,2026-12-21T00:00:00Z\n"
+        "c2,2000-digital-zoning,2000-digital-zoning-p01,6000150.0,2109850.0,60,60,0,1,0,RH-2,0,ok,2026-12-21T00:00:00Z\n"
+        "c3,2000-digital-zoning,2000-digital-zoning-p01,6000100.0,2109900.0,40,40,0,2,0,,0,not_a_code,2026-12-21T00:00:00Z\n"
+    )
+    (in_dir / "hand-labels-training" / "ocr_training_boxes.csv").write_text(
+        "id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w_ft,h_ft,angle_deg,code,stacked,status,at\n"
+        "aud_1,2000-digital-zoning,2000-digital-zoning-p01,nw,human_codes,0,6000050.0,2109950.0,RH-1,6000052.0,2109951.0,180.0,70.0,0.0,RH-1,0,ok,2026-12-23T00:00:00Z\n"
+        "aud_3,2000-digital-zoning,2000-digital-zoning-p01,nw,human_codes_neg,0,6000100.0,2109900.0,,6000100.0,2109900.0,,,,,0,not_a_code,2026-12-23T00:00:00Z\n"
+    )
+
+    meta, _ = data_mod.build_human_dataset(inputs_dir=in_dir)
+    assert len(meta) == 3  # unaudited c2 is preserved for audit queue!
+    aud_rows = meta[meta["audited"]]
+    unaud_rows = meta[~meta["audited"]]
+    assert len(aud_rows) == 2 and set(aud_rows["audit_id"]) == {"aud_1", "aud_3"}
+    assert len(unaud_rows) == 1 and unaud_rows["code"].iloc[0] == "RH-2"
+    r1 = meta[meta["audit_id"] == "aud_1"].iloc[0]
+    assert abs(float(r1["orig_wx"]) - 6000050.0) < 1e-6 and abs(float(r1["wx"]) - 6000052.0) < 1e-6

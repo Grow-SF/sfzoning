@@ -151,15 +151,18 @@ def main() -> None:
         ink_u8, _, tr = data_mod.load_ink_and_transform(str(ser), str(sh))
         for row_i, r in gdf.iterrows():
             wx, wy = float(r["wx"]), float(r["wy"])
+            owx = float(r["orig_wx"]) if "orig_wx" in r and np.isfinite(r["orig_wx"]) else wx
+            owy = float(r["orig_wy"]) if "orig_wy" in r and np.isfinite(r["orig_wy"]) else wy
             src = str(r["source"])
-            cid = _item_id(str(ser), str(sh), wx, wy, src)
+            aid = str(r.get("audit_id", "") or "").strip()
+            cid = aid if aid else _item_id(str(ser), str(sh), owx, owy, src)
             while cid in seen_ids:
                 cid += "x"
             seen_ids.add(cid)
 
             img_path = IMG_DIR / f"{cid}.png"
             if not img_path.is_file():
-                paper = _extract_paper_crop(ink_u8, tr, wx, wy)
+                paper = _extract_paper_crop(ink_u8, tr, owx, owy)
                 tmp_png = img_path.with_name(f".{img_path.stem}.{os.getpid()}.tmp.png")
                 Image.fromarray(paper, mode="L").save(tmp_png, format="PNG", optimize=True)
                 os.replace(tmp_png, img_path)
@@ -183,11 +186,12 @@ def main() -> None:
                 "sheet": str(sh),
                 "quarter": paths.QUARTERS[int(r["quarter"])],
                 "source": src,
+                "audited": bool(r.get("audited", False)),
                 "is_height": bool(r["is_height"]),
                 "orig_is_code": is_code,
                 "orig_code": orig_code,
-                "orig_wx": round(wx, 2),
-                "orig_wy": round(wy, 2),
+                "orig_wx": round(owx, 2),
+                "orig_wy": round(owy, 2),
                 "orig_rot_deg": int(r["rot_deg"]),
                 "crop_px": CROP_PX,
                 "ft_per_px": FT_PER_PX,

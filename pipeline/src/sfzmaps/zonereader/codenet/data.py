@@ -374,6 +374,10 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
     #            override code, attach exact oriented bounding box `(box_w_ft, box_h_ft, box_angle_deg, stacked)`,
     #            and append brand-new manually reframed items (`manual_reframe`).
     for it in merged:
+        it["audited"] = False
+        it["audit_id"] = ""
+        it["orig_wx"] = float(it["wx"])
+        it["orig_wy"] = float(it["wy"])
         it["has_box"] = False
         it["box_w_ft"] = np.nan
         it["box_h_ft"] = np.nan
@@ -389,6 +393,7 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
             st = str(r.get("status", "")).strip()
             if st not in ("ok", "not_a_code", "drop"):
                 continue
+            aid = str(r.get("id", "")).strip()
             ser = str(r["series"]).strip()
             sh = str(r["sheet"]).strip()
             src = str(r.get("source", "")).strip()
@@ -428,6 +433,10 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
             if st == "not_a_code":
                 if match_idx is not None:
                     m = merged[match_idx]
+                    m["audited"] = True
+                    m["audit_id"] = aid
+                    m["orig_wx"] = owx
+                    m["orig_wy"] = owy
                     m["is_code"] = 0
                     m["code"] = ""
                     m["ctc_text"] = ""
@@ -450,6 +459,7 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
                         "is_code": 0, "code": "", "ctc_text": "", "rot_deg": 0,
                         "has_leader": 0, "dx_ft": np.nan, "dy_ft": np.nan,
                         "source": src or "ocr_audit", "prio": 4,
+                        "audited": True, "audit_id": aid, "orig_wx": owx, "orig_wy": owy,
                         "has_box": False, "box_w_ft": np.nan, "box_h_ft": np.nan, "box_angle_deg": np.nan,
                         "stacked": False,
                     })
@@ -487,6 +497,10 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
                 shift_y = cy_ft - m["wy"]
                 m["wx"] = cx_ft
                 m["wy"] = cy_ft
+                m["audited"] = True
+                m["audit_id"] = aid
+                m["orig_wx"] = owx
+                m["orig_wy"] = owy
                 # Keep leader arrow world tip invariant when recentering the code box!
                 if m["has_leader"] == 1 and np.isfinite(m["dx_ft"]) and np.isfinite(m["dy_ft"]):
                     m["dx_ft"] = float(m["dx_ft"] - shift_x)
@@ -514,6 +528,7 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
                     "rot_deg": int(round(ang_deg)) if has_b else 0,
                     "has_leader": -1, "dx_ft": np.nan, "dy_ft": np.nan,
                     "source": src or "ocr_audit", "prio": 4,
+                    "audited": True, "audit_id": aid, "orig_wx": owx, "orig_wy": owy,
                     "has_box": has_b, "box_w_ft": w_ft if has_b else np.nan,
                     "box_h_ft": h_ft if has_b else np.nan,
                     "box_angle_deg": ang_deg if has_b else np.nan,
@@ -593,6 +608,10 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
             "dx_ft": float(it["dx_ft"]),
             "dy_ft": float(it["dy_ft"]),
             "source": str(it["source"]),
+            "audited": bool(it.get("audited", False)),
+            "audit_id": str(it.get("audit_id", "")),
+            "orig_wx": float(it.get("orig_wx", it["wx"])),
+            "orig_wy": float(it.get("orig_wy", it["wy"])),
         })
         crops_list.append(crop)
 
@@ -621,7 +640,7 @@ def load_or_build_human_dataset(inputs_dir: Path | None = None, cache_dir: Path 
         in_root / "hand-labels-2000" / "label_fixes.csv",
     ]
     sig: dict[str, str | int | float] = {
-        "schema_version": 9,
+        "schema_version": 11,
         "raw_size": RAW_SIZE,
         "ocr_kdtree_version": grid.OCR_KDTREE_VERSION,
         "inknet_version": inknet_mod.INKNET_VERSION,
