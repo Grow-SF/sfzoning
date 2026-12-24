@@ -384,12 +384,48 @@ def test_fit_nested_spotter_calibration_and_inference_pipeline():
     si_24m = [i for i, sp in enumerate(trie_z.spelling_tokens) if tuple(sp) == t_24m]
     assert len(si_24m) == 1 and trie_z.canon_codes[int(trie_z.spelling_canon_idx[si_24m[0]])] == "24TH MISSION"
 
-    # `_SpotterEMA` preserves int64 `num_batches_tracked` buffers
-    ema_m = spotter._SpotterEMA(net)
+    # `_SpotterEMA` preserves int64 `num_batches_tracked` AND matches `d * shadow + (1 - d) * src`
+    ema_m = spotter._SpotterEMA(net, max_decay=0.9)
+    first_w_key = next(k for k, v in net.state_dict().items() if v.is_floating_point() and v.numel() > 1)
+    before_w = ema_m.shadow[first_w_key].clone()
+    with torch.no_grad():
+        net.state_dict()[first_w_key].add_(2.0)
+    src_w = net.state_dict()[first_w_key].clone()
     ema_m.update(net)
+    d1 = min(0.9, 2.0 / 11.0)
+    assert torch.allclose(ema_m.shadow[first_w_key], before_w * d1 + src_w * (1.0 - d1), atol=1e-5)
     for k, v in ema_m.shadow.items():
         if k.endswith("num_batches_tracked"):
             assert v.dtype == torch.int64
+
+    # Batched (`B=2`) eval path matches single-item (`B=1`) dense + RoI + teacher CE + greedy decode
+    net.eval()
+    x2 = torch.randn(2, 3, 128, 128)
+    with torch.no_grad():
+        d2, u2 = net.forward_dense(x2)
+        rx2, ru2 = spotter.roi_rotate_differentiable(
+            u2, x2,
+            torch.tensor([0, 1], dtype=torch.long),
+            torch.tensor([64.0, 60.0]), torch.tensor([64.0, 68.0]),
+            torch.tensor([160.0, 200.0]), torch.tensor([64.0, 72.0]),
+            torch.tensor([0.0, 0.25]),
+        )
+        m2, uz2 = net.encode_rois(rx2, ru2)
+        g2, _ = net.greedy_decode_mem(m2)
+        for bi in range(2):
+            d1_s, u1_s = net.forward_dense(x2[bi : bi + 1])
+            rx1, ru1 = spotter.roi_rotate_differentiable(
+                u1_s, x2[bi : bi + 1],
+                torch.tensor([0], dtype=torch.long),
+                torch.tensor([64.0 if bi == 0 else 60.0]), torch.tensor([64.0 if bi == 0 else 68.0]),
+                torch.tensor([160.0 if bi == 0 else 200.0]), torch.tensor([64.0 if bi == 0 else 72.0]),
+                torch.tensor([0.0 if bi == 0 else 0.25]),
+            )
+            m1, uz1 = net.encode_rois(rx1, ru1)
+            g1, _ = net.greedy_decode_mem(m1)
+            assert torch.allclose(d2[bi], d1_s[0], atol=1e-5)
+            assert torch.allclose(uz2[bi], uz1[0], atol=1e-5)
+            assert g2[bi] == g1[0]
 
 
 def test_inknet_predict_layers_masks_whitespace_and_tiles_seamlessly():

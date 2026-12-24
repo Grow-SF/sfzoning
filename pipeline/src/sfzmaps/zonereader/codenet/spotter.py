@@ -91,7 +91,7 @@ ROI_W = 256
 
 DEFAULT_WIDTH = 24
 DEFAULT_PRETRAIN_STEPS = 1200                       # ceiling (early-stopped on synth val)
-DEFAULT_STEPS = 2400                                # ceiling per fold (full cosine + EMA)
+DEFAULT_STEPS = 1200                                # ceiling per fold (cosine + EMA + patience early stop)
 DEFAULT_ARROW_STEPS = 700
 DEFAULT_SEED = 42
 SPOTTER_SYNTH_VERSION = 12
@@ -2272,9 +2272,9 @@ def _spotter_train_step(
         c_err = (F.smooth_l1_loss(px_c, gx_c, reduction="none", beta=0.05) + F.smooth_l1_loss(py_c, gy_c, reduction="none", beta=0.05)).mean(dim=1)
         loss_corner = (wt_t * 0.5 * c_err).mean()
 
-        # Select up to 12 detached predicted-box RoIs purely on GPU (ZERO `.item()` syncs!)
-        if M > 12:
-            sel_idx = rng.choice(M, size=12, replace=False)
+        # Select up to 8 detached predicted-box RoIs purely on GPU (ZERO `.item()` syncs!)
+        if M > 8:
+            sel_idx = rng.choice(M, size=8, replace=False)
             sel_t = torch.from_numpy(sel_idx.astype(np.int64)).to(dev)
             pred_b_t = torch.tensor([pos_boxed[int(i)]["b"] for i in sel_idx], dtype=torch.long, device=dev)
             pred_cx_t = cx_p.detach()[sel_t]
@@ -2328,10 +2328,10 @@ def _spotter_train_step(
     # 3. OOV printed text (`"3742"`, `"FREMONT ST"`) + truly empty (`[]` -> `[EOS]`) negatives
     oov_negs = [nb for nb in neg_boxes if len(nb) >= 7 and nb[6]]
     blank_negs = [nb for nb in neg_boxes if len(nb) < 7 or not nb[6]]
-    if len(oov_negs) > 8:
-        oov_negs = [oov_negs[int(i)] for i in rng.choice(len(oov_negs), size=8, replace=False)]
-    if len(blank_negs) > 4:
-        blank_negs = [blank_negs[int(i)] for i in rng.choice(len(blank_negs), size=4, replace=False)]
+    if len(oov_negs) > 6:
+        oov_negs = [oov_negs[int(i)] for i in rng.choice(len(oov_negs), size=6, replace=False)]
+    if len(blank_negs) > 3:
+        blank_negs = [blank_negs[int(i)] for i in rng.choice(len(blank_negs), size=3, replace=False)]
     for nb in oov_negs:
         _add(nb[0], nb[1], nb[2], nb[3], nb[4], math.radians(nb[5]), False)
         seq_toks.append(nb[6])
@@ -2341,7 +2341,7 @@ def _spotter_train_step(
     n_seq_tot = len(seq_toks)
 
     # 4. Matched 180-deg + 90/270/45-deg rotated positive RoIs strictly for `up_head`
-    rot_src = pos_boxed if len(pos_boxed) <= 16 else [pos_boxed[int(i)] for i in rng.choice(len(pos_boxed), size=16, replace=False)]
+    rot_src = pos_boxed if len(pos_boxed) <= 8 else [pos_boxed[int(i)] for i in rng.choice(len(pos_boxed), size=8, replace=False)]
     n_rot = len(rot_src)
     if n_rot > 0:
         r_offs = rng.choice([180.0, 180.0, 180.0, 180.0, 90.0, 270.0, 45.0, 135.0, 225.0, 315.0], size=n_rot)
@@ -3103,17 +3103,21 @@ class _SpotterEMA:
     def __init__(self, net: ZoneSpotter, max_decay: float = 0.995):
         self.max_decay = float(max_decay)
         self.shadow: dict[str, torch.Tensor] = {k: v.detach().clone() for k, v in net.state_dict().items()}
+        self._float_keys: list[str] = [k for k, v in self.shadow.items() if v.is_floating_point()]
+        self._nonfloat_keys: list[str] = [k for k, v in self.shadow.items() if not v.is_floating_point()]
+        self._shadow_floats: list[torch.Tensor] = [self.shadow[k] for k in self._float_keys]
         self.updates = 0
 
     @torch.no_grad()
     def update(self, net: ZoneSpotter) -> None:
         self.updates += 1
         d = min(self.max_decay, float(1 + self.updates) / float(10 + self.updates))
-        for k, v in net.state_dict().items():
-            if v.is_floating_point():
-                self.shadow[k].mul_(d).add_(v.detach(), alpha=1.0 - d)
-            else:
-                self.shadow[k].copy_(v.detach())
+        sd = net.state_dict()
+        if self._shadow_floats:
+            src_floats = [sd[k].detach() for k in self._float_keys]
+            torch._foreach_lerp_(self._shadow_floats, src_floats, 1.0 - d)
+        for k in self._nonfloat_keys:
+            self.shadow[k].copy_(sd[k].detach())
 
     def state_dict_cpu(self) -> dict[str, torch.Tensor]:
         return {k: v.detach().cpu().clone() for k, v in self.shadow.items()}
@@ -3428,6 +3432,8 @@ def train_spotter(
             ema_loss: dict[str, float] = {}
             best_iv_score = -1e9
             best_iv_state = None
+            iv_no_improve = 0
+            eval_every = 200
             eval_net = ZoneSpotter(width=DEFAULT_WIDTH).to(dev)
             ns_target = max(1, 6 - (3 if len(aud_pool) else 0) - (1 if len(tr_neg_pool) else 0))
 
@@ -3445,7 +3451,7 @@ def train_spotter(
                     def _gen_syn_and_aux(ss: int, n_s: int) -> tuple[list[dict], tuple[np.ndarray, list[list[int]]]]:
                         # Thread-safe sequential generation inside ONE worker (PIL FreeTypeFont cache is not thread-safe!)
                         tiles_loc = [synth.sample_tile(np.random.default_rng(ss + k)) for k in range(n_s)]
-                        aux_loc = synth.sample_strip_batch(16, np.random.default_rng(ss + 99), oov_heavy=True)
+                        aux_loc = synth.sample_strip_batch(8, np.random.default_rng(ss + 99), oov_heavy=True)
                         return tiles_loc, aux_loc
 
                     if fut_syn is None:
@@ -3497,7 +3503,7 @@ def train_spotter(
                         for nb in oov_t[:3] + blk_t[:1]:
                             neg_b.append((bi, nb[0], nb[1], nb[2], nb[3], nb[4], nb[5]))
 
-                    log_now = (step == 0) or ((step + 1) % 25 == 0) or ((step + 1) % 300 == 0) or (step + 1 == stage_steps)
+                    log_now = (step == 0) or ((step + 1) % 25 == 0) or ((step + 1) % eval_every == 0) or (step + 1 == stage_steps)
                     loss, st = _spotter_train_step(
                         net_s, x_cat, tb_cat, mb_cat, tc_cat, mc_cat, toff_cat, tsize_cat, tori_cat, wreg_cat,
                         pos_b, neg_b, rng_s, label_smoothing=0.02, need_stats=log_now,
@@ -3511,65 +3517,112 @@ def train_spotter(
                     for k, v in st.items():
                         ema_loss[k] = v if k not in ema_loss else (0.75 * ema_loss[k] + 0.25 * v)
 
-                    if (step + 1) % 300 == 0 or step + 1 == stage_steps:
+                    if (step + 1) % eval_every == 0 or step + 1 == stage_steps:
                         iv_msg = ""
+                        stop_early = False
                         if len(iv_idx):
                             eval_net.load_state_dict(ema_w.shadow)
                             eval_net.eval()
                             iv_ious, iv_ces, iv_hits = [], [], []
+                            iv_wide_set = {int(gi) for gi in iv_idx if np.isfinite(bw_arr[gi]) and float(bw_arr[gi]) > 550.0}
+                            iv_std = [int(gi) for gi in iv_idx if int(gi) not in iv_wide_set]
+                            iv_wide = [int(gi) for gi in iv_idx if int(gi) in iv_wide_set]
                             with torch.no_grad():
-                                for gi in iv_idx:
-                                    use_w = float(bw_arr[gi]) > 550.0
+                                for grp_idx, use_w in ((iv_std, False), (iv_wide, True)):
+                                    if not grp_idx:
+                                        continue
                                     ppx = EVAL_WIDE_PATCH_PX if use_w else PATCH_PX
                                     ctr_i = (ppx - 1) * 0.5
-                                    raw_i = torch.from_numpy(crops[gi : gi + 1].astype(np.float32) * (1.0 / 255.0)).to(dev)
-                                    xp_i = _warp_eval_pair(raw_i, *( (gc_wide, gw_wide, inc_wide) if use_w else (gc_std, gw_std, inc_std) ))
-                                    d_i, u1_i = eval_net.forward_dense(xp_i)
-                                    props_i = extract_proposals(d_i[0].cpu().numpy(), prob_thr=0.30)
-                                    gw_f, gh_f, ga_f = float(bw_arr[gi]), float(bh_arr[gi]), float(ba_arr[gi])
-                                    best_p = None; best_iou = 0.0
-                                    for p in props_i:
-                                        iou_v, _ = obb_overlap(0.0, 0.0, gw_f, gh_f, ga_f, (p["cx_px"] - ctr_i) * 3.0, (ctr_i - p["cy_px"]) * 3.0, p["w_ft"], p["h_ft"], p["angle_deg"])
-                                        if iou_v > best_iou:
-                                            best_iou = iou_v; best_p = p
-                                    iv_ious.append(best_iou)
-                                    rx_g, ru_g = roi_rotate_differentiable(
-                                        u1_i, xp_i, torch.zeros(1, dtype=torch.long, device=dev),
-                                        torch.tensor([ctr_i], device=dev), torch.tensor([ctr_i], device=dev),
-                                        torch.tensor([gw_f], device=dev), torch.tensor([gh_f], device=dev),
-                                        torch.tensor([math.radians(ga_f)], device=dev),
-                                    )
-                                    mem_g, _ = eval_net.encode_rois(rx_g, ru_g)
-                                    tin_g, tout_g = _pack_seq2seq_targets([encoded[gi]], dev)
-                                    ce_g = float(F.cross_entropy(eval_net.decode_teacher(mem_g, tin_g).reshape(-1, eval_net.vocab_size), tout_g.reshape(-1), ignore_index=ATTN_PAD).item())
-                                    iv_ces.append(ce_g)
-                                    if best_p is not None:
-                                        rx_p, ru_p = roi_rotate_differentiable(
-                                            u1_i, xp_i, torch.zeros(2, dtype=torch.long, device=dev),
-                                            torch.full((2,), best_p["cx_px"], device=dev), torch.full((2,), best_p["cy_px"], device=dev),
-                                            torch.full((2,), best_p["w_ft"], device=dev), torch.full((2,), best_p["h_ft"], device=dev),
-                                            torch.tensor([math.radians(best_p["angle_deg"]), math.radians(best_p["angle_deg"] + 180.0)], device=dev),
+                                    grids_g = (gc_wide, gw_wide, inc_wide) if use_w else (gc_std, gw_std, inc_std)
+                                    for s_i in range(0, len(grp_idx), 16):
+                                        sl = grp_idx[s_i : s_i + 16]
+                                        bsz = len(sl)
+                                        raw_b = torch.from_numpy(crops[sl].astype(np.float32) * (1.0 / 255.0)).to(dev)
+                                        xp_b = _warp_eval_pair(raw_b, *grids_g)
+                                        d_b, u1_b = eval_net.forward_dense(xp_b)
+                                        d_np = d_b.cpu().numpy()
+
+                                        # Batched GT-box CE across all `bsz` items in ONE `encode_rois` + `decode_teacher` call!
+                                        gt_b = torch.arange(bsz, dtype=torch.long, device=dev)
+                                        rx_g, ru_g = roi_rotate_differentiable(
+                                            u1_b, xp_b, gt_b,
+                                            torch.full((bsz,), ctr_i, device=dev),
+                                            torch.full((bsz,), ctr_i, device=dev),
+                                            torch.tensor([float(bw_arr[gi]) for gi in sl], dtype=torch.float32, device=dev),
+                                            torch.tensor([float(bh_arr[gi]) for gi in sl], dtype=torch.float32, device=dev),
+                                            torch.tensor([math.radians(float(ba_arr[gi])) for gi in sl], dtype=torch.float32, device=dev),
                                         )
-                                        mem_p, uz_p = eval_net.encode_rois(rx_p, ru_p)
-                                        jb = int(uz_p.argmax().item())
-                                        gp, _ = eval_net.greedy_decode_mem(mem_p[jb : jb + 1])
-                                        iv_hits.append(1.0 if gp[0] == ctc_arr[gi] else 0.0)
-                                    else:
-                                        iv_hits.append(0.0)
+                                        mem_g, _ = eval_net.encode_rois(rx_g, ru_g)
+                                        tin_g, tout_g = _pack_seq2seq_targets([encoded[gi] for gi in sl], dev)
+                                        lg_g = eval_net.decode_teacher(mem_g, tin_g)
+                                        ce_tok = F.cross_entropy(lg_g.reshape(-1, eval_net.vocab_size), tout_g.reshape(-1), ignore_index=ATTN_PAD, reduction="none").view(bsz, -1)
+                                        tok_m = (tout_g != ATTN_PAD).float()
+                                        ce_per = ((ce_tok * tok_m).sum(dim=1) / tok_m.sum(dim=1).clamp_min(1.0)).cpu().numpy()
+                                        iv_ces.extend(ce_per.tolist())
+
+                                        # Collect matched proposals for batched greedy decode!
+                                        pr_b, pr_cx, pr_cy, pr_w, pr_h, pr_a, pr_gi = [], [], [], [], [], [], []
+                                        matched_pos = []
+                                        for bi, gi in enumerate(sl):
+                                            props_i = extract_proposals(d_np[bi], prob_thr=0.30)
+                                            gw_f, gh_f, ga_f = float(bw_arr[gi]), float(bh_arr[gi]), float(ba_arr[gi])
+                                            best_p = None; best_iou = 0.0
+                                            for p in props_i:
+                                                iou_v, _ = obb_overlap(0.0, 0.0, gw_f, gh_f, ga_f, (p["cx_px"] - ctr_i) * 3.0, (ctr_i - p["cy_px"]) * 3.0, p["w_ft"], p["h_ft"], p["angle_deg"])
+                                                if iou_v > best_iou:
+                                                    best_iou = iou_v; best_p = p
+                                            iv_ious.append(best_iou)
+                                            if best_p is not None:
+                                                matched_pos.append(len(iv_hits))
+                                                iv_hits.append(0.0)
+                                                for d_off in (0.0, 180.0):
+                                                    pr_b.append(bi); pr_cx.append(best_p["cx_px"]); pr_cy.append(best_p["cy_px"])
+                                                    pr_w.append(best_p["w_ft"]); pr_h.append(best_p["h_ft"])
+                                                    pr_a.append(math.radians(best_p["angle_deg"] + d_off))
+                                                pr_gi.append(gi)
+                                            else:
+                                                iv_hits.append(0.0)
+                                        if pr_gi:
+                                            rx_p, ru_p = roi_rotate_differentiable(
+                                                u1_b, xp_b,
+                                                torch.tensor(pr_b, dtype=torch.long, device=dev),
+                                                torch.tensor(pr_cx, dtype=torch.float32, device=dev),
+                                                torch.tensor(pr_cy, dtype=torch.float32, device=dev),
+                                                torch.tensor(pr_w, dtype=torch.float32, device=dev),
+                                                torch.tensor(pr_h, dtype=torch.float32, device=dev),
+                                                torch.tensor(pr_a, dtype=torch.float32, device=dev),
+                                            )
+                                            mem_p, uz_p = eval_net.encode_rois(rx_p, ru_p)
+                                            n_m = len(pr_gi)
+                                            uz_pair = uz_p.view(n_m, 2)
+                                            best_ori = uz_pair.argmax(dim=1)
+                                            sel_m = torch.arange(n_m, device=dev) * 2 + best_ori
+                                            gp_list, _ = eval_net.greedy_decode_mem(mem_p.index_select(0, sel_m))
+                                            for k_m, (hit_pos, gi) in enumerate(zip(matched_pos, pr_gi)):
+                                                iv_hits[hit_pos] = 1.0 if gp_list[k_m] == ctc_arr[gi] else 0.0
                             miou_iv = float(np.mean(iv_ious))
                             mce_iv = float(np.mean(iv_ces))
                             mhit_iv = float(np.mean(iv_hits))
                             iv_score = miou_iv - 0.25 * mce_iv + 0.50 * mhit_iv
                             iv_msg = f" | iv_iou={miou_iv:.3f} iv_ce={mce_iv:.3f} iv_gacc={100*mhit_iv:.1f}% score={iv_score:.3f} lr={lr_step:.1e}"
-                            if iv_score > best_iv_score + 0.003:
+                            min_stop_step = max(800, int(0.75 * stage_steps))
+                            if iv_score > best_iv_score + 0.002:
                                 best_iv_score = iv_score
                                 best_iv_state = ema_w.state_dict_cpu()
+                                iv_no_improve = 0
+                            else:
+                                iv_no_improve += 1
+                                if (step + 1) >= min_stop_step and iv_no_improve >= 2:
+                                    stop_early = True
+                                    iv_msg += " [early-stop]"
                         print(
                             f"  [{stage_tag}] step {step+1}/{stage_steps}: "
                             f"box={ema_loss['box']:.3f} core={ema_loss['core']:.3f} off={ema_loss['off']:.3f} "
                             f"size={ema_loss['size']:.3f} corner={ema_loss['corner']:.3f} seq={ema_loss['seq']:.3f}{iv_msg}",
                             flush=True,
                         )
+                        if stop_early:
+                            break
 
             if best_iv_state is not None:
                 net_s.load_state_dict(best_iv_state)
@@ -3832,177 +3885,185 @@ def train_spotter(
             all_hits_v, all_hits_g = [], []
 
             with torch.no_grad():
-                for gi in val_idx:
-                    has_b = bool(has_box[gi] and np.isfinite(bw_arr[gi]) and np.isfinite(bh_arr[gi]) and np.isfinite(ba_arr[gi]))
-                    use_w = has_b and float(bw_arr[gi]) > 550.0
+                val_ocr = [int(gi) for gi in val_idx if is_code[gi] in (0, 1) and ocr_elig[gi]]
+                val_std = [gi for gi in val_ocr if not (has_box[gi] and np.isfinite(bw_arr[gi]) and float(bw_arr[gi]) > 550.0)]
+                val_wide = [gi for gi in val_ocr if has_box[gi] and np.isfinite(bw_arr[gi]) and float(bw_arr[gi]) > 550.0]
+                for grp_val, use_w in ((val_std, False), (val_wide, True)):
+                    if not grp_val:
+                        continue
                     ppx = EVAL_WIDE_PATCH_PX if use_w else PATCH_PX
                     dppx = ppx // DENSE_STRIDE
                     ctr = (ppx - 1) * 0.5
-                    raw_g = torch.from_numpy(crops[gi : gi + 1].astype(np.float32) * (1.0 / 255.0)).to(dev)
-                    xp = _warp_eval_pair(raw_g, *( (gc_wide, gw_wide, inc_wide) if use_w else (gc_std, gw_std, inc_std) ))
-                    dense_e, u1_e = net.forward_dense_tta4(xp)
-                    dense_np = dense_e[0].cpu().numpy()
+                    grids_v = (gc_wide, gw_wide, inc_wide) if use_w else (gc_std, gw_std, inc_std)
+                    for s_i in range(0, len(grp_val), 8):
+                        sl_v = grp_val[s_i : s_i + 8]
+                        raw_v = torch.from_numpy(crops[sl_v].astype(np.float32) * (1.0 / 255.0)).to(dev)
+                        xp_v = _warp_eval_pair(raw_v, *grids_v)
+                        dense_v, u1_v = net.forward_dense_tta4(xp_v)
+                        dense_v_np = dense_v.cpu().numpy()
+                        for bi_v, gi in enumerate(sl_v):
+                            has_b = bool(has_box[gi] and np.isfinite(bw_arr[gi]) and np.isfinite(bh_arr[gi]) and np.isfinite(ba_arr[gi]))
+                            xp = xp_v[bi_v : bi_v + 1]
+                            u1_e = u1_v[bi_v : bi_v + 1]
+                            dense_np = dense_v_np[bi_v]
+                            trie = _get_trie(series_arr[gi], bool(is_height[gi]))
 
-                    if is_code[gi] not in (0, 1) or not ocr_elig[gi]:
-                        continue
-                    trie = _get_trie(series_arr[gi], bool(is_height[gi]))
+                            # Exact per-threshold proposal extraction + deduplicated recognizer cache (`iou >= 0.85`)
+                            rec_cache: list[tuple[dict, tuple]] = []
 
-                    # Exact per-threshold proposal extraction + deduplicated recognizer cache (`iou >= 0.85`)
-                    rec_cache: list[tuple[dict, tuple]] = []
+                            def _cached_read(p_cand: dict) -> tuple:
+                                for prev_p, prev_r in rec_cache:
+                                    iv_c, _ = obb_overlap(
+                                        prev_p["cx_px"] * 3.0, -prev_p["cy_px"] * 3.0, prev_p["w_ft"], prev_p["h_ft"], prev_p["angle_deg"],
+                                        p_cand["cx_px"] * 3.0, -p_cand["cy_px"] * 3.0, p_cand["w_ft"], p_cand["h_ft"], p_cand["angle_deg"],
+                                    )
+                                    if iv_c >= 0.85:
+                                        return prev_r
+                                res_r = _read_prop_unified(
+                                    net, u1_e, xp, trie,
+                                    p_cand["cx_px"], p_cand["cy_px"], p_cand["w_ft"], p_cand["h_ft"], p_cand["angle_deg"], p_cand["orient_conf"],
+                                    r_det_score=p_cand["det_score"],
+                                )
+                                rec_cache.append((p_cand, res_r))
+                                return res_r
 
-                    def _cached_read(p_cand: dict) -> tuple:
-                        for prev_p, prev_r in rec_cache:
-                            iv_c, _ = obb_overlap(
-                                prev_p["cx_px"] * 3.0, -prev_p["cy_px"] * 3.0, prev_p["w_ft"], prev_p["h_ft"], prev_p["angle_deg"],
-                                p_cand["cx_px"] * 3.0, -p_cand["cy_px"] * 3.0, p_cand["w_ft"], p_cand["h_ft"], p_cand["angle_deg"],
-                            )
-                            if iv_c >= 0.85:
-                                return prev_r
-                        res_r = _read_prop_unified(
-                            net, u1_e, xp, trie,
-                            p_cand["cx_px"], p_cand["cy_px"], p_cand["w_ft"], p_cand["h_ft"], p_cand["angle_deg"], p_cand["orient_conf"],
-                            r_det_score=p_cand["det_score"],
-                        )
-                        rec_cache.append((p_cand, res_r))
-                        return res_r
+                            c0, c1 = dppx // 2 - 4, dppx // 2 + 4
+                            fb_bz = float(dense_np[0, c0:c1, c0:c1].mean())
+                            fb_cz = float(dense_np[1, c0:c1, c0:c1].max())
+                            fb_read_cache: list[tuple | None] = [None]
 
-                    c0, c1 = dppx // 2 - 4, dppx // 2 + 4
-                    fb_bz = float(dense_np[0, c0:c1, c0:c1].mean())
-                    fb_cz = float(dense_np[1, c0:c1, c0:c1].max())
-                    fb_read_cache: list[tuple | None] = [None]
+                            def _fallback_read() -> tuple:
+                                if fb_read_cache[0] is None:
+                                    rw = float(bw_arr[gi]) if (is_code[gi] == 1 and has_b) else (240.0 if is_code[gi] == 1 else 160.0)
+                                    rh = float(bh_arr[gi]) if (is_code[gi] == 1 and has_b) else (90.0 if is_code[gi] == 1 else 70.0)
+                                    ra = float(ba_arr[gi]) if (is_code[gi] == 1 and has_b) else 0.0
+                                    fb_read_cache[0] = _read_prop_unified(net, u1_e, xp, trie, ctr, ctr, rw, rh, ra, 0.0)
+                                return fb_read_cache[0]
 
-                    def _fallback_read() -> tuple:
-                        if fb_read_cache[0] is None:
-                            rw = float(bw_arr[gi]) if (is_code[gi] == 1 and has_b) else (240.0 if is_code[gi] == 1 else 160.0)
-                            rh = float(bh_arr[gi]) if (is_code[gi] == 1 and has_b) else (90.0 if is_code[gi] == 1 else 70.0)
-                            ra = float(ba_arr[gi]) if (is_code[gi] == 1 and has_b) else 0.0
-                            fb_read_cache[0] = _read_prop_unified(net, u1_e, xp, trie, ctr, ctr, rw, rh, ra, 0.0)
-                        return fb_read_cache[0]
+                            props_by_thr: dict[float, list[dict]] = {thr: extract_proposals(dense_np, prob_thr=thr) for thr in thr_grid}
 
-                    props_by_thr: dict[float, list[dict]] = {thr: extract_proposals(dense_np, prob_thr=thr) for thr in thr_grid}
-
-                    for thr in thr_grid:
-                        pt = props_by_thr[thr]
-                        td = oof["thr_data"][thr]
-                        if is_code[gi] == 0:
-                            c_props = [p for p in pt if math.hypot(p["cx_px"] - ctr, p["cy_px"] - ctr) * DETECT_FT_PER_PX <= 60.0]
-                            if c_props:
-                                bp_t = max(c_props, key=lambda d: d["det_logit"])
-                                _, _, _, llr_t, lltok_t, cll_t, _, _ = _cached_read(bp_t)
-                                td["box_z"].append(bp_t["box_logit"]); td["core_z"].append(bp_t["core_logit"])
-                                td["det_llr"].append(llr_t); td["det_lltok"].append(lltok_t)
-                                td["det_canon_ll"].append(tuple(sorted(cll_t.values(), reverse=True)))
-                                td["det_y"].append(0.0); td["det_is_prop"].append(True)
-                            else:
-                                _, _, _, llr_t, lltok_t, cll_t, _, _ = _fallback_read()
-                                td["box_z"].append(fb_bz); td["core_z"].append(fb_cz)
-                                td["det_llr"].append(llr_t); td["det_lltok"].append(lltok_t)
-                                td["det_canon_ll"].append(tuple(sorted(cll_t.values(), reverse=True)))
-                                td["det_y"].append(0.0); td["det_is_prop"].append(False)
-                        else:
-                            bp_t = None
-                            if has_b:
-                                gw_f, gh_f, ga_f = float(bw_arr[gi]), float(bh_arr[gi]), float(ba_arr[gi])
-                                best_iv = 0.0
-                                for p in pt:
-                                    iv, _ = obb_overlap(0.0, 0.0, gw_f, gh_f, ga_f, (p["cx_px"] - ctr) * 3.0, (ctr - p["cy_px"]) * 3.0, p["w_ft"], p["h_ft"], p["angle_deg"])
-                                    if iv > best_iv:
-                                        best_iv = iv; bp_t = p
-                                if best_iv < 0.25:
+                            for thr in thr_grid:
+                                pt = props_by_thr[thr]
+                                td = oof["thr_data"][thr]
+                                if is_code[gi] == 0:
+                                    c_props = [p for p in pt if math.hypot(p["cx_px"] - ctr, p["cy_px"] - ctr) * DETECT_FT_PER_PX <= 60.0]
+                                    if c_props:
+                                        bp_t = max(c_props, key=lambda d: d["det_logit"])
+                                        _, _, _, llr_t, lltok_t, cll_t, _, _ = _cached_read(bp_t)
+                                        td["box_z"].append(bp_t["box_logit"]); td["core_z"].append(bp_t["core_logit"])
+                                        td["det_llr"].append(llr_t); td["det_lltok"].append(lltok_t)
+                                        td["det_canon_ll"].append(tuple(sorted(cll_t.values(), reverse=True)))
+                                        td["det_y"].append(0.0); td["det_is_prop"].append(True)
+                                    else:
+                                        _, _, _, llr_t, lltok_t, cll_t, _, _ = _fallback_read()
+                                        td["box_z"].append(fb_bz); td["core_z"].append(fb_cz)
+                                        td["det_llr"].append(llr_t); td["det_lltok"].append(lltok_t)
+                                        td["det_canon_ll"].append(tuple(sorted(cll_t.values(), reverse=True)))
+                                        td["det_y"].append(0.0); td["det_is_prop"].append(False)
+                                else:
                                     bp_t = None
+                                    if has_b:
+                                        gw_f, gh_f, ga_f = float(bw_arr[gi]), float(bh_arr[gi]), float(ba_arr[gi])
+                                        best_iv = 0.0
+                                        for p in pt:
+                                            iv, _ = obb_overlap(0.0, 0.0, gw_f, gh_f, ga_f, (p["cx_px"] - ctr) * 3.0, (ctr - p["cy_px"]) * 3.0, p["w_ft"], p["h_ft"], p["angle_deg"])
+                                            if iv > best_iv:
+                                                best_iv = iv; bp_t = p
+                                        if best_iv < 0.25:
+                                            bp_t = None
+                                    else:
+                                        c_props = [p for p in pt if math.hypot(p["cx_px"] - ctr, p["cy_px"] - ctr) * DETECT_FT_PER_PX <= 75.0]
+                                        if c_props:
+                                            bp_t = min(c_props, key=lambda d: math.hypot(d["cx_px"] - ctr, d["cy_px"] - ctr))
+                                    if bp_t is not None:
+                                        _, _, _, llr_t, lltok_t, cll_t, _, _ = _cached_read(bp_t)
+                                        td["box_z"].append(bp_t["box_logit"]); td["core_z"].append(bp_t["core_logit"])
+                                        td["det_llr"].append(llr_t); td["det_lltok"].append(lltok_t)
+                                        td["det_canon_ll"].append(tuple(sorted(cll_t.values(), reverse=True)))
+                                        td["det_y"].append(1.0); td["det_is_prop"].append(True)
+                                    else:
+                                        _, _, _, llr_t, lltok_t, cll_t, _, _ = _fallback_read()
+                                        td["box_z"].append(fb_bz); td["core_z"].append(fb_cz)
+                                        td["det_llr"].append(llr_t); td["det_lltok"].append(lltok_t)
+                                        td["det_canon_ll"].append(tuple(sorted(cll_t.values(), reverse=True)))
+                                        td["det_y"].append(1.0); td["det_is_prop"].append(False)
+
+                            # Reference metrics & `tau_seq`/`tau_up` at nominal `prob_thr = 0.30`
+                            props = props_by_thr[0.30]
+                            if is_code[gi] == 0:
+                                td30 = oof["thr_data"][0.30]
+                                oof["box_z"].append(td30["box_z"][-1]); oof["core_z"].append(td30["core_z"][-1])
+                                oof["det_llr"].append(td30["det_llr"][-1]); oof["det_lltok"].append(td30["det_lltok"][-1])
+                                oof["det_canon_ll"].append(td30["det_canon_ll"][-1])
+                                oof["det_y"].append(0.0); oof["det_is_prop"].append(td30["det_is_prop"][-1])
                             else:
-                                c_props = [p for p in pt if math.hypot(p["cx_px"] - ctr, p["cy_px"] - ctr) * DETECT_FT_PER_PX <= 75.0]
-                                if c_props:
-                                    bp_t = min(c_props, key=lambda d: math.hypot(d["cx_px"] - ctr, d["cy_px"] - ctr))
-                            if bp_t is not None:
-                                _, _, _, llr_t, lltok_t, cll_t, _, _ = _cached_read(bp_t)
-                                td["box_z"].append(bp_t["box_logit"]); td["core_z"].append(bp_t["core_logit"])
-                                td["det_llr"].append(llr_t); td["det_lltok"].append(lltok_t)
-                                td["det_canon_ll"].append(tuple(sorted(cll_t.values(), reverse=True)))
-                                td["det_y"].append(1.0); td["det_is_prop"].append(True)
-                            else:
-                                _, _, _, llr_t, lltok_t, cll_t, _, _ = _fallback_read()
-                                td["box_z"].append(fb_bz); td["core_z"].append(fb_cz)
-                                td["det_llr"].append(llr_t); td["det_lltok"].append(lltok_t)
-                                td["det_canon_ll"].append(tuple(sorted(cll_t.values(), reverse=True)))
-                                td["det_y"].append(1.0); td["det_is_prop"].append(False)
+                                gt = code_arr[gi]
+                                best_p = None
+                                best_iou = 0.0
+                                if has_b:
+                                    gw_f, gh_f, ga_f = float(bw_arr[gi]), float(bh_arr[gi]), float(ba_arr[gi])
+                                    for p in props:
+                                        iou_v, _ = obb_overlap(0.0, 0.0, gw_f, gh_f, ga_f, (p["cx_px"] - ctr) * 3.0, (ctr - p["cy_px"]) * 3.0, p["w_ft"], p["h_ft"], p["angle_deg"])
+                                        if iou_v > best_iou:
+                                            best_iou = iou_v; best_p = p
+                                    ious.append(best_iou)
+                                    if best_p is not None:
+                                        w_errs.append(abs(best_p["w_ft"] - gw_f))
+                                        h_errs.append(abs(best_p["h_ft"] - gh_f))
+                                        w_bias.append(best_p["w_ft"] - gw_f)
+                                        h_bias.append(best_p["h_ft"] - gh_f)
+                                        c_errs.append(math.hypot(best_p["cx_px"] - ctr, best_p["cy_px"] - ctr) * DETECT_FT_PER_PX)
+                                        if not _is_compact_square(gw_f / 3.0, gh_f / 3.0, gt):
+                                            a_errs.append(abs(((best_p["angle_deg"] - ga_f + 90.0) % 180.0) - 90.0))
 
-                    # Reference metrics & `tau_seq`/`tau_up` at nominal `prob_thr = 0.30`
-                    props = props_by_thr[0.30]
-                    if is_code[gi] == 0:
-                        td30 = oof["thr_data"][0.30]
-                        oof["box_z"].append(td30["box_z"][-1]); oof["core_z"].append(td30["core_z"][-1])
-                        oof["det_llr"].append(td30["det_llr"][-1]); oof["det_lltok"].append(td30["det_lltok"][-1])
-                        oof["det_canon_ll"].append(td30["det_canon_ll"][-1])
-                        oof["det_y"].append(0.0); oof["det_is_prop"].append(td30["det_is_prop"][-1])
-                    else:
-                        gt = code_arr[gi]
-                        best_p = None
-                        best_iou = 0.0
-                        if has_b:
-                            gw_f, gh_f, ga_f = float(bw_arr[gi]), float(bh_arr[gi]), float(ba_arr[gi])
-                            for p in props:
-                                iou_v, _ = obb_overlap(0.0, 0.0, gw_f, gh_f, ga_f, (p["cx_px"] - ctr) * 3.0, (ctr - p["cy_px"]) * 3.0, p["w_ft"], p["h_ft"], p["angle_deg"])
-                                if iou_v > best_iou:
-                                    best_iou = iou_v; best_p = p
-                            ious.append(best_iou)
-                            if best_p is not None:
-                                w_errs.append(abs(best_p["w_ft"] - gw_f))
-                                h_errs.append(abs(best_p["h_ft"] - gh_f))
-                                w_bias.append(best_p["w_ft"] - gw_f)
-                                h_bias.append(best_p["h_ft"] - gh_f)
-                                c_errs.append(math.hypot(best_p["cx_px"] - ctr, best_p["cy_px"] - ctr) * DETECT_FT_PER_PX)
-                                if not _is_compact_square(gw_f / 3.0, gh_f / 3.0, gt):
-                                    a_errs.append(abs(((best_p["angle_deg"] - ga_f + 90.0) % 180.0) - 90.0))
+                                    rx_gt, ru_gt = roi_rotate_differentiable(
+                                        u1_e, xp, torch.zeros(3, dtype=torch.long, device=dev),
+                                        torch.full((3,), ctr, device=dev), torch.full((3,), ctr, device=dev),
+                                        torch.full((3,), gw_f, device=dev), torch.full((3,), gh_f, device=dev),
+                                        torch.tensor([math.radians(ga_f), math.radians(ga_f + 180.0), math.radians(ga_f + 90.0)], device=dev),
+                                    )
+                                    mem_gt, uz_gt = net.encode_rois(rx_gt, ru_gt)
+                                    oof["up_z"].extend([float(uz_gt[0]), float(uz_gt[1]), float(uz_gt[2])])
+                                    oof["up_y"].extend([1.0, 0.0, 0.0])
+                                    tf_gt, ff_gt = net.decode_beam_and_free(mem_gt[:1], trie, beam_trie=6, beam_free=4)
+                                    cs_gt, _, _, _, _ = marginalize_and_score_beam(tf_gt[0], ff_gt[0], trie)
+                                    g_gt, _ = net.greedy_decode_mem(mem_gt[:1])
+                                    gt_box_hits_v.append(1.0 if cs_gt[0] == gt else 0.0)
+                                    gt_box_hits_g.append(1.0 if g_gt[0] == ctc_arr[gi] else 0.0)
+                                else:
+                                    c_props = [p for p in props if math.hypot(p["cx_px"] - ctr, p["cy_px"] - ctr) * DETECT_FT_PER_PX <= 75.0]
+                                    if c_props:
+                                        best_p = min(c_props, key=lambda d: math.hypot(d["cx_px"] - ctr, d["cy_px"] - ctr))
 
-                            rx_gt, ru_gt = roi_rotate_differentiable(
-                                u1_e, xp, torch.zeros(3, dtype=torch.long, device=dev),
-                                torch.full((3,), ctr, device=dev), torch.full((3,), ctr, device=dev),
-                                torch.full((3,), gw_f, device=dev), torch.full((3,), gh_f, device=dev),
-                                torch.tensor([math.radians(ga_f), math.radians(ga_f + 180.0), math.radians(ga_f + 90.0)], device=dev),
-                            )
-                            mem_gt, uz_gt = net.encode_rois(rx_gt, ru_gt)
-                            oof["up_z"].extend([float(uz_gt[0]), float(uz_gt[1]), float(uz_gt[2])])
-                            oof["up_y"].extend([1.0, 0.0, 0.0])
-                            tf_gt, ff_gt = net.decode_beam_and_free(mem_gt[:1], trie, beam_trie=6, beam_free=4)
-                            cs_gt, _, _, _, _ = marginalize_and_score_beam(tf_gt[0], ff_gt[0], trie)
-                            g_gt, _ = net.greedy_decode_mem(mem_gt[:1])
-                            gt_box_hits_v.append(1.0 if cs_gt[0] == gt else 0.0)
-                            gt_box_hits_g.append(1.0 if g_gt[0] == ctc_arr[gi] else 0.0)
-                        else:
-                            c_props = [p for p in props if math.hypot(p["cx_px"] - ctr, p["cy_px"] - ctr) * DETECT_FT_PER_PX <= 75.0]
-                            if c_props:
-                                best_p = min(c_props, key=lambda d: math.hypot(d["cx_px"] - ctr, d["cy_px"] - ctr))
+                                if best_p is not None:
+                                    _, pred_v, pred_g, llr_v, lltok_v, canon_ll, best_mem1, _ = _cached_read(best_p)
+                                    bz, cz, is_pr = best_p["box_logit"], best_p["core_logit"], True
+                                else:
+                                    _, pred_v, pred_g, llr_v, lltok_v, canon_ll, best_mem1, _ = _fallback_read()
+                                    bz, cz, is_pr = fb_bz, fb_cz, False
 
-                        if best_p is not None:
-                            _, pred_v, pred_g, llr_v, lltok_v, canon_ll, best_mem1, _ = _cached_read(best_p)
-                            bz, cz, is_pr = best_p["box_logit"], best_p["core_logit"], True
-                        else:
-                            _, pred_v, pred_g, llr_v, lltok_v, canon_ll, best_mem1, _ = _fallback_read()
-                            bz, cz, is_pr = fb_bz, fb_cz, False
+                                oof["box_z"].append(bz); oof["core_z"].append(cz)
+                                oof["det_llr"].append(llr_v); oof["det_lltok"].append(lltok_v)
+                                oof["det_canon_ll"].append(tuple(sorted(canon_ll.values(), reverse=True)))
+                                oof["det_y"].append(1.0); oof["det_is_prop"].append(is_pr)
 
-                        oof["box_z"].append(bz); oof["core_z"].append(cz)
-                        oof["det_llr"].append(llr_v); oof["det_lltok"].append(lltok_v)
-                        oof["det_canon_ll"].append(tuple(sorted(canon_ll.values(), reverse=True)))
-                        oof["det_y"].append(1.0); oof["det_is_prop"].append(is_pr)
+                                det_matched = (best_p is not None) and ((not has_b) or (best_iou >= 0.30))
+                                if gt in trie.canon_to_idx and det_matched and has_b:
+                                    ti_gt = trie.canon_to_idx[gt]
+                                    canon_ll_seq = dict(canon_ll)
+                                    if ti_gt not in canon_ll_seq:
+                                        sp_toks_gt = [trie.spelling_tokens[si] for si in trie.canon_to_spellings[ti_gt]]
+                                        lls_gt = net.score_forced_mem(best_mem1, sp_toks_gt)
+                                        m_gt = max(lls_gt)
+                                        canon_ll_seq[ti_gt] = float(m_gt + math.log(max(sum(math.exp(max(-60.0, v - m_gt)) for v in lls_gt), 1e-12)))
+                                    oof["seq_ll"].append(canon_ll_seq)
+                                    oof["seq_ti"].append(ti_gt)
 
-                        det_matched = (best_p is not None) and ((not has_b) or (best_iou >= 0.30))
-                        if gt in trie.canon_to_idx and det_matched and has_b:
-                            ti_gt = trie.canon_to_idx[gt]
-                            canon_ll_seq = dict(canon_ll)
-                            if ti_gt not in canon_ll_seq:
-                                sp_toks_gt = [trie.spelling_tokens[si] for si in trie.canon_to_spellings[ti_gt]]
-                                lls_gt = net.score_forced_mem(best_mem1, sp_toks_gt)
-                                m_gt = max(lls_gt)
-                                canon_ll_seq[ti_gt] = float(m_gt + math.log(max(sum(math.exp(max(-60.0, v - m_gt)) for v in lls_gt), 1e-12)))
-                            oof["seq_ll"].append(canon_ll_seq)
-                            oof["seq_ti"].append(ti_gt)
-
-                        hit_v = 1.0 if (det_matched and pred_v == gt) else 0.0
-                        hit_g = 1.0 if (det_matched and pred_g == ctc_arr[gi]) else 0.0
-                        all_hits_v.append(hit_v); all_hits_g.append(hit_g)
-                        if has_b:
-                            boxed_hits_v.append(hit_v); boxed_hits_g.append(hit_g)
+                                hit_v = 1.0 if (det_matched and pred_v == gt) else 0.0
+                                hit_g = 1.0 if (det_matched and pred_g == ctc_arr[gi]) else 0.0
+                                all_hits_v.append(hit_v); all_hits_g.append(hit_g)
+                                if has_b:
+                                    boxed_hits_v.append(hit_v); boxed_hits_g.append(hit_g)
 
                 # ArrowNet OOF logits using exact 4-way TTA (`0/90/180/270 deg`) matching `spot_series` inference!
                 l_idx = val_idx[has_leader[val_idx] >= 0]

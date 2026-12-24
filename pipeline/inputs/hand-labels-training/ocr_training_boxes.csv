@@ -825,7 +825,7 @@ id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w
 2000-digital-zoning_96883edf0e,2000-digital-zoning,2000-digital-zoning-p01,ne,codecheck_2000,0,6015285.85,2115374.87,P,6015279.01,2115387.22,125.57,142.32,0.0,P,0,ok,2026-12-24T17:57:21Z
 2000-digital-zoning_96c8fe2d64,2000-digital-zoning,2000-digital-zoning-p07,ne,label_fixes_2000,0,6000809.65,2103826.67,RH-2,6000819.92,2103826.78,200.56,71.50,37.0,RM-1,0,ok,2026-12-22T21:53:54Z
 2000-digital-zoning_970307676c,2000-digital-zoning,2000-digital-zoning-p01,ne,codecheck_2000,0,6008966.41,2117028.1,RM-3,6009005.75,2117027.69,457.64,133.94,-7.5,RM-3,0,ok,2026-12-24T17:33:47Z
-2000-digital-zoning_974792af29,2000-digital-zoning,2000-digital-zoning-p07,ne,targeted_batch2,0,6006209.2,2105926.11,RC-4,6006209.2,2105926.11,,,,,0,not_a_code,2026-12-23T18:16:09Z
+2000-digital-zoning_974792af29,2000-digital-zoning,2000-digital-zoning-p07,ne,targeted_batch2,0,6006209.2,2105926.11,RC-4,6006199.00,2105993.00,845.00,82.00,-93.5,VALENCIA NCD,0,ok,2026-12-24T20:15:00Z
 2000-digital-zoning_976c75868b,2000-digital-zoning,2000-digital-zoning-p01,ne,labeler_2000_arrow,0,6009788.71,2116205.81,RM-3,6009745.59,2116205.60,237.19,66.97,-5.0,RM-3,0,ok,2026-12-24T18:01:22Z
 2000-digital-zoning_97b21336aa,2000-digital-zoning,2000-digital-zoning-p13,sw,codecheck_2000,0,5991000.95,2089112.89,RM-4,5990997.08,2089117.50,346.02,108.83,0.0,RM-4,0,ok,2026-12-23T18:58:07Z
 2000-digital-zoning_9810d2c45a,2000-digital-zoning,2000-digital-zoning-p11,se,label_fixes_2000,0,6001555.02,2090551.51,RH-2,6001461.26,2090465.13,349.93,116.64,-55.0,RH-2,0,ok,2026-12-24T17:29:36Z
