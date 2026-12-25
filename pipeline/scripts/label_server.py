@@ -47,6 +47,7 @@ import math
 _AUDIT_CACHE_LOCK = threading.Lock()
 _AUDIT_CASES_MTIME: float = 0.0
 _AUDIT_CASES_BY_ID: dict[str, dict] = {}
+_LEADER_CASES_CACHE: dict[str, tuple[float, dict[str, dict]]] = {}
 _AUDIT_CROP_CACHE: OrderedDict[tuple[str, float], bytes] = OrderedDict()
 
 
@@ -118,6 +119,83 @@ def _render_audit_crop_png(cid: str, zoom: float) -> bytes | None:
                     borderMode=cv2.BORDER_CONSTANT, borderValue=0,
                 )
                 paper = (255 - warped_ink).astype(np.uint8)
+    buf = io.BytesIO()
+    Image.fromarray(paper, mode="L").save(buf, format="PNG")
+    raw = buf.getvalue()
+    with _AUDIT_CACHE_LOCK:
+        _AUDIT_CROP_CACHE[key] = raw
+        _AUDIT_CROP_CACHE.move_to_end(key)
+        while len(_AUDIT_CROP_CACHE) > 200:
+            _AUDIT_CROP_CACHE.popitem(last=False)
+    return raw
+
+
+def _get_leader_case(queue: str, cid: str) -> dict | None:
+    if queue not in ("leaders", "arrow_bench"):
+        return None
+    cf = QUEUE_DIR / f"cases_{queue}.json"
+    if not cf.is_file():
+        return None
+    mt = cf.stat().st_mtime
+    with _AUDIT_CACHE_LOCK:
+        cached = _LEADER_CASES_CACHE.get(queue)
+        if cached is None or cached[0] != mt:
+            items = json.loads(cf.read_text())
+            by_id = {str(x["id"]): x for x in items}
+            _LEADER_CASES_CACHE[queue] = (mt, by_id)
+        else:
+            by_id = cached[1]
+        return by_id.get(cid)
+
+
+def _render_leader_crop_png(queue: str, cid: str, zoom: float) -> bytes | None:
+    zf = float(zoom)
+    if not math.isfinite(zf):
+        return None
+    zoom = round(max(1.0, min(4.0, zf)), 2)
+    key = (f"{queue}:{cid}", zoom)
+    with _AUDIT_CACHE_LOCK:
+        cached = _AUDIT_CROP_CACHE.get(key)
+        if cached is not None:
+            _AUDIT_CROP_CACHE.move_to_end(key)
+            return cached
+    c = _get_leader_case(queue, cid)
+    if c is None:
+        return None
+    crop_px = 512
+    fov_ft = float(c.get("fov_ft", 640.0)) * zoom
+    fpp = fov_ft / crop_px
+    wx = float(c["wx"])
+    wy = float(c["wy"])
+    with SHEET_LOCK:
+        ink_u8, _, tr = _load_sheet_ink(str(c["series"]), str(c["sheet"]))
+        h, w = ink_u8.shape
+        half = (crop_px - 1) * 0.5 * fpp
+        world_pts = np.array([
+            [wx - half, wy + half],
+            [wx + half, wy + half],
+            [wx - half, wy - half],
+            [wx + half, wy - half],
+        ], dtype=np.float64)
+        px_pts = np.asarray(tr.to_pixel(world_pts), dtype=np.float64)
+        if not np.all(np.isfinite(px_pts)):
+            paper = np.full((crop_px, crop_px), 255, dtype=np.uint8)
+        else:
+            x0 = max(0, int(np.floor(px_pts[:, 0].min())) - 6)
+            y0 = max(0, int(np.floor(px_pts[:, 1].min())) - 6)
+            x1 = min(w, int(np.ceil(px_pts[:, 0].max())) + 7)
+            y1 = min(h, int(np.ceil(px_pts[:, 1].max())) + 7)
+            if x1 <= x0 or y1 <= y0:
+                paper = np.full((crop_px, crop_px), 255, dtype=np.uint8)
+            else:
+                sub = 255 - ink_u8[y0:y1, x0:x1]
+                src_pts = (px_pts[:3] - np.array([x0, y0], dtype=np.float64)).astype(np.float32)
+                dst_pts = np.array([[0.0, 0.0], [crop_px - 1.0, 0.0], [0.0, crop_px - 1.0]], dtype=np.float32)
+                M = cv2.getAffineTransform(src_pts, dst_pts)
+                paper = cv2.warpAffine(
+                    sub, M, (crop_px, crop_px), flags=cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_CONSTANT, borderValue=255,
+                )
     buf = io.BytesIO()
     Image.fromarray(paper, mode="L").save(buf, format="PNG")
     raw = buf.getvalue()
@@ -381,6 +459,8 @@ const STATE = {
   idx: { areas: 0, leaders: 0, codes: 0, ocr_audit: 0, arrow_bench: 0 },
   showOverlay: true,
   rotDeg: 0,
+  leaderZoom: 1,
+  leaderLastId: null,
   // Tab 4: OCR Training Data Audit & Oriented Bounding-Box Editor state
   auditFilter: { view: "suspects", series: "all", source: "all", search: "" },
   auditBox: null,       // { cx, cy, w, h, angleDeg } in 512x512 crop pixel coordinates
@@ -1081,8 +1161,31 @@ window.addEventListener("mouseup", ev => {
 // =========================================================================
 // TAB 2 & TAB 5: LEADER ARROWS & BLIND REAL-MAP ARROW BENCHMARK
 // =========================================================================
+function setLeaderZoom(z) {
+  STATE.leaderZoom = z;
+  render();
+}
+function cycleLeaderZoom() {
+  const next = STATE.leaderZoom === 1 ? 2 : (STATE.leaderZoom === 2 ? 3 : 1);
+  setLeaderZoom(next);
+}
+
 function renderLeader(el, c, cur, q = "leaders") {
-  const fov = parseFloat(c.fov_ft || 640.0);
+  const baseFov = parseFloat(c.fov_ft || 640.0);
+  const itemKey = `${q}:${c.id}`;
+  if (STATE.leaderLastId !== itemKey) {
+    STATE.leaderLastId = itemKey;
+    let initZ = 1;
+    if (cur && cur.status === "leader" && cur.dx_ft !== "") {
+      const m = Math.max(Math.abs(parseFloat(cur.dx_ft)), Math.abs(parseFloat(cur.dy_ft)));
+      if (m > baseFov * 0.95) initZ = 3;
+      else if (m > baseFov * 0.48) initZ = 2;
+    }
+    STATE.leaderZoom = initZ;
+  }
+  const z = STATE.leaderZoom || 1;
+  const fov = baseFov * z;
+  const imgSrc = z === 1 ? `/img/${c.img}` : `/api/leader_crop/${q}/${encodeURIComponent(c.id)}?zoom=${z}`;
   let svgInner = "";
   if (STATE.showOverlay) {
     svgInner += `<line x1="256" y1="244" x2="256" y2="268" stroke="#16a34a" stroke-width="2"/>
@@ -1106,14 +1209,20 @@ function renderLeader(el, c, cur, q = "leaders") {
   el.innerHTML = `
     <div class="stage">
       <div class="canvas-box" id="ldr-box" style="width:min(512px,100%);aspect-ratio:1/1;height:auto;cursor:crosshair" onclick="clickLeader(event)">
-        <img id="ldr-img" src="/img/${c.img}" style="width:100%;height:100%;display:block">
+        <img id="ldr-img" src="${imgSrc}" style="width:100%;height:100%;display:block">
         <svg class="overlay" viewBox="0 0 512 512" style="width:100%;height:100%">${svgInner}</svg>
       </div>
       <div class="side">
         <p class="meta-line">
           ${locLine}<br>
-          <b>Current label:</b> <span style="color:${cur ? "#4ade80" : "#fbbf24"}">${curStr}</span>
+          <b>View:</b> ${z}× (±${Math.round(fov/2)} ft) &nbsp;·&nbsp; <b>Current label:</b> <span style="color:${cur ? "#4ade80" : "#fbbf24"}">${curStr}</span>
         </p>
+        <div style="display:flex;gap:6px;margin:0 0 10px;align-items:center;flex-wrap:wrap">
+          <span style="font-size:12px;color:#94a3b8"><kbd>Z</kbd> Zoom out:</span>
+          <button class="btn ${z === 1 ? "active-tool" : ""}" onclick="setLeaderZoom(1)">1× (±${Math.round(baseFov/2)}ft)</button>
+          <button class="btn ${z === 2 ? "active-tool" : ""}" onclick="setLeaderZoom(2)">2× (±${Math.round(baseFov)}ft)</button>
+          <button class="btn ${z === 3 ? "active-tool" : ""}" onclick="setLeaderZoom(3)">3× (±${Math.round(baseFov*1.5)}ft)</button>
+        </div>
         <div class="keys">
           <button class="key-btn ${cur && cur.status === "none" ? "selected" : ""}" onclick="pickLeaderStatus('none')">
             <kbd>N</kbd> <div><div>No Leader</div><div style="font-size:11px;font-weight:400;color:#94a3b8">No arrow from center label</div></div>
@@ -1127,7 +1236,7 @@ function renderLeader(el, c, cur, q = "leaders") {
         </div>
         <div class="status-banner">
           <b>Has a leader arrow/bracket?</b> Simply <b>CLICK</b> inside the box the arrow points to.<br>
-          <b>No arrow?</b> Press <kbd>N</kbd>. &nbsp; <b>Not a zoning/height code?</b> Press <kbd>X</kbd>.
+          <b>No arrow?</b> Press <kbd>N</kbd>. &nbsp; <b>Not a zoning/height code?</b> Press <kbd>X</kbd>. &nbsp; <b>Long arrow?</b> Press <kbd>Z</kbd>.
           ${benchNote}
         </div>
       </div>
@@ -1142,7 +1251,7 @@ async function clickLeader(ev) {
   const startIdx = STATE.idx[q];
   const c = (STATE.cases[q] || [])[startIdx];
   if (!c) return;
-  const fov = parseFloat(c.fov_ft || 640.0);
+  const fov = parseFloat(c.fov_ft || 640.0) * (STATE.leaderZoom || 1);
   const imgEl = document.getElementById("ldr-img") || document.getElementById("ldr-box");
   const rect = imgEl.getBoundingClientRect();
   const x = Math.max(0, Math.min(512.0, ((ev.clientX - rect.left) / rect.width) * 512.0));
@@ -1835,7 +1944,8 @@ document.addEventListener("keydown", ev => {
     }
   } else if (STATE.queue === "leaders" || STATE.queue === "arrow_bench") {
     if (ev.key === "Backspace") { ev.preventDefault(); goPrev(); return; }
-    if (ev.key === "n" || ev.key === "N") { ev.preventDefault(); pickLeaderStatus("none"); }
+    if (ev.key === "z" || ev.key === "Z") { ev.preventDefault(); cycleLeaderZoom(); }
+    else if (ev.key === "n" || ev.key === "N") { ev.preventDefault(); pickLeaderStatus("none"); }
     else if (ev.key === "x" || ev.key === "X") { ev.preventDefault(); pickLeaderStatus("not_a_code"); }
     else if (ev.key === "s" || ev.key === "S") { ev.preventDefault(); pickLeaderStatus("skip"); }
   } else if (STATE.queue === "codes") {
@@ -1935,6 +2045,29 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 zoom = 2.0
             raw = _render_audit_crop_png(cid, zoom)
+            if raw is None:
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+        if p.startswith("/api/leader_crop/"):
+            rest = p[len("/api/leader_crop/"):].strip("/")
+            parts = rest.split("/")
+            if len(parts) != 2 or any(".." in s or not s for s in parts):
+                self.send_error(HTTPStatus.BAD_REQUEST)
+                return
+            q_name, cid = parts
+            qs = parse_qs(parsed.query)
+            try:
+                zoom = float((qs.get("zoom") or ["2"])[0])
+            except ValueError:
+                zoom = 2.0
+            raw = _render_leader_crop_png(q_name, cid, zoom)
             if raw is None:
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
