@@ -1,17 +1,16 @@
-"""Parcel-border geometry primitives (`Border`, `hats`, `city_limit`) and native-resolution training cut extraction.
+"""Parcel-border geometry primitives (`Border`, `local_ink_density`) and straight parcel-to-parcel crossings.
 
-Every neighbor pair `(a, b)` in `lots.npz` gets crossing segments from its touching boundary or full
-curb-to-curb street corridor (`distance_transform_edt(lot < 0)`).  Negative cuts within `NEG_SAFE_DIST_FT`
-of any different-zone or unknown border are excluded so T-junction corners never poison negative training labels.
-Multi-sheet projection keeps cuts only on sheets that actually print ink there (`local_ink_density`), eliminating
-blank unprinted margins inside rectangular frame cuts.
+One uniform geometric rule for both training (`WallMapNet`) and inference (`walls.py`):
+  - Touching pairs (`touching > 0`): sample strictly on their actual shared touching fence pixels (ignoring
+    side-by-side Voronoi street tails), extending `EXT_FT` into each parcel interior.
+  - Across-street pairs (`touching == 0`): trace straight from parcel A's curb (`-EXT_FT`) across the street
+    to parcel B's curb (`+EXT_FT`) so mid-street AND curb-drawn walls on either curb sit cleanly inside the segment.
 """
 from __future__ import annotations
 
 import json
 import logging
 import time
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -21,47 +20,18 @@ from sfzmaps import config
 from sfzmaps.find import pages
 from sfzmaps.transform import SheetTransform
 from sfzmaps.zonereader import grid, lots as lots_mod, paths
+from sfzmaps.zonereader.codenet import inknet as inknet_mod
 
 log = logging.getLogger(__name__)
 
-DISTANCE_KNOTS = np.array([0.0, 6.0, 14.0, 26.0, 42.0, 64.0])   # ft from border px to nearest wall
-
-# Training cut geometry (world feet)
-TOUCH_POS_EXT_FT = 24.0
-TOUCH_POS_SIGMA_FT = 12.0
-TOUCH_NEG_EXT_FT = 10.0
-STREET_POS_EXT_FT = 16.0
-STREET_POS_SIGMA_FT = 10.0
-STREET_NEG_EXT_FT = 6.0
-MAX_STREET_FT = 300.0
-NEG_SAFE_DIST_FT = 16.0
-TRAIN_STEP_PX = 4
-TRAIN_MAX_PER_PAIR = 32
+EXT_FT = 16.0
+MAX_STREET_FT = 350.0
+NEG_SAFE_DIST_FT = 14.0
 KEEP_ERODE_PX = 8
 MIN_INK_DENSITY = 0.008
 REL_INK_DENSITY = 0.35
 INK_BOX_PX = 65
 INK_LUM_THRESHOLD = 0.72
-
-
-def hats(x, knots) -> np.ndarray:
-    """Hat basis functions of `x` (n,) over `knots` (k,) -> float32 (n, k) summing to 1 per row."""
-    knots = np.asarray(knots, float)
-    x = np.clip(np.asarray(x, float), knots[0], knots[-1])
-    out = np.zeros((len(x), len(knots)), np.float32)
-    j = np.clip(np.searchsorted(knots, x, side="right") - 1, 0, len(knots) - 2)
-    t = (x - knots[j]) / (knots[j + 1] - knots[j])
-    rows = np.arange(len(x))
-    out[rows, j] = 1 - t
-    out[rows, j + 1] += t
-    return out
-
-
-def city_limit(mapped: np.ndarray) -> np.ndarray:
-    """Pixels of `mapped` with a 4-neighbor outside it (raster edges count as outside)."""
-    m = np.pad(np.asarray(mapped, bool), 1)
-    inner = m[1:-1, 1:-1] & m[:-2, 1:-1] & m[2:, 1:-1] & m[1:-1, :-2] & m[1:-1, 2:]
-    return m[1:-1, 1:-1] & ~inner
 
 
 class Border:
@@ -93,11 +63,9 @@ class Border:
         self.count = np.maximum(np.bincount(self.pair, minlength=self.pairs), 1).astype(float)
 
     def mean(self, values) -> np.ndarray:
-        """Each pair's mean over its border pixels."""
         return np.bincount(self.pair, values, minlength=self.pairs) / self.count
 
     def px_pairs(self) -> tuple[np.ndarray, np.ndarray]:
-        """Indices into `rows`/`cols`/`pair` for each border pixel-pair's first and second pixel."""
         first, second, start = [], [], 0
         for k in self.blocks:
             first.append(np.arange(start, start + k))
@@ -112,41 +80,56 @@ def local_ink_density(lum: np.ndarray, keep: np.ndarray, box_px: int = INK_BOX_P
     return cv2.boxFilter(ink, -1, (box_px, box_px), normalize=True)
 
 
-def extract_world_cuts(lots: lots_mod.Lots) -> dict[str, np.ndarray]:
-    """Extract clean world-coordinate crossing segments for all known neighbor pairs in `lots`."""
+def extract_pair_crossings(
+    lots: lots_mod.Lots,
+    *,
+    max_per_pair: int = 8,
+    ext_ft: float = EXT_FT,
+    max_street_ft: float = MAX_STREET_FT,
+    known_only: bool = False,
+    filter_neg_safe: bool = False,
+) -> dict[str, np.ndarray]:
+    """Extract evenly spaced straight parcel-to-parcel crossing segments `(w0, w1)` in world feet."""
     t0 = time.perf_counter()
     border = Border(lots)
-    first, second = border.px_pairs()
-    pair_id = border.pair[first]
+    f1, f2 = border.px_pairs()
+    pid = border.pair[f1]
+    r1, c1 = border.rows[f1], border.cols[f1]
+    r2, c2 = border.rows[f2], border.cols[f2]
 
-    a, b = lots.a[pair_id], lots.b[pair_id]
-    both_known = lots.known[a] & lots.known[b]
-    diff = both_known & (lots.codes[a] != lots.codes[b])
-    unsafe = (~both_known) | diff
+    # Touching pairs use ONLY their actual touching fence pixels (never side-by-side street Voronoi tails!)
+    pair_tch = lots.touching[pid] > 0
+    px_tch = (lots.lot[r1, c1] >= 0) & (lots.lot[r2, c2] >= 0)
+    keep_px = (~pair_tch) | px_tch
+    if known_only:
+        a_all, b_all = lots.a[pid], lots.b[pid]
+        keep_px &= lots.known[a_all] & lots.known[b_all]
 
-    unsafe_mask = np.zeros(lots.lot.shape, dtype=np.uint8)
-    r1, c1 = border.rows[first], border.cols[first]
-    r2, c2 = border.rows[second], border.cols[second]
-    unsafe_mask[r1[unsafe], c1[unsafe]] = 1
-    unsafe_mask[r2[unsafe], c2[unsafe]] = 1
-    dist_to_unsafe_ft = cv2.distanceTransform(1 - unsafe_mask, cv2.DIST_L2, 5) * float(grid.FT_PER_PX)
-    del unsafe_mask
+    dist_to_unsafe_ft = None
+    if filter_neg_safe:
+        a_all, b_all = lots.a[pid], lots.b[pid]
+        both_k = lots.known[a_all] & lots.known[b_all]
+        unsafe = (~both_k) | (lots.codes[a_all] != lots.codes[b_all])
+        umask = np.zeros(lots.lot.shape, dtype=np.uint8)
+        umask[r1[unsafe], c1[unsafe]] = 1
+        umask[r2[unsafe], c2[unsafe]] = 1
+        dist_to_unsafe_ft = cv2.distanceTransform(1 - umask, cv2.DIST_L2, 5) * float(grid.FT_PER_PX)
+        del umask
 
-    keep_idx = np.flatnonzero(both_known)
-    pid_k = pair_id[keep_idx]
-    order = np.argsort(pid_k, kind="stable")
-    keep_idx = keep_idx[order]
-    pid_k = pid_k[order]
-
+    sel_base = np.flatnonzero(keep_px)
+    pid_k = pid[sel_base]
+    ord_p = np.argsort(pid_k, kind="stable")
+    sel_base = sel_base[ord_p]
+    pid_k = pid_k[ord_p]
     _, starts, counts = np.unique(pid_k, return_index=True, return_counts=True)
     picks = []
     for st, cnt in zip(starts, counts):
-        n_pick = min(TRAIN_MAX_PER_PAIR, max(1, (int(cnt) + TRAIN_STEP_PX - 1) // TRAIN_STEP_PX))
+        n_pick = min(max_per_pair, int(cnt))
         if n_pick >= cnt:
             picks.append(np.arange(st, st + cnt, dtype=np.int64))
         else:
             picks.append(st + np.linspace(0, cnt - 1, n_pick, dtype=np.int64))
-    sel = keep_idx[np.concatenate(picks)] if picks else np.empty(0, np.int64)
+    sel = sel_base[np.concatenate(picks)] if picks else np.empty(0, np.int64)
 
     idx = ndimage.distance_transform_edt(lots.lot < 0, return_distances=False, return_indices=True)
     r1s, c1s, r2s, c2s = r1[sel], c1[sel], r2[sel], c2[sel]
@@ -154,73 +137,43 @@ def extract_world_cuts(lots: lots_mod.Lots) -> dict[str, np.ndarray]:
     br, bc = idx[0][r2s, c2s], idx[1][r2s, c2s]
     del idx
 
-    is_street = ~((lots.lot[r1s, c1s] >= 0) & (lots.lot[r2s, c2s] >= 0))
-    pid_s = pair_id[sel]
-    as_, bs_ = lots.a[pid_s], lots.b[pid_s]
-    says = lots.codes[as_] != lots.codes[bs_]
-    qa, qb = lots.quarter[as_], lots.quarter[bs_]
-
+    pid_s = pid[sel]
+    is_street = lots.touching[pid_s] == 0
     wa = grid.to_map(np.stack([ac + 0.5, ar + 0.5], axis=-1))
     wb = grid.to_map(np.stack([bc + 0.5, br + 0.5], axis=-1))
     delta = wb - wa
     d_ft = np.hypot(delta[:, 0], delta[:, 1])
 
-    valid = (d_ft > 0.5) & ((~is_street) | (d_ft <= MAX_STREET_FT))
+    valid = (d_ft > 0.5) & ((~is_street) | (d_ft <= max_street_ft))
     wa, wb, delta, d_ft = wa[valid], wb[valid], delta[valid], d_ft[valid]
-    is_street, says = is_street[valid], says[valid]
-    pid_s, qa, qb = pid_s[valid], qa[valid], qb[valid]
+    is_street, pid_s = is_street[valid], pid_s[valid]
 
     u = delta / d_ft[:, None]
-    mid = 0.5 * (wa + wb)
-    w0 = np.empty_like(wa)
-    w1 = np.empty_like(wb)
-    core_frac = np.zeros(len(wa), dtype=np.float32)
-    sigma_frac = np.ones(len(wa), dtype=np.float32)
+    w0 = wa - ext_ft * u
+    w1 = wb + ext_ft * u
 
-    m = (~is_street) & says
-    w0[m] = mid[m] - TOUCH_POS_EXT_FT * u[m]
-    w1[m] = mid[m] + TOUCH_POS_EXT_FT * u[m]
-    core_frac[m] = 0.0
-    sigma_frac[m] = TOUCH_POS_SIGMA_FT / TOUCH_POS_EXT_FT
+    as_, bs_ = lots.a[pid_s], lots.b[pid_s]
+    says = lots.codes[as_] != lots.codes[bs_]
+    qa, qb = lots.quarter[as_], lots.quarter[bs_]
 
-    m = (~is_street) & (~says)
-    w0[m] = mid[m] - TOUCH_NEG_EXT_FT * u[m]
-    w1[m] = mid[m] + TOUCH_NEG_EXT_FT * u[m]
-    core_frac[m] = 1.0
-    sigma_frac[m] = 1.0
+    keep = np.ones(len(pid_s), dtype=bool)
+    if dist_to_unsafe_ft is not None:
+        neg_idx = np.flatnonzero(~says)
+        h, w = dist_to_unsafe_ft.shape
+        neg_ok = np.ones(len(neg_idx), dtype=bool)
+        for t in (0.0, 0.25, 0.5, 0.75, 1.0):
+            pt_w = (1.0 - t) * w0[neg_idx] + t * w1[neg_idx]
+            cr = np.floor(grid.to_grid(pt_w)).astype(np.int64)
+            in_b = (cr[:, 0] >= 0) & (cr[:, 0] < w) & (cr[:, 1] >= 0) & (cr[:, 1] < h)
+            neg_ok &= in_b
+            neg_ok &= dist_to_unsafe_ft[np.clip(cr[:, 1], 0, h - 1), np.clip(cr[:, 0], 0, w - 1)] >= NEG_SAFE_DIST_FT
+        keep[neg_idx] = neg_ok
 
-    m = is_street & says
-    w0[m] = wa[m] - STREET_POS_EXT_FT * u[m]
-    w1[m] = wb[m] + STREET_POS_EXT_FT * u[m]
-    half_len = 0.5 * d_ft[m] + STREET_POS_EXT_FT
-    core_frac[m] = (0.5 * d_ft[m]) / half_len
-    sigma_frac[m] = STREET_POS_SIGMA_FT / half_len
-
-    m = is_street & (~says)
-    w0[m] = wa[m] - STREET_NEG_EXT_FT * u[m]
-    w1[m] = wb[m] + STREET_NEG_EXT_FT * u[m]
-    core_frac[m] = 1.0
-    sigma_frac[m] = 1.0
-
-    neg_idx = np.flatnonzero(~says)
-    h, w = dist_to_unsafe_ft.shape
-    neg_ok = np.ones(len(neg_idx), dtype=bool)
-    for t in (0.0, 0.25, 0.5, 0.75, 1.0):
-        pt_w = (1.0 - t) * w0[neg_idx] + t * w1[neg_idx]
-        cr = np.floor(grid.to_grid(pt_w)).astype(np.int64)
-        in_b = (cr[:, 0] >= 0) & (cr[:, 0] < w) & (cr[:, 1] >= 0) & (cr[:, 1] < h)
-        neg_ok &= in_b
-        neg_ok &= dist_to_unsafe_ft[np.clip(cr[:, 1], 0, h - 1), np.clip(cr[:, 0], 0, w - 1)] >= NEG_SAFE_DIST_FT
-
-    keep = np.ones(len(says), dtype=bool)
-    keep[neg_idx] = neg_ok
-    log.info("extracted %d world cuts (pos=%d, neg=%d) in %.1fs",
+    log.info("extracted %d crossings (pos=%d, neg=%d) in %.1fs",
              int(keep.sum()), int(says[keep].sum()), int((~says[keep]).sum()), time.perf_counter() - t0)
     return {
-        "w0": w0[keep],
-        "w1": w1[keep],
-        "core_frac": core_frac[keep],
-        "sigma_frac": sigma_frac[keep],
+        "w0": w0[keep].astype(np.float64),
+        "w1": w1[keep].astype(np.float64),
         "says": says[keep],
         "is_street": is_street[keep],
         "qa": qa[keep],
@@ -229,8 +182,12 @@ def extract_world_cuts(lots: lots_mod.Lots) -> dict[str, np.ndarray]:
     }
 
 
-def project_cuts_to_sheets(world: dict[str, np.ndarray], series: str = paths.SERIES_2000) -> dict[str, dict[str, np.ndarray]]:
-    """Project world cuts onto native sheet pixels, keeping only sheets that actually print ink at each cut."""
+def project_cuts_to_sheets(
+    world: dict[str, np.ndarray],
+    series: str = paths.SERIES_2000,
+    wall_ft_per_px: float = 3.0,
+) -> dict[str, dict[str, np.ndarray]]:
+    """Project world crossings onto each sheet's `3.0 ft/px` pixel coordinates, keeping only sheets that print ink."""
     sheet_names = paths.sheet_names(series)
     w0, w1 = world["w0"], world["w1"]
     wmid = 0.5 * (w0 + w1)
@@ -248,6 +205,8 @@ def project_cuts_to_sheets(world: dict[str, np.ndarray], series: str = paths.SER
         keep = pages.load_keep((series, sheet), (ph, pw))
         keep_inner = cv2.erode(keep.astype(np.uint8), kernel) > 0
         dens_map = local_ink_density(lum, keep)
+        fpp = inknet_mod.sheet_ft_per_px(tr, (ph, pw))
+        scale = float(fpp) / wall_ft_per_px if abs(float(fpp) / wall_ft_per_px - 1.0) > 0.04 else 1.0
 
         corners_px = np.array([[0, 0], [pw, 0], [pw, ph], [0, ph],
                                [pw / 2, 0], [pw / 2, ph], [0, ph / 2], [pw, ph / 2]], float)
@@ -265,51 +224,41 @@ def project_cuts_to_sheets(world: dict[str, np.ndarray], series: str = paths.SER
         pm = 0.5 * (p0 + p1)
         finite = np.isfinite(p0).all(axis=1) & np.isfinite(p1).all(axis=1)
 
-        def inside_keep(pts: np.ndarray) -> np.ndarray:
-            pts_safe = np.where(finite[:, None], pts, 0.0)
-            xi = np.rint(pts_safe[:, 0]).astype(np.int64)
-            yi = np.rint(pts_safe[:, 1]).astype(np.int64)
+        def _in_keep(pts):
+            safe = np.where(finite[:, None], pts, 0.0)
+            xi = np.rint(safe[:, 0]).astype(np.int64)
+            yi = np.rint(safe[:, 1]).astype(np.int64)
             ok = finite & (xi >= 0) & (xi < pw) & (yi >= 0) & (yi < ph)
             return ok & keep_inner[np.clip(yi, 0, ph - 1), np.clip(xi, 0, pw - 1)]
 
-        ok = finite & inside_keep(p0) & inside_keep(p1) & inside_keep(pm)
-        plen = np.hypot(p1[:, 0] - p0[:, 0], p1[:, 1] - p0[:, 1])
-        ok &= (plen >= 1.5) & (plen <= 120.0)
-        sel = idx[ok]
-        if len(sel) == 0:
+        ok = finite & _in_keep(p0) & _in_keep(p1) & _in_keep(pm)
+        if not ok.any():
             continue
-        p0_s = p0[ok].astype(np.float32)
-        p1_s = p1[ok].astype(np.float32)
-        pm_s = 0.5 * (p0_s + p1_s)
-
-        d_cut = np.minimum(
-            np.minimum(
-                dens_map[np.clip(np.rint(p0_s[:, 1]).astype(np.int64), 0, ph - 1),
-                         np.clip(np.rint(p0_s[:, 0]).astype(np.int64), 0, pw - 1)],
-                dens_map[np.clip(np.rint(pm_s[:, 1]).astype(np.int64), 0, ph - 1),
-                         np.clip(np.rint(pm_s[:, 0]).astype(np.int64), 0, pw - 1)],
-            ),
-            dens_map[np.clip(np.rint(p1_s[:, 1]).astype(np.int64), 0, ph - 1),
-                     np.clip(np.rint(p1_s[:, 0]).astype(np.int64), 0, pw - 1)],
-        )
-        np.maximum.at(max_dens, sel, d_cut)
-        per_sheet.append((sheet, sel, p0_s, p1_s, d_cut))
+        sel = idx[ok]
+        p0_s, p1_s, pm_s = p0[ok], p1[ok], pm[ok]
+        d0 = dens_map[np.clip(np.rint(p0_s[:, 1]).astype(np.int64), 0, ph - 1),
+                      np.clip(np.rint(p0_s[:, 0]).astype(np.int64), 0, pw - 1)]
+        dm = dens_map[np.clip(np.rint(pm_s[:, 1]).astype(np.int64), 0, ph - 1),
+                      np.clip(np.rint(pm_s[:, 0]).astype(np.int64), 0, pw - 1)]
+        d1 = dens_map[np.clip(np.rint(p1_s[:, 1]).astype(np.int64), 0, ph - 1),
+                      np.clip(np.rint(p1_s[:, 0]).astype(np.int64), 0, pw - 1)]
+        dens = np.minimum(np.minimum(d0, dm), d1)
+        np.maximum.at(max_dens, sel, dens)
+        per_sheet.append((sheet, sel, (p0_s * scale).astype(np.float32), (p1_s * scale).astype(np.float32), dens))
 
     out: dict[str, dict[str, np.ndarray]] = {}
-    for sheet, sel, p0_s, p1_s, d_cut in per_sheet:
-        printed = (d_cut >= MIN_INK_DENSITY) & (d_cut >= REL_INK_DENSITY * max_dens[sel])
-        sel_k = sel[printed]
+    for sheet, sel, p0_s, p1_s, dens in per_sheet:
+        good = (dens >= MIN_INK_DENSITY) & (dens >= REL_INK_DENSITY * max_dens[sel])
+        if not good.any():
+            continue
+        idx_g = sel[good]
         out[sheet] = {
-            "p0": p0_s[printed],
-            "p1": p1_s[printed],
-            "core_frac": world["core_frac"][sel_k],
-            "sigma_frac": world["sigma_frac"][sel_k],
-            "says": world["says"][sel_k],
-            "is_street": world["is_street"][sel_k],
-            "qa": world["qa"][sel_k],
-            "qb": world["qb"][sel_k],
-            "pair": world["pair"][sel_k],
+            "p0": p0_s[good],
+            "p1": p1_s[good],
+            "says": world["says"][idx_g],
+            "is_street": world["is_street"][idx_g],
+            "qa": world["qa"][idx_g],
+            "qb": world["qb"][idx_g],
+            "pair": world["pair"][idx_g],
         }
-        log.info("sheet %s: %d printed cuts (pos=%d, dropped %d blank)",
-                 sheet, len(sel_k), int(world["says"][sel_k].sum()), len(sel) - len(sel_k))
     return out

@@ -23,9 +23,8 @@ from sfzmaps.zonereader.codes import canon_for_series, is_overlay, is_valid_code
 NON_CODE_CUTOFF = 0.50
 LEADER_PROB_MIN = 0.50
 FAR_SIDE_MAX_FT = 75.0
-FAR_SIDE_WEIGHT = 0.75
-TRUST_MIN = 0.03
-TRUST_MAX = 0.96
+TRUST_MIN = 1e-3
+TRUST_MAX = 0.995
 
 
 class Source(NamedTuple):
@@ -191,7 +190,7 @@ def readings(
     if len(add_far):
         lot = np.r_[lot, opp[label[add_far]]]
         code_idx = np.r_[code_idx, code_idx[add_far]]
-        trust = np.r_[trust, np.clip(trust[add_far] * FAR_SIDE_WEIGHT, 0.03, 0.995)]
+        trust = np.r_[trust, trust[add_far]]
         label = np.r_[label, label[add_far]]
         far = np.r_[far, np.ones(len(add_far), dtype=bool)]
 

@@ -159,6 +159,25 @@ def test_assemble_conflict_barrier_and_arrow_options_and_deterministic_log():
     )
     assert np.asarray(na)[pa].tolist() == [assemble.UNKNOWN_CODE, "130-E"]
 
+    # Street-printed label split 50/50 across facing lots (0, 1) must still act as a conflict anchor against
+    # conflicting lot 2 across a weak open border (-2.0) AND never drop to UNKNOWN when trust=0.60!
+    rd_st = labels.Readings(
+        lot=np.array([0, 1, 2], dtype=np.int64),
+        code=np.array([0, 0, 1], dtype=np.int64),
+        trust=np.array([0.85, 0.85, 0.85]),
+        label=np.array([0, 0, 1], dtype=np.int64),
+        far=np.array([False, True, False]),
+        names=["RH-1", "NC-1"],
+    )
+    # Wall (+4.0) between 0 and 1; weak open edge (-2.0) between 1 and 2 -> 1 must NOT merge into 2!
+    ps, _, rs, ns = assemble.assemble_quarter_regions(
+        3, np.array([0, 1]), np.array([1, 2]), np.array([4.0, -2.0]), rd_st, log=lambda *_: None,
+    )
+    assert np.asarray(ns)[ps].tolist() == ["RH-1", "RH-1", "NC-1"] and rs[1] != rs[2]
+    # And when 0 and 1 merge, total vote mass of physical print 0 is conserved at 0.85 (not 1.75 * 0.85)
+    votes, _ = assemble._collect_lot_votes(3, rd_st)
+    assert abs(float(votes[0].sum() + votes[1].sum()) - 0.85) < 1e-6
+
 
 def test_published_majority_never_floods_unknown_district_from_neighbor():
     from shapely.geometry import box

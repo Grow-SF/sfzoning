@@ -442,11 +442,11 @@ def test_the_walls_read_what_build_walls_reads_and_follow_boundarynet():
     r2000 = f"data/zonereader/{s2000}"
     st = t[f"zonereader-walls-{s2000}"]
     assert build.stage_commands(f"zonereader-walls-{s2000}") == [["zonereader", "--series", s2000, "walls"]]
-    assert set(st.upstream) == {"zonereader-boundary", f"zonereader-lots-{s2000}", f"streets-{s2000}", f"warp-{s2000}", "frame"}
+    assert set(st.upstream) == {"zonereader-inknet", "zonereader-boundary", f"zonereader-lots-{s2000}", f"warp-{s2000}", "frame"}
     deps = build.stage_deps(st)
-    for d in ("data/zonereader/boundary", f"{r2000}/lots", f"data/work/{s2000}", f"data/warp/{s2000}",
-              f"data/frame/{s2000}", "src/sfzmaps/zonereader/walls.py",
-              "src/sfzmaps/zonereader/boundary/features.py", "src/sfzmaps/zonereader/boundary/model.py"):
+    for d in ("data/zonereader/inknet", "data/zonereader/boundary", f"{r2000}/lots", f"data/work/{s2000}",
+              f"data/warp/{s2000}", f"data/frame/{s2000}", "src/sfzmaps/zonereader/walls.py",
+              "src/sfzmaps/zonereader/boundary/cuts.py", "src/sfzmaps/zonereader/boundary/model.py"):
         assert d in deps, d
     assert [d for d in deps if d.startswith("inputs/")] == []
     assert not any(d.endswith(("zonereader/assemble.py", "zonereader/search.py", "zonereader/labels.py")) for d in deps)

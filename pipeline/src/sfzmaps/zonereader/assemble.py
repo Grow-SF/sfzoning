@@ -69,24 +69,35 @@ def _collect_lot_votes(
     n_lots: int,
     rd,
     options: dict | None = None,
-) -> dict[int, np.ndarray]:
-    """Aggregate calibrated per-print vote vectors onto the lots each print speaks for (including `ArrowNet` options)."""
+) -> tuple[dict[int, np.ndarray], dict[int, np.ndarray]]:
+    """Aggregate OOF-calibrated `ZoneSpotter v2` + `ArrowNet` label votes onto parcels without double-counting
+    street-printed labels across both sides of a street.
+
+    Returns `(votes_by_lot, peak_by_lot)` where `votes_by_lot` conserves total mass `1.0` per physical print
+    and `peak_by_lot[lot][c]` records the strongest single-print probability supporting `c` on `lot` (so a
+    confident street-printed label split 50/50 across facing lots still qualifies as a conflict anchor and
+    never falls below `min_region_vote` into `UNKNOWN`)."""
     K = len(rd.names)
     votes_by_lot: dict[int, np.ndarray] = {}
+    peak_by_lot: dict[int, np.ndarray] = {}
     if K == 0 or len(rd.lot) == 0:
-        return votes_by_lot
+        return votes_by_lot, peak_by_lot
 
-    groups: dict[tuple[int, bool], list[int]] = {}
+    by_label: dict[int, tuple[list[int], list[int]]] = {}
     for r in range(len(rd.lot)):
-        groups.setdefault((int(rd.label[r]), bool(rd.far[r])), []).append(r)
+        own_rows, far_rows = by_label.setdefault(int(rd.label[r]), ([], []))
+        if bool(rd.far[r]):
+            far_rows.append(r)
+        else:
+            own_rows.append(r)
 
-    for (label, far), rows in groups.items():
+    for label, (own_rows, far_rows) in by_label.items():
+        src_rows = own_rows if own_rows else far_rows
         T = np.zeros(K, dtype=np.float64)
-        for r in rows:
+        for r in src_rows:
             T[rd.code[r]] = max(T[rd.code[r]], float(rd.trust[r]))
         top = int(np.argmax(T))
-        t_val = float(np.clip(T[top], 1e-3, 1.0 - 1e-3))
-        q_cal = 1.0 / (1.0 + np.exp(-(E.TOP_READING_FIT[0] + E.TOP_READING_FIT[1] * np.log(t_val / (1.0 - t_val)))))
+        q_cal = float(np.clip(T[top], 1e-3, 1.0 - 1e-3))
         v = np.zeros(K, dtype=np.float64)
         v[top] = q_cal
         rest_sum = float(T.sum() - T[top])
@@ -95,12 +106,20 @@ def _collect_lot_votes(
             rest[top] = 0.0
             v += (1.0 - q_cal) * (rest / rest_sum)
 
-        own = int(rd.lot[rows[0]])
-        where = [(own, 1.0)]
-        if options is not None and not far and label in options:
+        own = int(rd.lot[src_rows[0]])
+        where: list[tuple[int, float]] = [(own, 1.0)]
+        is_street_split = False
+        if own_rows and options is not None and label in options:
             stay = [o for o in options[label] if o[2]]
             if stay and stay[0][0] == own:
                 where = [(int(o[0]), float(o[1])) for o in options[label]]
+        elif own_rows and far_rows:
+            opp = int(rd.lot[far_rows[0]])
+            if opp != own:
+                # Split one physical street-printed label cleanly 50/50 across both facing lots (no double-counting!)
+                where = [(own, 0.5), (opp, 0.5)]
+                is_street_split = True
+
         for lot_i, pi in where:
             if pi <= 1e-4 or not (0 <= lot_i < n_lots):
                 continue
@@ -109,7 +128,14 @@ def _collect_lot_votes(
                 votes_by_lot[lot_i] = pi * v
             else:
                 cur += pi * v
-    return votes_by_lot
+            # Record full single-print confidence when `pi >= 0.5` (including 50/50 street splits)
+            if pi >= 0.5 or is_street_split:
+                pk = peak_by_lot.get(lot_i)
+                if pk is None:
+                    peak_by_lot[lot_i] = v.copy()
+                else:
+                    np.maximum(pk, v, out=pk)
+    return votes_by_lot, peak_by_lot
 
 
 def assemble_quarter_regions(
@@ -143,12 +169,16 @@ def assemble_quarter_regions(
             names,
         )
 
-    votes_by_lot = _collect_lot_votes(n_lots, rd, options)
+    votes_by_lot, peak_by_lot = _collect_lot_votes(n_lots, rd, options)
 
-    # Fast pre-merge of guaranteed interior edges (`odds <= min(premerge_odds, conflict_override_odds)`)
+    # Fast pre-merge of guaranteed interior edges (`odds <= min(premerge_odds, conflict_override_odds)`),
+    # skipping any edge touching a labeled parcel so conflicting anchors can never merge blindly!
     eff_pre = min(float(premerge_odds), float(conflict_override_odds))
     if len(a):
-        pre = odds <= eff_pre
+        has_lbl = np.zeros(n_lots, dtype=bool)
+        if votes_by_lot:
+            has_lbl[np.fromiter(votes_by_lot.keys(), dtype=np.int64)] = True
+        pre = (odds <= eff_pre) & (~has_lbl[a]) & (~has_lbl[b])
         _, init_reg = connected_components(
             coo_matrix((np.ones(int(pre.sum()), dtype=np.int8), (a[pre], b[pre])), shape=(n_lots, n_lots)),
             directed=False,
@@ -157,8 +187,9 @@ def assemble_quarter_regions(
         init_reg = np.arange(n_lots, dtype=np.int32)
     R = int(init_reg.max()) + 1
 
-    # Aggregate votes onto initial super-parcels
+    # Aggregate votes and peak single-print confidence onto initial super-parcels
     reg_votes: dict[int, np.ndarray] = {}
+    reg_peak: dict[int, np.ndarray] = {}
     for lot_i, v in votes_by_lot.items():
         r = int(init_reg[lot_i])
         cur = reg_votes.get(r)
@@ -166,16 +197,25 @@ def assemble_quarter_regions(
             reg_votes[r] = v.copy()
         else:
             cur += v
+    for lot_i, pk in peak_by_lot.items():
+        r = int(init_reg[lot_i])
+        cur = reg_peak.get(r)
+        if cur is None:
+            reg_peak[r] = pk.copy()
+        else:
+            np.maximum(cur, pk, out=cur)
 
     def region_anchor(r: int) -> int:
         v = reg_votes.get(r)
         if v is None:
             return -1
         s = float(v.sum())
-        if s < anchor_conf:
+        if s <= 1e-9:
             return -1
         bi = int(np.argmax(v))
-        return bi if (float(v[bi]) >= anchor_conf and float(v[bi]) / s >= 0.55) else -1
+        pk = reg_peak.get(r)
+        eff = max(float(v[bi]), float(pk[bi]) if pk is not None else 0.0)
+        return bi if (eff >= anchor_conf and float(v[bi]) / s >= 0.55) else -1
 
     # Build region adjacency graph: per pair (u, v), track [sum_odds, edge_count]
     adj: list[dict[int, list]] = [{} for _ in range(R)]
@@ -243,6 +283,13 @@ def assemble_quarter_regions(
                 reg_votes[ru] = vv
             else:
                 vu += vv
+        pv = reg_peak.pop(rv, None)
+        if pv is not None:
+            pu = reg_peak.get(ru)
+            if pu is None:
+                reg_peak[ru] = pv
+            else:
+                np.maximum(pu, pv, out=pu)
 
         adj[ru].pop(rv, None)
         nbrs_v = adj[rv]
@@ -277,10 +324,12 @@ def assemble_quarter_regions(
         if v is None:
             continue
         tot = float(v.sum())
-        if tot < min_region_vote:
+        if tot <= 1e-9:
             continue
         bi = int(np.argmax(v))
-        if float(v[bi]) < min_region_vote:
+        pk = reg_peak.get(int(r))
+        eff = max(float(v[bi]), float(pk[bi]) if pk is not None else 0.0)
+        if eff < min_region_vote:
             continue
         reg_pred[fi] = bi
         reg_post[fi] = float(v[bi] / (tot + 0.25))
@@ -513,7 +562,7 @@ def assemble_and_report(
         found = {
             "run": run,
             "series": paths.SERIES,
-            "reader": "BoundaryNet+CodeNet+Assemble",
+            "reader": "WallMapNet+ZoneSpotter+Assemble",
             "flagged_districts": flagged,
             "unknown_lots": n_unknown,
             "posterior_mean": round(float(chance[assembled_codes != UNKNOWN_CODE].mean()), 4)

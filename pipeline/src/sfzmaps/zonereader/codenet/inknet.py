@@ -542,6 +542,50 @@ def load_or_predict_text_u8(
     return load_or_predict_ink_layers(series, sheet, ink_u8, ft_per_px, model_dir=model_dir, device=device)[..., 0]
 
 
+def sheet_ft_per_px(tr, shape: tuple[int, int]) -> float:
+    """Measure approximate feet-per-pixel of a sheet from its `SheetTransform` near the image center."""
+    h, w = shape
+    cx, cy = w * 0.5, h * 0.5
+    pts = np.array([[cx, cy], [cx + 200.0, cy], [cx, cy + 200.0]], dtype=np.float64)
+    wpts = np.asarray(tr.to_world(pts), dtype=np.float64)
+    if np.all(np.isfinite(wpts)):
+        dx = float(np.hypot(wpts[1, 0] - wpts[0, 0], wpts[1, 1] - wpts[0, 1])) / 200.0
+        dy = float(np.hypot(wpts[2, 0] - wpts[0, 0], wpts[2, 1] - wpts[0, 1])) / 200.0
+        fpp = 0.5 * (dx + dy)
+        if 0.2 <= fpp <= 20.0:
+            return fpp
+    return 2.5
+
+
+def load_ink_and_transform(series: str, sheet: str):
+    """Return `(ink_u8 [0=paper, 255=ink], keep_mask, SheetTransform)` normalized per sheet so 1-bit and 8-bit scans
+    share identical dynamic range."""
+    from sfzmaps import config
+    from sfzmaps.transform import SheetTransform
+    from sfzmaps.zonereader import page as page_mod
+
+    img = page_mod.load_page(sheet, series=series)
+    crop = page_mod.load_crop(sheet, shape=img.shape, series=series)
+    vals = img[crop]
+    p01, p90 = np.percentile(vals, [1, 90])
+    denom = max(float(p90 - p01), 40.0)
+    ink = np.clip((float(p90) - img.astype(np.float32)) / denom, 0.0, 1.0)
+    ink[~crop] = 0.0
+    ink_u8 = np.rint(ink * 255.0).astype(np.uint8)
+    folder = config.DATA_DIR / "warp" / series / sheet
+    tr = SheetTransform.from_json(json.loads((folder / "transform.json").read_text()), folder=folder)
+    return ink_u8, crop, tr
+
+
+def load_ink_stripped_and_transform(series: str, sheet: str, device: str | None = None):
+    """Return `(ink_u8, layers_u8, keep_mask, SheetTransform)` where `layers_u8` is `(H, W, 3)` uint8
+    `[text, zoning_border, block_line]` predicted by `InkNet` and cached per sheet."""
+    ink_u8, crop, tr = load_ink_and_transform(series, sheet)
+    fpp = sheet_ft_per_px(tr, ink_u8.shape)
+    layers_u8 = load_or_predict_ink_layers(series, sheet, ink_u8, fpp, device=device)
+    return ink_u8, layers_u8, crop, tr
+
+
 def train_inknet(
     out_dir: Path | None = None,
     device: str | None = None,

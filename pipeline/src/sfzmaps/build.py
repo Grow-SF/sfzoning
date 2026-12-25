@@ -276,13 +276,10 @@ def _zonereader_stages(owner: dict[str, str]) -> dict[str, Stage]:
         code=("sfzmaps.zonereader.codenet.inknet",), alone=True)
     out["zonereader-boundary"] = Stage(
         "zonereader-boundary", (), (),
-        (f"zonereader-lots-{s2000}", f"warp-{s2000}", f"streets-{s2000}",
-         f"zonereader-lots-{s2000h}", f"warp-{s2000h}", f"streets-{s2000h}", "frame"),
+        ("zonereader-inknet", f"zonereader-lots-{s2000}", f"warp-{s2000}", "frame"),
         command=("zonereader", "boundary"),
-        reads=(f"{r2000}/lots", f"data/work/{s2000}", f"data/warp/{s2000}", f"data/frame/{s2000}",
-               f"{FIND_RUN}/sheets/{s2000}",
-               f"{r2000h}/lots", f"data/work/{s2000h}", f"data/warp/{s2000h}", f"data/frame/{s2000h}",
-               f"{FIND_RUN}/sheets/{s2000h}"),
+        reads=("data/zonereader/inknet", f"{r2000}/lots", f"data/work/{s2000}", f"data/warp/{s2000}",
+               f"data/frame/{s2000}"),
         writes=("data/zonereader/boundary",),
         code=("sfzmaps.zonereader.boundary.train",), alone=True)
     out["zonereader-codenet"] = Stage(
@@ -329,10 +326,10 @@ def _zonereader_stages(owner: dict[str, str]) -> dict[str, Stage]:
         code=("sfzmaps.zonereader.codenet.spotter",), alone=True)
     out[f"zonereader-walls-{s2000}"] = Stage(
         f"zonereader-walls-{s2000}", (), (),
-        ("zonereader-boundary", f"zonereader-lots-{s2000}", f"streets-{s2000}", f"warp-{s2000}", "frame"),
+        ("zonereader-inknet", "zonereader-boundary", f"zonereader-lots-{s2000}", f"warp-{s2000}", "frame"),
         command=("zonereader", "--series", s2000, "walls"),
-        reads=("data/zonereader/boundary", f"{r2000}/lots", f"data/work/{s2000}", f"data/warp/{s2000}",
-               f"data/frame/{s2000}", f"{FIND_RUN}/sheets/{s2000}"),
+        reads=("data/zonereader/inknet", "data/zonereader/boundary", f"{r2000}/lots", f"data/work/{s2000}",
+               f"data/warp/{s2000}", f"data/frame/{s2000}"),
         writes=(f"{r2000}/walls",),
         code=("sfzmaps.zonereader.walls",), alone=True)
     out[f"zonereader-assemble-{s2000}"] = Stage(
@@ -389,11 +386,11 @@ def _zonereader_stages(owner: dict[str, str]) -> dict[str, Stage]:
             code=("sfzmaps.zonereader.codenet.spotter",), alone=True)
         out[f"zonereader-walls-{s}"] = Stage(
             f"zonereader-walls-{s}", (), (),
-            ("zonereader-boundary", f"zonereader-walls-{s2000}", f"zonereader-lots-{s}",
-             f"streets-{s}", f"warp-{s}", "frame"),
+            ("zonereader-inknet", "zonereader-boundary", f"zonereader-walls-{s2000}", f"zonereader-lots-{s}",
+             f"warp-{s}", "frame"),
             command=("zonereader", "--series", s, "walls"),
-            reads=("data/zonereader/boundary", f"{r2000}/walls/weights.npz", f"{root}/lots",
-                   f"data/work/{s}", f"data/warp/{s}", f"data/frame/{s}", f"{FIND_RUN}/sheets/{s}"),
+            reads=("data/zonereader/inknet", "data/zonereader/boundary", f"{r2000}/walls/weights.npz", f"{root}/lots",
+                   f"data/work/{s}", f"data/warp/{s}", f"data/frame/{s}"),
             writes=(f"{root}/walls",),
             code=("sfzmaps.zonereader.walls",), alone=True)
         out[f"zonereader-assemble-{s}"] = Stage(

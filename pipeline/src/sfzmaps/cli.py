@@ -1042,9 +1042,9 @@ def zonereader_prints(device: str = _DEVICE_OPTION) -> None:
 @zonereader_app.command("boundary")
 def zonereader_boundary(
     device: str = _DEVICE_OPTION,
-    steps: int = typer.Option(1250, "--steps", min=1, help="Training steps per quarter fold."),
+    steps: int = typer.Option(1000, "--steps", min=1, help="WallMapNet training steps per quarter fold."),
 ) -> None:
-    """Train the 4 quarter-held-out `BoundaryNet` models on `2000-digital-zoning`: data/zonereader/boundary/."""
+    """Train the 4 quarter-held-out `WallMapNet` models on `2000-digital-zoning`: data/zonereader/boundary/."""
     import logging
 
     from sfzmaps.zonereader.boundary import train as btrain

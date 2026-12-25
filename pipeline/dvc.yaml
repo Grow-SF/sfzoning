@@ -3429,9 +3429,12 @@ stages:
       - src/sfzmaps/config.py
       - src/sfzmaps/find/__init__.py
       - src/sfzmaps/find/device.py
+      - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codenet/inknet.py
       - src/sfzmaps/zonereader/codenet/model.py
+      - src/sfzmaps/zonereader/grid.py
+      - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
@@ -3457,6 +3460,9 @@ stages:
       - src/sfzmaps/zonereader/boundary/cuts.py
       - src/sfzmaps/zonereader/boundary/model.py
       - src/sfzmaps/zonereader/boundary/train.py
+      - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/lots.py
@@ -3466,16 +3472,11 @@ stages:
       - src/sfzmaps/zonereader/table.py
       - pyproject.toml
       - uv.lock
+      - data/zonereader/inknet
       - data/zonereader/2000-digital-zoning/lots
       - data/work/2000-digital-zoning
       - data/warp/2000-digital-zoning
       - data/frame/2000-digital-zoning
-      - data/find/runs/all-pieces/sheets/2000-digital-zoning
-      - data/zonereader/2000-digital-height/lots
-      - data/work/2000-digital-height
-      - data/warp/2000-digital-height
-      - data/frame/2000-digital-height
-      - data/find/runs/all-pieces/sheets/2000-digital-height
     outs:
       - data/zonereader/boundary:
           persist: true
@@ -3673,8 +3674,10 @@ stages:
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/boundary/__init__.py
       - src/sfzmaps/zonereader/boundary/cuts.py
-      - src/sfzmaps/zonereader/boundary/features.py
       - src/sfzmaps/zonereader/boundary/model.py
+      - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/lots.py
@@ -3685,12 +3688,12 @@ stages:
       - src/sfzmaps/zonereader/walls.py
       - pyproject.toml
       - uv.lock
+      - data/zonereader/inknet
       - data/zonereader/boundary
       - data/zonereader/2000-digital-zoning/lots
       - data/work/2000-digital-zoning
       - data/warp/2000-digital-zoning
       - data/frame/2000-digital-zoning
-      - data/find/runs/all-pieces/sheets/2000-digital-zoning
     outs:
       - data/zonereader/2000-digital-zoning/walls:
           persist: true
@@ -3846,8 +3849,10 @@ stages:
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/boundary/__init__.py
       - src/sfzmaps/zonereader/boundary/cuts.py
-      - src/sfzmaps/zonereader/boundary/features.py
       - src/sfzmaps/zonereader/boundary/model.py
+      - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/lots.py
@@ -3858,13 +3863,13 @@ stages:
       - src/sfzmaps/zonereader/walls.py
       - pyproject.toml
       - uv.lock
+      - data/zonereader/inknet
       - data/zonereader/boundary
       - data/zonereader/2000-digital-zoning/walls/weights.npz
       - data/zonereader/1980-1990-zoning/lots
       - data/work/1980-1990-zoning
       - data/warp/1980-1990-zoning
       - data/frame/1980-1990-zoning
-      - data/find/runs/all-pieces/sheets/1980-1990-zoning
     outs:
       - data/zonereader/1980-1990-zoning/walls:
           persist: true
@@ -4020,8 +4025,10 @@ stages:
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/boundary/__init__.py
       - src/sfzmaps/zonereader/boundary/cuts.py
-      - src/sfzmaps/zonereader/boundary/features.py
       - src/sfzmaps/zonereader/boundary/model.py
+      - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/lots.py
@@ -4032,13 +4039,13 @@ stages:
       - src/sfzmaps/zonereader/walls.py
       - pyproject.toml
       - uv.lock
+      - data/zonereader/inknet
       - data/zonereader/boundary
       - data/zonereader/2000-digital-zoning/walls/weights.npz
       - data/zonereader/1990-1996-zoning/lots
       - data/work/1990-1996-zoning
       - data/warp/1990-1996-zoning
       - data/frame/1990-1996-zoning
-      - data/find/runs/all-pieces/sheets/1990-1996-zoning
     outs:
       - data/zonereader/1990-1996-zoning/walls:
           persist: true
@@ -4194,8 +4201,10 @@ stages:
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/boundary/__init__.py
       - src/sfzmaps/zonereader/boundary/cuts.py
-      - src/sfzmaps/zonereader/boundary/features.py
       - src/sfzmaps/zonereader/boundary/model.py
+      - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/lots.py
@@ -4206,13 +4215,13 @@ stages:
       - src/sfzmaps/zonereader/walls.py
       - pyproject.toml
       - uv.lock
+      - data/zonereader/inknet
       - data/zonereader/boundary
       - data/zonereader/2000-digital-zoning/walls/weights.npz
       - data/zonereader/1996-2000-zoning/lots
       - data/work/1996-2000-zoning
       - data/warp/1996-2000-zoning
       - data/frame/1996-2000-zoning
-      - data/find/runs/all-pieces/sheets/1996-2000-zoning
     outs:
       - data/zonereader/1996-2000-zoning/walls:
           persist: true

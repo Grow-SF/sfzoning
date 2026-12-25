@@ -188,37 +188,106 @@ def test_assemble_regions_handles_empty_readings_cleanly():
     assert np.all(pred == 0) and np.all(post == 0.0) and len(reg) == 5
 
 
-def test_joint_boundary_sampling_balances_zoning_and_height():
-    from sfzmaps.zonereader.boundary.train import sheet_sampling_probs
+def test_wallmapnet_residual_zbd_and_length_invariant_crossing_logits():
+    from sfzmaps.zonereader.boundary import model as bmodel
 
-    series = [paths.SERIES_2000, paths.SERIES_2000, paths.SERIES_2000_HEIGHT]
-    probs = sheet_sampling_probs(series, [100, 300, 100])
-    assert abs(float(probs.sum()) - 1.0) < 1e-9
-    assert abs(float(probs[:2].sum()) - 0.65) < 1e-9
-    assert abs(float(probs[2]) - 0.35) < 1e-9
-    assert abs(float(probs[1] / probs[0]) - 3.0) < 1e-9
+    net = bmodel.WallMapNet(in_channels=4, width=8).eval()
+    x = torch.zeros(1, 4, 64, 64)
+    x[:, 1, :, 32:35] = 0.95  # vertical 3-px InkNet zbd wall at x=32..34
+    with torch.no_grad():
+        logits = net(x)
+    assert logits.shape == (1, 1, 64, 64)
+    # At init (head=0, zbd_scale=0.5), WallMapNet preserves InkNet zbd high on wall and negative off wall
+    assert float(logits[0, 0, 20, 33]) > 1.0 and float(logits[0, 0, 20, 10]) < -1.0
 
-    # Single-series fallback preserves raw cut-count weights
-    p_single = sheet_sampling_probs([paths.SERIES_2000, paths.SERIES_2000], [100, 300])
-    assert np.allclose(p_single, [0.25, 0.75])
+    # Length invariance: a 10-px crossing and a 50-px crossing over identical background get identical logits
+    b_idx = torch.tensor([0, 0], dtype=torch.long)
+    ys = torch.full((2, 50), 20, dtype=torch.long)
+    xs = torch.zeros((2, 50), dtype=torch.long)
+    xs[0, :10] = torch.arange(5, 15)
+    xs[1, :50] = torch.arange(5, 55)
+    valid = torch.zeros((2, 50), dtype=torch.bool)
+    valid[0, :10] = True
+    valid[1, :20] = True  # all background x=5..24
+    # Both off-wall crossings (len 10 vs len 20) have identical logit (zero street-length penalty!)
+    c_off = bmodel.crossing_logits(logits, b_idx, ys, xs, valid)
+    assert abs(float(c_off[0] - c_off[1])) < 1e-4
+
+    # Crossing the 3-px wall at x=32..34 yields strongly positive logit
+    valid[1, :50] = True
+    c_wall = bmodel.crossing_logits(logits, b_idx, ys, xs, valid)
+    assert float(c_wall[1]) > 1.0 and float(c_wall[0]) < -1.0
 
 
-def test_walls_default_weights_prefers_height_weights_when_present(tmp_path, monkeypatch):
-    from sfzmaps.zonereader import walls
+def test_walls_default_weights_uses_2000_zoning(tmp_path, monkeypatch):
+    from sfzmaps.zonereader import lots as lots_mod, walls
 
     monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path)
     z_w = tmp_path / paths.SERIES_2000 / "walls" / "weights.npz"
-    h_w = tmp_path / paths.SERIES_2000_HEIGHT / "walls" / "weights.npz"
-    z_w.parent.mkdir(parents=True)
-    z_w.write_bytes(b"z")
-    # Before 2000-digital-height weights exist, height transfer falls back to 2000-digital-zoning
     assert walls.default_weights_file("1996-2000-height") == z_w
     assert walls.default_weights_file("1996-2000-zoning") == z_w
-    # Once 2000-digital-height weights exist, height transfer prefers them while zoning stays on zoning
-    h_w.parent.mkdir(parents=True)
-    h_w.write_bytes(b"h")
-    assert walls.default_weights_file("1996-2000-height") == h_w
-    assert walls.default_weights_file("1996-2000-zoning") == z_w
+
+    # Zero-crossing wide-gap pairs must get neutral crossing logits (0.0), never -6.9 open-interior!
+    lot_r = np.full((16, 16), -1, dtype=np.int32)
+    lot_r[2:6, 2:6] = 0
+    lot_r[10:14, 10:14] = 1
+    grown = np.where(np.arange(16)[:, None] < 8, 0, 1).astype(np.int32)
+    wg = np.zeros((16, 16), dtype=np.float32)
+    wg[7:9, :] = 1.0  # clear wall between lot 0 and lot 1
+    c_one = {
+        "w0": np.array([[grid.X0 + 8.0, grid.Y1 - 8.0]]),
+        "w1": np.array([[grid.X0 + 12.0, grid.Y1 - 8.0]]),
+        "pair": np.array([1], dtype=np.int32),
+    }
+    lots2 = lots_mod.Lots(
+        lot=lot_r, grown=grown,
+        a=np.array([0, 0], dtype=np.int64), b=np.array([1, 1], dtype=np.int64),
+        touching=np.array([0, 0], dtype=np.int64), street=np.array([16, 16], dtype=np.int64),
+        scored=np.array([True, True]), known=np.array([True, True]),
+        quarter=np.array([0, 0], dtype=np.int8), codes=np.array(["P", "RH-1"]),
+    )
+    X = walls.score_pairs_from_wall_grid(wg, np.ones((16, 16), dtype=bool), c_one, lots2)
+    half = X.shape[1] // 2
+    assert X[0, half + 1] == 0.0
+    assert abs(float(X[0, half + 2])) < 1e-5 and abs(float(X[0, half + 3])) < 1e-5 and abs(float(X[0, half + 4])) < 1e-5
+    assert X[0, half + 7] == 1.0
+
+    # 1-px spacing: `top3` distinguishes a 1-px noise spike from a 3-px wall on short crossings,
+    # AND a wide (>300 ft) crossing still detects a thin 1-px wall without stepping over it!
+    wg2 = np.zeros((16, 120), dtype=np.float32)
+    wg2[4, 4] = 0.95             # 1-px spike on short touching crossing (cols 2..6 = 16 ft)
+    wg2[10, 2:5] = 0.95          # 3-px thick wall on short touching crossing (cols 1..6)
+    wg2[14, 60] = 0.95           # 1-px wall right in the middle of a 400-ft wide crossing (cols 5..105)
+    lot2 = np.full((16, 120), -1, dtype=np.int32)
+    lot2[0:16, 0:2] = 0
+    lot2[0:16, 118:120] = 1
+    c_test = {
+        "w0": np.array([
+            [grid.X0 + 2 * 4.0, grid.Y1 - 4 * 4.0],
+            [grid.X0 + 1 * 4.0, grid.Y1 - 10 * 4.0],
+            [grid.X0 + 5 * 4.0, grid.Y1 - 14 * 4.0],
+        ]),
+        "w1": np.array([
+            [grid.X0 + 6 * 4.0, grid.Y1 - 4 * 4.0],
+            [grid.X0 + 6 * 4.0, grid.Y1 - 10 * 4.0],
+            [grid.X0 + 105 * 4.0, grid.Y1 - 14 * 4.0],
+        ]),
+        "pair": np.array([0, 1, 2], dtype=np.int32),
+    }
+    lots3 = lots_mod.Lots(
+        lot=lot2, grown=np.zeros((16, 120), dtype=np.int32),
+        a=np.array([0, 0, 0], dtype=np.int64), b=np.array([1, 1, 1], dtype=np.int64),
+        touching=np.array([1, 1, 0], dtype=np.int64), street=np.array([0, 0, 100], dtype=np.int64),
+        scored=np.array([True, True]), known=np.array([True, True]),
+        quarter=np.array([0, 0], dtype=np.int8), codes=np.array(["P", "RH-1"]),
+    )
+    X3 = walls.score_pairs_from_wall_grid(wg2, np.ones((16, 120), dtype=bool), c_test, lots3)
+    h3 = X3.shape[1] // 2
+    # Pair 0 (1-px spike): logit(p_max) >> logit(p_top3); Pair 1 (3-px wall): logit(p_max) == logit(p_top3)
+    assert X3[0, 2] > 2.5 and X3[0, 4] < 0.0
+    assert X3[1, 2] > 2.5 and abs(float(X3[1, 2] - X3[1, 4])) < 1e-4
+    # Pair 2 (400-ft wide crossing over 1-px wall): hits the 1-px wall cleanly (`logit(p_max) > 2.5`)!
+    assert X3[2, h3 + 2] > 2.5
 
 
 def test_zonespotter_synth_scene_includes_april2000_height_codes():
