@@ -644,4 +644,68 @@ def test_keep_print_mask_uses_exact_bayes_boundary():
     assert mask.tolist() == [True, False, True, False]
 
 
+def test_arrow_benchmark_metrics_and_zero_leakage(tmp_path, monkeypatch):
+    import csv
+    from pathlib import Path
+    import pandas as pd
+    from sfzmaps.zonereader import grid, labels, paths
+    from sfzmaps.zonereader.codenet import arrow_benchmark, data as data_mod
+
+    # 1. `_lookup_parcel_codes` handles exact parcel, Euclidean near-border fallback (<=16 ft), far street, OOB & NaN
+    lot_r = np.full((20, 20), -1, dtype=np.int32)
+    lot_r[8:12, 8:12] = 0
+    grown_r = np.zeros((20, 20), dtype=np.int32)
+    tbl = np.array(["RH-2"], dtype=object)
+    # (10.5, 10.5) inside parcel, (13.5, 10.5) 2 px outside -> near, (18.5, 18.5) far street, (-5, 10) OOB, NaN
+    pts_w = grid.to_map(np.array([[10.5, 10.5], [13.5, 10.5], [18.5, 18.5], [-5.0, 10.5]]))
+    wx_t = np.append(pts_w[:, 0], np.nan)
+    wy_t = np.append(pts_w[:, 1], np.nan)
+    exact, near, li = arrow_benchmark._lookup_parcel_codes(wx_t, wy_t, lot_r, grown_r, tbl, near_px=4)
+    assert exact.tolist() == ["RH-2", "", "", "", ""]
+    assert near.tolist() == ["RH-2", "RH-2", "", "", ""]
+    assert li.tolist() == [0, -1, -1, -1, -1]
+
+    # 2. `benchmark_human_arrows` filters by `keep_print_mask`, separates `overall_codes_only` vs `not_a_code`, & strips CSV whitespace
+    ser = "2000-digital-zoning"
+    monkeypatch.setattr(paths, "ZONEREADER_DIR", tmp_path)
+    pdir = tmp_path / ser / "prints"
+    ldir = tmp_path / ser / "codenet"
+    pdir.mkdir(parents=True)
+    ldir.mkdir(parents=True)
+    pd.DataFrame({
+        "sheet": ["sh1", "sh1", "sh1", "sh1", "sh1"],
+        "x": [1000.0, 1005.0, 2000.0, 3000.0, 4000.0],
+        "y": [1000.0, 1000.0, 2000.0, 3000.0, 4000.0],
+    }).to_parquet(pdir / "prints.parquet", index=False)
+    # Row 1 at (1005, 1000) is a rejected print (p_not=0.95, p_leader=0.0) that MUST NOT shadow kept row 0!
+    np.savez(
+        ldir / "scores.npz",
+        p_not=np.array([0.05, 0.95, 0.05, 0.05, 0.05], dtype=np.float32),
+        top_code=np.array(["RM-1", "RM-1", "P", "RH-2", "NC-1"]),
+        p_leader=np.array([0.90, 0.00, 0.80, 0.10, 0.20], dtype=np.float32),
+        arrow_ft=np.array([[100.0, 0.0], [0.0, 0.0], [50.0, 50.0], [0.0, 0.0], [90.0, 10.0]], dtype=np.float32),
+    )
+    monkeypatch.setattr(labels, "assemble_source", lambda s: type("S", (), {"prints_file": pdir / "prints.parquet", "labels_dir": ldir})())
+    bcsv = tmp_path / "arrow_benchmark.csv"
+    with bcsv.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["id", "series", "sheet", "wx", "wy", "code", "stratum", "status", "dx_ft", "dy_ft"])
+        w.writeheader()
+        w.writerow({"id": "a1", "series": ser, "sheet": "sh1", "wx": 1004.0, "wy": 1000.0, "code": "RM-1", "stratum": "exhaustive_sheet", "status": " leader ", "dx_ft": " 110.0 ", "dy_ft": "0.0"})  # TP (err 10ft)
+        w.writerow({"id": "a2", "series": ser, "sheet": "sh1", "wx": 2000.0, "wy": 2000.0, "code": "P", "stratum": "flagged_audit", "status": "not_a_code", "dx_ft": "", "dy_ft": ""})               # FP (non-code)
+        w.writerow({"id": "a3", "series": ser, "sheet": "sh1", "wx": 3000.0, "wy": 3000.0, "code": "RH-2", "stratum": "exhaustive_sheet", "status": "none", "dx_ft": "", "dy_ft": ""})         # TN
+        w.writerow({"id": "a4", "series": ser, "sheet": "sh1", "wx": 4000.0, "wy": 4000.0, "code": "NC-1", "stratum": "missed_outside", "status": "leader", "dx_ft": 90.0, "dy_ft": 10.0})     # FN
+    rep = arrow_benchmark.benchmark_human_arrows(csv_path=bcsv)
+    assert rep["n_labeled"] == 4 and rep["n_matched"] == 4 and rep["n_not_a_code"] == 1
+    assert rep["overall"]["tp"] == 1 and rep["overall"]["fp"] == 1 and rep["overall"]["fn"] == 1
+    assert rep["overall_codes_only"]["tp"] == 1 and rep["overall_codes_only"]["fp"] == 0 and rep["overall_codes_only"]["fn"] == 1
+    assert rep["overall"]["tip_p50_tp_ft"] == 10.0 and rep["overall"]["tip_within_50ft_tp"] == 1.0
+    assert set(rep["by_stratum"].keys()) == {"exhaustive_sheet", "flagged_audit", "missed_outside"}
+    assert len(rep["worst_fps"]) == 1 and rep["worst_fps"][0]["id"] == "a2" and rep["worst_fps"][0]["status"] == "not_a_code"
+    assert len(rep["worst_fns"]) == 1 and rep["worst_fns"][0]["id"] == "a4"
+
+    # 3. Zero-leakage invariant: `codenet/data.py` MUST NOT read `arrow_benchmark.csv` into training!
+    assert "arrow_benchmark.csv" not in Path(data_mod.__file__).read_text()
+
+
+
 

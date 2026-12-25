@@ -136,6 +136,11 @@ SCHEMAS = {
         ["id", "series", "sheet", "wx", "wy", "page_x", "page_y", "quarter", "print_idx",
          "status", "dx_ft", "dy_ft", "at"],
     ),
+    "arrow_bench": (
+        "arrow_benchmark.csv",
+        ["id", "series", "sheet", "wx", "wy", "page_x", "page_y", "quarter", "print_idx",
+         "code", "stratum", "status", "dx_ft", "dy_ft", "at"],
+    ),
     "codes": (
         "code_crops.csv",
         ["id", "series", "sheet", "wx", "wy", "page_x", "page_y", "quarter", "print_idx",
@@ -340,6 +345,7 @@ INDEX_HTML = r"""<!doctype html>
   <button class="tab" data-q="leaders" onclick="switchQueue('leaders')">2. Leader Arrows <span id="cnt-leaders"></span></button>
   <button class="tab" data-q="codes" onclick="switchQueue('codes')">3. Printed Codes <span id="cnt-codes"></span></button>
   <button class="tab" data-q="ocr_audit" onclick="switchQueue('ocr_audit')">4. OCR Audit & Boxes <span id="cnt-ocr_audit"></span></button>
+  <button class="tab" data-q="arrow_bench" onclick="switchQueue('arrow_bench')">5. Arrow Benchmark <span id="cnt-arrow_bench"></span></button>
   <div class="pill">Saved immediately to <b>pipeline/inputs/hand-labels-training/</b></div>
 </header>
 <main>
@@ -370,9 +376,9 @@ const AREA_CLASSES = [
 
 const STATE = {
   queue: "areas",
-  cases: { areas: [], leaders: [], codes: [], ocr_audit: [] },
-  answers: { areas: {}, leaders: {}, codes: {}, ocr_audit: {} },
-  idx: { areas: 0, leaders: 0, codes: 0, ocr_audit: 0 },
+  cases: { areas: [], leaders: [], codes: [], ocr_audit: [], arrow_bench: [] },
+  answers: { areas: {}, leaders: {}, codes: {}, ocr_audit: {}, arrow_bench: {} },
+  idx: { areas: 0, leaders: 0, codes: 0, ocr_audit: 0, arrow_bench: 0 },
   showOverlay: true,
   rotDeg: 0,
   // Tab 4: OCR Training Data Audit & Oriented Bounding-Box Editor state
@@ -422,14 +428,14 @@ async function init() {
   const data = await res.json();
   STATE.cases = data.cases;
   STATE.answers = data.answers;
-  for (const q of ["areas", "leaders", "codes", "ocr_audit"]) {
+  for (const q of ["areas", "leaders", "codes", "ocr_audit", "arrow_bench"]) {
     const first = (STATE.cases[q] || []).findIndex(c => !(STATE.answers[q] || {})[c.id]);
     STATE.idx[q] = first >= 0 ? first : 0;
   }
   updateHeaderCounts();
   const params = new URLSearchParams(window.location.search);
   const startTab = params.get("tab");
-  if (startTab && ["areas", "leaders", "codes", "ocr_audit"].includes(startTab)) {
+  if (startTab && ["areas", "leaders", "codes", "ocr_audit", "arrow_bench"].includes(startTab)) {
     switchQueue(startTab);
   } else {
     render();
@@ -437,7 +443,7 @@ async function init() {
 }
 
 function updateHeaderCounts() {
-  for (const q of ["areas", "leaders", "codes", "ocr_audit"]) {
+  for (const q of ["areas", "leaders", "codes", "ocr_audit", "arrow_bench"]) {
     const done = Object.keys(STATE.answers[q] || {}).length;
     const tot = (STATE.cases[q] || []).length;
     const el = document.getElementById("cnt-" + q);
@@ -549,7 +555,11 @@ function render() {
     renderOcrAudit(el, arr[STATE.idx[q]] || null, arr.length);
     return;
   }
-  if (!arr.length) { el.innerHTML = "<p>No cases in queue yet.</p>"; return; }
+  if (!arr.length) {
+    document.getElementById("progress-text").textContent = "0 items in queue";
+    el.innerHTML = "<p>No cases in queue yet.</p>";
+    return;
+  }
   const i = STATE.idx[q];
   const c = arr[i];
   const cur = STATE.answers[q][c.id] || null;
@@ -557,7 +567,7 @@ function render() {
   document.getElementById("progress-text").textContent = `Item ${i + 1} / ${arr.length}  ·  Completed ${done} / ${arr.length}`;
 
   if (q === "areas") renderAreas(el, c, cur);
-  else if (q === "leaders") renderLeader(el, c, cur);
+  else if (q === "leaders" || q === "arrow_bench") renderLeader(el, c, cur, q);
   else renderCode(el, c, cur);
 }
 
@@ -1069,9 +1079,10 @@ window.addEventListener("mouseup", ev => {
 });
 
 // =========================================================================
-// TAB 2: LEADER ARROWS
+// TAB 2 & TAB 5: LEADER ARROWS & BLIND REAL-MAP ARROW BENCHMARK
 // =========================================================================
-function renderLeader(el, c, cur) {
+function renderLeader(el, c, cur, q = "leaders") {
+  const fov = parseFloat(c.fov_ft || 640.0);
   let svgInner = "";
   if (STATE.showOverlay) {
     svgInner += `<line x1="256" y1="244" x2="256" y2="268" stroke="#16a34a" stroke-width="2"/>
@@ -1079,27 +1090,33 @@ function renderLeader(el, c, cur) {
                  <circle cx="256" cy="256" r="14" fill="none" stroke="#16a34a" stroke-width="1.5" stroke-dasharray="3,3"/>`;
   }
   if (cur && cur.status === "leader" && cur.dx_ft !== "") {
-    const px = 256 + (parseFloat(cur.dx_ft) / 640.0) * 512.0;
-    const py = 256 - (parseFloat(cur.dy_ft) / 640.0) * 512.0;
+    const px = 256 + (parseFloat(cur.dx_ft) / fov) * 512.0;
+    const py = 256 - (parseFloat(cur.dy_ft) / fov) * 512.0;
     svgInner += `<line x1="256" y1="256" x2="${px}" y2="${py}" stroke="#ef4444" stroke-width="3"/>
                  <circle cx="${px}" cy="${py}" r="6" fill="#ef4444"/>`;
   }
   const curStr = cur ? (cur.status === "leader" ? `LEADER (${cur.dx_ft}ft, ${cur.dy_ft}ft)` : cur.status.toUpperCase()) : "unlabeled";
+  const codeHtml = c.code ? `<b>Code:</b> <span style="color:#93c5fd">${c.code}</span> &nbsp;·&nbsp; ` : "";
+  const locLine = q === "arrow_bench"
+    ? `${codeHtml}<b>Quarter:</b> ${["NW","NE","SW","SE"][c.quarter]} &nbsp;·&nbsp; <b>ID:</b> <span style="color:#94a3b8">${c.id}</span>`
+    : `<b>Series:</b> ${c.series} &nbsp;·&nbsp; <b>Sheet:</b> ${c.sheet}<br><b>World:</b> (${c.wx}, ${c.wy}) &nbsp;·&nbsp; <b>Quarter:</b> ${["NW","NE","SW","SE"][c.quarter]}`;
+  const benchNote = q === "arrow_bench"
+    ? `<div style="margin-top:8px;font-size:12px;color:#fbbf24"><b>Blind Real-Map Benchmark (±${Math.round(fov/2)} ft):</b> Only click a tip if the arrow starts at the <b>center crosshair's</b> label. If a nearby arrow belongs to a <i>different</i> label, press <kbd>N</kbd> (No Leader).</div>`
+    : "";
   el.innerHTML = `
     <div class="stage">
-      <div class="canvas-box" id="ldr-box" style="width:512px;height:512px;cursor:crosshair" onclick="clickLeader(event)">
-        <img src="/img/${c.img}" width="512" height="512">
-        <svg class="overlay" viewBox="0 0 512 512">${svgInner}</svg>
+      <div class="canvas-box" id="ldr-box" style="width:min(512px,100%);aspect-ratio:1/1;height:auto;cursor:crosshair" onclick="clickLeader(event)">
+        <img id="ldr-img" src="/img/${c.img}" style="width:100%;height:100%;display:block">
+        <svg class="overlay" viewBox="0 0 512 512" style="width:100%;height:100%">${svgInner}</svg>
       </div>
       <div class="side">
         <p class="meta-line">
-          <b>Series:</b> ${c.series} &nbsp;·&nbsp; <b>Sheet:</b> ${c.sheet}<br>
-          <b>World:</b> (${c.wx}, ${c.wy}) &nbsp;·&nbsp; <b>Quarter:</b> ${["NW","NE","SW","SE"][c.quarter]}<br>
+          ${locLine}<br>
           <b>Current label:</b> <span style="color:${cur ? "#4ade80" : "#fbbf24"}">${curStr}</span>
         </p>
         <div class="keys">
           <button class="key-btn ${cur && cur.status === "none" ? "selected" : ""}" onclick="pickLeaderStatus('none')">
-            <kbd>N</kbd> <div><div>No Leader</div><div style="font-size:11px;font-weight:400;color:#94a3b8">Code labels where it sits</div></div>
+            <kbd>N</kbd> <div><div>No Leader</div><div style="font-size:11px;font-weight:400;color:#94a3b8">No arrow from center label</div></div>
           </button>
           <button class="key-btn ${cur && cur.status === "not_a_code" ? "selected" : ""}" onclick="pickLeaderStatus('not_a_code')">
             <kbd>X</kbd> <div><div>Not a Code</div><div style="font-size:11px;font-weight:400;color:#94a3b8">Street / block / noise</div></div>
@@ -1111,37 +1128,63 @@ function renderLeader(el, c, cur) {
         <div class="status-banner">
           <b>Has a leader arrow/bracket?</b> Simply <b>CLICK</b> inside the box the arrow points to.<br>
           <b>No arrow?</b> Press <kbd>N</kbd>. &nbsp; <b>Not a zoning/height code?</b> Press <kbd>X</kbd>.
+          ${benchNote}
         </div>
       </div>
     </div>
   `;
 }
 
+let _ldrAdvTimer = null;
+
 async function clickLeader(ev) {
-  const box = document.getElementById("ldr-box");
-  const rect = box.getBoundingClientRect();
-  const x = ((ev.clientX - rect.left) / rect.width) * 512.0;
-  const y = ((ev.clientY - rect.top) / rect.height) * 512.0;
-  const dx_ft = ((x - 256.0) / 512.0) * 640.0;
-  const dy_ft = ((256.0 - y) / 512.0) * 640.0;
-  const c = STATE.cases.leaders[STATE.idx.leaders];
-  await saveRow("leaders", {
+  const q = STATE.queue;
+  const startIdx = STATE.idx[q];
+  const c = (STATE.cases[q] || [])[startIdx];
+  if (!c) return;
+  const fov = parseFloat(c.fov_ft || 640.0);
+  const imgEl = document.getElementById("ldr-img") || document.getElementById("ldr-box");
+  const rect = imgEl.getBoundingClientRect();
+  const x = Math.max(0, Math.min(512.0, ((ev.clientX - rect.left) / rect.width) * 512.0));
+  const y = Math.max(0, Math.min(512.0, ((ev.clientY - rect.top) / rect.height) * 512.0));
+  const dx_ft = ((x - 256.0) / 512.0) * fov;
+  const dy_ft = ((256.0 - y) / 512.0) * fov;
+  const payload = {
     id: c.id, series: c.series, sheet: c.sheet, wx: c.wx, wy: c.wy,
     page_x: c.page_x, page_y: c.page_y, quarter: c.quarter, print_idx: c.print_idx,
     status: "leader", dx_ft: dx_ft.toFixed(1), dy_ft: dy_ft.toFixed(1),
-  }, `Leader → (${dx_ft.toFixed(0)}, ${dy_ft.toFixed(0)}) ft`);
-  render();
-  setTimeout(advanceAfterSave, 180);
+  };
+  if (q === "arrow_bench") {
+    payload.code = c.code || "";
+    payload.stratum = c.stratum || "";
+  }
+  clearTimeout(_ldrAdvTimer);
+  await saveRow(q, payload, `Leader → (${dx_ft.toFixed(0)}, ${dy_ft.toFixed(0)}) ft`);
+  if (STATE.queue === q && STATE.idx[q] === startIdx) {
+    render();
+    _ldrAdvTimer = setTimeout(() => {
+      if (STATE.queue === q && STATE.idx[q] === startIdx) advanceAfterSave();
+    }, 180);
+  }
 }
 
 async function pickLeaderStatus(status) {
-  const c = STATE.cases.leaders[STATE.idx.leaders];
-  await saveRow("leaders", {
+  const q = STATE.queue;
+  const startIdx = STATE.idx[q];
+  const c = (STATE.cases[q] || [])[startIdx];
+  if (!c) return;
+  const payload = {
     id: c.id, series: c.series, sheet: c.sheet, wx: c.wx, wy: c.wy,
     page_x: c.page_x, page_y: c.page_y, quarter: c.quarter, print_idx: c.print_idx,
     status, dx_ft: "", dy_ft: "",
-  }, status.toUpperCase());
-  advanceAfterSave();
+  };
+  if (q === "arrow_bench") {
+    payload.code = c.code || "";
+    payload.stratum = c.stratum || "";
+  }
+  clearTimeout(_ldrAdvTimer);
+  await saveRow(q, payload, status.toUpperCase());
+  if (STATE.queue === q && STATE.idx[q] === startIdx) advanceAfterSave();
 }
 
 // =========================================================================
@@ -1790,7 +1833,7 @@ document.addEventListener("keydown", ev => {
       if (STATE.polyPts.length) { ev.preventDefault(); STATE.polyPts.pop(); drawAreaCanvas(); return; }
       ev.preventDefault(); goPrev(); return;
     }
-  } else if (STATE.queue === "leaders") {
+  } else if (STATE.queue === "leaders" || STATE.queue === "arrow_bench") {
     if (ev.key === "Backspace") { ev.preventDefault(); goPrev(); return; }
     if (ev.key === "n" || ev.key === "N") { ev.preventDefault(); pickLeaderStatus("none"); }
     else if (ev.key === "x" || ev.key === "X") { ev.preventDefault(); pickLeaderStatus("not_a_code"); }
@@ -1865,10 +1908,10 @@ class Handler(BaseHTTPRequestHandler):
             cases = {}
             cf_areas = QUEUE_DIR / "cases_pattern_areas.json"
             cases["areas"] = json.loads(cf_areas.read_text()) if cf_areas.is_file() else []
-            for q in ("leaders", "codes", "ocr_audit"):
+            for q in ("leaders", "codes", "ocr_audit", "arrow_bench"):
                 cf = QUEUE_DIR / f"cases_{q}.json"
                 cases[q] = json.loads(cf.read_text()) if cf.is_file() else []
-            answers = {q: _load_answers(q) for q in ("areas", "leaders", "codes", "ocr_audit")}
+            answers = {q: _load_answers(q) for q in ("areas", "leaders", "codes", "ocr_audit", "arrow_bench")}
             self._json({"cases": cases, "answers": answers})
             return
         if p.startswith("/api/area_mask/"):

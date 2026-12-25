@@ -1085,6 +1085,19 @@ def zonereader_codenet_score(device: str = _DEVICE_OPTION) -> None:
     typer.echo(json.dumps(spotter.spot_series(device=device), indent=1))
 
 
+@zonereader_app.command("benchmark-arrows")
+def zonereader_benchmark_arrows(
+    device: str = _DEVICE_OPTION,
+    rescore: bool = typer.Option(False, "--rescore", help="Run live held-out 4-way TTA ArrowNet on human benchmark rows."),
+) -> None:
+    """Run the pure, decoupled real-map ArrowNet benchmarks (2000 citywide parcel cross-check + frozen human benchmark)."""
+    from sfzmaps.zonereader.codenet import arrow_benchmark
+
+    if rescore:
+        _check_device(device)
+    typer.echo(json.dumps(arrow_benchmark.run_arrow_benchmark(device=device, rescore=rescore), indent=1))
+
+
 @zonereader_app.command("inknet-train")
 def zonereader_inknet_train(
     device: str = _DEVICE_OPTION,
