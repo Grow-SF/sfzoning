@@ -289,6 +289,38 @@ def test_walls_default_weights_uses_2000_zoning(tmp_path, monkeypatch):
     # Pair 2 (400-ft wide crossing over 1-px wall): hits the 1-px wall cleanly (`logit(p_max) > 2.5`)!
     assert X3[2, h3 + 2] > 2.5
 
+    # Perpendicular street-crossing positives: extracted when BOTH sides continue across a street (A=C, B=D, A!=B),
+    # and NOT extracted when the wall turns 90 deg down the street (C == D)!
+    from sfzmaps.zonereader.boundary import cuts as bcuts, train as btrain
+
+    def _grid4(codes4):
+        lr = np.full((16, 16), -1, dtype=np.int32)
+        lr[0:6, 0:8] = 0; lr[0:6, 8:16] = 1     # north block: lots 0 (W), 1 (E)
+        lr[10:16, 0:8] = 2; lr[10:16, 8:16] = 3  # south block: lots 2 (W), 3 (E), 4-px street at rows 6..9
+        gr = np.where(np.arange(16)[:, None] < 8, np.where(np.arange(16)[None, :] < 8, 0, 1),
+                      np.where(np.arange(16)[None, :] < 8, 2, 3)).astype(np.int32)
+        pairs = lots_mod.neighbour_pairs(lr, gr)
+        return lots_mod.Lots(
+            lot=lr, grown=gr, a=pairs[:, 0], b=pairs[:, 1], touching=pairs[:, 2], street=pairs[:, 3],
+            scored=np.ones(4, bool), known=np.ones(4, bool), quarter=np.zeros(4, np.int8), codes=np.array(codes4),
+        )
+
+    c_thru = bcuts.extract_pair_crossings(_grid4(["RH-1", "NC-1", "RH-1", "NC-1"]), known_only=True, include_perp_street_pos=True)
+    c_turn = bcuts.extract_pair_crossings(_grid4(["RH-1", "NC-1", "RH-1", "RH-1"]), known_only=True, include_perp_street_pos=True)
+    # Through-street split produces in-street positive crossings (rows 6..9); 90-deg turn does not!
+    mid_r_thru = grid.to_grid(0.5 * (c_thru["w0"] + c_thru["w1"]))[:, 1]
+    assert np.any((mid_r_thru >= 6.0) & (mid_r_thru <= 10.0) & c_thru["says"])
+    # On 90-deg turn, pair (0,1) only has touching crossings (row < 6), never street-extension crossings
+    m01_turn = (c_turn["pair"] == 0)
+    assert np.all(grid.to_grid(0.5 * (c_turn["w0"][m01_turn] + c_turn["w1"][m01_turn]))[:, 1] < 6.5)
+
+    # Synthetic text occlusion drops x_zbd while raising x_raw and x_txt on stamped letters
+    img4 = np.zeros((4, 128, 128), dtype=np.float32)
+    img4[1, 60:68, :] = 1.0
+    btrain._stamp_text_occlusions(img4, np.array([[64.0, 56.0]], np.float32), np.array([[64.0, 72.0]], np.float32),
+                                  np.array([True]), np.random.default_rng(3))
+    assert float(img4[3].max()) > 0.5 and float(img4[1, 60:68, :].min()) < 0.5
+
 
 def test_zonespotter_synth_scene_includes_april2000_height_codes():
     from sfzmaps.zonereader.codenet import spotter

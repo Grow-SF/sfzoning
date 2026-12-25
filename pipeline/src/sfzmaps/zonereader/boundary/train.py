@@ -119,9 +119,72 @@ def apply_d4(img: np.ndarray, p0: np.ndarray, p1: np.ndarray, k: int, flip_x: bo
     return np.ascontiguousarray(img), p0, p1
 
 
-def augment_ratio_preserving(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """Cross-era appearance jitter bridging 1-bit 2000 to 8-bit 1960-1996 WITHOUT eroding/dilating stroke width."""
+_OCCL_TEXTS = (
+    "RH-1", "RH-2", "RH-3", "RM-1", "RM-2", "NC-1", "NC-2", "NC-3", "C-2", "C-3-O", "OS", "P",
+    "R-2", "R-3", "R-4", "40-X", "50-X", "80-X", "80-130-X", "240-H", "250-S", "300-S", "350-S",
+    "VALENCIA", "MISSION", "PERALTA AVE.", "SEVENTEENTH ST.", "POST ST.", "GEARY BLVD.",
+    "HARRISON ST.", "SYCAMORE", "CLARION", "ALBION ST.", "270", "286", "3576", "5353",
+)
+_FONTS_CACHE: list[str] | None = None
+_HALO_KERNELS = {
+    r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)) for r in range(2, 9)
+}
+
+
+def _stamp_text_occlusions(
+    out: np.ndarray, p0: np.ndarray, p1: np.ndarray, says: np.ndarray, rng: np.random.Generator
+) -> None:
+    """Stamp bold synthetic SF-style codes & street names directly over positive walls and open interiors,
+    dropping `x_zbd` across a dilated halo (`6-24 ft`) around the letters — matching real `InkNet` text-halo
+    dropouts — while raising `x_txt`/`x_raw` on the sharp strokes so `WallMapNet` bridges continuous walls
+    straight through overlapping text while still erasing isolated letters!"""
+    global _FONTS_CACHE
+    if _FONTS_CACHE is None:
+        _FONTS_CACHE = inknet_mod._available_fonts()
+    if not _FONTS_CACHE:
+        return
+    h, w = out.shape[1], out.shape[2]
+    canvas = np.zeros((h, w), dtype=np.uint8)
+    pos_i = np.flatnonzero(says)
+    n_on_wall = int(rng.integers(3, 8)) if len(pos_i) else 0
+    n_random = int(rng.integers(2, 5))
+    for k in range(n_on_wall + n_random):
+        if k < n_on_wall:
+            ci = int(pos_i[rng.integers(len(pos_i))])
+            cx = float(0.5 * (p0[ci, 0] + p1[ci, 0]) + rng.uniform(-10.0, 10.0))
+            cy = float(0.5 * (p0[ci, 1] + p1[ci, 1]) + rng.uniform(-10.0, 10.0))
+        else:
+            cx = float(rng.uniform(24.0, w - 24.0))
+            cy = float(rng.uniform(24.0, h - 24.0))
+        txt = str(rng.choice(_OCCL_TEXTS))
+        fp = str(rng.choice(_FONTS_CACHE))
+        fs = int(rng.integers(11, 21)) if (" " in txt or "." in txt) else int(rng.integers(14, 38))
+        ang = float(rng.choice([0.0, 0.0, 90.0, 90.0, -90.0, float(rng.uniform(-45.0, 45.0))]))
+        inknet_mod._draw_rotated_text(canvas, txt, cx, cy, ang, inknet_mod._get_font(fp, fs), stroke_w=int(rng.choice([1, 2])))
+    if canvas.any():
+        t_f = canvas.astype(np.float32) * (1.0 / 255.0)
+        out[0] = np.maximum(out[0], t_f)
+        out[3] = np.maximum(out[3], t_f)
+        # Real InkNet suppresses `zbd` across a dilated halo (`2..8 px` = `6..24 ft`) around overlapping text,
+        # not just the 1-2 px glyph strokes!
+        halo_r = int(rng.integers(2, 9))
+        halo_u8 = cv2.boxFilter(cv2.dilate(canvas, _HALO_KERNELS[halo_r]), -1, (3, 3), normalize=True)
+        t_halo = halo_u8.astype(np.float32) * (1.0 / 255.0)
+        out[1] = out[1] * (1.0 - float(rng.uniform(0.85, 1.0)) * t_halo)
+
+
+def augment_ratio_preserving(
+    img: np.ndarray,
+    rng: np.random.Generator,
+    p0: np.ndarray | None = None,
+    p1: np.ndarray | None = None,
+    says: np.ndarray | None = None,
+) -> np.ndarray:
+    """Cross-era appearance jitter bridging 1-bit 2000 to 8-bit 1960-1996 WITHOUT eroding/dilating stroke width,
+    plus synthetic text-crossing occlusion augmentation so walls bridge cleanly through overlapping letters."""
     out = img.copy()
+    if p0 is not None and p1 is not None and says is not None and rng.random() < 0.60:
+        _stamp_text_occlusions(out, p0, p1, says, rng)
     if rng.random() < 0.70:
         raw = out[0]
         if rng.random() < 0.45:
@@ -197,7 +260,7 @@ def sample_crop(
         img = patch_u8.astype(np.float32) * (1.0 / 255.0)
         if augment:
             img, p0, p1 = apply_d4(img, p0, p1, int(rng.integers(4)), bool(rng.integers(2)), crop_size)
-            img = augment_ratio_preserving(img, rng)
+            img = augment_ratio_preserving(img, rng, p0, p1, says)
         return img, p0, p1, says, is_st
     return None
 
@@ -403,7 +466,9 @@ def build_boundary_models(
     target_dir = Path(out_dir) if out_dir is not None else paths.BOUNDARY_MODEL_DIR
     ser = paths.SERIES_2000
     lots_ser = lots_mod.load_lots(ser)
-    world = cuts_mod.extract_pair_crossings(lots_ser, max_per_pair=8, known_only=True, filter_neg_safe=True)
+    world = cuts_mod.extract_pair_crossings(
+        lots_ser, max_per_pair=8, known_only=True, filter_neg_safe=True, include_perp_street_pos=True,
+    )
     per_sheet = cuts_mod.project_cuts_to_sheets(world, ser, wall_ft_per_px=model_mod.WALL_FT_PER_PX)
 
     t0 = time.perf_counter()

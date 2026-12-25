@@ -88,6 +88,7 @@ def extract_pair_crossings(
     max_street_ft: float = MAX_STREET_FT,
     known_only: bool = False,
     filter_neg_safe: bool = False,
+    include_perp_street_pos: bool = False,
 ) -> dict[str, np.ndarray]:
     """Extract evenly spaced straight parcel-to-parcel crossing segments `(w0, w1)` in world feet."""
     t0 = time.perf_counter()
@@ -97,19 +98,47 @@ def extract_pair_crossings(
     r1, c1 = border.rows[f1], border.cols[f1]
     r2, c2 = border.rows[f2], border.cols[f2]
 
-    # Touching pairs use ONLY their actual touching fence pixels (never side-by-side street Voronoi tails!)
+    # Touching pairs normally use ONLY their actual touching fence pixels (never side-by-side street Voronoi tails).
+    # During training (`include_perp_street_pos=True`), also keep street-extension pixels of positive touching pairs
+    # where BOTH parcels continue with the same zone across the street (`same_across[a] & same_across[b]`), which
+    # topologically guarantees the zoning wall crosses the street perpendicularly right through those street pixels!
     pair_tch = lots.touching[pid] > 0
     px_tch = (lots.lot[r1, c1] >= 0) & (lots.lot[r2, c2] >= 0)
-    keep_px = (~pair_tch) | px_tch
+    a_all, b_all = lots.a[pid], lots.b[pid]
+    both_k_all = lots.known[a_all] & lots.known[b_all]
+    perp_st_pos = np.zeros(len(pid), dtype=bool)
+    if include_perp_street_pos:
+        st_pairs = (lots.touching == 0) & lots.known[lots.a] & lots.known[lots.b] & (lots.codes[lots.a] == lots.codes[lots.b])
+        same_across = np.zeros(lots.n, dtype=bool)
+        same_across[lots.a[st_pairs]] = True
+        same_across[lots.b[st_pairs]] = True
+        cand = pair_tch & (~px_tch) & both_k_all & (lots.codes[a_all] != lots.codes[b_all]) & same_across[a_all] & same_across[b_all]
+        if cand.any():
+            # Also require BOTH sides of this pair's street-extension segment to actually touch a same-zone
+            # across-street centerline pixel (rejects corner lots whose `same_across` came from a different street!)
+            same_st_px = (~pair_tch) & both_k_all & (lots.codes[a_all] == lots.codes[b_all])
+            st_mask = np.zeros(lots.lot.shape, dtype=np.uint8)
+            st_mask[r1[same_st_px], c1[same_st_px]] = 1
+            st_mask[r2[same_st_px], c2[same_st_px]] = 1
+            st_near = cv2.dilate(st_mask, np.ones((5, 5), np.uint8)) > 0
+            pid_c = pid[cand]
+            g1 = lots.grown[r1[cand], c1[cand]]
+            s1 = st_near[r1[cand], c1[cand]]
+            s2 = st_near[r2[cand], c2[cand]]
+            is_1a = g1 == lots.a[pid_c]
+            hit_a = np.zeros(len(lots.a), dtype=bool)
+            hit_b = np.zeros(len(lots.a), dtype=bool)
+            hit_a[pid_c[np.where(is_1a, s1, s2)]] = True
+            hit_b[pid_c[np.where(is_1a, s2, s1)]] = True
+            perp_st_pos = cand & hit_a[pid] & hit_b[pid]
+
+    keep_px = (~pair_tch) | px_tch | perp_st_pos
     if known_only:
-        a_all, b_all = lots.a[pid], lots.b[pid]
-        keep_px &= lots.known[a_all] & lots.known[b_all]
+        keep_px &= both_k_all
 
     dist_to_unsafe_ft = None
     if filter_neg_safe:
-        a_all, b_all = lots.a[pid], lots.b[pid]
-        both_k = lots.known[a_all] & lots.known[b_all]
-        unsafe = (~both_k) | (lots.codes[a_all] != lots.codes[b_all])
+        unsafe = (~both_k_all) | (lots.codes[a_all] != lots.codes[b_all])
         umask = np.zeros(lots.lot.shape, dtype=np.uint8)
         umask[r1[unsafe], c1[unsafe]] = 1
         umask[r2[unsafe], c2[unsafe]] = 1
@@ -118,10 +147,12 @@ def extract_pair_crossings(
 
     sel_base = np.flatnonzero(keep_px)
     pid_k = pid[sel_base]
-    ord_p = np.argsort(pid_k, kind="stable")
+    # Subsample regular crossings and perpendicular street-extension crossings separately so both get full coverage
+    grp_key = pid_k.astype(np.int64) * 2 + perp_st_pos[sel_base].astype(np.int64)
+    ord_p = np.argsort(grp_key, kind="stable")
     sel_base = sel_base[ord_p]
-    pid_k = pid_k[ord_p]
-    _, starts, counts = np.unique(pid_k, return_index=True, return_counts=True)
+    grp_key = grp_key[ord_p]
+    _, starts, counts = np.unique(grp_key, return_index=True, return_counts=True)
     picks = []
     for st, cnt in zip(starts, counts):
         n_pick = min(max_per_pair, int(cnt))
@@ -133,12 +164,17 @@ def extract_pair_crossings(
 
     idx = ndimage.distance_transform_edt(lots.lot < 0, return_distances=False, return_indices=True)
     r1s, c1s, r2s, c2s = r1[sel], c1[sel], r2[sel], c2[sel]
-    ar, ac = idx[0][r1s, c1s], idx[1][r1s, c1s]
-    br, bc = idx[0][r2s, c2s], idx[1][r2s, c2s]
+    is_perp_s = perp_st_pos[sel]
+    # For perpendicular street-extension crossings, keep the exact in-street `(r1s, c1s) <-> (r2s, c2s)` points
+    # instead of snapping back to the block curb!
+    ar = np.where(is_perp_s, r1s, idx[0][r1s, c1s])
+    ac = np.where(is_perp_s, c1s, idx[1][r1s, c1s])
+    br = np.where(is_perp_s, r2s, idx[0][r2s, c2s])
+    bc = np.where(is_perp_s, c2s, idx[1][r2s, c2s])
     del idx
 
     pid_s = pid[sel]
-    is_street = lots.touching[pid_s] == 0
+    is_street = (lots.touching[pid_s] == 0) | is_perp_s
     wa = grid.to_map(np.stack([ac + 0.5, ar + 0.5], axis=-1))
     wb = grid.to_map(np.stack([bc + 0.5, br + 0.5], axis=-1))
     delta = wb - wa
