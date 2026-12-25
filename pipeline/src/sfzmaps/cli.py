@@ -1088,7 +1088,7 @@ def zonereader_codenet_score(device: str = _DEVICE_OPTION) -> None:
 @zonereader_app.command("inknet-train")
 def zonereader_inknet_train(
     device: str = _DEVICE_OPTION,
-    steps: int = typer.Option(1200, "--steps", min=1, help="Synthetic training steps for InkNet."),
+    steps: int = typer.Option(1400, "--steps", min=1, help="Synthetic training steps for InkNet."),
     width: int = typer.Option(20, "--width", min=8, help="Base U-Net channel width."),
 ) -> None:
     """Train the synthetic 3-channel pixel separator `InkNet` ([text, zoning_border, block_line]): data/zonereader/inknet/."""

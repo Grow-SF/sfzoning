@@ -16,11 +16,13 @@ Writes atomically into `paths.INKNET_MODEL_DIR` (`data/zonereader/inknet/`):
 """
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import json
 import logging
 import math
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -39,8 +41,8 @@ from sfzmaps.zonereader.codenet.model import BASE_CODES as _BASE_CODES, CANDIDAT
 log = logging.getLogger(__name__)
 
 INKNET_FT_PER_PX = 3.0
-INKNET_VERSION = 2
-DEFAULT_STEPS = 1200
+INKNET_VERSION = 3
+DEFAULT_STEPS = 1400
 DEFAULT_WIDTH = 20
 DEFAULT_SEED = 42
 
@@ -51,6 +53,13 @@ _STREETS = (
     "VALENCIA ST", "GUERRERO ST", "DOLORES ST", "CHURCH ST", "NOE ST", "CASTRO ST",
     "HAYES ST", "GROVE ST", "FULTON ST", "LAGUNA ST", "OCTAVIA ST", "GOUGH ST",
     "GEARY BLVD", "CALIFORNIA ST", "WASHINGTON ST", "BROADWAY", "POLK ST", "VAN NESS AVE",
+    "PERALTA AVE.", "SEVENTEENTH ST.", "POST ST.", "TRINITY", "VERONA", "CLARION", "SYCAMORE",
+    "DEARBORN", "ALBION ST.", "STOCKTON", "GRANT AVE.",
+)
+
+_BORDER_COLLISION_CODES = (
+    "R-2", "R-3", "R-4", "C-2", "C-3-O", "RH-1", "RH-2", "RH-3", "RM-1", "RM-2", "NC-1", "NC-2",
+    "NC-3", "OS", "P", "40-X", "50-X", "80-X", "80-130-X", "240-H", "250-S", "300-S", "350-S",
 )
 
 _STACKED_CODES = (
@@ -58,19 +67,33 @@ _STACKED_CODES = (
     ("NORTH", "BEACH"), ("UPPER", "MARKET"), ("HAYES-", "GOUGH"), ("CASTRO", "ST"),
 )
 
-_FONT_CACHE: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
+_DEFAULT_FONT_TAG = "__pil_default__"
+_LINUX_FALLBACK_FONTS = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+)
+_FONT_CACHE_TLS = threading.local()
 _MODEL_CACHE: dict[tuple[str, str], "InkNet"] = {}
 
 
 def _available_fonts() -> list[str]:
-    return [p for p in _CANDIDATE_FONTS if Path(p).is_file()]
+    found = [p for p in (*_CANDIDATE_FONTS, *_LINUX_FALLBACK_FONTS) if Path(p).is_file()]
+    return found if found else [_DEFAULT_FONT_TAG]
 
 
 def _get_font(path: str, sz: int) -> ImageFont.FreeTypeFont:
+    cache: dict[tuple[str, int], ImageFont.FreeTypeFont] = getattr(_FONT_CACHE_TLS, "fonts", None)
+    if cache is None:
+        cache = {}
+        _FONT_CACHE_TLS.fonts = cache
     key = (path, sz)
-    if key not in _FONT_CACHE:
-        _FONT_CACHE[key] = ImageFont.truetype(path, sz)
-    return _FONT_CACHE[key]
+    if key not in cache:
+        if path == _DEFAULT_FONT_TAG:
+            cache[key] = ImageFont.load_default(size=sz)
+        else:
+            cache[key] = ImageFont.truetype(path, sz)
+    return cache[key]
 
 
 def _draw_rotated_text(
@@ -156,11 +179,14 @@ def make_synth_tile(
         for dx in range(0, S, 16):
             cv2.line(block, (dx, y_d), (min(dx + 9, S - 1), y_d), 255, thickness=2)
 
-    # 2. Thick zoning boundaries: straight, normal stair-step, micro-staircase lot jogs (4-15 px), closed boxes
+    # 2. Thick zoning boundaries: straight, normal stair-step, micro-staircase lot jogs, street-crossing splits, boxes
+    # Keep cartographic thickness separation `wt >= blk_t + 2` (so thin 1-px 1960/height scans also see 3-px walls!)
+    wt_lo = max(3, blk_t + 2)
+    wt_choices = list(range(wt_lo, min(10, wt_lo + 5)))
     n_walls = int(rng.integers(2, 6))
     for _ in range(n_walls):
-        wt = int(rng.choice([4, 5, 6, 7, 8, 9]))
-        mode = str(rng.choice(["stair", "micro_stair", "straight", "box"]))
+        wt = int(rng.choice(wt_choices))
+        mode = str(rng.choice(["stair", "micro_stair", "straight", "street_cross", "box"]))
         if mode in ("stair", "micro_stair"):
             horiz_first = bool(rng.random() < 0.5)
             cx = int(rng.integers(0, 60)) if horiz_first else int(rng.integers(40, S - 40))
@@ -187,6 +213,34 @@ def make_synth_tile(
                     cx = nx
                 if cx >= S - 2 or cy >= S - 2:
                     break
+        elif mode == "street_cross":
+            # Mid-block or alley-centerline zoning wall crossing perpendicularly straight across streets & curbs
+            # (including narrow alleys flanked by two close parallel block curbs + adjacent street/code text)!
+            if rng.random() < 0.5 and len(xs) >= 4:
+                ix = int(rng.integers(0, (len(xs) - 1) // 2)) * 2
+                wx = int(rng.integers(xs[ix] + 6, max(xs[ix] + 7, xs[ix + 1] - 6)))
+                if rng.random() < 0.45:
+                    # Flanking narrow alley curbs parallel to the zoning wall (San Carlos St / Kearny St geometry)
+                    aw = int(rng.integers(4, 10))
+                    cv2.line(block, (max(0, wx - aw), 0), (max(0, wx - aw), S - 1), 255, thickness=blk_t)
+                    cv2.line(block, (min(S - 1, wx + aw), 0), (min(S - 1, wx + aw), S - 1), 255, thickness=blk_t)
+                if rng.random() < 0.55 and len(ys) >= 4:
+                    iy = int(rng.integers(1, len(ys) - 1))
+                    jog = int(rng.choice([-1, 1]) * rng.integers(14, 40))
+                    wx2 = int(np.clip(wx + jog, 8, S - 9))
+                    cv2.line(border, (wx, 0), (wx, ys[iy]), 255, thickness=wt)
+                    cv2.line(border, (wx, ys[iy]), (wx2, ys[iy]), 255, thickness=wt)
+                    cv2.line(border, (wx2, ys[iy]), (wx2, S - 1), 255, thickness=wt)
+                else:
+                    cv2.line(border, (wx, 0), (wx, S - 1), 255, thickness=wt)
+            elif len(ys) >= 4:
+                iy = int(rng.integers(0, (len(ys) - 1) // 2)) * 2
+                wy = int(rng.integers(ys[iy] + 6, max(ys[iy] + 7, ys[iy + 1] - 6)))
+                if rng.random() < 0.45:
+                    aw = int(rng.integers(4, 10))
+                    cv2.line(block, (0, max(0, wy - aw)), (S - 1, max(0, wy - aw)), 255, thickness=blk_t)
+                    cv2.line(block, (0, min(S - 1, wy + aw)), (S - 1, min(S - 1, wy + aw)), 255, thickness=blk_t)
+                cv2.line(border, (0, wy), (S - 1, wy), 255, thickness=wt)
         elif mode == "straight":
             if rng.random() < 0.5:
                 y_w = int(rng.integers(20, S - 20))
@@ -262,6 +316,29 @@ def make_synth_tile(
                     _get_font(str(rng.choice(font_list)), int(rng.integers(9, 14))),
                     stroke_w=int(rng.choice([0, 1])),
                 )
+
+        # Explicit text-on-zoning-border collisions: bold district/height codes (`R-2`, `R-4`, `80-130-X`, `250-S`)
+        # and street names (`PERALTA AVE.`, `POST ST.`, `VERONA`) directly overlapping `border` strokes so InkNet
+        # keeps BOTH `text=1` AND `zoning_border=1` right through heavy text/wall overlaps!
+        b_pts = np.argwhere(border[pad : pad + size : 4, pad : pad + size : 4] > 0)
+        if len(b_pts):
+            n_coll = int(rng.integers(3, 7))
+            for _ in range(n_coll):
+                by_s, bx_s = b_pts[int(rng.integers(0, len(b_pts)))]
+                px = float(pad + bx_s * 4) + float(rng.uniform(-6.0, 6.0))
+                py = float(pad + by_s * 4) + float(rng.uniform(-6.0, 6.0))
+                fp = str(rng.choice(font_list))
+                if rng.random() < 0.35:
+                    s_txt = str(rng.choice(_STREETS))
+                    fs = int(rng.integers(10, 16))
+                    t_ang = float(rng.choice([0.0, -90.0, 90.0]))
+                    sw = int(rng.choice([0, 1]))
+                else:
+                    s_txt = str(rng.choice(_BORDER_COLLISION_CODES))
+                    fs = int(rng.integers(16, 42))
+                    t_ang = float(rng.choice([0.0, 0.0, 90.0, -90.0]))
+                    sw = int(rng.choice([1, 2]))
+                _draw_rotated_text(text, s_txt, px, py, t_ang, _get_font(fp, fs), stroke_w=sw)
 
     ang = float(rng.choice([-45.0, -37.0, -37.0, -9.0, -9.0, 0.0, 37.0, 45.0, float(rng.uniform(-45.0, 45.0))]))
     M = cv2.getRotationMatrix2D((S * 0.5, S * 0.5), -ang, 1.0)
@@ -602,28 +679,37 @@ def train_inknet(
     if not fonts:
         raise RuntimeError("no system fonts found for InkNet synthetic tile generation")
 
-    rng = np.random.default_rng(seed)
     torch.manual_seed(seed)
     net = InkNet(width=width).to(dev)
     opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=2e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(steps, 1), eta_min=3e-5)
 
-    with gpu.gpu_turn(exclusive=True, device=dev):
+    def _gen_batch(batch_seed: int, n_items: int) -> tuple[np.ndarray, np.ndarray]:
+        brng = np.random.default_rng(batch_seed)
+        xs_b, ys_b = [], []
+        for _ in range(n_items):
+            x1, y1 = make_synth_tile(brng, size=256, fonts=fonts)
+            xs_b.append(x1)
+            ys_b.append(y1)
+        return np.stack(xs_b), np.stack(ys_b)
+
+    with gpu.gpu_turn(exclusive=True, device=dev), concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         net.train()
         ema_loss = 0.0
+        futs = [pool.submit(_gen_batch, seed + 100_000 + s, 12) for s in range(min(3, steps))]
         for step in range(steps):
-            xs, ys = [], []
-            for _ in range(12):
-                x1, y1 = make_synth_tile(rng, size=256, fonts=fonts)
-                xs.append(x1)
-                ys.append(y1)
-            x = torch.from_numpy(np.stack(xs)).to(dev)
-            y = torch.from_numpy(np.stack(ys)).to(dev)
+            if step + 3 < steps:
+                futs.append(pool.submit(_gen_batch, seed + 100_000 + step + 3, 12))
+            x_np, y_np = futs.pop(0).result()
+            x = torch.from_numpy(x_np).to(dev)
+            y = torch.from_numpy(y_np).to(dev)
 
             logits = net(x)
             ink_m = (x > 0.5).float()
-            cross_m = (y[:, 0:1] > 0.5).float() * ((y[:, 1:2] > 0.5) | (y[:, 2:3] > 0.5)).float()
-            w_pix = ink_m * (1.0 + 3.0 * cross_m)
+            cross_blk = (y[:, 0:1] > 0.5).float() * (y[:, 2:3] > 0.5).float()
+            cross_zbd = (y[:, 0:1] > 0.5).float() * (y[:, 1:2] > 0.5).float()
+            # Upweight text×block (4x) and text×zoning_border (6x) overlap pixels so BOTH channels stay 1.0!
+            w_pix = ink_m * (1.0 + 3.0 * cross_blk + 5.0 * cross_zbd)
             bce = F.binary_cross_entropy_with_logits(logits, y, reduction="none")
             loss_bce = (bce * w_pix).sum() / w_pix.sum().clamp_min(1.0) / 3.0
             # Soft Dice loss strictly over ink pixels sharpens probabilities to crisp 0/1 (eliminating gray wall halos!)
@@ -651,6 +737,7 @@ def train_inknet(
         fp = np.zeros(3, dtype=np.float64)
         fn = np.zeros(3, dtype=np.float64)
         cross_tp = cross_tot = 0.0
+        zbd_cross_tp = zbd_cross_tot = 0.0
         with torch.no_grad():
             for _ in range(8):
                 xs, ys = [], []
@@ -671,6 +758,9 @@ def train_inknet(
                 cross = ink & (y[:, 0] > 0.5) & ((y[:, 1] > 0.5) | (y[:, 2] > 0.5))
                 cross_tot += float(cross.sum())
                 cross_tp += float(((pr[:, 0] >= 0.45) & cross).sum())
+                zcross = ink & (y[:, 0] > 0.5) & (y[:, 1] > 0.5)
+                zbd_cross_tot += float(zcross.sum())
+                zbd_cross_tp += float(((pr[:, 1] >= 0.45) & zcross).sum())
 
     f1 = [round(float(2 * tp[c] / max(2 * tp[c] + fp[c] + fn[c], 1.0)), 4) for c in range(3)]
     metrics = {
@@ -683,6 +773,7 @@ def train_inknet(
         "synth_border_f1": f1[1],
         "synth_block_f1": f1[2],
         "synth_crossing_text_recall": round(float(cross_tp / max(cross_tot, 1.0)), 4),
+        "synth_crossing_border_recall": round(float(zbd_cross_tp / max(zbd_cross_tot, 1.0)), 4),
         "seconds": round(time.time() - t0, 1),
     }
     torch.save(

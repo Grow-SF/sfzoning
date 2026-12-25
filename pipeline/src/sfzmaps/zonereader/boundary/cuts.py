@@ -114,23 +114,40 @@ def extract_pair_crossings(
         same_across[lots.b[st_pairs]] = True
         cand = pair_tch & (~px_tch) & both_k_all & (lots.codes[a_all] != lots.codes[b_all]) & same_across[a_all] & same_across[b_all]
         if cand.any():
-            # Also require BOTH sides of this pair's street-extension segment to actually touch a same-zone
-            # across-street centerline pixel (rejects corner lots whose `same_across` came from a different street!)
+            # Strictly require BOTH sides of each connected street-extension segment to touch THEIR OWN lot's
+            # same-zone across-street centerline pixel (no cross-boundary dilation bleed, and separates opposite
+            # streets on double-frontage through-lots!).
             same_st_px = (~pair_tch) & both_k_all & (lots.codes[a_all] == lots.codes[b_all])
-            st_mask = np.zeros(lots.lot.shape, dtype=np.uint8)
-            st_mask[r1[same_st_px], c1[same_st_px]] = 1
-            st_mask[r2[same_st_px], c2[same_st_px]] = 1
-            st_near = cv2.dilate(st_mask, np.ones((5, 5), np.uint8)) > 0
-            pid_c = pid[cand]
-            g1 = lots.grown[r1[cand], c1[cand]]
-            s1 = st_near[r1[cand], c1[cand]]
-            s2 = st_near[r2[cand], c2[cand]]
+            H, W = lots.lot.shape
+            owner = np.full((H, W), -1, dtype=np.int32)
+            owner[r1[same_st_px], c1[same_st_px]] = lots.grown[r1[same_st_px], c1[same_st_px]]
+            owner[r2[same_st_px], c2[same_st_px]] = lots.grown[r2[same_st_px], c2[same_st_px]]
+
+            cand_idx = np.flatnonzero(cand)
+            cr1, cc1 = r1[cand_idx], c1[cand_idx]
+            cr2, cc2 = r2[cand_idx], c2[cand_idx]
+            g1, g2 = lots.grown[cr1, cc1], lots.grown[cr2, cc2]
+            s1 = np.zeros(len(cand_idx), dtype=bool)
+            s2 = np.zeros(len(cand_idx), dtype=bool)
+            for dr in (-1, 0, 1):
+                for dc in (-1, 0, 1):
+                    s1 |= owner[np.clip(cr1 + dr, 0, H - 1), np.clip(cc1 + dc, 0, W - 1)] == g1
+                    s2 |= owner[np.clip(cr2 + dr, 0, H - 1), np.clip(cc2 + dc, 0, W - 1)] == g2
+
+            cmask = np.zeros((H, W), dtype=np.uint8)
+            cmask[cr1, cc1] = 1
+            cmask[cr2, cc2] = 1
+            n_cc, cc_map = cv2.connectedComponents(cmask, connectivity=8)
+            pid_c = pid[cand_idx]
+            seg_key = pid_c.astype(np.int64) * max(int(n_cc), 1) + cc_map[cr1, cc1].astype(np.int64)
+            _, inv = np.unique(seg_key, return_inverse=True)
+            n_seg = int(inv.max()) + 1
             is_1a = g1 == lots.a[pid_c]
-            hit_a = np.zeros(len(lots.a), dtype=bool)
-            hit_b = np.zeros(len(lots.a), dtype=bool)
-            hit_a[pid_c[np.where(is_1a, s1, s2)]] = True
-            hit_b[pid_c[np.where(is_1a, s2, s1)]] = True
-            perp_st_pos = cand & hit_a[pid] & hit_b[pid]
+            hit_a = np.zeros(n_seg, dtype=bool)
+            hit_b = np.zeros(n_seg, dtype=bool)
+            hit_a[inv[np.where(is_1a, s1, s2)]] = True
+            hit_b[inv[np.where(is_1a, s2, s1)]] = True
+            perp_st_pos[cand_idx[hit_a[inv] & hit_b[inv]]] = True
 
     keep_px = (~pair_tch) | px_tch | perp_st_pos
     if known_only:

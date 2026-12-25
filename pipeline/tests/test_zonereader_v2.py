@@ -314,12 +314,76 @@ def test_walls_default_weights_uses_2000_zoning(tmp_path, monkeypatch):
     m01_turn = (c_turn["pair"] == 0)
     assert np.all(grid.to_grid(0.5 * (c_turn["w0"][m01_turn] + c_turn["w1"][m01_turn]))[:, 1] < 6.5)
 
-    # Synthetic text occlusion drops x_zbd while raising x_raw and x_txt on stamped letters
+    # Corner-lot rejection: Lot 1 (NC-1) has same_across across East St (Lot 4=NC-1), while Lot 0 (RH-1) has
+    # same_across across South St (Lot 2=RH-1), and Lot 3 across South St is RH-1 (so the border turns 90 deg east
+    # down South St — pair (0,1) MUST NOT emit in-street positive crossings in South St!)
+    lr6 = np.full((16, 24), -1, dtype=np.int32)
+    lr6[0:6, 0:6] = 0; lr6[0:6, 6:12] = 1; lr6[0:6, 16:24] = 4
+    lr6[10:16, 0:6] = 2; lr6[10:16, 6:12] = 3; lr6[10:16, 16:24] = 5
+    gr6 = np.empty_like(lr6)
+    for r in range(16):
+        for c in range(24):
+            gr6[r, c] = (0 if c < 6 else (1 if c < 14 else 4)) if r < 8 else (2 if c < 6 else (3 if c < 14 else 5))
+    p6 = lots_mod.neighbour_pairs(lr6, gr6)
+    lots6 = lots_mod.Lots(
+        lot=lr6, grown=gr6, a=p6[:, 0], b=p6[:, 1], touching=p6[:, 2], street=p6[:, 3],
+        scored=np.ones(6, bool), known=np.ones(6, bool), quarter=np.zeros(6, np.int8),
+        codes=np.array(["RH-1", "NC-1", "RH-1", "RH-1", "NC-1", "RH-1"]),
+    )
+    c_corner = bcuts.extract_pair_crossings(lots6, known_only=True, include_perp_street_pos=True)
+    p01_id = int(np.flatnonzero((lots6.a == 0) & (lots6.b == 1))[0])
+    m01_c = c_corner["pair"] == p01_id
+    assert np.all(grid.to_grid(0.5 * (c_corner["w0"][m01_c] + c_corner["w1"][m01_c]))[:, 1] < 6.5)
+
+    # Double-frontage through-lot: pair (0,1) genuinely crosses North St (rows 6..9) but turns 90 deg on South St
+    # (rows 16..19): only North St gets in-street positives, never South St!
+    lr_df = np.full((26, 16), -1, dtype=np.int32)
+    lr_df[0:6, 0:8] = 2; lr_df[0:6, 8:16] = 3     # north block (RH-1, NC-1)
+    lr_df[10:16, 0:8] = 0; lr_df[10:16, 8:16] = 1  # middle through-block (RH-1, NC-1)
+    lr_df[20:26, 0:8] = 4; lr_df[20:26, 8:16] = 5  # south block (RH-1, RH-1 -> 90 deg turn!)
+    gr_df = np.empty_like(lr_df)
+    for r in range(26):
+        row_pair = (2, 3) if r < 8 else ((0, 1) if r < 18 else (4, 5))
+        gr_df[r, :8] = row_pair[0]; gr_df[r, 8:] = row_pair[1]
+    p_df = lots_mod.neighbour_pairs(lr_df, gr_df)
+    lots_df = lots_mod.Lots(
+        lot=lr_df, grown=gr_df, a=p_df[:, 0], b=p_df[:, 1], touching=p_df[:, 2], street=p_df[:, 3],
+        scored=np.ones(6, bool), known=np.ones(6, bool), quarter=np.zeros(6, np.int8),
+        codes=np.array(["RH-1", "NC-1", "RH-1", "NC-1", "RH-1", "RH-1"]),
+    )
+    c_df = bcuts.extract_pair_crossings(lots_df, known_only=True, include_perp_street_pos=True)
+    p01_df = int(np.flatnonzero((lots_df.a == 0) & (lots_df.b == 1))[0])
+    m01_df = c_df["pair"] == p01_df
+    mid_r_df = grid.to_grid(0.5 * (c_df["w0"][m01_df] + c_df["w1"][m01_df]))[:, 1]
+    assert np.any((mid_r_df >= 6.0) & (mid_r_df <= 10.0))   # North St crossing kept
+    assert not np.any(mid_r_df >= 16.5)                     # South St 90-deg turn rejected
+
+    # Synthetic text occlusion stamps x_raw & x_txt directly on wall overlaps while preserving x_zbd on overlaps
+    # (and works even when system fonts are absent on Linux CI via Pillow default fallback!)
+    from sfzmaps.zonereader.codenet import inknet as inknet_mod
     img4 = np.zeros((4, 128, 128), dtype=np.float32)
     img4[1, 60:68, :] = 1.0
     btrain._stamp_text_occlusions(img4, np.array([[64.0, 56.0]], np.float32), np.array([[64.0, 72.0]], np.float32),
-                                  np.array([True]), np.random.default_rng(3))
-    assert float(img4[3].max()) > 0.5 and float(img4[1, 60:68, :].min()) < 0.5
+                                  np.array([True]), np.random.default_rng(7))
+    ov_wall = (img4[3, 60:68, :] > 0.5)
+    assert ov_wall.any() and float(img4[1, 60:68, :][ov_wall].max()) > 0.25
+
+    # Local zbd -> blk channel-swap moves wall mass from ch1 into ch2 while keeping ch0 (raw) unchanged
+    img_sw = np.zeros((4, 128, 128), dtype=np.float32)
+    img_sw[0, 60:68, :] = 1.0
+    img_sw[1, 60:68, :] = 1.0
+    btrain._swap_zbd_to_blk_gaps(img_sw, np.array([[64.0, 56.0]], np.float32), np.array([[64.0, 72.0]], np.float32),
+                                 np.array([True]), np.random.default_rng(5))
+    assert float(img_sw[1, 60:68, 56:72].min()) < 0.35 and float(img_sw[2, 60:68, 56:72].max()) > 0.5
+    assert np.allclose(img_sw[0, 60:68, :], 1.0)
+
+    # InkNet synthetic tiles work with fallback font and include explicit text×zoning_border collisions
+    t_rng = np.random.default_rng(11)
+    overlap_px = 0
+    for _ in range(4):
+        _, yt = inknet_mod.make_synth_tile(t_rng, size=256, fonts=[inknet_mod._DEFAULT_FONT_TAG])
+        overlap_px += int(((yt[0] > 0.5) & (yt[1] > 0.5)).sum())
+    assert overlap_px > 50
 
 
 def test_zonespotter_synth_scene_includes_april2000_height_codes():

@@ -1,8 +1,8 @@
 """Train the 4 quarter-held-out `WallMapNet` models on `2000-digital-zoning` (`sfzmaps zonereader boundary`).
 
 Uses `InkNet` (`[x_raw, x_zbd, x_blk, x_txt]` at fixed `3.0 ft/px`) with zero legacy `find` dependency,
-length-invariant crossing BCE (`0.5 * max + 0.5 * top3_mean`), uniform crop sampling, ratio-preserving
-cross-era augmentation (no stroke-destroying erode/dilate!), and vectorized `_WallEMA`.
+length-invariant crossing BCE (`0.5 * max + 0.5 * top3_mean`), uniform crop sampling, cross-era
+stroke-width / text-overlap / `zbd -> blk` continuity augmentation, and vectorized `_WallEMA`.
 """
 from __future__ import annotations
 
@@ -126,18 +126,16 @@ _OCCL_TEXTS = (
     "HARRISON ST.", "SYCAMORE", "CLARION", "ALBION ST.", "270", "286", "3576", "5353",
 )
 _FONTS_CACHE: list[str] | None = None
-_HALO_KERNELS = {
-    r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)) for r in range(2, 9)
-}
 
 
 def _stamp_text_occlusions(
     out: np.ndarray, p0: np.ndarray, p1: np.ndarray, says: np.ndarray, rng: np.random.Generator
 ) -> None:
-    """Stamp bold synthetic SF-style codes & street names directly over positive walls and open interiors,
-    dropping `x_zbd` across a dilated halo (`6-24 ft`) around the letters — matching real `InkNet` text-halo
-    dropouts — while raising `x_txt`/`x_raw` on the sharp strokes so `WallMapNet` bridges continuous walls
-    straight through overlapping text while still erasing isolated letters!"""
+    """Stamp synthetic SF-style codes & street names directly over positive walls and open interiors.
+
+    Crucially, keep `x_zbd` (`out[1]`) intact on overlapping walls most of the time (matching the real
+    non-mutually-exclusive `InkNet` channels where BOTH `zbd=1` and `txt=1` on shared text/wall pixels!),
+    so `WallMapNet` learns NEVER to carve text out of a solid wall while still erasing isolated text!"""
     global _FONTS_CACHE
     if _FONTS_CACHE is None:
         _FONTS_CACHE = inknet_mod._available_fonts()
@@ -165,12 +163,37 @@ def _stamp_text_occlusions(
         t_f = canvas.astype(np.float32) * (1.0 / 255.0)
         out[0] = np.maximum(out[0], t_f)
         out[3] = np.maximum(out[3], t_f)
-        # Real InkNet suppresses `zbd` across a dilated halo (`2..8 px` = `6..24 ft`) around overlapping text,
-        # not just the 1-2 px glyph strokes!
-        halo_r = int(rng.integers(2, 9))
-        halo_u8 = cv2.boxFilter(cv2.dilate(canvas, _HALO_KERNELS[halo_r]), -1, (3, 3), normalize=True)
-        t_halo = halo_u8.astype(np.float32) * (1.0 / 255.0)
-        out[1] = out[1] * (1.0 - float(rng.uniform(0.85, 1.0)) * t_halo)
+        # Keep `x_zbd` intact 70% of the time (teaching WallMapNet that `(x_zbd=1, x_txt=1)` on a wall stays wall!),
+        # and lightly attenuate only on the stroke 30% of the time to tolerate mild residual InkNet dip.
+        if rng.random() < 0.30:
+            out[1] = out[1] * (1.0 - float(rng.uniform(0.35, 0.75)) * t_f)
+
+
+def _swap_zbd_to_blk_gaps(
+    out: np.ndarray, p0: np.ndarray, p1: np.ndarray, says: np.ndarray, rng: np.random.Generator
+) -> None:
+    """Simulate local `InkNet` `zbd -> blk` channel misrouting over short (`14-36 px`) stretches of positive walls
+    (as happens at narrow street intersections or alley centerlines) while keeping `x_raw` unbroken, so `WallMapNet`
+    learns to bridge short `zbd -> blk` dropouts along continuous raw ink without firing on ordinary block lines."""
+    pos_i = np.flatnonzero(says)
+    if len(pos_i) == 0:
+        return
+    h, w = out.shape[1], out.shape[2]
+    mask = np.zeros((h, w), dtype=np.float32)
+    n_gaps = int(rng.integers(2, 5))
+    for _ in range(n_gaps):
+        ci = int(pos_i[rng.integers(len(pos_i))])
+        cx = int(round(0.5 * (p0[ci, 0] + p1[ci, 0])))
+        cy = int(round(0.5 * (p0[ci, 1] + p1[ci, 1])))
+        rx = int(rng.integers(7, 19))
+        ry = int(rng.integers(7, 19))
+        cv2.ellipse(mask, (cx, cy), (rx, ry), 0.0, 0.0, 360.0, 1.0, thickness=-1)
+    if mask.any():
+        soft = cv2.boxFilter(mask, -1, (5, 5), normalize=True)
+        drop = float(rng.uniform(0.75, 1.0)) * soft
+        moved = out[1] * drop
+        out[2] = np.maximum(out[2], moved)
+        out[1] = out[1] - moved
 
 
 def augment_ratio_preserving(
@@ -179,12 +202,25 @@ def augment_ratio_preserving(
     p0: np.ndarray | None = None,
     p1: np.ndarray | None = None,
     says: np.ndarray | None = None,
+    allow_thin: bool = True,
 ) -> np.ndarray:
-    """Cross-era appearance jitter bridging 1-bit 2000 to 8-bit 1960-1996 WITHOUT eroding/dilating stroke width,
-    plus synthetic text-crossing occlusion augmentation so walls bridge cleanly through overlapping letters."""
+    """Cross-era appearance + stroke-width jitter bridging fat 1-bit 2000-zoning (`~9 px` walls) to thinner
+    `1960`/`1968`/`2000-height` scans (`~5.5-7.5 px` walls), plus synthetic text-over-wall overlap and
+    local `zbd -> blk` channel-swap continuity training."""
     out = img.copy()
+    # Mild 1-pass stroke thinning (only when not already downscaled!) so WallMapNet covers 5.5-7.5 px 1960/1968/height
+    # walls cleanly without ever erasing thinner 2000-zoning curves to zero!
+    if allow_thin and rng.random() < 0.35:
+        k_wall = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        k_blk = np.ones((2, 2), np.uint8)
+        out[1] = cv2.erode(out[1], k_wall, iterations=1)
+        out[2] = cv2.erode(out[2], k_blk, iterations=1)
+        out[3] = cv2.erode(out[3], k_blk, iterations=1)
+        out[0] = np.maximum(cv2.erode(out[0], k_wall, iterations=1), np.maximum(out[2], out[3]))
     if p0 is not None and p1 is not None and says is not None and rng.random() < 0.60:
         _stamp_text_occlusions(out, p0, p1, says, rng)
+    if p0 is not None and p1 is not None and says is not None and rng.random() < 0.45:
+        _swap_zbd_to_blk_gaps(out, p0, p1, says, rng)
     if rng.random() < 0.70:
         raw = out[0]
         if rng.random() < 0.45:
@@ -215,7 +251,7 @@ def sample_crop(
 ):
     """Uniformly sample one `(4, crop_size, crop_size)` crop and its quarter-filtered crossings."""
     for _ in range(12):
-        scale = float(rng.uniform(0.92, 1.08)) if augment else 1.0
+        scale = float(rng.uniform(0.75, 1.15)) if augment else 1.0
         src_sz = max(16, min(min(sh.h, sh.w) - 2, int(round(crop_size / scale))))
         ci = all_indices[rng.integers(len(all_indices))]
         mx = 0.5 * (sh.p0[ci, 0] + sh.p1[ci, 0]) + rng.uniform(-0.4 * src_sz, 0.4 * src_sz)
@@ -260,7 +296,7 @@ def sample_crop(
         img = patch_u8.astype(np.float32) * (1.0 / 255.0)
         if augment:
             img, p0, p1 = apply_d4(img, p0, p1, int(rng.integers(4)), bool(rng.integers(2)), crop_size)
-            img = augment_ratio_preserving(img, rng, p0, p1, says)
+            img = augment_ratio_preserving(img, rng, p0, p1, says, allow_thin=(scale >= 0.92))
         return img, p0, p1, says, is_st
     return None
 
