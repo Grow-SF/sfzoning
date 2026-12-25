@@ -1058,7 +1058,7 @@ def zonereader_codenet_train(
     device: str = _DEVICE_OPTION,
     pretrain_steps: int = typer.Option(1200, "--pretrain-steps", min=0, help="Synthetic scene pretrain ceiling (early-stopped on synth val)."),
     steps: int = typer.Option(1200, "--steps", min=1, help="ZoneSpotter end-to-end fine-tune ceiling per K-D tree fold (early-stopped on inner val)."),
-    arrow_steps: int = typer.Option(750, "--arrow-steps", min=1, help="ArrowNet train steps per fold."),
+    arrow_steps: int = typer.Option(850, "--arrow-steps", min=1, help="ArrowNet train steps per fold."),
     keep_existing_arrow: bool = typer.Option(False, "--keep-existing-arrow", help="Reuse existing ArrowNet weights."),
 ) -> None:
     """Train the 4 held-out unified `ZoneSpotter` (+ `ArrowNet`) models on human labels: data/zonereader/codenet/."""
@@ -1088,10 +1088,10 @@ def zonereader_codenet_score(device: str = _DEVICE_OPTION) -> None:
 @zonereader_app.command("inknet-train")
 def zonereader_inknet_train(
     device: str = _DEVICE_OPTION,
-    steps: int = typer.Option(1400, "--steps", min=1, help="Synthetic training steps for InkNet."),
-    width: int = typer.Option(20, "--width", min=8, help="Base U-Net channel width."),
+    steps: int = typer.Option(2400, "--steps", min=1, help="Synthetic training steps for InkNet v4."),
+    width: int = typer.Option(24, "--width", min=8, help="Base U-Net channel width."),
 ) -> None:
-    """Train the synthetic 3-channel pixel separator `InkNet` ([text, zoning_border, block_line]): data/zonereader/inknet/."""
+    """Train the synthetic 6-channel ASPP pixel separator `InkNet v4` ([code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]): data/zonereader/inknet/."""
     import logging
 
     from sfzmaps.zonereader.codenet import inknet as inknet_mod

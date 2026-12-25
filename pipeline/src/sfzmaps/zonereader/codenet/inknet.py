@@ -1,14 +1,21 @@
-"""InkNet: 4-level 2D U-Net pixel separator for historic SF line maps (`3.0 ft/px`).
+"""InkNet v4: 4-level dilated-ASPP 2D U-Net pixel separator for historic SF line maps (`3.0 ft/px`).
 
 Replaces morphological straight-line stripping (`run_lines`) with a lightweight neural model trained on
 100% synthetic SF-style map tiles (zero real scan pixels -> strictly held-out across every geographic fold
 and every map era).
 
-Predicts 3 independent, non-mutually-exclusive pixel probabilities strictly over scan ink pixels:
-  ch0: `text`          — zoning/height codes, street names, block numbers (stays `1.0` RIGHT THROUGH crossings
-                         where block lines or zoning borders cut across letters!)
-  ch1: `zoning_border` — thick district walls, including short mid-block stair-step lot jogs
-  ch2: `block_line`    — thin street/block outlines, alleys, corners, and dashed lot/waterfront lines
+Predicts 6 independent, non-mutually-exclusive pixel probabilities strictly over scan ink pixels:
+  ch0: `code_text`     — zoning & height codes (including slanted hand-lettered CAD/plotter glyphs)
+  ch1: `other_text`    — block numbers & street names (both thin historic and bold corridor lettering)
+  ch2: `zoning_border` — thick district walls, including short mid-block stair-step lot jogs
+  ch3: `block_line`    — thin street/block outlines, alleys, corners, and dashed lot/waterfront lines
+  ch4: `arrow_shaft`   — leader arrow shafts crossing thick walls into enclosed pockets
+  ch5: `arrow_tip`     — leader arrow tips (`●` dot, `▶` filled triangle, `>` open V)
+
+Downstream 3-channel helpers (`predict_ink_layers`, `load_or_predict_ink_layers`) expose
+`[max(code_text, other_text), zoning_border, block_line]` for `ZoneSpotter` and `WallMapNet`, while
+`predict_ink_layers_6ch`, `load_or_predict_ink_layers_6ch`, and `predict_inknet_crops_6ch` expose all 6
+channels directly to source-tracing `ArrowNet v4`.
 
 Writes atomically into `paths.INKNET_MODEL_DIR` (`data/zonereader/inknet/`):
   inknet.pt
@@ -41,9 +48,11 @@ from sfzmaps.zonereader.codenet.model import BASE_CODES as _BASE_CODES, CANDIDAT
 log = logging.getLogger(__name__)
 
 INKNET_FT_PER_PX = 3.0
-INKNET_VERSION = 3
-DEFAULT_STEPS = 1400
-DEFAULT_WIDTH = 20
+INKNET_VERSION = 4
+INKNET_CHANNELS = 6
+DEFAULT_STEPS = 2400
+DEFAULT_WIDTH = 24
+DEFAULT_TILE_SIZE = 320
 DEFAULT_SEED = 42
 
 _STREETS = (
@@ -97,7 +106,14 @@ def _get_font(path: str, sz: int) -> ImageFont.FreeTypeFont:
 
 
 def _draw_rotated_text(
-    canvas: np.ndarray, text: str, cx: float, cy: float, ang_deg: float, font: ImageFont.FreeTypeFont, stroke_w: int = 0
+    canvas: np.ndarray,
+    text: str,
+    cx: float,
+    cy: float,
+    ang_deg: float,
+    font: ImageFont.FreeTypeFont,
+    stroke_w: int = 0,
+    shear_x: float = 0.0,
 ) -> None:
     bb = font.getbbox(text, stroke_width=stroke_w)
     tw, th = max(1, bb[2] - bb[0] + 8), max(1, bb[3] - bb[1] + 8)
@@ -105,14 +121,19 @@ def _draw_rotated_text(
     dr = ImageDraw.Draw(im)
     dr.text((4 - bb[0], 4 - bb[1]), text, fill=255, font=font, stroke_width=stroke_w, stroke_fill=255)
     arr = np.array(im, dtype=np.uint8)
+    if abs(shear_x) > 0.02:
+        pad_x = int(math.ceil(abs(shear_x) * th)) + 2
+        M_sh = np.array([[1.0, shear_x, pad_x - shear_x * th * 0.5], [0.0, 1.0, 0.0]], dtype=np.float32)
+        arr = cv2.warpAffine(arr, M_sh, (tw + 2 * pad_x, th), flags=cv2.INTER_LINEAR, borderValue=0)
     if abs(ang_deg) > 0.5:
+        th0, tw0 = arr.shape
         rad = math.radians(ang_deg)
         c, s = abs(math.cos(rad)), abs(math.sin(rad))
-        nw = int(math.ceil(tw * c + th * s)) + 4
-        nh = int(math.ceil(tw * s + th * c)) + 4
-        M = cv2.getRotationMatrix2D((tw * 0.5, th * 0.5), -ang_deg, 1.0)
-        M[0, 2] += (nw - tw) * 0.5
-        M[1, 2] += (nh - th) * 0.5
+        nw = int(math.ceil(tw0 * c + th0 * s)) + 4
+        nh = int(math.ceil(tw0 * s + th0 * c)) + 4
+        M = cv2.getRotationMatrix2D((tw0 * 0.5, th0 * 0.5), -ang_deg, 1.0)
+        M[0, 2] += (nw - tw0) * 0.5
+        M[1, 2] += (nh - th0) * 0.5
         arr = cv2.warpAffine(arr, M, (nw, nh), flags=cv2.INTER_LINEAR, borderValue=0)
     rh, rw = arr.shape
     x0 = int(round(cx - rw * 0.5))
@@ -128,27 +149,72 @@ def _draw_rotated_text(
         )
 
 
+def _draw_hand_stroke_text(
+    canvas: np.ndarray,
+    text: str,
+    cx: float,
+    cy: float,
+    ang_deg: float,
+    scale_h: float,
+    thick: int,
+    shear_x: float = 0.0,
+) -> None:
+    """Render OpenCV Hershey stroke-font lettering mimicking hand-drawn plotter/CAD SF map typography
+    (including standalone slanted `1` stems in `RM-1`/`RH-1`/`NC-1` and chunky block numbers)."""
+    fscale = max(0.45, scale_h / 22.0)
+    font_face = cv2.FONT_HERSHEY_SIMPLEX if (int(round(cx + cy)) % 2 == 0) else cv2.FONT_HERSHEY_DUPLEX
+    (tw, th), bl = cv2.getTextSize(text, font_face, fscale, thick)
+    pad = thick + 8
+    w0, h0 = tw + 2 * pad, th + bl + 2 * pad
+    arr = np.zeros((h0, w0), dtype=np.uint8)
+    cv2.putText(arr, text, (pad, pad + th), font_face, fscale, 255, thick, cv2.LINE_AA)
+    if abs(shear_x) > 0.02:
+        px = int(math.ceil(abs(shear_x) * h0)) + 2
+        M_sh = np.array([[1.0, shear_x, px - shear_x * h0 * 0.5], [0.0, 1.0, 0.0]], dtype=np.float32)
+        arr = cv2.warpAffine(arr, M_sh, (w0 + 2 * px, h0), flags=cv2.INTER_LINEAR, borderValue=0)
+    if abs(ang_deg) > 0.5:
+        hh, ww = arr.shape
+        diag = int(math.ceil(math.hypot(ww, hh))) + 4
+        M_r = cv2.getRotationMatrix2D((ww * 0.5, hh * 0.5), -ang_deg, 1.0)
+        M_r[0, 2] += (diag - ww) * 0.5
+        M_r[1, 2] += (diag - hh) * 0.5
+        arr = cv2.warpAffine(arr, M_r, (diag, diag), flags=cv2.INTER_LINEAR, borderValue=0)
+    h1, w1 = arr.shape
+    x0, y0 = int(round(cx - w1 * 0.5)), int(round(cy - h1 * 0.5))
+    H, W = canvas.shape
+    sx0, sy0 = max(0, -x0), max(0, -y0)
+    dx0, dy0 = max(0, x0), max(0, y0)
+    cw, ch = min(w1 - sx0, W - dx0), min(h1 - sy0, H - dy0)
+    if cw > 0 and ch > 0:
+        canvas[dy0 : dy0 + ch, dx0 : dx0 + cw] = np.maximum(
+            canvas[dy0 : dy0 + ch, dx0 : dx0 + cw], arr[sy0 : sy0 + ch, sx0 : sx0 + cw]
+        )
+
+
 def make_synth_tile(
-    rng: np.random.Generator, size: int = 256, fonts: list[str] | None = None
+    rng: np.random.Generator, size: int = DEFAULT_TILE_SIZE, fonts: list[str] | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Generate one synthetic SF-style map tile (`size x size` at `3.0 ft/px`) with exact separate masks
-    `[text, zoning_border, block_line]`, including micro-staircase borders and heavy line/text crossings."""
+    """Generate one synthetic SF-style map tile (`size x size` at `3.0 ft/px`) with exact 6-channel masks
+    `[code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]`."""
     font_list = fonts if fonts is not None else _available_fonts()
-    pad = 96
+    pad = 96  # S = size + 192 >= 512 -> half-width 256 > 160*sqrt(2) = 226.3 (zero corner clipping at ±45 deg)
     S = size + 2 * pad
     block = np.zeros((S, S), np.uint8)
     border = np.zeros((S, S), np.uint8)
-    text = np.zeros((S, S), np.uint8)
+    code_txt = np.zeros((S, S), np.uint8)
+    other_txt = np.zeros((S, S), np.uint8)
+    arr_shaft = np.zeros((S, S), np.uint8)
+    arr_tip = np.zeros((S, S), np.uint8)
 
     # 1. Street/block grid (spans thin 1960s 1-px scans through crisp 2000-digital 2-3 px block grids)
     xs = [int(rng.integers(10, 45))]
     while xs[-1] < S - 20:
-        xs.append(xs[-1] + int(rng.integers(42, 135)))
-        xs.append(xs[-1] + int(rng.integers(14, 30)))
+        xs.append(xs[-1] + int(rng.integers(45, 135)))
+        xs.append(xs[-1] + int(rng.integers(15, 32)))
     ys = [int(rng.integers(10, 45))]
     while ys[-1] < S - 20:
-        ys.append(ys[-1] + int(rng.integers(30, 95)))
-        ys.append(ys[-1] + int(rng.integers(14, 28)))
+        ys.append(ys[-1] + int(rng.integers(32, 95)))
+        ys.append(ys[-1] + int(rng.integers(15, 30)))
 
     blk_t = int(rng.choice([1, 2, 2, 2, 3]))
     blocks: list[tuple[int, int, int, int]] = []
@@ -167,26 +233,27 @@ def make_synth_tile(
                 cv2.line(block, (x0, ay), (x1, ay), 255, thickness=blk_t)
                 cv2.line(block, (x0, min(ay + aw, y1 - 4)), (x1, min(ay + aw, y1 - 4)), 255, thickness=blk_t)
 
-    # Occasional diagonal cross-street (Market St / Columbus Ave style) or dashed pier/lot lines
-    if rng.random() < 0.18:
+    diag_street: tuple[float, float, float, float] | None = None
+    if rng.random() < 0.25:
         y_a = int(rng.integers(0, S // 2))
         y_b = int(rng.integers(S // 2, S))
-        st_w = int(rng.integers(16, 28))
+        st_w = int(rng.integers(18, 30))
         cv2.line(block, (0, y_a), (S - 1, y_b), 255, thickness=blk_t)
         cv2.line(block, (0, min(S - 1, y_a + st_w)), (S - 1, min(S - 1, y_b + st_w)), 255, thickness=blk_t)
-    if rng.random() < 0.25:
+        diag_street = (0.0, y_a + st_w * 0.5, float(S - 1), y_b + st_w * 0.5)
+    if rng.random() < 0.22:
         y_d = int(rng.integers(40, S - 40))
         for dx in range(0, S, 16):
             cv2.line(block, (dx, y_d), (min(dx + 9, S - 1), y_d), 255, thickness=2)
 
-    # 2. Thick zoning boundaries: straight, normal stair-step, micro-staircase lot jogs, street-crossing splits, boxes
-    # Keep cartographic thickness separation `wt >= blk_t + 2` (so thin 1-px 1960/height scans also see 3-px walls!)
+    # 2. Thick zoning boundaries + small enclosed pockets (cartographic thickness separation `wt >= blk_t + 2`)
     wt_lo = max(3, blk_t + 2)
     wt_choices = list(range(wt_lo, min(10, wt_lo + 5)))
-    n_walls = int(rng.integers(2, 6))
-    for _ in range(n_walls):
+    pockets: list[tuple[float, float, float]] = []
+    n_walls = int(rng.integers(3, 7))
+    for w_i in range(n_walls):
         wt = int(rng.choice(wt_choices))
-        mode = str(rng.choice(["stair", "micro_stair", "straight", "street_cross", "box"]))
+        mode = "box" if (w_i == 0 and rng.random() < 0.75) else str(rng.choice(["stair", "micro_stair", "straight", "street_cross", "box"]))
         if mode in ("stair", "micro_stair"):
             horiz_first = bool(rng.random() < 0.5)
             cx = int(rng.integers(0, 60)) if horiz_first else int(rng.integers(40, S - 40))
@@ -196,7 +263,7 @@ def make_synth_tile(
                 if mode == "micro_stair":
                     step_l, jog_l = int(rng.integers(5, 18)), int(rng.integers(4, 15))
                 else:
-                    step_l, jog_l = int(rng.integers(12, 60)), int(rng.integers(10, 45))
+                    step_l, jog_l = int(rng.integers(14, 65)), int(rng.integers(10, 48))
                 if horiz_first:
                     nx = min(S - 1, cx + step_l)
                     cv2.line(border, (cx, cy), (nx, cy), 255, thickness=wt)
@@ -214,13 +281,10 @@ def make_synth_tile(
                 if cx >= S - 2 or cy >= S - 2:
                     break
         elif mode == "street_cross":
-            # Mid-block or alley-centerline zoning wall crossing perpendicularly straight across streets & curbs
-            # (including narrow alleys flanked by two close parallel block curbs + adjacent street/code text)!
             if rng.random() < 0.5 and len(xs) >= 4:
                 ix = int(rng.integers(0, (len(xs) - 1) // 2)) * 2
                 wx = int(rng.integers(xs[ix] + 6, max(xs[ix] + 7, xs[ix + 1] - 6)))
                 if rng.random() < 0.45:
-                    # Flanking narrow alley curbs parallel to the zoning wall (San Carlos St / Kearny St geometry)
                     aw = int(rng.integers(4, 10))
                     cv2.line(block, (max(0, wx - aw), 0), (max(0, wx - aw), S - 1), 255, thickness=blk_t)
                     cv2.line(block, (min(S - 1, wx + aw), 0), (min(S - 1, wx + aw), S - 1), 255, thickness=blk_t)
@@ -250,130 +314,237 @@ def make_synth_tile(
                 cv2.line(border, (x_w, 0), (x_w, S - 1), 255, thickness=wt)
         elif blocks:
             bx0, by0, bx1, by1 = blocks[int(rng.integers(0, len(blocks)))]
-            ins = int(rng.integers(-6, 8))
-            cv2.rectangle(border, (bx0 + ins, by0 + ins), (bx1 - ins, by1 - ins), 255, thickness=wt)
-            # Tightly enclosed single/short codes (`P`, `OS`, `C-M`, `NC-1`, `RC-4`, `40-X`, `50-X`) sitting
-            # directly inside or touching a thick closed zoning box!
-            if font_list and rng.random() < 0.65 and (bx1 - bx0) >= 24 and (by1 - by0) >= 20:
-                tight_c = str(rng.choice(["P", "OS", "C-M", "NC-1", "RC-4", "40-X", "50-X", "RM-2", "RH-2"]))
-                fp = str(rng.choice(font_list))
-                fs = int(rng.integers(14, 28))
-                _draw_rotated_text(
-                    text, tight_c, (bx0 + bx1) * 0.5 + float(rng.uniform(-6, 6)),
-                    (by0 + by1) * 0.5 + float(rng.uniform(-6, 6)), 0.0,
-                    _get_font(fp, fs), stroke_w=int(rng.choice([1, 2])),
-                )
+            if rng.random() < 0.65 and (bx1 - bx0) >= 32 and (by1 - by0) >= 22:
+                pw = int(rng.integers(14, min(38, (bx1 - bx0) - 6)))
+                ph = int(rng.integers(12, min(30, (by1 - by0) - 6)))
+                px0 = int(rng.integers(bx0, max(bx0 + 1, bx1 - pw)))
+                py0 = int(rng.integers(by0, max(by0 + 1, by1 - ph)))
+                cv2.rectangle(border, (px0, py0), (px0 + pw, py0 + ph), 255, thickness=wt)
+                pockets.append((px0 + pw * 0.5, py0 + ph * 0.5, min(pw, ph) * 0.35))
+            else:
+                ins = int(rng.integers(-4, 6))
+                cv2.rectangle(border, (bx0 + ins, by0 + ins), (bx1 - ins, by1 - ins), 255, thickness=wt)
+                pockets.append(((bx0 + bx1) * 0.5, (by0 + by1) * 0.5, min(bx1 - bx0, by1 - by0) * 0.3))
+                if font_list and rng.random() < 0.50 and (bx1 - bx0) >= 24 and (by1 - by0) >= 20:
+                    tight_c = str(rng.choice(["P", "OS", "C-M", "NC-1", "RC-4", "40-X", "50-X", "RM-2", "RH-2"]))
+                    if rng.random() < 0.5:
+                        _draw_hand_stroke_text(code_txt, tight_c, (bx0 + bx1) * 0.5, (by0 + by1) * 0.5, 0.0, float(rng.uniform(14, 24)), int(rng.choice([2, 3])), float(rng.uniform(-0.22, 0.22)))
+                    else:
+                        _draw_rotated_text(
+                            code_txt, tight_c, (bx0 + bx1) * 0.5, (by0 + by1) * 0.5, 0.0,
+                            _get_font(str(rng.choice(font_list)), int(rng.integers(14, 28))),
+                            stroke_w=int(rng.choice([1, 2])), shear_x=float(rng.uniform(-0.25, 0.25)),
+                        )
 
-    # 3. Text layer: zoning/height codes (normal, giant bold, stacked 2-line), block numbers, street names
+    # 3. Separate `code_text` (zoning/height codes, including slanted hand-drawn `1`s) vs `other_text`
+    #    (chunky bold & thin 3-4 digit block numbers + street names inside street corridors).
+    code_anchors: list[tuple[float, float]] = []
     if font_list:
         for bx0, by0, bx1, by1 in blocks:
             bcx, bcy = (bx0 + bx1) * 0.5, (by0 + by1) * 0.5
-            if rng.random() < 0.72:
-                bnum = str(int(rng.integers(100, 7999)))
-                fp = str(rng.choice(font_list))
-                fs = int(rng.integers(10, 16))
+            if rng.random() < 0.78:
+                bnum = str(int(rng.integers(100, 7999))) + (str(rng.choice(["A", "B"])) if rng.random() < 0.08 else "")
                 jx = float(rng.uniform(-0.28, 0.28) * (bx1 - bx0))
                 jy = float(rng.uniform(-0.28, 0.28) * (by1 - by0))
-                _draw_rotated_text(text, bnum, bcx + jx, bcy + jy, 0.0, _get_font(fp, fs), stroke_w=int(rng.choice([0, 1])))
-            if rng.random() < 0.55:
-                fp = str(rng.choice(font_list))
-                if rng.random() < 0.50:
+                if rng.random() < 0.45:
+                    _draw_hand_stroke_text(other_txt, bnum, bcx + jx, bcy + jy, 0.0, float(rng.uniform(10.0, 17.0)), int(rng.choice([1, 2, 2])), float(rng.uniform(-0.12, 0.12)))
+                else:
+                    fp = str(rng.choice(font_list))
+                    fs = int(rng.integers(11, 20))
+                    _draw_rotated_text(other_txt, bnum, bcx + jx, bcy + jy, 0.0, _get_font(fp, fs), stroke_w=int(rng.choice([0, 1, 2])))
+            if rng.random() < 0.58:
+                if rng.random() < 0.45:
                     px = float(rng.choice([bx0, bx1, bcx])) + float(rng.uniform(-12, 12))
                     py = float(rng.choice([by0, by1, bcy])) + float(rng.uniform(-12, 12))
                 else:
                     px = bcx + float(rng.uniform(-0.22, 0.22) * (bx1 - bx0))
                     py = bcy + float(rng.uniform(-0.22, 0.22) * (by1 - by0))
                 t_ang = 0.0 if rng.random() < 0.85 else float(rng.choice([-90.0, 90.0]))
-                if rng.random() < 0.12:
+                code_anchors.append((px, py))
+                if rng.random() < 0.10:
                     l1, l2 = _STACKED_CODES[int(rng.integers(0, len(_STACKED_CODES)))]
                     fs = int(rng.integers(14, 24))
                     sw = int(rng.choice([0, 1]))
-                    fnt = _get_font(fp, fs)
+                    fnt = _get_font(str(rng.choice(font_list)), fs)
                     dy = fs * 0.58
-                    _draw_rotated_text(text, l1, px, py - dy, t_ang, fnt, stroke_w=sw)
-                    _draw_rotated_text(text, l2, px, py + dy, t_ang, fnt, stroke_w=sw)
+                    _draw_rotated_text(code_txt, l1, px, py - dy, t_ang, fnt, stroke_w=sw)
+                    _draw_rotated_text(code_txt, l2, px, py + dy, t_ang, fnt, stroke_w=sw)
                 else:
-                    code = str(rng.choice(_BASE_CODES))
-                    fs = int(rng.integers(30, 54)) if rng.random() < 0.32 else int(rng.integers(15, 29))
-                    sw = int(rng.choice([1, 2, 2])) if fs >= 28 else int(rng.choice([0, 1]))
-                    _draw_rotated_text(text, code, px, py, t_ang, _get_font(fp, fs), stroke_w=sw)
+                    code = (
+                        str(rng.choice(["RH-1", "RM-1", "NC-1", "RH-1(D)", "RH-1(S)", "R-1", "M-1", "C-1", "RC-1", "RH-2", "RH-3", "RM-2", "NC-2", "NC-3", "P", "OS", "C-2", "C-M", "C-3-G", "40-X", "50-X", "80-130-F", "250-S"]))
+                        if rng.random() < 0.55
+                        else str(rng.choice(_BASE_CODES))
+                    )
+                    shear = float(rng.uniform(-0.28, 0.28)) if rng.random() < 0.65 else 0.0
+                    if rng.random() < 0.50:
+                        sh_h = float(rng.uniform(22.0, 42.0)) if rng.random() < 0.45 else float(rng.uniform(14.0, 24.0))
+                        _draw_hand_stroke_text(code_txt, code, px, py, t_ang, sh_h, int(rng.choice([2, 3, 4])), shear)
+                    else:
+                        fp = str(rng.choice(font_list))
+                        fs = int(rng.integers(28, 52)) if rng.random() < 0.35 else int(rng.integers(16, 30))
+                        sw = int(rng.choice([1, 2, 2])) if fs >= 28 else int(rng.choice([0, 1]))
+                        _draw_rotated_text(code_txt, code, px, py, t_ang, _get_font(fp, fs), stroke_w=sw, shear_x=shear)
 
         for iy in range(1, len(ys) - 1, 2):
-            if rng.random() < 0.55:
+            if rng.random() < 0.65:
                 sy = (ys[iy] + ys[iy + 1]) * 0.5
-                sx = float(rng.uniform(40, S - 40))
-                _draw_rotated_text(
-                    text, str(rng.choice(_STREETS)), sx, sy, 0.0,
-                    _get_font(str(rng.choice(font_list)), int(rng.integers(9, 14))),
-                    stroke_w=int(rng.choice([0, 1])),
-                )
+                sx = float(rng.uniform(45, S - 45))
+                st = str(rng.choice(_STREETS))
+                if rng.random() < 0.45:
+                    _draw_hand_stroke_text(other_txt, st, sx, sy, 0.0, float(rng.uniform(9.5, 16.0)), int(rng.choice([1, 2])), float(rng.uniform(-0.1, 0.1)))
+                else:
+                    _draw_rotated_text(other_txt, st, sx, sy, 0.0, _get_font(str(rng.choice(font_list)), int(rng.integers(10, 17))), stroke_w=int(rng.choice([0, 1, 2])))
         for ix in range(1, len(xs) - 1, 2):
-            if rng.random() < 0.42:
+            if rng.random() < 0.52:
                 sx = (xs[ix] + xs[ix + 1]) * 0.5
-                sy = float(rng.uniform(40, S - 40))
-                _draw_rotated_text(
-                    text, str(rng.choice(_STREETS)), sx, sy, -90.0,
-                    _get_font(str(rng.choice(font_list)), int(rng.integers(9, 14))),
-                    stroke_w=int(rng.choice([0, 1])),
-                )
+                sy = float(rng.uniform(45, S - 45))
+                st = str(rng.choice(_STREETS))
+                if rng.random() < 0.45:
+                    _draw_hand_stroke_text(other_txt, st, sx, sy, -90.0, float(rng.uniform(9.5, 16.0)), int(rng.choice([1, 2])), 0.0)
+                else:
+                    _draw_rotated_text(other_txt, st, sx, sy, -90.0, _get_font(str(rng.choice(font_list)), int(rng.integers(10, 17))), stroke_w=int(rng.choice([0, 1, 2])))
+        if diag_street is not None:
+            x0d, y0d, x1d, y1d = diag_street
+            ang_d = math.degrees(math.atan2(y1d - y0d, x1d - x0d))
+            for frac in (0.30, 0.65):
+                mx, my = x0d + frac * (x1d - x0d), y0d + frac * (y1d - y0d)
+                _draw_hand_stroke_text(other_txt, str(rng.choice(["MARKET ST", "COLUMBUS AVE", "SILVER AVE", "MISSION ST"])), mx, my, ang_d, float(rng.uniform(13.0, 20.0)), int(rng.choice([2, 3])), 0.0)
 
-        # Explicit text-on-zoning-border collisions: bold district/height codes (`R-2`, `R-4`, `80-130-X`, `250-S`)
-        # and street names (`PERALTA AVE.`, `POST ST.`, `VERONA`) directly overlapping `border` strokes so InkNet
-        # keeps BOTH `text=1` AND `zoning_border=1` right through heavy text/wall overlaps!
+        # Explicit text-on-zoning-border collisions so InkNet keeps BOTH text AND zoning_border through overlaps
         b_pts = np.argwhere(border[pad : pad + size : 4, pad : pad + size : 4] > 0)
         if len(b_pts):
-            n_coll = int(rng.integers(3, 7))
-            for _ in range(n_coll):
+            for _ in range(int(rng.integers(3, 6))):
                 by_s, bx_s = b_pts[int(rng.integers(0, len(b_pts)))]
                 px = float(pad + bx_s * 4) + float(rng.uniform(-6.0, 6.0))
                 py = float(pad + by_s * 4) + float(rng.uniform(-6.0, 6.0))
                 fp = str(rng.choice(font_list))
                 if rng.random() < 0.35:
-                    s_txt = str(rng.choice(_STREETS))
-                    fs = int(rng.integers(10, 16))
-                    t_ang = float(rng.choice([0.0, -90.0, 90.0]))
-                    sw = int(rng.choice([0, 1]))
+                    _draw_rotated_text(other_txt, str(rng.choice(_STREETS)), px, py, float(rng.choice([0.0, -90.0, 90.0])), _get_font(fp, int(rng.integers(10, 16))), stroke_w=int(rng.choice([0, 1])))
                 else:
                     s_txt = str(rng.choice(_BORDER_COLLISION_CODES))
-                    fs = int(rng.integers(16, 42))
-                    t_ang = float(rng.choice([0.0, 0.0, 90.0, -90.0]))
-                    sw = int(rng.choice([1, 2]))
-                _draw_rotated_text(text, s_txt, px, py, t_ang, _get_font(fp, fs), stroke_w=sw)
+                    _draw_rotated_text(code_txt, s_txt, px, py, float(rng.choice([0.0, 0.0, 90.0, -90.0])), _get_font(fp, int(rng.integers(16, 40))), stroke_w=int(rng.choice([1, 2])), shear_x=float(rng.uniform(-0.22, 0.22)))
+                    code_anchors.append((px, py))
+
+    # 4. Realistic SF leader arrows (85% of tiles, 1-4 arrows, >= 24 px long, crossing `border` into pockets)
+    if rng.random() < 0.85:
+        n_arr = int(rng.integers(1, 5))
+        for a_i in range(n_arr):
+            placed = False
+            if pockets and code_anchors and (a_i == 0 or rng.random() < 0.65):
+                px_p, py_p, pr_p = pockets[int(rng.integers(0, len(pockets)))]
+                tx = px_p + float(rng.uniform(-pr_p * 0.4, pr_p * 0.4))
+                ty = py_p + float(rng.uniform(-pr_p * 0.4, pr_p * 0.4))
+                cands = [i for i, (ax, ay) in enumerate(code_anchors) if 34.0 <= math.hypot(ax - tx, ay - ty) <= 125.0]
+                if cands:
+                    ax, ay = code_anchors[cands[int(rng.integers(0, len(cands)))]]
+                    d_at = math.hypot(tx - ax, ty - ay)
+                    ang = math.atan2(ty - ay, tx - ax)
+                    r_off = float(rng.uniform(10.0, min(26.0, max(11.0, d_at - 24.0))))
+                    sx, sy = ax + r_off * math.cos(ang), ay + r_off * math.sin(ang)
+                    placed = True
+                else:
+                    ang = float(rng.uniform(0.0, 2.0 * math.pi))
+                    seg = float(rng.uniform(35.0, 105.0))
+                    sx, sy = tx - seg * math.cos(ang), ty - seg * math.sin(ang)
+                    if font_list:
+                        ac = str(rng.choice(["RM-1", "RM-2", "RM-3", "RH-2", "RH-3", "NC-1", "C-3-G", "P"]))
+                        _draw_hand_stroke_text(code_txt, ac, sx - 18.0 * math.cos(ang), sy - 18.0 * math.sin(ang), 0.0, float(rng.uniform(16.0, 26.0)), int(rng.choice([2, 3])), float(rng.uniform(-0.2, 0.2)))
+                    placed = True
+            if not placed:
+                z_pts = np.argwhere(border[pad : pad + size : 6, pad : pad + size : 6] > 0)
+                if len(z_pts):
+                    zy, zx = z_pts[int(rng.integers(0, len(z_pts)))]
+                    wx_z, wy_z = float(pad + zx * 6), float(pad + zy * 6)
+                    ang = float(rng.uniform(0.0, 2.0 * math.pi))
+                    r_back = float(rng.uniform(22.0, 75.0))
+                    r_fwd = float(rng.uniform(12.0, 38.0))
+                    sx, sy = wx_z - r_back * math.cos(ang), wy_z - r_back * math.sin(ang)
+                    tx, ty = wx_z + r_fwd * math.cos(ang), wy_z + r_fwd * math.sin(ang)
+                    if font_list and rng.random() < 0.7:
+                        ac = str(rng.choice(["RM-1", "RH-2", "NC-1", "RH-1(S)", "C-2", "P"]))
+                        _draw_hand_stroke_text(code_txt, ac, sx - 18.0 * math.cos(ang), sy - 18.0 * math.sin(ang), 0.0, float(rng.uniform(16.0, 26.0)), int(rng.choice([2, 3])), float(rng.uniform(-0.2, 0.2)))
+                else:
+                    sx, sy = float(rng.uniform(pad, pad + size)), float(rng.uniform(pad, pad + size))
+                    ang = float(rng.uniform(0.0, 2.0 * math.pi))
+                    seg = float(rng.uniform(35.0, 105.0))
+                    tx, ty = sx + seg * math.cos(ang), sy + seg * math.sin(ang)
+
+            dx, dy = tx - sx, ty - sy
+            chord = max(math.hypot(dx, dy), 1e-3)
+            if chord < 24.0:
+                continue
+            ux, uy = dx / chord, dy / chord
+            nx, ny = -uy, ux
+            u_sh = float(rng.random())
+            if u_sh < 0.22:
+                pts = np.array([[sx, sy], [tx, ty]], dtype=np.float64)
+                tan_x, tan_y = ux, uy
+            elif u_sh < 0.85:
+                bend = float(rng.choice([-1.0, 1.0]) * rng.uniform(6.0, max(7.0, min(36.0, 0.65 * chord))))
+                tm = float(rng.uniform(0.30, 0.70))
+                mx, my = sx + tm * dx + bend * nx, sy + tm * dy + bend * ny
+                ts = np.linspace(0.0, 1.0, 24, dtype=np.float64)[:, None]
+                pts = ((1.0 - ts) ** 2) * np.array([sx, sy]) + 2.0 * (1.0 - ts) * ts * np.array([mx, my]) + (ts ** 2) * np.array([tx, ty])
+                tvx, tvy = tx - mx, ty - my
+                tvn = max(math.hypot(tvx, tvy), 1e-3)
+                tan_x, tan_y = tvx / tvn, tvy / tvn
+            else:
+                bend = float(rng.choice([-1.0, 1.0]) * rng.uniform(8.0, max(9.0, min(30.0, 0.55 * chord))))
+                tm = float(rng.uniform(0.35, 0.70))
+                mx, my = sx + tm * dx + bend * nx, sy + tm * dy + bend * ny
+                pts = np.array([[sx, sy], [mx, my], [tx, ty]], dtype=np.float64)
+                tvx, tvy = tx - mx, ty - my
+                tvn = max(math.hypot(tvx, tvy), 1e-3)
+                tan_x, tan_y = tvx / tvn, tvy / tvn
+
+            tnx, tny = -tan_y, tan_x
+            thick = int(rng.choice([1, 2, 2, 3]))
+            cv2.polylines(arr_shaft, [np.rint(pts).astype(np.int32)], False, 255, thickness=thick, lineType=cv2.LINE_AA)
+            u_tip = float(rng.random())
+            tc, tr = int(round(tx)), int(round(ty))
+            if u_tip < 0.62:
+                rad = int(rng.choice([3, 3, 4, 4, 5]))
+                cv2.circle(arr_tip, (tc, tr), rad, 255, thickness=-1, lineType=cv2.LINE_AA)
+            elif u_tip < 0.85:
+                hl, hw = float(rng.uniform(7.0, 12.0)), float(rng.uniform(3.0, 5.2))
+                tri = np.array([[tx, ty], [tx - hl * tan_x + hw * tnx, ty - hl * tan_y + hw * tny], [tx - hl * tan_x - hw * tnx, ty - hl * tan_y - hw * tny]])
+                cv2.fillConvexPoly(arr_tip, np.rint(tri).astype(np.int32), 255, lineType=cv2.LINE_AA)
+            else:
+                hl, hw = float(rng.uniform(7.0, 11.5)), float(rng.uniform(3.0, 5.0))
+                b1 = (int(round(tx - hl * tan_x + hw * tnx)), int(round(ty - hl * tan_y + hw * tny)))
+                b2 = (int(round(tx - hl * tan_x - hw * tnx)), int(round(ty - hl * tan_y - hw * tny)))
+                cv2.line(arr_tip, (tc, tr), b1, 255, thickness=thick, lineType=cv2.LINE_AA)
+                cv2.line(arr_tip, (tc, tr), b2, 255, thickness=thick, lineType=cv2.LINE_AA)
 
     ang = float(rng.choice([-45.0, -37.0, -37.0, -9.0, -9.0, 0.0, 37.0, 45.0, float(rng.uniform(-45.0, 45.0))]))
     M = cv2.getRotationMatrix2D((S * 0.5, S * 0.5), -ang, 1.0)
-    block = cv2.warpAffine(block, M, (S, S), flags=cv2.INTER_LINEAR, borderValue=0)
-    border = cv2.warpAffine(border, M, (S, S), flags=cv2.INTER_LINEAR, borderValue=0)
-    text = cv2.warpAffine(text, M, (S, S), flags=cv2.INTER_LINEAR, borderValue=0)
+    layers_raw = [code_txt, other_txt, border, block, arr_shaft, arr_tip]
+    thrs = [100, 100, 110, 110, 95, 95]
+    out_bin = []
+    for im, thr in zip(layers_raw, thrs):
+        w_im = cv2.warpAffine(im, M, (S, S), flags=cv2.INTER_LINEAR, borderValue=0)
+        out_bin.append((w_im[pad : pad + size, pad : pad + size] > thr).astype(np.uint8))
 
-    b = (block[pad : pad + size, pad : pad + size] > 110).astype(np.uint8)
-    z = (border[pad : pad + size, pad : pad + size] > 110).astype(np.uint8)
-    t = (text[pad : pad + size, pad : pad + size] > 100).astype(np.uint8)
-
-    raw = np.maximum(np.maximum(b, z), t)
+    raw = np.zeros((size, size), dtype=np.uint8)
+    for lb in out_bin:
+        raw = np.maximum(raw, lb)
     if rng.random() < 0.40:
         k = np.ones((2, 2), np.uint8)
         if rng.random() < 0.60:
             raw = cv2.dilate(raw, k)
-            t = cv2.dilate(t, k) & raw
-            z = cv2.dilate(z, k) & raw
-            b = cv2.dilate(b, k) & raw
+            out_bin = [cv2.dilate(lb, k) & raw for lb in out_bin]
         else:
             raw = cv2.erode(raw, k)
-            t = t & raw
-            z = z & raw
-            b = b & raw
+            out_bin = [lb & raw for lb in out_bin]
     if rng.random() < 0.35:
         holes = (rng.random((size, size)) < 0.015).astype(np.uint8)
         raw = raw & (1 - holes)
-        t = t & raw
-        z = z & raw
-        b = b & raw
+        out_bin = [lb & raw for lb in out_bin]
     if rng.random() < 0.30:
         noise = (rng.random((size, size)) < 0.002).astype(np.uint8)
         raw = np.maximum(raw, noise)
 
-    tgt = np.stack([t, z, b], axis=0).astype(np.float32)
+    tgt = np.stack(out_bin, axis=0).astype(np.float32)
     return raw.astype(np.float32)[None, :, :], tgt
 
 
@@ -393,32 +564,47 @@ class _ConvBlock(nn.Module):
         return self.net(x)
 
 
-class InkNet(nn.Module):
-    """4-level 2D U-Net (`~1.2M` params at `width=20`, receptive field `~180 px = 540 ft` at `3 ft/px`)
-    predicting 3 independent logits `[text, zoning_border, block_line]` over scan ink."""
+class _ASPP(nn.Module):
+    def __init__(self, c: int):
+        super().__init__()
+        mid = c // 2
+        self.b0 = nn.Sequential(nn.Conv2d(c, mid, 1, bias=False), nn.BatchNorm2d(mid), nn.SiLU(inplace=True))
+        self.b1 = nn.Sequential(nn.Conv2d(c, mid, 3, padding=2, dilation=2, bias=False), nn.BatchNorm2d(mid), nn.SiLU(inplace=True))
+        self.b2 = nn.Sequential(nn.Conv2d(c, mid, 3, padding=4, dilation=4, bias=False), nn.BatchNorm2d(mid), nn.SiLU(inplace=True))
+        self.proj = nn.Sequential(nn.Conv2d(mid * 3, c, 1, bias=False), nn.BatchNorm2d(c), nn.SiLU(inplace=True))
 
-    def __init__(self, width: int = DEFAULT_WIDTH):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x + self.proj(torch.cat([self.b0(x), self.b1(x), self.b2(x)], dim=1))
+
+
+class InkNet(nn.Module):
+    """4-level dilated-ASPP 2D U-Net (`~2.29M` params at `width=24`, receptive field `> 700 ft` at `3 ft/px`)
+    predicting 6 independent logits `[code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]`."""
+
+    def __init__(self, width: int = DEFAULT_WIDTH, out_ch: int = INKNET_CHANNELS):
         super().__init__()
         self.width = width
+        self.out_ch = out_ch
         w = width
         self.e1 = _ConvBlock(1, w)
         self.e2 = _ConvBlock(w, w * 2)
         self.e3 = _ConvBlock(w * 2, w * 4)
         self.e4 = _ConvBlock(w * 4, w * 8)
         self.e5 = _ConvBlock(w * 8, w * 8)
+        self.aspp = _ASPP(w * 8)
         self.pool = nn.MaxPool2d(2)
         self.d4 = _ConvBlock(w * 16, w * 4)
         self.d3 = _ConvBlock(w * 8, w * 2)
         self.d2 = _ConvBlock(w * 4, w)
         self.d1 = _ConvBlock(w * 2, w)
-        self.head = nn.Conv2d(w, 3, 1)
+        self.head = nn.Conv2d(w, out_ch, 1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         s1 = self.e1(x)
         s2 = self.e2(self.pool(s1))
         s3 = self.e3(self.pool(s2))
         s4 = self.e4(self.pool(s3))
-        b = self.e5(self.pool(s4))
+        b = self.aspp(self.e5(self.pool(s4)))
         u4 = self.d4(torch.cat([F.interpolate(b, size=s4.shape[2:], mode="bilinear", align_corners=False), s4], dim=1))
         u3 = self.d3(torch.cat([F.interpolate(u4, size=s3.shape[2:], mode="bilinear", align_corners=False), s3], dim=1))
         u2 = self.d2(torch.cat([F.interpolate(u3, size=s2.shape[2:], mode="bilinear", align_corners=False), s2], dim=1))
@@ -454,7 +640,13 @@ def load_inknet(model_dir: Path | None = None, device: torch.device | str | None
             f"missing InkNet checkpoint {ckpt_p}; run `sfzmaps zonereader inknet-train` first"
         )
     ck = torch.load(ckpt_p, map_location="cpu", weights_only=False)
-    net = InkNet(width=int(ck.get("width", DEFAULT_WIDTH))).to(dev)
+    ck_ver = int(ck.get("version", 0))
+    if ck_ver != INKNET_VERSION:
+        raise ValueError(
+            f"Checkpoint {ckpt_p} has version={ck_ver}, expected INKNET_VERSION={INKNET_VERSION}; "
+            "retrain with `sfzmaps zonereader inknet-train`"
+        )
+    net = InkNet(width=int(ck.get("width", DEFAULT_WIDTH)), out_ch=int(ck.get("out_ch", INKNET_CHANNELS))).to(dev)
     net.load_state_dict(ck["state_dict"])
     net.eval()
     _MODEL_CACHE[key] = net
@@ -462,7 +654,7 @@ def load_inknet(model_dir: Path | None = None, device: torch.device | str | None
 
 
 @torch.no_grad()
-def predict_ink_layers(
+def predict_ink_layers_6ch(
     net: InkNet,
     ink_u8: np.ndarray,
     ft_per_px: float = INKNET_FT_PER_PX,
@@ -470,14 +662,14 @@ def predict_ink_layers(
     tile: int = 384,
     overlap: int = 64,
     batch_size: int = 2,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Run `InkNet` over a full sheet (`ink_u8` uint8, `0..255`), automatically scaling to `3.0 ft/px`
-    and returning `(text_u8, border_u8, block_u8)` at `ink_u8.shape`, strictly masked to `ink_u8 > 127`."""
+) -> np.ndarray:
+    """Run 6-channel `InkNet v4` over a full sheet (`ink_u8` uint8, `0..255`), automatically scaling to `3.0 ft/px`
+    and returning `(H, W, 6)` uint8 `[code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]`,
+    strictly masked to `ink_u8 > 127`."""
     H0, W0 = ink_u8.shape
     ink_mask0 = ink_u8 > 127
     if not ink_mask0.any():
-        z = np.zeros((H0, W0), dtype=np.uint8)
-        return z, z.copy(), z.copy()
+        return np.zeros((H0, W0, INKNET_CHANNELS), dtype=np.uint8)
 
     dev = torch.device(device) if device is not None else next(net.parameters()).device
     scale = float(ft_per_px) / INKNET_FT_PER_PX
@@ -486,7 +678,6 @@ def predict_ink_layers(
         w3 = max(16, int(round(W0 * scale)))
         h3 = max(16, int(round(H0 * scale)))
         if scale < 1.0:
-            # Downsampling high-res native scans: INTER_AREA + low threshold preserves 1-px thin block lines!
             work = (cv2.resize(ink_u8, (w3, h3), interpolation=cv2.INTER_AREA) > 63).astype(np.float32)
         else:
             work = (cv2.resize(ink_u8, (w3, h3), interpolation=cv2.INTER_LINEAR) > 127).astype(np.float32)
@@ -494,7 +685,6 @@ def predict_ink_layers(
         work = ink_mask0.astype(np.float32)
 
     H, W = work.shape
-    # Fast single-shot path for small patches
     if H <= tile and W <= tile:
         ph = ((H + 15) // 16) * 16 - H
         pw = ((W + 15) // 16) * 16 - W
@@ -509,7 +699,7 @@ def predict_ink_layers(
         if not xs or xs[-1] + tile < W:
             xs.append(max(0, W - tile))
 
-        acc = np.zeros((3, H, W), dtype=np.float32)
+        acc = np.zeros((INKNET_CHANNELS, H, W), dtype=np.float32)
         wgt = np.zeros((H, W), dtype=np.float32)
         win_cache: dict[tuple[int, int], np.ndarray] = {}
 
@@ -521,7 +711,6 @@ def predict_ink_layers(
                 if work[y0:y1, x0:x1].any():
                     coords.append((y0, y1, x0, x1))
 
-        # Group by identical tile shape (usually all tile x tile except tiny sheets)
         by_shape: dict[tuple[int, int], list[tuple[int, int, int, int]]] = {}
         for c in coords:
             by_shape.setdefault((c[1] - c[0], c[3] - c[2]), []).append(c)
@@ -547,15 +736,59 @@ def predict_ink_layers(
     if dev.type == "mps":
         torch.mps.empty_cache()
 
-    out_layers: list[np.ndarray] = []
-    for ch in range(3):
+    out = np.zeros((H0, W0, INKNET_CHANNELS), dtype=np.uint8)
+    for ch in range(INKNET_CHANNELS):
         p = pr[ch]
         if resized:
             p = cv2.resize(p, (W0, H0), interpolation=cv2.INTER_LINEAR)
         u8 = np.clip(np.rint(p * 255.0), 0, 255).astype(np.uint8)
         u8[~ink_mask0] = 0
-        out_layers.append(u8)
-    return out_layers[0], out_layers[1], out_layers[2]
+        out[..., ch] = u8
+    return out
+
+
+@torch.no_grad()
+def predict_ink_layers(
+    net: InkNet,
+    ink_u8: np.ndarray,
+    ft_per_px: float = INKNET_FT_PER_PX,
+    device: torch.device | str | None = None,
+    tile: int = 384,
+    overlap: int = 64,
+    batch_size: int = 2,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Run `InkNet v4` and return the 3 consolidated layers `(all_text_u8, border_u8, block_u8)` at `ink_u8.shape`."""
+    l6 = predict_ink_layers_6ch(net, ink_u8, ft_per_px=ft_per_px, device=device, tile=tile, overlap=overlap, batch_size=batch_size)
+    return np.maximum(l6[..., 0], l6[..., 1]), l6[..., 2], l6[..., 3]
+
+
+@torch.no_grad()
+def predict_inknet_crops_6ch(net: InkNet, raw_u8: np.ndarray, dev: torch.device, batch_size: int = 8) -> np.ndarray:
+    """Run `InkNet v4` directly on `(N, H, W)` `3.0 ft/px` uint8 raw crops, returning `(N, 7, H, W)` uint8
+    `[raw, code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]`."""
+    N, H, W = raw_u8.shape
+    out = np.zeros((N, 1 + INKNET_CHANNELS, H, W), dtype=np.uint8)
+    out[:, 0] = raw_u8
+    if N == 0:
+        return out
+    net.eval()
+    ph = ((H + 15) // 16) * 16 - H
+    pw = ((W + 15) // 16) * 16 - W
+    for i in range(0, N, batch_size):
+        sl = slice(i, min(i + batch_size, N))
+        r_np = raw_u8[sl]
+        inp = (r_np > 40).astype(np.float32)[:, None, :, :]
+        if ph or pw:
+            inp = np.pad(inp, ((0, 0), (0, 0), (0, ph), (0, pw)), mode="constant")
+        pr = torch.sigmoid(net(torch.from_numpy(inp).to(dev)))[:, :, :H, :W].cpu().numpy()
+        ink = r_np > 20
+        for c in range(INKNET_CHANNELS):
+            u8 = np.clip(np.rint(pr[:, c] * 255.0), 0, 255).astype(np.uint8)
+            u8[~ink] = 0
+            out[sl, c + 1] = u8
+    if dev.type == "mps":
+        torch.mps.empty_cache()
+    return out
 
 
 def _inknet_cache_tag(model_dir: Path | None = None) -> str:
@@ -579,6 +812,37 @@ def predict_text_u8(
     return text_u8
 
 
+def load_or_predict_ink_layers_6ch(
+    series: str,
+    sheet: str,
+    ink_u8: np.ndarray,
+    ft_per_px: float,
+    model_dir: Path | None = None,
+    device: torch.device | str | None = None,
+) -> np.ndarray:
+    """Return cached `(H, W, 6)` uint8 `[code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]`
+    predicted by `InkNet v4` for `(series, sheet)` (packed as two lossless RGB PNGs keyed by `inknet.pt` hash)."""
+    tag = _inknet_cache_tag(model_dir)
+    cdir = paths.ZONEREADER_ROOT / "_inknet_cache" / tag / series
+    p1 = cdir / f"{sheet}_layers.png"
+    p2 = cdir / f"{sheet}_layers2.png"
+    if p1.is_file() and p2.is_file():
+        b1 = cv2.imread(str(p1), cv2.IMREAD_COLOR)
+        b2 = cv2.imread(str(p2), cv2.IMREAD_COLOR)
+        if b1 is not None and b2 is not None and b1.shape[:2] == ink_u8.shape and b2.shape[:2] == ink_u8.shape:
+            return np.concatenate([cv2.cvtColor(b1, cv2.COLOR_BGR2RGB), cv2.cvtColor(b2, cv2.COLOR_BGR2RGB)], axis=-1)
+    model = load_inknet(model_dir=model_dir, device=device)
+    l6 = predict_ink_layers_6ch(model, ink_u8, ft_per_px=ft_per_px, device=device)
+    cdir.mkdir(parents=True, exist_ok=True)
+    for dst, rgb in ((p1, l6[..., :3]), (p2, l6[..., 3:6])):
+        tmp = dst.with_name(f".{dst.stem}.{os.getpid()}.tmp.png")
+        if not cv2.imwrite(str(tmp), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)):
+            tmp.unlink(missing_ok=True)
+            raise OSError(f"failed to write InkNet layer cache {tmp}")
+        os.replace(tmp, dst)
+    return l6
+
+
 def load_or_predict_ink_layers(
     series: str,
     sheet: str,
@@ -587,24 +851,9 @@ def load_or_predict_ink_layers(
     model_dir: Path | None = None,
     device: torch.device | str | None = None,
 ) -> np.ndarray:
-    """Return cached `(H, W, 3)` uint8 `[text, zoning_border, block_line]` predicted by `InkNet` for
-    `(series, sheet)` (packed as one lossless RGB PNG keyed by `inknet.pt` hash)."""
-    tag = _inknet_cache_tag(model_dir)
-    cpath = paths.ZONEREADER_ROOT / "_inknet_cache" / tag / series / f"{sheet}_layers.png"
-    if cpath.is_file():
-        bgr = cv2.imread(str(cpath), cv2.IMREAD_COLOR)
-        if bgr is not None and bgr.shape[:2] == ink_u8.shape:
-            return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    model = load_inknet(model_dir=model_dir, device=device)
-    t_u8, z_u8, b_u8 = predict_ink_layers(model, ink_u8, ft_per_px=ft_per_px, device=device)
-    rgb = np.stack([t_u8, z_u8, b_u8], axis=-1)
-    cpath.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cpath.with_name(f".{cpath.stem}.{os.getpid()}.tmp.png")
-    if not cv2.imwrite(str(tmp), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)):
-        tmp.unlink(missing_ok=True)
-        raise OSError(f"failed to write InkNet layer cache {tmp}")
-    os.replace(tmp, cpath)
-    return rgb
+    """Return cached `(H, W, 3)` uint8 `[all_text, zoning_border, block_line]` from the 6-channel `InkNet v4` cache."""
+    l6 = load_or_predict_ink_layers_6ch(series, sheet, ink_u8, ft_per_px, model_dir=model_dir, device=device)
+    return np.stack([np.maximum(l6[..., 0], l6[..., 1]), l6[..., 2], l6[..., 3]], axis=-1)
 
 
 def load_or_predict_text_u8(
@@ -680,7 +929,7 @@ def train_inknet(
         raise RuntimeError("no system fonts found for InkNet synthetic tile generation")
 
     torch.manual_seed(seed)
-    net = InkNet(width=width).to(dev)
+    net = InkNet(width=width, out_ch=INKNET_CHANNELS).to(dev)
     opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=2e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(steps, 1), eta_min=3e-5)
 
@@ -688,41 +937,47 @@ def train_inknet(
         brng = np.random.default_rng(batch_seed)
         xs_b, ys_b = [], []
         for _ in range(n_items):
-            x1, y1 = make_synth_tile(brng, size=256, fonts=fonts)
+            x1, y1 = make_synth_tile(brng, size=DEFAULT_TILE_SIZE, fonts=fonts)
             xs_b.append(x1)
             ys_b.append(y1)
         return np.stack(xs_b), np.stack(ys_b)
 
-    with gpu.gpu_turn(exclusive=True, device=dev), concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+    # Symmetric per-channel weights: `1.6x` on `zbd` keeps 1968 walls wisp-free while `2.0x` Dice on arrows lifts sparse tips/shafts.
+    ch_bce_w = torch.tensor([1.0, 1.0, 1.6, 1.0, 1.0, 1.0], device=dev).view(1, INKNET_CHANNELS, 1, 1)
+    ch_dice_w = torch.tensor([1.0, 1.0, 1.6, 1.0, 2.0, 2.0], device=dev)
+
+    with gpu.gpu_turn(exclusive=True, device=dev), concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         net.train()
         ema_loss = 0.0
-        futs = [pool.submit(_gen_batch, seed + 100_000 + s, 12) for s in range(min(3, steps))]
+        futs = [pool.submit(_gen_batch, seed + 300_000 + s, 10) for s in range(min(4, steps))]
         for step in range(steps):
-            if step + 3 < steps:
-                futs.append(pool.submit(_gen_batch, seed + 100_000 + step + 3, 12))
+            if step + 4 < steps:
+                futs.append(pool.submit(_gen_batch, seed + 300_000 + step + 4, 10))
             x_np, y_np = futs.pop(0).result()
             x = torch.from_numpy(x_np).to(dev)
             y = torch.from_numpy(y_np).to(dev)
 
             logits = net(x)
             ink_m = (x > 0.5).float()
-            cross_blk = (y[:, 0:1] > 0.5).float() * (y[:, 2:3] > 0.5).float()
-            cross_zbd = (y[:, 0:1] > 0.5).float() * (y[:, 1:2] > 0.5).float()
-            # Symmetric neighborhood weighting around text×line crossings (both positive overlap pixels AND
-            # immediately adjacent non-overlap strokes get the same weight, keeping the Bayes threshold at 0.5
-            # so bold letters like `R` touching a border don't pick up false-positive `zbd` spurs!)
-            near_blk = F.max_pool2d(cross_blk, kernel_size=7, stride=1, padding=3)
-            near_zbd = F.max_pool2d(cross_zbd, kernel_size=9, stride=1, padding=4)
-            w_pix = ink_m * (1.0 + 2.0 * near_blk + 3.0 * near_zbd)
+            all_t = torch.maximum(y[:, 0:1], y[:, 1:2])
+            all_a = torch.maximum(y[:, 4:5], y[:, 5:6])
+            near_blk = F.max_pool2d(all_t * y[:, 3:4], kernel_size=7, stride=1, padding=3)
+            near_zbd = F.max_pool2d(all_t * y[:, 2:3], kernel_size=9, stride=1, padding=4)
+            near_arr = F.max_pool2d(all_a, kernel_size=11, stride=1, padding=5)
+            w_pix = ink_m * (1.0 + 2.0 * near_blk + 3.0 * near_zbd + 4.0 * near_arr)
             bce = F.binary_cross_entropy_with_logits(logits, y, reduction="none")
-            loss_bce = (bce * w_pix).sum() / w_pix.sum().clamp_min(1.0) / 3.0
-            # Soft Dice loss strictly over ink pixels sharpens probabilities to crisp 0/1 (eliminating gray wall halos!)
-            probs = torch.sigmoid(logits) * ink_m
+            p_sig = torch.sigmoid(logits)
+            pt = torch.where(y > 0.5, p_sig, 1.0 - p_sig)
+            focal_arr = (1.0 - pt[:, 4:6]).pow(1.5)
+            bce_mod = torch.cat([bce[:, :4], bce[:, 4:6] * (1.0 + 3.0 * focal_arr)], dim=1) * ch_bce_w
+            loss_bce = (bce_mod * w_pix).sum() / (w_pix.sum().clamp_min(1.0) * ch_bce_w.sum())
+            probs = p_sig * ink_m
             y_ink = y * ink_m
             inter = (probs * y_ink).sum(dim=(0, 2, 3))
             denom = probs.sum(dim=(0, 2, 3)) + y_ink.sum(dim=(0, 2, 3))
-            loss_dice = (1.0 - (2.0 * inter + 1.0) / (denom + 1.0)).mean()
-            loss = loss_bce + 0.50 * loss_dice
+            dice_ch = 1.0 - (2.0 * inter + 1.0) / (denom + 1.0)
+            loss_dice = (dice_ch * ch_dice_w).sum() / ch_dice_w.sum()
+            loss = loss_bce + 0.85 * loss_dice
 
             opt.zero_grad(set_to_none=True)
             loss.backward()
@@ -731,51 +986,57 @@ def train_inknet(
             sched.step()
             lv = float(loss.item())
             ema_loss = lv if step == 0 else (0.95 * ema_loss + 0.05 * lv)
-            if (step + 1) % 300 == 0 or step == 0 or step + 1 == steps:
-                print(f"InkNet step {step+1}/{steps}: ema_loss={ema_loss:.4f} ({time.time()-t0:.1f}s)", flush=True)
+            if (step + 1) % 400 == 0 or step == 0 or step + 1 == steps:
+                print(f"InkNet v4 step {step+1}/{steps}: ema_loss={ema_loss:.4f} ({time.time()-t0:.1f}s)", flush=True)
 
         # Held-out synthetic validation across 64 fresh tiles
         net.eval()
         val_rng = np.random.default_rng(seed + 9999)
-        tp = np.zeros(3, dtype=np.float64)
-        fp = np.zeros(3, dtype=np.float64)
-        fn = np.zeros(3, dtype=np.float64)
+        tp = np.zeros(INKNET_CHANNELS, dtype=np.float64)
+        fp = np.zeros(INKNET_CHANNELS, dtype=np.float64)
+        fn = np.zeros(INKNET_CHANNELS, dtype=np.float64)
         cross_tp = cross_tot = 0.0
         zbd_cross_tp = zbd_cross_tot = 0.0
         with torch.no_grad():
             for _ in range(8):
                 xs, ys = [], []
                 for _ in range(8):
-                    x1, y1 = make_synth_tile(val_rng, size=256, fonts=fonts)
+                    x1, y1 = make_synth_tile(val_rng, size=DEFAULT_TILE_SIZE, fonts=fonts)
                     xs.append(x1)
                     ys.append(y1)
                 x = torch.from_numpy(np.stack(xs)).to(dev)
                 y = np.stack(ys)
                 pr = torch.sigmoid(net(x)).cpu().numpy()
                 ink = np.stack(xs)[:, 0] > 0.5
-                for ch in range(3):
+                for ch in range(INKNET_CHANNELS):
                     p_b = (pr[:, ch] >= 0.5) & ink
                     t_b = (y[:, ch] > 0.5) & ink
                     tp[ch] += float((p_b & t_b).sum())
                     fp[ch] += float((p_b & ~t_b).sum())
                     fn[ch] += float((~p_b & t_b).sum())
-                cross = ink & (y[:, 0] > 0.5) & ((y[:, 1] > 0.5) | (y[:, 2] > 0.5))
+                all_t_y = (y[:, 0] > 0.5) | (y[:, 1] > 0.5)
+                all_t_p = np.maximum(pr[:, 0], pr[:, 1])
+                cross = ink & all_t_y & ((y[:, 2] > 0.5) | (y[:, 3] > 0.5))
                 cross_tot += float(cross.sum())
-                cross_tp += float(((pr[:, 0] >= 0.45) & cross).sum())
-                zcross = ink & (y[:, 0] > 0.5) & (y[:, 1] > 0.5)
+                cross_tp += float(((all_t_p >= 0.45) & cross).sum())
+                zcross = ink & all_t_y & (y[:, 2] > 0.5)
                 zbd_cross_tot += float(zcross.sum())
-                zbd_cross_tp += float(((pr[:, 1] >= 0.45) & zcross).sum())
+                zbd_cross_tp += float(((pr[:, 2] >= 0.45) & zcross).sum())
 
-    f1 = [round(float(2 * tp[c] / max(2 * tp[c] + fp[c] + fn[c], 1.0)), 4) for c in range(3)]
+    f1 = [round(float(2 * tp[c] / max(2 * tp[c] + fp[c] + fn[c], 1.0)), 4) for c in range(INKNET_CHANNELS)]
     metrics = {
         "version": INKNET_VERSION,
-        "arch": f"unet4_w{width}_3ch_3ft",
+        "arch": f"unet4_aspp_w{width}_6ch_3ft",
+        "out_ch": INKNET_CHANNELS,
         "ft_per_px": INKNET_FT_PER_PX,
         "steps": steps,
         "ema_loss": round(ema_loss, 4),
-        "synth_text_f1": f1[0],
-        "synth_border_f1": f1[1],
-        "synth_block_f1": f1[2],
+        "synth_code_text_f1": f1[0],
+        "synth_other_text_f1": f1[1],
+        "synth_border_f1": f1[2],
+        "synth_block_f1": f1[3],
+        "synth_arrow_shaft_f1": f1[4],
+        "synth_arrow_tip_f1": f1[5],
         "synth_crossing_text_recall": round(float(cross_tp / max(cross_tot, 1.0)), 4),
         "synth_crossing_border_recall": round(float(zbd_cross_tp / max(zbd_cross_tot, 1.0)), 4),
         "seconds": round(time.time() - t0, 1),
@@ -784,6 +1045,7 @@ def train_inknet(
         {
             "state_dict": {k: v.cpu() for k, v in net.state_dict().items()},
             "width": width,
+            "out_ch": INKNET_CHANNELS,
             "version": INKNET_VERSION,
             "ft_per_px": INKNET_FT_PER_PX,
             "metrics": metrics,

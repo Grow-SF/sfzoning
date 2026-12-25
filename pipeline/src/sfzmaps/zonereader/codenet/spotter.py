@@ -56,6 +56,7 @@ from sfzmaps.zonereader.codenet.model import (
     ARROW_HALF_FT,
     ARROW_HM_SIZE,
     ARROW_HM_STRIDE,
+    ARROW_IN_CH,
     ARROW_RAW_SIZE,
     ARROW_WIDTH,
     ATTN_BOS,
@@ -74,6 +75,7 @@ from sfzmaps.zonereader.codenet.model import (
     build_aligned_3ft_crops,
     centernet_focal_loss,
     decode_tip_uv,
+    decode_traced_source_uv,
     decode_tokens,
     encode_text,
     warp_arrow_batch,
@@ -101,15 +103,19 @@ ROI_W = 256
 DEFAULT_WIDTH = 24
 DEFAULT_PRETRAIN_STEPS = 1200                       # ceiling (early-stopped on synth val)
 DEFAULT_STEPS = 1200                                # ceiling per fold (cosine + EMA + patience early stop)
-DEFAULT_ARROW_STEPS = 750
+DEFAULT_ARROW_STEPS = 850
 DEFAULT_SEED = 42
 SPOTTER_SYNTH_VERSION = 12
 SYNTH_BASE_PATH = paths.ZONEREADER_DIR / "zonespotter_synth_base.pt"
 ARROW_BATCH_REAL_POS = 5
 ARROW_BATCH_SYNTH_POS = 3
 ARROW_BATCH_POS = ARROW_BATCH_REAL_POS + ARROW_BATCH_SYNTH_POS
-ARROW_BATCH_NEG = 24
+ARROW_BATCH_CLEAN_NEG = 12
+ARROW_BATCH_SYNTH_HN = 5
+ARROW_BATCH_REAL_HN = 7
+ARROW_BATCH_NEG = ARROW_BATCH_CLEAN_NEG + ARROW_BATCH_SYNTH_HN + ARROW_BATCH_REAL_HN
 ARROW_PI_TRAIN = ARROW_BATCH_POS / float(ARROW_BATCH_POS + ARROW_BATCH_NEG)
+ARROW_TIP_DEDUPE_FT = 22.0  # physical dot + ~10 ft tip noise, strictly < standard 25 ft SF lot width
 
 DEFAULT_CALIBRATION: dict[str, float] = {
     "prob_thr": 0.30,
@@ -2624,12 +2630,33 @@ def _fit_logistic_on_oof_folds(
     return _fit_spotter_code_logistic6(box_z[sel], core_z[sel], det_llr[sel], det_lltok[sel], det_lpseq[sel], det_y[sel], sw)
 
 
+def _fit_binary_platt(z: np.ndarray, y: np.ndarray, pi_map: float) -> tuple[float, float]:
+    """Fit exact 2-parameter `(tau_ldr, b_ldr)` Platt scaling on held-out OOF logits weighted to map prior `pi_map`
+    so `_sigmoid(z / tau_ldr + b_ldr)` is calibrated even when training minibatches include hard negatives."""
+    from scipy import optimize
+
+    pi_c = float(np.clip(pi_map, 1e-4, 1.0 - 1e-4))
+    if len(z) < 6 or not ((y == 1).any() and (y == 0).any()):
+        return 1.0, float(math.log(pi_c / (1.0 - pi_c)))
+    pos = y == 1
+    neg = y == 0
+    w = np.where(pos, pi_c / max(int(pos.sum()), 1), (1.0 - pi_c) / max(int(neg.sum()), 1))
+
+    def _nll(params: np.ndarray) -> float:
+        a, b = float(params[0]), float(params[1])
+        zz = a * z + b
+        return float((w * (np.logaddexp(0.0, zz) - y * zz)).sum()) + 1e-4 * (b * b + (a - 1.0) ** 2)
+
+    r = optimize.minimize(_nll, x0=np.array([1.0, -1.5]), bounds=[(0.15, 5.0), (-8.0, 4.0)], method="L-BFGS-B")
+    a_fit, b_fit = float(r.x[0]), float(r.x[1])
+    return 1.0 / max(a_fit, 1e-3), b_fit
+
+
 def fit_nested_spotter_calibration(oof_by_fold: list[dict], pi_map_leader: float) -> tuple[list[dict[str, float]], dict]:
     """Leave-one-fold-out nested OOF calibration for `prob_thr` (inner LOO class-balanced end-to-end Brier
     score AFTER the 6-param logistic rejector!), `(w_box, w_core, w_llr, w_lltok, w_pseq, b_det)`, `tau_seq`, `tau_up`, & `ArrowNet`."""
     n_folds = len(oof_by_fold)
     pi_map = float(np.clip(pi_map_leader, 1e-4, 1.0 - 1e-4))
-    b_ldr_exact = math.log(pi_map / (1.0 - pi_map)) - math.log(ARROW_PI_TRAIN / (1.0 - ARROW_PI_TRAIN))
 
     cals: list[dict[str, float]] = []
     for fi in range(n_folds):
@@ -2698,7 +2725,7 @@ def fit_nested_spotter_calibration(oof_by_fold: list[dict], pi_map_leader: float
         use_tk = best_thr if (thr_data_keys and best_thr in thr_data_keys) else None
         w_box, w_core, w_llr, w_lltok, w_pseq, b_det = _fit_logistic_on_oof_folds(others, use_tk, tau_seq=tau_seq)
         tau_up = _fit_binary_temperature(up_z, up_y, target_prior=0.5)
-        tau_ldr = _fit_binary_temperature(ldr_z, ldr_y, target_prior=ARROW_PI_TRAIN)
+        tau_ldr, b_ldr = _fit_binary_platt(ldr_z, ldr_y, pi_map=pi_map)
         cals.append({
             "prob_thr": round(best_thr, 3),
             "tau_seq": round(tau_seq, 4),
@@ -2710,7 +2737,7 @@ def fit_nested_spotter_calibration(oof_by_fold: list[dict], pi_map_leader: float
             "b_det": round(b_det, 4),
             "tau_up": round(tau_up, 4),
             "tau_ldr": round(tau_ldr, 4),
-            "b_ldr": round(b_ldr_exact, 4),
+            "b_ldr": round(b_ldr, 4),
         })
 
     # Strictly held-out calibrated OOF diagnostics
@@ -3192,30 +3219,60 @@ def _split_sha256(
 
 
 def _paint_synth_arrow_3ft(
-    crop4: np.ndarray,
+    crop: np.ndarray,
     rng: np.random.Generator,
     *,
     distractor: bool = False,
-) -> tuple[float, float, np.ndarray]:
-    """Paint one realistic SF leader arrow onto a pixel-aligned `(4, ARROW_RAW_SIZE, ARROW_RAW_SIZE)` `3.0 ft/px`
-    crop `[raw, txt, zbd, blk]` in-place, returning `(tx_ft, ty_ft, arrow_mask_u8)`.
+) -> tuple[float, float, float, float, np.ndarray]:
+    """Paint one realistic SF leader arrow onto `crop[0]` (`raw` at `3.0 ft/px`), returning
+    `(tx_ft, ty_ft, sx_ft, sy_ft, arrow_mask_u8)`.
 
-    Biases 60% of positive arrows to cross a real `zbd` wall into a pocket beyond it (matching real SF maps like
-    `NC-1 -> 5425`), and covers dot (`●`), filled triangle (`▶`), and open V (`>`) tips on straight, Bezier, and
-    elbow shafts. When `distractor=True`, stamps an off-center neighbor arrow to enforce center-label attachment."""
-    _, H, W = crop4.shape
+    Supports both 7-ch `[raw, code_txt, other_txt, zbd, blk, arr_shaft, arr_tip]` and 4-ch `[raw, txt, zbd, blk]`.
+    When `distractor=True`, 80% place the TIP near center (`65..225 ft`) while anchoring the TAIL at an off-center
+    neighbor location (`140..330 ft`, preferably on real off-center text ink), forcing `ArrowNet` to trace every
+    arrow shaft back to its source instead of just spotting a dot near center."""
+    C, H, W = crop.shape
     half = (W - 1) * 0.5
     ang0 = float(rng.uniform(0.0, 2.0 * math.pi))
+    all_txt = np.maximum(crop[1], crop[2]) if C >= 7 else crop[1]
+    zbd = crop[3] if C >= 7 else crop[2]
+
     if distractor:
-        r_off = float(rng.uniform(165.0, 360.0))
-        sx, sy = r_off * math.cos(ang0), r_off * math.sin(ang0)
-        dir_a = ang0 + float(rng.uniform(-1.1, 1.1))
-        seg_l = float(rng.uniform(65.0, 190.0))
-        tx, ty = sx + seg_l * math.cos(dir_a), sy + seg_l * math.sin(dir_a)
+        if rng.random() < 0.80:
+            chosen = False
+            t_sub = all_txt[::4, ::4] > 120
+            if t_sub.any() and rng.random() < 0.70:
+                ty_i, tx_i = np.nonzero(t_sub)
+                wx_t = (tx_i * 4.0 - half) * ARROW_FT_PER_PX
+                wy_t = (half - ty_i * 4.0) * ARROW_FT_PER_PX
+                rr_t = np.hypot(wx_t, wy_t)
+                ok_t = (rr_t >= 140.0) & (rr_t <= 330.0)
+                if ok_t.any():
+                    k = int(rng.integers(int(ok_t.sum())))
+                    sx, sy = float(wx_t[ok_t][k]), float(wy_t[ok_t][k])
+                    r_tip = float(rng.uniform(65.0, 225.0))
+                    a_tip = math.atan2(sy, sx) + float(rng.uniform(-0.95, 0.95))
+                    tx, ty = r_tip * math.cos(a_tip), r_tip * math.sin(a_tip)
+                    if math.hypot(tx - sx, ty - sy) >= 65.0:
+                        chosen = True
+            if not chosen:
+                r_tip = float(rng.uniform(65.0, 225.0))
+                tx, ty = r_tip * math.cos(ang0), r_tip * math.sin(ang0)
+                a_tail = ang0 + float(rng.choice([-1.0, 1.0]) * rng.uniform(0.35, 1.45))
+                r_tail = float(rng.uniform(155.0, 325.0))
+                sx, sy = r_tail * math.cos(a_tail), r_tail * math.sin(a_tail)
+                if math.hypot(tx - sx, ty - sy) < 70.0:
+                    sx, sy = tx + 110.0 * math.cos(ang0), ty + 110.0 * math.sin(ang0)
+        else:
+            r_off = float(rng.uniform(165.0, 340.0))
+            sx, sy = r_off * math.cos(ang0), r_off * math.sin(ang0)
+            dir_a = ang0 + float(rng.uniform(-1.2, 1.2))
+            seg_l = float(rng.uniform(70.0, 200.0))
+            tx, ty = sx + seg_l * math.cos(dir_a), sy + seg_l * math.sin(dir_a)
     else:
         chosen_wall = False
         if rng.random() < 0.60:
-            z_sub = crop4[2, ::4, ::4] > 140
+            z_sub = zbd[::4, ::4] > 140
             if z_sub.any():
                 zy, zx = np.nonzero(z_sub)
                 wx_z = (zx * 4.0 - half) * ARROW_FT_PER_PX
@@ -3229,7 +3286,7 @@ def _paint_synth_arrow_3ft(
                     r_w = max(math.hypot(w_x, w_y), 1.0)
                     r_s = float(rng.uniform(22.0, min(85.0, max(26.0, r_w - 18.0))))
                     sx, sy = r_s * math.cos(ang0), r_s * math.sin(ang0)
-                    r_t = min(335.0, r_w + float(rng.uniform(28.0, 95.0)))
+                    r_t = min(335.0, r_w + float(rng.uniform(25.0, 95.0)))
                     ang_t = ang0 + float(rng.uniform(-0.35, 0.35))
                     tx, ty = r_t * math.cos(ang_t), r_t * math.sin(ang_t)
                     chosen_wall = True
@@ -3246,11 +3303,11 @@ def _paint_synth_arrow_3ft(
     nx, ny = -uy, ux
 
     u_shape = float(rng.random())
-    if u_shape < 0.35:
+    if u_shape < 0.30:
         pts_w = np.array([[sx, sy], [tx, ty]], dtype=np.float64)
         tan_x, tan_y = ux, uy
     elif u_shape < 0.85:
-        bend = float(rng.choice([-1.0, 1.0]) * rng.uniform(14.0, min(90.0, 0.70 * chord)))
+        bend = float(rng.choice([-1.0, 1.0]) * rng.uniform(14.0, max(15.0, min(90.0, 0.70 * chord))))
         t_mid = float(rng.uniform(0.30, 0.70))
         mx, my = sx + t_mid * dx + bend * nx, sy + t_mid * dy + bend * ny
         ts = np.linspace(0.0, 1.0, 20, dtype=np.float64)[:, None]
@@ -3259,7 +3316,7 @@ def _paint_synth_arrow_3ft(
         tv_n = max(math.hypot(tv_x, tv_y), 1e-3)
         tan_x, tan_y = tv_x / tv_n, tv_y / tv_n
     else:
-        bend = float(rng.choice([-1.0, 1.0]) * rng.uniform(18.0, min(75.0, 0.55 * chord)))
+        bend = float(rng.choice([-1.0, 1.0]) * rng.uniform(18.0, max(19.0, min(75.0, 0.55 * chord))))
         t_mid = float(rng.uniform(0.35, 0.70))
         mx, my = sx + t_mid * dx + bend * nx, sy + t_mid * dy + bend * ny
         pts_w = np.array([[sx, sy], [mx, my], [tx, ty]], dtype=np.float64)
@@ -3270,11 +3327,11 @@ def _paint_synth_arrow_3ft(
     tn_x, tn_y = -tan_y, tan_x
     shaft_ft = float(rng.uniform(4.0, 10.5))
     u_tip = float(rng.random())
-    tip_kind = "dot" if u_tip < 0.55 else ("tri" if u_tip < 0.85 else "v")
+    tip_kind = "dot" if u_tip < 0.60 else ("tri" if u_tip < 0.85 else "v")
     dot_r_ft = float(rng.uniform(8.0, 16.0))
     head_l_ft = float(rng.uniform(18.0, 34.0))
     head_w_ft = float(rng.uniform(7.5, 13.5))
-    ink_val = int(rng.integers(175, 256))
+    ink_val = int(rng.integers(185, 256))
 
     shaft_m = np.zeros((H, W), dtype=np.uint8)
     tip_m = np.zeros((H, W), dtype=np.uint8)
@@ -3305,50 +3362,96 @@ def _paint_synth_arrow_3ft(
     full_m = np.maximum(shaft_m, tip_m)
     if rng.random() < 0.35:
         full_m = cv2.GaussianBlur(full_m, (3, 3), sigmaX=float(rng.uniform(0.3, 0.7)))
-    u_txt = float(rng.uniform(0.55, 1.0))
-    u_blk = float(rng.uniform(0.15, 0.55)) if rng.random() < 0.45 else 0.0
-    crop4[0] = np.maximum(crop4[0], full_m)
-    crop4[1] = np.maximum(crop4[1], np.rint(full_m.astype(np.float32) * u_txt).astype(np.uint8))
-    if u_blk > 0.0:
-        crop4[3] = np.maximum(crop4[3], np.rint(shaft_m.astype(np.float32) * u_blk).astype(np.uint8))
-    return float(tx), float(ty), full_m
+    crop[0] = np.maximum(crop[0], full_m)
+    return float(tx), float(ty), float(sx), float(sy), full_m
+
+
+def _dedupe_shared_arrow_tips(
+    wx: np.ndarray,
+    wy: np.ndarray,
+    p_ldr: np.ndarray,
+    aft: np.ndarray,
+    keep: np.ndarray | None = None,
+    radius_ft: float = ARROW_TIP_DEDUPE_FT,
+) -> np.ndarray:
+    """Enforce one-owner-per-physical-tip on a sheet: if two kept labels claim the exact same arrow dot
+    (`<= radius_ft` apart) and the stronger owner is above `LEADER_PROB_MIN`, suppress the duplicate."""
+    out = p_ldr.astype(np.float32, copy=True)
+    n = len(out)
+    if n < 2:
+        return out
+    mask = (keep.astype(bool) if keep is not None else np.ones(n, dtype=bool)) & (out >= 0.20) & np.all(np.isfinite(aft), axis=1)
+    cand = np.flatnonzero(mask)
+    if len(cand) < 2:
+        return out
+    order = cand[np.argsort(-out[cand])]
+    claimed_tx: list[float] = []
+    claimed_ty: list[float] = []
+    r2 = float(radius_ft * radius_ft)
+    for idx in order:
+        tx_i = float(wx[idx] + aft[idx, 0])
+        ty_i = float(wy[idx] + aft[idx, 1])
+        if any((tx_i - cx) ** 2 + (ty_i - cy) ** 2 <= r2 for cx, cy in zip(claimed_tx, claimed_ty)):
+            out[idx] = min(float(out[idx]), 0.05)
+        elif float(out[idx]) >= labels.LEADER_PROB_MIN:
+            claimed_tx.append(tx_i)
+            claimed_ty.append(ty_i)
+    return out
 
 
 @torch.no_grad()
 def _infer_arrow_tta4(
     arrow_net: ArrowNet,
-    crops4_u8: np.ndarray,
+    crops_u8: np.ndarray,
     dev: torch.device,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Run exact 4-way (`0/90/180/270 deg`) TTA over `(N, 4, ARROW_RAW_SIZE, ARROW_RAW_SIZE)` uint8 crops,
-    returning `(mean_leader_logits [N], tip_ft [N, 2])`."""
-    N = len(crops4_u8)
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Run exact 4-way (`0/90/180/270 deg`) TTA over `(N, C, ARROW_RAW_SIZE, ARROW_RAW_SIZE)` uint8 crops,
+    returning `(mean_leader_logits [N], tip_ft [N, 2], traced_source_ft [N, 2])`."""
+    N = len(crops_u8)
     if N == 0:
-        return np.empty(0, dtype=np.float64), np.empty((0, 2), dtype=np.float64)
+        return np.empty(0, dtype=np.float64), np.empty((0, 2), dtype=np.float64), np.empty((0, 2), dtype=np.float64)
     z_out = np.empty(N, dtype=np.float64)
     xy_out = np.empty((N, 2), dtype=np.float64)
+    src_out = np.empty((N, 2), dtype=np.float64)
     for s_i in range(0, N, 32):
         sl = slice(s_i, min(s_i + 32, N))
         B_v = sl.stop - sl.start
-        raw_t = torch.from_numpy(crops4_u8[sl]).to(dev, dtype=torch.float32).mul_(1.0 / 255.0)
+        raw_t = torch.from_numpy(crops_u8[sl]).to(dev, dtype=torch.float32).mul_(1.0 / 255.0)
         z0, s1 = torch.zeros(B_v, device=dev), torch.ones(B_v, device=dev)
         hm_acc = torch.zeros((B_v, ARROW_HM_SIZE, ARROW_HM_SIZE), device=dev)
+        any_acc = torch.zeros((B_v, ARROW_HM_SIZE, ARROW_HM_SIZE), device=dev)
+        off_acc = torch.zeros((B_v, 2, ARROW_HM_SIZE, ARROW_HM_SIZE), device=dev)
         l_acc = np.zeros(B_v, dtype=np.float64)
         for k_rot in range(4):
             kr = math.radians(k_rot * 90.0)
             xv, _ = warp_arrow_batch(raw_t, torch.full((B_v,), kr, device=dev), s1, z0, z0)
-            ll, tl, _ = arrow_net(xv)
+            ll, tl, al, _, soff = arrow_net(xv)
             l_acc += ll.cpu().numpy().astype(np.float64)
             hm_acc += torch.rot90(tl, k=-k_rot, dims=(1, 2))
+            any_acc += torch.rot90(al, k=-k_rot, dims=(1, 2))
+            sr = torch.rot90(soff, k=-k_rot, dims=(2, 3))
+            du, dv = sr[:, 0], sr[:, 1]
+            if k_rot == 0:
+                ru, rv = du, dv
+            elif k_rot == 1:
+                ru, rv = dv, -du
+            elif k_rot == 2:
+                ru, rv = -du, -dv
+            else:
+                ru, rv = -dv, du
+            off_acc[:, 0] += ru
+            off_acc[:, 1] += rv
         z_out[sl] = l_acc / 4.0
         uv_m = decode_tip_uv(hm_acc / 4.0).cpu().numpy().astype(np.float64)
+        src_uv_m = decode_traced_source_uv(any_acc / 4.0, off_acc / 4.0).cpu().numpy().astype(np.float64)
         xy_out[sl] = uv_m * ARROW_HALF_FT
-    return z_out, xy_out
+        src_out[sl] = src_uv_m * ARROW_HALF_FT
+    return z_out, xy_out, src_out
 
 
 def _train_one_arrow_fold(
     arrow: ArrowNet,
-    crops4: np.ndarray,
+    crops_in: np.ndarray,
     has_leader: np.ndarray,
     has_vec: np.ndarray,
     is_height: np.ndarray,
@@ -3359,33 +3462,48 @@ def _train_one_arrow_fold(
     dev: torch.device,
     steps: int,
     rng: np.random.Generator,
+    ink_net: nn.Module | None = None,
 ) -> None:
-    """Train one 360-deg equivariant single-scale `3.0 ft/px` `ArrowNet` fold with CenterNet focal tip loss,
-    auxiliary synthetic shaft mask, peak-aware binary `leader_head`, and EMA weights."""
+    """Train one 360-deg equivariant source-tracing `ArrowNet v4` fold on 7-ch `InkNet v4` features
+    with zero-cheat live `ink_net` prediction on synthetic arrows, real shifted neighbor-arrow hard negatives
+    (`115..210 ft`), local `5x5` peak pooling, and EMA weights."""
     pool_neg = np.flatnonzero(is_train & (has_leader == 0))
     pool_neg_h = np.flatnonzero(is_train & (has_leader == 0) & is_height)
     pool_neg_z = np.flatnonzero(is_train & (has_leader == 0) & ~is_height)
     pool_pos = np.flatnonzero(is_train & has_vec)
     if not (len(pool_neg) and len(pool_pos)):
         return
-    # Match the height-map rate between negative and positive minibatches so `leader_head` cannot
-    # exploit a height-map prior shortcut when real positive arrows come primarily from zoning maps.
+    in_ch = crops_in.shape[1]
+    if in_ch >= 7 and ink_net is None:
+        raise ValueError("ink_net is required for 7-ch ArrowNet v4 training (prevents stale background layers on synthetic arrows)")
     p_neg_h = len(pool_neg_h) / len(pool_neg)
     p_real_h = float(is_height[pool_pos].mean())
+    # Exact height-map rate across ALL negative slots (clean_neg + synth_hn from pool_neg, real_hn from pool_pos)
+    eff_neg_h = (p_neg_h * (ARROW_BATCH_CLEAN_NEG + ARROW_BATCH_SYNTH_HN) + p_real_h * ARROW_BATCH_REAL_HN) / ARROW_BATCH_NEG
     p_syn_h = float(np.clip(
-        (p_neg_h * (ARROW_BATCH_REAL_POS + ARROW_BATCH_SYNTH_POS) - p_real_h * ARROW_BATCH_REAL_POS)
-        / max(ARROW_BATCH_SYNTH_POS, 1),
+        (eff_neg_h * ARROW_BATCH_POS - p_real_h * ARROW_BATCH_REAL_POS) / max(ARROW_BATCH_SYNTH_POS, 1),
         0.0, 1.0,
     )) if (len(pool_neg_h) and len(pool_neg_z)) else p_neg_h
+
     ema_state = {k: v.detach().clone() for k, v in arrow.state_dict().items()}
     opt = torch.optim.AdamW(arrow.parameters(), lr=1.5e-3, weight_decay=3e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(steps, 1), eta_min=3e-5)
     hu, hv = arrow.hm_u.unsqueeze(0), arrow.hm_v.unsqueeze(0)
     sigma_uv = 22.0 / ARROW_HALF_FT
+    syn_idx_t = torch.tensor(
+        list(range(ARROW_BATCH_CLEAN_NEG, ARROW_BATCH_CLEAN_NEG + ARROW_BATCH_SYNTH_HN))
+        + list(range(ARROW_BATCH_NEG, ARROW_BATCH_NEG + ARROW_BATCH_SYNTH_POS)),
+        dtype=torch.long,
+        device=dev,
+    )
+    if ink_net is not None:
+        ink_net.eval()
     arrow.train()
 
-    def _make_batch() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        neg_idx = rng.choice(pool_neg, size=ARROW_BATCH_NEG, replace=True)
+    def _make_batch() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        clean_i = rng.choice(pool_neg, size=ARROW_BATCH_CLEAN_NEG, replace=True)
+        syn_hn_i = rng.choice(pool_neg, size=ARROW_BATCH_SYNTH_HN, replace=True)
+        real_hn_i = rng.choice(pool_pos, size=ARROW_BATCH_REAL_HN, replace=True)
         if len(pool_neg_h) and len(pool_neg_z):
             n_syn_h = int((rng.random(ARROW_BATCH_SYNTH_POS) < p_syn_h).sum())
             syn_parts = []
@@ -3393,40 +3511,75 @@ def _train_one_arrow_fold(
                 syn_parts.append(rng.choice(pool_neg_h, size=n_syn_h, replace=True))
             if ARROW_BATCH_SYNTH_POS - n_syn_h:
                 syn_parts.append(rng.choice(pool_neg_z, size=ARROW_BATCH_SYNTH_POS - n_syn_h, replace=True))
-            syn_bg = np.concatenate(syn_parts)
+            syn_p_i = np.concatenate(syn_parts)
         else:
-            syn_bg = rng.choice(pool_neg, size=ARROW_BATCH_SYNTH_POS, replace=True)
-        real_p = rng.choice(pool_pos, size=ARROW_BATCH_REAL_POS, replace=True)
+            syn_p_i = rng.choice(pool_neg, size=ARROW_BATCH_SYNTH_POS, replace=True)
+        real_p_i = rng.choice(pool_pos, size=ARROW_BATCH_REAL_POS, replace=True)
 
-        b_crops = np.concatenate([crops4[neg_idx], crops4[syn_bg], crops4[real_p]], axis=0).copy()
+        idx_all = np.concatenate([clean_i, syn_hn_i, real_hn_i, syn_p_i, real_p_i])
+        b_crops = crops_in[idx_all].copy()
         B = len(b_crops)
-        shaft_gt = np.zeros((B, 1, crops4.shape[2], crops4.shape[3]), dtype=np.uint8)
+        shaft_gt = np.zeros((B, 1, crops_in.shape[2], crops_in.shape[3]), dtype=np.uint8)
         has_shaft_sup = np.zeros(B, dtype=bool)
         has_shaft_sup[: ARROW_BATCH_NEG + ARROW_BATCH_SYNTH_POS] = True
         y_ldr = np.zeros(B, dtype=np.float32)
-        b_dx = np.zeros(B, dtype=np.float32)
-        b_dy = np.zeros(B, dtype=np.float32)
-
-        for j in range(ARROW_BATCH_NEG):
-            if rng.random() < 0.25:
-                _paint_synth_arrow_3ft(b_crops[j], rng, distractor=True)
-        for k in range(ARROW_BATCH_SYNTH_POS):
-            j = ARROW_BATCH_NEG + k
-            tx, ty, m_u8 = _paint_synth_arrow_3ft(b_crops[j], rng, distractor=False)
-            shaft_gt[j, 0] = m_u8
-            y_ldr[j] = 1.0
-            b_dx[j], b_dy[j] = tx, ty
-        sr = ARROW_BATCH_NEG + ARROW_BATCH_SYNTH_POS
-        y_ldr[sr:] = 1.0
-        b_dx[sr:] = np.nan_to_num(dx_arr[real_p], nan=0.0)
-        b_dy[sr:] = np.nan_to_num(dy_arr[real_p], nan=0.0)
-        pack5_u8 = np.concatenate([b_crops, shaft_gt], axis=1)
-        ang = np.deg2rad(rng.uniform(-180.0, 180.0, size=B).astype(np.float32))
-        scl = rng.uniform(0.84, 1.18, size=B).astype(np.float32)
+        has_any = np.zeros(B, dtype=bool)
+        tip_x = np.zeros(B, dtype=np.float32)
+        tip_y = np.zeros(B, dtype=np.float32)
+        src_x = np.zeros(B, dtype=np.float32)
+        src_y = np.zeros(B, dtype=np.float32)
         jx = rng.uniform(-18.0, 18.0, size=B).astype(np.float32)
         jy = rng.uniform(-18.0, 18.0, size=B).astype(np.float32)
+
+        for k in range(ARROW_BATCH_SYNTH_HN):
+            j = ARROW_BATCH_CLEAN_NEG + k
+            tx, ty, sx, sy, _ = _paint_synth_arrow_3ft(b_crops[j], rng, distractor=True)
+            has_any[j] = True
+            tip_x[j], tip_y[j], src_x[j], src_y[j] = tx, ty, sx, sy
+        for k in range(ARROW_BATCH_REAL_HN):
+            j = ARROW_BATCH_CLEAN_NEG + ARROW_BATCH_SYNTH_HN + k
+            gi = int(real_hn_i[k])
+            tx, ty = float(dx_arr[gi]), float(dy_arr[gi])
+            ang_t = math.atan2(ty, tx)
+            best_jx, best_jy = 0.0, 0.0
+            for _ in range(12):
+                a_d = ang_t + float(rng.choice([-1.0, 1.0]) * rng.uniform(0.60, 2.50))
+                r_d = float(rng.uniform(85.0, 195.0))
+                cx_ = float(np.clip(tx + r_d * math.cos(a_d), -175.0, 175.0))
+                cy_ = float(np.clip(ty + r_d * math.sin(a_d), -175.0, 175.0))
+                if math.hypot(cx_, cy_) >= 110.0:
+                    best_jx, best_jy = cx_, cy_
+                    break
+            else:
+                a_fb = ang_t + float(rng.choice([-1.0, 1.0]) * 1.57)
+                best_jx = float(np.clip(145.0 * math.cos(a_fb), -175.0, 175.0))
+                best_jy = float(np.clip(145.0 * math.sin(a_fb), -175.0, 175.0))
+            jx[j], jy[j] = best_jx, best_jy
+            has_any[j] = True
+            tip_x[j], tip_y[j], src_x[j], src_y[j] = tx, ty, 0.0, 0.0
+        for k in range(ARROW_BATCH_SYNTH_POS):
+            j = ARROW_BATCH_NEG + k
+            tx, ty, _, _, m_u8 = _paint_synth_arrow_3ft(b_crops[j], rng, distractor=False)
+            shaft_gt[j, 0] = m_u8
+            y_ldr[j] = 1.0
+            has_any[j] = True
+            tip_x[j], tip_y[j], src_x[j], src_y[j] = tx, ty, 0.0, 0.0
+        sr = ARROW_BATCH_NEG + ARROW_BATCH_SYNTH_POS
+        y_ldr[sr:] = 1.0
+        has_any[sr:] = True
+        tip_x[sr:] = np.nan_to_num(dx_arr[real_p_i], nan=0.0)
+        tip_y[sr:] = np.nan_to_num(dy_arr[real_p_i], nan=0.0)
+        src_x[sr:] = 0.0
+        src_y[sr:] = 0.0
+
+        pack_u8 = np.concatenate([b_crops, shaft_gt], axis=1)
+        ang = np.deg2rad(rng.uniform(-180.0, 180.0, size=B).astype(np.float32))
+        scl = rng.uniform(0.84, 1.18, size=B).astype(np.float32)
+        # Keep real_hn scale >= 0.92 so 382.5/0.92 + 175 = 590.8 ft < 622.5 ft (zero straight-edge padding shortcut!)
+        rhn_s = ARROW_BATCH_CLEAN_NEG + ARROW_BATCH_SYNTH_HN
+        scl[rhn_s : rhn_s + ARROW_BATCH_REAL_HN] = rng.uniform(0.92, 1.18, size=ARROW_BATCH_REAL_HN).astype(np.float32)
         flp = rng.random(B) < 0.5
-        return pack5_u8, y_ldr, b_dx, b_dy, has_shaft_sup, ang, scl, jx, jy, flp
+        return pack_u8, y_ldr, has_any, has_shaft_sup, np.stack([tip_x, src_x], 1), np.stack([tip_y, src_y], 1), ang, scl, jx, jy, flp
 
     import queue
     import threading
@@ -3466,44 +3619,74 @@ def _train_one_arrow_fold(
                 if worker_err:
                     raise worker_err[0]
                 break
-            pack5_u8, y_ldr, b_dx, b_dy, has_shaft_sup, ang, scl, jx, jy, flp = batch
+            pack_u8, y_ldr, has_any, has_shaft_sup, pts_x, pts_y, ang, scl, jx, jy, flp = batch
 
-            warped, tgt_uv = warp_arrow_batch(
-                torch.from_numpy(pack5_u8).to(dev, dtype=torch.float32).mul_(1.0 / 255.0),
+            pack_t = torch.from_numpy(pack_u8).to(dev, dtype=torch.float32).mul_(1.0 / 255.0)
+            # Zero-cheat live InkNet v4 forward pass on the 8 synthetic-painted crops at EXACT unwarped 3.0 ft/px
+            # (416x416, BEFORE warp_arrow_batch) so synthetic & real crops share 100% identical InkNet distribution!
+            if ink_net is not None:
+                with torch.no_grad():
+                    syn_raw = pack_t[syn_idx_t, 0:1]
+                    syn_bin = (syn_raw > (40.0 / 255.0)).float()
+                    syn_ink = (syn_raw > (20.0 / 255.0)).float()
+                    syn_pr = torch.sigmoid(ink_net(syn_bin))[:, : in_ch - 1]
+                    pack_t[syn_idx_t, 1:in_ch] = torch.round(syn_pr * 255.0).mul_(1.0 / 255.0) * syn_ink
+
+            warped, pts_uv = warp_arrow_batch(
+                pack_t,
                 torch.from_numpy(ang).to(dev),
                 torch.from_numpy(scl).to(dev),
                 torch.from_numpy(jx).to(dev),
                 torch.from_numpy(jy).to(dev),
-                torch.from_numpy(b_dx).to(dev),
-                torch.from_numpy(b_dy).to(dev),
+                torch.from_numpy(pts_x).to(dev),
+                torch.from_numpy(pts_y).to(dev),
                 flip_x=torch.from_numpy(flp).to(dev),
             )
-            x4 = warped[:, :4]
-            sh_tgt = F.max_pool2d(warped[:, 4:5], ARROW_HM_STRIDE).squeeze(1) > 0.25
+            x_in = warped[:, :in_ch]
 
-            ldr_log, tip_log, sh_log = arrow(x4)
+            sh_tgt = F.max_pool2d(warped[:, in_ch : in_ch + 1], ARROW_HM_STRIDE).squeeze(1) > 0.25
+            tip_uv, src_uv = pts_uv[:, 0], pts_uv[:, 1]
+
+            ldr_log, tip_log, any_log, sh_log, soff = arrow(x_in)
             y_ldr_t = torch.from_numpy(y_ldr).to(dev)
-            in_box = tgt_uv.abs().amax(dim=-1) < 0.95
-            valid_pos = (y_ldr_t > 0.5) & in_box
-            valid_any = (y_ldr_t < 0.5) | valid_pos
+            has_any_t = torch.from_numpy(has_any).to(dev)
+            tip_in = tip_uv.abs().amax(dim=-1) < 0.95
+            valid_pos = (y_ldr_t > 0.5) & tip_in
+            valid_any_tip = has_any_t & tip_in
+            valid_cls = (y_ldr_t < 0.5) | valid_pos
 
-            gt_hm = torch.zeros_like(tip_log)
-            is_peak = torch.zeros_like(tip_log)
+            gt_own = torch.zeros_like(tip_log)
+            pk_own = torch.zeros_like(tip_log)
             if valid_pos.any():
-                tu = tgt_uv[valid_pos, 0].view(-1, 1, 1)
-                tv = tgt_uv[valid_pos, 1].view(-1, 1, 1)
-                d2 = (hu - tu) ** 2 + (hv - tv) ** 2
-                gt_hm[valid_pos] = torch.exp(-d2 / (2.0 * sigma_uv ** 2))
+                d2 = (hu - tip_uv[valid_pos, 0].view(-1, 1, 1)) ** 2 + (hv - tip_uv[valid_pos, 1].view(-1, 1, 1)) ** 2
+                gt_own[valid_pos] = torch.exp(-d2 / (2.0 * sigma_uv ** 2))
                 flat_p = d2.flatten(1).argmin(dim=1)
                 vp_idx = torch.nonzero(valid_pos, as_tuple=False).squeeze(1)
-                pr_p = flat_p // ARROW_HM_SIZE
-                pc_p = flat_p % ARROW_HM_SIZE
-                gt_hm[vp_idx, pr_p, pc_p] = 1.0
-                is_peak[vp_idx, pr_p, pc_p] = 1.0
+                gt_own[vp_idx, flat_p // ARROW_HM_SIZE, flat_p % ARROW_HM_SIZE] = 1.0
+                pk_own[vp_idx, flat_p // ARROW_HM_SIZE, flat_p % ARROW_HM_SIZE] = 1.0
+            loss_own_tip = centernet_focal_loss(tip_log[valid_cls], gt_own[valid_cls], pk_own[valid_cls])
 
-            loss_focal = centernet_focal_loss(tip_log[valid_any], gt_hm[valid_any], is_peak[valid_any])
-            loss_ldr = F.binary_cross_entropy_with_logits(ldr_log[valid_any], y_ldr_t[valid_any])
-            sh_m = torch.from_numpy(has_shaft_sup).to(dev) & valid_any
+            gt_any = torch.zeros_like(any_log)
+            pk_any = torch.zeros_like(any_log)
+            loss_src = torch.tensor(0.0, device=dev)
+            if valid_any_tip.any():
+                d2a = (hu - tip_uv[valid_any_tip, 0].view(-1, 1, 1)) ** 2 + (hv - tip_uv[valid_any_tip, 1].view(-1, 1, 1)) ** 2
+                gt_any[valid_any_tip] = torch.exp(-d2a / (2.0 * sigma_uv ** 2))
+                fpa = d2a.flatten(1).argmin(dim=1)
+                via = torch.nonzero(valid_any_tip, as_tuple=False).squeeze(1)
+                gt_any[via, fpa // ARROW_HM_SIZE, fpa % ARROW_HM_SIZE] = 1.0
+                pk_any[via, fpa // ARROW_HM_SIZE, fpa % ARROW_HM_SIZE] = 1.0
+                w_off = torch.exp(-d2a / (2.0 * (sigma_uv * 0.75) ** 2))
+                tgt_du = src_uv[valid_any_tip, 0].view(-1, 1, 1) - hu
+                tgt_dv = src_uv[valid_any_tip, 1].view(-1, 1, 1) - hv
+                loss_src = (
+                    (F.smooth_l1_loss(soff[via, 0], tgt_du, beta=0.1, reduction="none")
+                     + F.smooth_l1_loss(soff[via, 1], tgt_dv, beta=0.1, reduction="none")) * w_off
+                ).sum() / w_off.sum().clamp_min(1.0)
+            loss_any_tip = centernet_focal_loss(any_log[valid_cls], gt_any[valid_cls], pk_any[valid_cls])
+
+            loss_ldr = F.binary_cross_entropy_with_logits(ldr_log[valid_cls], y_ldr_t[valid_cls])
+            sh_m = torch.from_numpy(has_shaft_sup).to(dev) & valid_cls
             if sh_m.any():
                 sh_y = sh_tgt[sh_m].float()
                 loss_sh = (F.binary_cross_entropy_with_logits(sh_log[sh_m], sh_y, reduction="none") * (1.0 + 10.0 * sh_y)).mean()
@@ -3511,7 +3694,7 @@ def _train_one_arrow_fold(
                 loss_sh = torch.tensor(0.0, device=dev)
 
             opt.zero_grad(set_to_none=True)
-            (loss_ldr + 0.8 * loss_focal + 0.4 * loss_sh).backward()
+            (loss_ldr + 0.75 * loss_own_tip + 0.50 * loss_any_tip + 1.50 * loss_src + 0.35 * loss_sh).backward()
             torch.nn.utils.clip_grad_norm_(arrow.parameters(), 2.0)
             opt.step()
             sched.step()
@@ -3540,26 +3723,28 @@ def retrain_arrownet(
     arrow_steps: int = DEFAULT_ARROW_STEPS,
     seed: int = DEFAULT_SEED,
 ) -> dict:
-    """Fast standalone retrain of all 4 held-out single-scale `3.0 ft/px` `ArrowNet` folds and nested OOF
-    `(tau_ldr, b_ldr)` calibration, updating `codenet_f0..f3.pt` without retraining `ZoneSpotter` OCR."""
+    """Fast standalone retrain of all 4 held-out source-tracing 7-ch `ArrowNet v4` folds on `InkNet v4`
+    features and nested OOF Platt `(tau_ldr, b_ldr)` calibration, updating `codenet_f0..f3.pt`."""
     t0 = time.perf_counter()
     dev = torch.device(device or find_device.default_device())
     mdir = Path(model_dir or paths.CODENET_MODEL_DIR)
     meta, crops = data_mod.load_or_build_human_dataset(inputs_dir=inputs_dir)
     if meta.empty:
         raise RuntimeError("no human OCR labels found under pipeline/inputs/")
-    crops4 = build_aligned_3ft_crops(crops)
 
+    has_leader_all = meta["has_leader"].to_numpy(dtype=np.int64)
+    keep_m = has_leader_all >= 0
+    meta_l = meta.loc[keep_m].reset_index(drop=True)
     folds_arr = (
-        meta["ocr_fold"].to_numpy(dtype=np.int64)
-        if "ocr_fold" in meta.columns
-        else grid.ocr_fold_of(meta[["wx", "wy"]].to_numpy(dtype=np.float64)).astype(np.int64)
+        meta_l["ocr_fold"].to_numpy(dtype=np.int64)
+        if "ocr_fold" in meta_l.columns
+        else grid.ocr_fold_of(meta_l[["wx", "wy"]].to_numpy(dtype=np.float64)).astype(np.int64)
     )
-    has_leader = meta["has_leader"].to_numpy(dtype=np.int64)
-    dx_arr = meta["dx_ft"].to_numpy(dtype=np.float32)
-    dy_arr = meta["dy_ft"].to_numpy(dtype=np.float32)
+    has_leader = meta_l["has_leader"].to_numpy(dtype=np.int64)
+    dx_arr = meta_l["dx_ft"].to_numpy(dtype=np.float32)
+    dy_arr = meta_l["dy_ft"].to_numpy(dtype=np.float32)
     has_vec = (has_leader == 1) & np.isfinite(dx_arr) & np.isfinite(dy_arr)
-    is_height = meta["is_height"].to_numpy(dtype=bool)
+    is_height = meta_l["is_height"].to_numpy(dtype=bool)
 
     ckpts = []
     for fname in paths.OCR_FOLDS:
@@ -3568,48 +3753,53 @@ def retrain_arrownet(
             raise FileNotFoundError(f"missing {cp}: train ZoneSpotter first")
         ckpts.append(torch.load(cp, map_location="cpu", weights_only=False))
 
-    oof_z, oof_y, vec_errs = [], [], []
+    from sfzmaps.zonereader.codenet import inknet as inknet_mod
+
+    oof_z, oof_y, vec_errs, src_errs = [], [], [], []
     with gpu.gpu_turn(exclusive=True, device=dev):
+        ink_net = inknet_mod.load_inknet(device=dev)
+        raw3 = build_aligned_3ft_crops(crops[keep_m])
+        crops7 = inknet_mod.predict_inknet_crops_6ch(ink_net, raw3, dev)
         for fi, fname in enumerate(paths.OCR_FOLDS):
             rng = np.random.default_rng(seed + fi * 131 + 77)
             torch.manual_seed(seed + fi * 131 + 77)
             is_val = folds_arr == fi
-            arrow = ArrowNet(in_ch=4, width=ARROW_WIDTH).to(dev)
+            arrow = ArrowNet(in_ch=ARROW_IN_CH, width=ARROW_WIDTH).to(dev)
             _train_one_arrow_fold(
-                arrow, crops4, has_leader, has_vec, is_height, dx_arr, dy_arr,
-                ~is_val, dev=dev, steps=arrow_steps, rng=rng,
+                arrow, crops7, has_leader, has_vec, is_height, dx_arr, dy_arr,
+                ~is_val, dev=dev, steps=arrow_steps, rng=rng, ink_net=ink_net,
             )
             arrow.eval()
-            val_idx = np.flatnonzero(is_val & (has_leader >= 0))
-            fz, fxy = _infer_arrow_tta4(arrow, crops4[val_idx], dev)
+            val_idx = np.flatnonzero(is_val)
+            fz, fxy, fsrc = _infer_arrow_tta4(arrow, crops7[val_idx], dev)
             fy = has_leader[val_idx].astype(np.float64)
             for bi, gi in enumerate(val_idx):
                 if has_vec[gi]:
                     vec_errs.append(float(math.hypot(fxy[bi, 0] - float(dx_arr[gi]), fxy[bi, 1] - float(dy_arr[gi]))))
+                    src_errs.append(float(math.hypot(fsrc[bi, 0], fsrc[bi, 1])))
             oof_z.append(fz)
             oof_y.append(fy)
             ckpts[fi]["arrow_state"] = {k: v.cpu() for k, v in arrow.state_dict().items()}
-            ckpts[fi]["arrow_in_ch"] = 4
+            ckpts[fi]["arrow_in_ch"] = ARROW_IN_CH
             ckpts[fi]["arrow_width"] = ARROW_WIDTH
             ckpts[fi]["arrow_arch"] = ARROW_ARCH
 
     unb = meta["source"].isin(["human_leaders", "human_leaders_none", "human_leaders_neg"])
     pi_map = float(np.clip((meta.loc[unb, "has_leader"] == 1).mean() if int(unb.sum()) >= 20 else 0.0571, 1e-4, 1.0 - 1e-4))
-    b_ldr_exact = float(math.log((pi_map / (1.0 - pi_map)) / (ARROW_PI_TRAIN / (1.0 - ARROW_PI_TRAIN))))
 
     all_p, all_y, all_z = [], [], []
     for fi, fname in enumerate(paths.OCR_FOLDS):
         oz = np.concatenate([oof_z[j] for j in range(len(paths.OCR_FOLDS)) if j != fi])
         oy = np.concatenate([oof_y[j] for j in range(len(paths.OCR_FOLDS)) if j != fi])
-        tau_ldr = _fit_binary_temperature(oz, oy, target_prior=ARROW_PI_TRAIN)
+        tau_ldr, b_ldr = _fit_binary_platt(oz, oy, pi_map=pi_map)
         cal = dict(ckpts[fi].get("calibration", DEFAULT_CALIBRATION))
         cal["tau_ldr"] = round(tau_ldr, 4)
-        cal["b_ldr"] = round(b_ldr_exact, 4)
+        cal["b_ldr"] = round(b_ldr, 4)
         ckpts[fi]["calibration"] = cal
         tmp = mdir / f".codenet_{fname}.{os.getpid()}.tmp.pt"
         torch.save(ckpts[fi], tmp)
         os.replace(tmp, mdir / f"codenet_{fname}.pt")
-        all_p.append(_sigmoid(oof_z[fi] / tau_ldr + b_ldr_exact))
+        all_p.append(_sigmoid(oof_z[fi] / tau_ldr + b_ldr))
         all_y.append(oof_y[fi])
         all_z.append(oof_z[fi])
 
@@ -3623,13 +3813,19 @@ def retrain_arrownet(
         if has_pos_and_neg
         else None
     )
+    best_f1 = max(
+        (2.0 * int(((lp >= thr) & (ly == 1)).sum()) / max(2 * int(((lp >= thr) & (ly == 1)).sum()) + int(((lp >= thr) & (ly == 0)).sum()) + int(((lp < thr) & (ly == 1)).sum()), 1))
+        for thr in np.linspace(0.05, 0.95, 91)
+    ) if has_pos_and_neg else None
     ve = np.asarray(vec_errs, dtype=np.float64)
+    se = np.asarray(src_errs, dtype=np.float64)
     metrics = {
         "arrow_arch": ARROW_ARCH,
         "arrow_steps": arrow_steps,
         "pi_map_leader": round(pi_map, 4),
         "pi_train_leader": round(ARROW_PI_TRAIN, 4),
         "leader_oof_auroc": round(auroc, 4) if auroc is not None else None,
+        "leader_best_f1": round(best_f1, 4) if best_f1 is not None else None,
         "leader_cal_f1_at_0.5": round(2.0 * tp / max(2 * tp + fp + fn, 1), 4),
         "leader_cal_precision": round(tp / max(tp + fp, 1), 4),
         "leader_cal_recall": round(tp / max(tp + fn, 1), 4),
@@ -3638,6 +3834,7 @@ def retrain_arrownet(
         "vec_mae_ft": round(float(ve.mean()), 1) if len(ve) else None,
         "vec_p50_ft": round(float(np.median(ve)), 1) if len(ve) else None,
         "vec_within_50ft": round(float((ve <= 50.0).mean()), 4) if len(ve) else None,
+        "src_p50_own_ft": round(float(np.median(se)), 1) if len(se) else None,
         "seconds": round(time.perf_counter() - t0, 1),
     }
     tr_p = mdir / "training.json"
@@ -3646,10 +3843,11 @@ def retrain_arrownet(
         tr_j["arrow_arch"] = ARROW_ARCH
         tr_j["arrow_steps"] = arrow_steps
         cal_o = tr_j.setdefault("calibration_oof", {})
-        cal_o.update({k: metrics[k] for k in ("pi_map_leader", "pi_train_leader", "leader_oof_auroc", "leader_cal_f1_at_0.5", "leader_cal_precision", "leader_cal_recall")})
+        cal_o.update({k: metrics[k] for k in ("pi_map_leader", "pi_train_leader", "leader_oof_auroc", "leader_best_f1", "leader_cal_f1_at_0.5", "leader_cal_precision", "leader_cal_recall")})
         cal_o["arrow_vec_mae_ft"] = metrics["vec_mae_ft"]
         cal_o["arrow_vec_p50_ft"] = metrics["vec_p50_ft"]
         cal_o["arrow_vec_within_50ft"] = metrics["vec_within_50ft"]
+        cal_o["arrow_src_p50_own_ft"] = metrics["src_p50_own_ft"]
         for fi, fname in enumerate(paths.OCR_FOLDS):
             if fname in tr_j.get("folds", {}):
                 tr_j["folds"][fname]["calibration"] = ckpts[fi]["calibration"]
@@ -3665,8 +3863,8 @@ def rescore_arrows(
     model_dir: Path | None = None,
     device: str | None = None,
 ) -> dict:
-    """Re-run ONLY `ArrowNet` 4-way TTA on existing `prints/prints.parquet` + `codenet/scores.npz` for `series`
-    (preserves all OCR codes/probs verbatim, takes ~12s per series on MPS)."""
+    """Re-run ONLY `ArrowNet v4` 4-way TTA (over 6-ch `InkNet v4` crops + sheet-level one-owner-per-tip dedupe)
+    on existing `prints/prints.parquet` + `codenet/scores.npz` for `series`."""
     t0 = time.perf_counter()
     ser = series or paths.SERIES
     dev = torch.device(device or find_device.default_device())
@@ -3688,17 +3886,19 @@ def rescore_arrows(
     from sfzmaps.zonereader.codenet import inknet as inknet_mod
 
     with gpu.gpu_turn(exclusive=True, device=dev), torch.no_grad():
+        ink_net = inknet_mod.load_inknet(device=dev)
         for sh in pd.unique(sh_all):
             idxs = np.flatnonzero(sh_all == sh)
             kept_i = idxs[keep[idxs]]
             if not len(kept_i):
                 continue
-            ink_u8, layers_u8, _, tr = inknet_mod.load_ink_stripped_and_transform(ser, str(sh), device=str(dev))
-            crops8 = np.stack([
-                data_mod.extract_dual_crop(ink_u8, tr, float(xs_all[i]), float(ys_all[i]), size=RAW_SIZE, stripped_u8=layers_u8)
+            ink_u8, _, tr = inknet_mod.load_ink_and_transform(ser, str(sh))
+            crops2 = np.stack([
+                data_mod.extract_dual_crop(ink_u8, tr, float(xs_all[i]), float(ys_all[i]), size=RAW_SIZE)
                 for i in kept_i
             ], axis=0)
-            crops4 = build_aligned_3ft_crops(crops8)
+            raw3 = build_aligned_3ft_crops(crops2)
+            crops7 = inknet_mod.predict_inknet_crops_6ch(ink_net, raw3, dev)
             f_loc = folds_all[kept_i]
             for fi in range(len(paths.OCR_FOLDS)):
                 sub_k = np.flatnonzero(f_loc == fi)
@@ -3707,13 +3907,14 @@ def rescore_arrows(
                 _, arrow_net, cal = models[fi]
                 tau_ldr = max(float(cal.get("tau_ldr", 1.0)), 1e-3)
                 b_ldr = float(cal.get("b_ldr", 0.0))
-                z_b, xy_b = _infer_arrow_tta4(arrow_net, crops4[sub_k], dev)
+                z_b, xy_b, _ = _infer_arrow_tta4(arrow_net, crops7[sub_k], dev)
                 p_cal = _sigmoid(z_b / tau_ldr + b_ldr)
                 for bi, loc_k in enumerate(sub_k):
                     gi = int(kept_i[int(loc_k)])
                     p_ldr[gi] = float(p_cal[bi])
                     aft[gi, 0] = float(xy_b[bi, 0])
                     aft[gi, 1] = float(xy_b[bi, 1])
+            p_ldr[kept_i] = _dedupe_shared_arrow_tips(xs_all[kept_i], ys_all[kept_i], p_ldr[kept_i], aft[kept_i])
 
     sc["p_leader"] = p_ldr
     sc["arrow_ft"] = aft
@@ -3762,7 +3963,7 @@ def train_spotter(
                 if (
                     "arrow_state" in ck_old
                     and ck_old.get("arrow_arch") == ARROW_ARCH
-                    and int(ck_old.get("arrow_in_ch", 4)) == 4
+                    and int(ck_old.get("arrow_in_ch", 0)) == ARROW_IN_CH
                     and int(ck_old.get("arrow_width", ARROW_WIDTH)) == ARROW_WIDTH
                 ):
                     existing_arrows[f] = ck_old["arrow_state"]
@@ -3802,10 +4003,16 @@ def train_spotter(
     ckpts: list[dict] = []
     oof_list: list[dict] = []
     summary: dict[str, dict] = {}
-    crops4_arrow = build_aligned_3ft_crops(crops)
-    arrow_in_ch = 4
+    arrow_in_ch = ARROW_IN_CH
+    keep_ldr_idx = np.flatnonzero(has_leader >= 0)
+    ldr_pos_of = {int(gi): loc for loc, gi in enumerate(keep_ldr_idx)}
+
+    from sfzmaps.zonereader.codenet import inknet as inknet_mod
 
     with gpu.gpu_turn(exclusive=True, device=dev):
+        ink_net = inknet_mod.load_inknet(device=dev)
+        raw3_ldr = build_aligned_3ft_crops(crops[keep_ldr_idx]) if len(keep_ldr_idx) else np.empty((0, ARROW_RAW_SIZE, ARROW_RAW_SIZE), dtype=np.uint8)
+        crops7_arrow = inknet_mod.predict_inknet_crops_6ch(ink_net, raw3_ldr, dev)
         base_state = (
             pretrain_synth_spotter(
                 dev, steps=pretrain_steps, seed=seed,
@@ -4376,14 +4583,15 @@ def train_spotter(
                     bw_arr, bh_arr, ba_arr, zero_d, zero_d, encoded, wt_aud, sib_map_s1,
                 )
 
-            # Train (or reuse) 360-deg equivariant single-scale 3.0 ft/px ArrowNet + synthetic SF leader arrows
+            # Train (or reuse) 360-deg equivariant source-tracing 7-ch ArrowNet v4 on InkNet v4 features
             arrow = ArrowNet(in_ch=arrow_in_ch, width=ARROW_WIDTH).to(dev)
             if fname in existing_arrows:
                 arrow.load_state_dict(existing_arrows[fname])
             else:
                 _train_one_arrow_fold(
-                    arrow, crops4_arrow, has_leader, has_vec, is_height, dx_arr, dy_arr,
-                    is_train, dev=dev, steps=arrow_steps, rng=rng,
+                    arrow, crops7_arrow, has_leader[keep_ldr_idx], has_vec[keep_ldr_idx],
+                    is_height[keep_ldr_idx], dx_arr[keep_ldr_idx], dy_arr[keep_ldr_idx],
+                    is_train[keep_ldr_idx], dev=dev, steps=arrow_steps, rng=rng, ink_net=ink_net,
                 )
 
             # --- Strictly held-out outer-fold OOF evaluation & exact per-threshold calibration collection ---
@@ -4587,7 +4795,8 @@ def train_spotter(
                 # ArrowNet OOF logits using exact 4-way TTA (`0/90/180/270 deg`) matching `spot_series` inference!
                 l_idx = val_idx[has_leader[val_idx] >= 0]
                 if len(l_idx):
-                    fz_a, _ = _infer_arrow_tta4(arrow, crops4_arrow[l_idx], dev)
+                    l_loc = np.array([ldr_pos_of[int(gi)] for gi in l_idx], dtype=np.int64)
+                    fz_a, _, _ = _infer_arrow_tta4(arrow, crops7_arrow[l_loc], dev)
                     oof["ldr_z"].extend(fz_a.tolist())
                     oof["ldr_y"].extend(has_leader[l_idx].astype(float).tolist())
 
@@ -4688,7 +4897,7 @@ def load_spotter_models(model_dir: Path | None = None, device: torch.device | No
                 f"Checkpoint {d / f'codenet_{f}.pt'} has arrow_arch={ck_arrow_arch!r}, expected {ARROW_ARCH!r}; "
                 "retrain ArrowNet with `retrain_arrownet()` or `sfzmaps zonereader codenet-train`"
             )
-        an = ArrowNet(in_ch=int(ck.get("arrow_in_ch", 4)), width=int(ck.get("arrow_width", ARROW_WIDTH))).to(dev)
+        an = ArrowNet(in_ch=int(ck.get("arrow_in_ch", ARROW_IN_CH)), width=int(ck.get("arrow_width", ARROW_WIDTH))).to(dev)
         an.load_state_dict(ck["arrow_state"])
         an.eval()
         cal = dict(DEFAULT_CALIBRATION)
@@ -4987,8 +5196,11 @@ def spot_series(
     rows_pr: list[dict] = []
     rows_sc: list[dict] = []
 
+    from sfzmaps.zonereader.codenet import inknet as inknet_mod
+
     with gpu.gpu_turn(exclusive=True, device=dev):
         models = load_spotter_models(model_dir, dev)
+        ink_net_sh = inknet_mod.load_inknet(device=dev)
         for sh in sheets:
             ink_u8, layers_u8, crop, tr = data_mod.load_ink_stripped_and_transform(s, sh, device=str(dev))
             h_s, w_s = ink_u8.shape
@@ -5080,17 +5292,18 @@ def spot_series(
                 if not any(obb_overlap(st["wx"], st["wy"], st["w_ft"], st["h_ft"], st["angle_deg"], cp["wx"], cp["wy"], cp["w_ft"], cp["h_ft"], cp["angle_deg"])[1] >= 0.25 for cp in canonical_spotted):
                     sheet_spotted.append(st)
 
-            # ArrowNet 4-way TTA on kept candidates (`p_not < 0.50`)
+            # ArrowNet v4 4-way TTA on kept candidates (`p_not < 0.50`) over 6-ch InkNet v4 features
             n_sh = len(sheet_spotted)
             pldr_v = np.zeros(n_sh, dtype=np.float32)
             aft_v = np.zeros((n_sh, 2), dtype=np.float32)
             kept_local = [i for i, d in enumerate(sheet_spotted) if d["p_not"] < labels.NON_CODE_CUTOFF]
             if kept_local:
-                crops8_a = np.stack([
-                    data_mod.extract_dual_crop(ink_u8, tr, sheet_spotted[i]["wx"], sheet_spotted[i]["wy"], size=RAW_SIZE, stripped_u8=layers_u8)
+                crops2_a = np.stack([
+                    data_mod.extract_dual_crop(ink_u8, tr, sheet_spotted[i]["wx"], sheet_spotted[i]["wy"], size=RAW_SIZE)
                     for i in kept_local
                 ], axis=0)
-                crops4_a = build_aligned_3ft_crops(crops8_a)
+                raw3_a = build_aligned_3ft_crops(crops2_a)
+                crops7_a = inknet_mod.predict_inknet_crops_6ch(ink_net_sh, raw3_a, dev)
                 f_local = np.array([sheet_spotted[i]["fold"] for i in kept_local], dtype=np.int64)
                 with torch.no_grad():
                     for fi in range(len(paths.OCR_FOLDS)):
@@ -5100,7 +5313,7 @@ def spot_series(
                         _, arrow_net, cal = models[fi]
                         tau_ldr = max(float(cal.get("tau_ldr", 1.0)), 1e-3)
                         b_ldr = float(cal.get("b_ldr", 0.0))
-                        z_b, xy_b = _infer_arrow_tta4(arrow_net, crops4_a[sub_i], dev)
+                        z_b, xy_b, _ = _infer_arrow_tta4(arrow_net, crops7_a[sub_i], dev)
                         p_cal_batch = _sigmoid(z_b / tau_ldr + b_ldr)
                         for idx_loc, orig_k in enumerate(sub_i):
                             gi_sh = kept_local[int(orig_k)]
@@ -5157,6 +5370,15 @@ def spot_series(
         box_angle_deg=df["box_angle_deg"].to_numpy(dtype=np.float32) if N else None,
         sheets=df["sheet"].astype(str).to_numpy() if N else None,
     )
+    if N:
+        # Enforce sheet-level one-owner-per-tip dedupe strictly AFTER on-sheet filter, NMS dedupe, and canon_for_series!
+        keep_m = labels.keep_print_mask(df, {"p_not": p_not, "top_code": top_code}, s)
+        wx_all = df["x"].to_numpy(dtype=np.float64)
+        wy_all = df["y"].to_numpy(dtype=np.float64)
+        sh_all = df["sheet"].astype(str).to_numpy()
+        for sh_u in pd.unique(sh_all):
+            idx_s = np.flatnonzero(sh_all == sh_u)
+            p_ldr[idx_s] = _dedupe_shared_arrow_tips(wx_all[idx_s], wy_all[idx_s], p_ldr[idx_s], arrow_ft[idx_s], keep=keep_m[idx_s])
 
     by_sheet = {sh: int((df["sheet"] == sh).sum()) for sh in sheets}
     pr_dir = paths.zonereader_dir(s) / "prints"

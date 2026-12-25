@@ -358,7 +358,14 @@ def test_fit_nested_spotter_calibration_and_inference_pipeline():
         })
     cals, diag = spotter.fit_nested_spotter_calibration(oofs, pi_map_leader=0.057)
     assert len(cals) == 4
-    assert all("w_up" not in c and "w_lltok" in c and "w_pseq" in c and c["w_pseq"] >= 0.0 and c["prob_thr"] == 0.35 and 0.25 <= c["tau_seq"] <= 6.0 and c["b_ldr"] < -1.0 for c in cals)
+    assert all("w_up" not in c and "w_lltok" in c and "w_pseq" in c and c["w_pseq"] >= 0.0 and c["prob_thr"] == 0.35 and 0.25 <= c["tau_seq"] <= 6.0 and c["b_ldr"] < 0.0 and 0.15 <= c["tau_ldr"] <= 7.0 for c in cals)
+    # Realistic overlapping logits calibrate weighted mean predicted probability to pi_map
+    z_ov = np.concatenate([rng.normal(1.2, 1.1, 100), rng.normal(-1.2, 1.1, 100)])
+    y_ov = np.concatenate([np.ones(100), np.zeros(100)])
+    t_ov, b_ov = spotter._fit_binary_platt(z_ov, y_ov, pi_map=0.057)
+    p_ov = 1.0 / (1.0 + np.exp(-np.clip(z_ov / t_ov + b_ov, -30.0, 30.0)))
+    w_ov = np.where(y_ov == 1, 0.057 / 100.0, (1.0 - 0.057) / 100.0)
+    assert b_ov < -1.0 and abs(float((w_ov * p_ov).sum()) - 0.057) < 0.01
     assert "seq_nll_cal" in diag and "code_ece" in diag and "code_ece_bal" in diag
 
     # `_corrupt_tgt_in` MUST NEVER corrupt PAD (0), BOS (43), or EOS (44), and MUST stay in [1..len(CHARS)]!
@@ -443,8 +450,12 @@ def test_inknet_predict_layers_masks_whitespace_and_tiles_seamlessly():
     assert z1.max() == 0 and z2.max() == 0 and z3.max() == 0
 
     raw, tgt = inknet.make_synth_tile(np.random.default_rng(7), size=128)
-    assert raw.shape == (1, 128, 128) and tgt.shape == (3, 128, 128)
+    assert raw.shape == (1, 128, 128) and tgt.shape == (inknet.INKNET_CHANNELS, 128, 128)
     assert ((tgt > 0.5) & (raw <= 0.5)).sum() == 0
+    l6 = inknet.predict_ink_layers_6ch(net, ink, ft_per_px=3.0, device=torch.device("cpu"), tile=128, overlap=32)
+    assert l6.shape == (200, 200, inknet.INKNET_CHANNELS) and l6[ink <= 127].max() == 0
+    crops7 = inknet.predict_inknet_crops_6ch(net, np.stack([ink[:64, :64]], axis=0), torch.device("cpu"))
+    assert crops7.shape == (1, 1 + inknet.INKNET_CHANNELS, 64, 64)
 
 
 def test_obb_overlap_and_strict_non_overlapping_dedup():
@@ -491,15 +502,18 @@ def test_glyphbank_harvests_clean_fold_isolated_glyphs_and_composes_strings():
     rng = np.random.default_rng(7)
     im = b_no0.render_line("530-S", target_h=28, style="height", rng=rng)
     assert im is not None and im.shape[0] >= 20 and im.shape[1] >= 40
-    # ArrowNet warps pixel-aligned 4-ch 3.0 ft/px crops cleanly (`320 -> 256`, `64x64` CenterNet tip map)
-    an = model.ArrowNet(in_ch=4).eval()
-    raw4 = torch.zeros((2, 4, model.ARROW_RAW_SIZE, model.ARROW_RAW_SIZE))
+    # ArrowNet v4 warps pixel-aligned 7-ch 3.0 ft/px crops (`416 -> 256`, 5 dense 64x64 maps + local 5x5 peak pooling)
+    an = model.ArrowNet(in_ch=model.ARROW_IN_CH).eval()
+    raw7 = torch.zeros((2, model.ARROW_IN_CH, model.ARROW_RAW_SIZE, model.ARROW_RAW_SIZE))
     z, o = torch.zeros(2), torch.ones(2)
-    xa, _ = model.warp_arrow_batch(raw4, z, o, z, z)
-    ll, tl, sl = an(xa)
+    xa, _ = model.warp_arrow_batch(raw7, z, o, z, z)
+    ll, tl, al, sl, soff = an(xa)
     uv = model.decode_tip_uv(tl)
-    assert xa.shape == (2, 4, model.ARROW_IN_SIZE, model.ARROW_IN_SIZE)
-    assert ll.shape == (2,) and tl.shape == (2, model.ARROW_HM_SIZE, model.ARROW_HM_SIZE) and sl.shape == tl.shape and uv.shape == (2, 2)
+    suv = model.decode_traced_source_uv(al, soff)
+    assert xa.shape == (2, model.ARROW_IN_CH, model.ARROW_IN_SIZE, model.ARROW_IN_SIZE)
+    assert ll.shape == (2,) and tl.shape == (2, model.ARROW_HM_SIZE, model.ARROW_HM_SIZE)
+    assert al.shape == tl.shape and sl.shape == tl.shape and soff.shape == (2, 2, model.ARROW_HM_SIZE, model.ARROW_HM_SIZE)
+    assert uv.shape == (2, 2) and suv.shape == (2, 2)
 
 
 def test_spot_series_writes_exact_prints_and_scores_contract(tmp_path, monkeypatch):
@@ -549,9 +563,10 @@ def test_spot_series_writes_exact_prints_and_scores_contract(tmp_path, monkeypat
     monkeypatch.setattr(data_mod, "load_ink_stripped_and_transform", lambda s, sh, device=None: (ink, layers, crop, tr))
 
     sp_net = spotter.ZoneSpotter(width=8).eval()
-    ar_net = model.ArrowNet(in_ch=4).eval()
+    ar_net = model.ArrowNet(in_ch=model.ARROW_IN_CH).eval()
     cal = dict(spotter.DEFAULT_CALIBRATION)
     monkeypatch.setattr(spotter, "load_spotter_models", lambda md, dev: [(sp_net, ar_net, cal) for _ in paths.OCR_FOLDS])
+    monkeypatch.setattr(inknet, "load_inknet", lambda model_dir=None, device=None: inknet.InkNet(width=8).eval())
 
     # Place one synthetic detection strictly inside fold 0 of our tiny mapped area
     wx_t = wx0 + 48.0

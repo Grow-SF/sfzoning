@@ -1,8 +1,9 @@
 """Shared CodeNet / ZoneSpotter building blocks:
   - Character-level Seq2Seq alphabet (`ATTN_PAD`, `CHARS`, `ATTN_BOS`, `ATTN_EOS`, `ATTN_VOCAB_SIZE`).
   - `ResBlock` backbone block used by `ZoneSpotter`.
-  - Single-scale pixel-aligned `3.0 ft/px` GroupNorm U-Net `ArrowNet` (CenterNet `64x64` spatial tip
-    heatmap + auxiliary shaft mask + peak-aware calibrated binary leader head) plus `warp_arrow_batch`.
+  - Source-tracing single-scale pixel-aligned `3.0 ft/px` GroupNorm U-Net `ArrowNet` (CenterNet `64x64` owner/any tip
+    heatmaps + auxiliary shaft mask + tip-to-source offset field + local `5x5` peak-pooled calibrated `leader_head`)
+    plus `warp_arrow_batch`.
 """
 from __future__ import annotations
 
@@ -18,14 +19,15 @@ RAW_SIZE = 256  # wide crop spans 256 * 5.0 = 1,280 ft (covers 1,170-ft NCDs wit
 CLOSE_FT_PER_PX = 2.5
 WIDE_FT_PER_PX = 5.0
 
-ARROW_RAW_SIZE = 320
+ARROW_RAW_SIZE = 416  # 416 * 3.0 = 1,248 ft (±622.5 ft half-extent) -> unpadded ±175 ft shifts at scale >= 0.92
 ARROW_IN_SIZE = 256
+ARROW_IN_CH = 7       # [raw, code_txt, other_txt, zbd, blk, arr_shaft, arr_tip]
 ARROW_FT_PER_PX = 3.0
 ARROW_HALF_FT = (ARROW_IN_SIZE * 0.5) * ARROW_FT_PER_PX  # 384.0 ft
 ARROW_HM_STRIDE = 4
 ARROW_HM_SIZE = ARROW_IN_SIZE // ARROW_HM_STRIDE         # 64 (12.0 ft/px)
 ARROW_WIDTH = 16
-ARROW_ARCH = "arrowmapnet_v3_3ft_gn"
+ARROW_ARCH = "arrowmapnet_v4_src_6ch_gn"
 
 CANDIDATE_FONTS = (
     # 1960-1975 classic serif zoning fonts (R-5, R-4, C-M, M-2, C-3)
@@ -144,16 +146,33 @@ class _ResBlockGN(nn.Module):
         return F.silu(h + self.skip(x), inplace=True)
 
 
+def _local_peak_weights(logit: torch.Tensor, scale: float = 1.0, radius: int = 2) -> torch.Tensor:
+    """Vectorized `(B, H, W) -> (B, H*W)` softmax strictly inside the `(2*radius+1)x(2*radius+1)` window
+    around each sample's argmax peak (zero background-cell dilution toward `(0, 0)` and zero CPU-GPU sync)."""
+    B, H, W = logit.shape
+    flat_idx = logit.flatten(1).argmax(dim=1)
+    pr = (flat_idx // W).view(B, 1, 1)
+    pc = (flat_idx % W).view(B, 1, 1)
+    rr = torch.arange(H, device=logit.device).view(1, H, 1)
+    cc = torch.arange(W, device=logit.device).view(1, 1, W)
+    in_win = (rr - pr).abs().le(radius) & (cc - pc).abs().le(radius)
+    masked = (logit * scale).masked_fill(~in_win, float("-inf"))
+    return F.softmax(masked.flatten(1), dim=1)
+
+
 class ArrowNet(nn.Module):
-    """360-degree + mirror-equivariant single-scale `3.0 ft/px` (`256x256`, `±384 ft`) GroupNorm U-Net.
+    """360-degree + mirror-equivariant single-scale `3.0 ft/px` (`256x256`, `±384 ft`) GroupNorm U-Net that
+    traces every arrow from its tip back to its source/tail.
 
-    Takes 4 pixel-aligned channels `[raw, InkNet txt, InkNet zbd, InkNet blk]` (+ centered `focus` map)
-    and outputs `(leader_logit, tip_logit [64x64], shaft_logit [64x64])`:
-      - `tip_logit` is trained with CenterNet focal loss (`10.3 ft` median tip precision).
-      - `leader_head` reads tip-attended U-Net decoder features + bottleneck context + peak stats, trained
-        with unbiased binary BCE so exact prior-shift calibration holds."""
+    Takes 7 pixel-aligned channels `[raw, code_txt, other_txt, zbd, blk, arr_shaft, arr_tip]` (+ centered `focus`)
+    and outputs `(leader_logit, tip_logit [64x64], any_tip_logit [64x64], shaft_logit [64x64], source_off [2x64x64])`:
+      - `tip_logit`: CenterNet focal heatmap of the arrow tip belonging to the CENTER label.
+      - `any_tip_logit`: CenterNet focal heatmap of ANY arrow tip (center-owned OR neighbor-owned).
+      - `shaft_logit`: auxiliary mask of the center-owned arrow shaft.
+      - `source_off`: predicted 2D vector `(u_src - u_tip, v_src - v_tip)` tracing each tip back to its source label.
+      - `leader_head`: pools features & traced source strictly within the local `5x5` window around each argmax peak."""
 
-    def __init__(self, in_ch: int = 4, width: int = ARROW_WIDTH):
+    def __init__(self, in_ch: int = ARROW_IN_CH, width: int = ARROW_WIDTH):
         super().__init__()
         self.in_ch = in_ch
         self.width = width
@@ -166,10 +185,13 @@ class ArrowNet(nn.Module):
 
         self.u3 = _ResBlockGN(w * 16, w * 4)  # 32
         self.u2 = _ResBlockGN(w * 8, w * 2)   # 64
-        self.head = nn.Conv2d(w * 2, 2, 1)    # [tip_logit, shaft_logit] at 64x64 (stride 4)
-        nn.init.constant_(self.head.bias, -2.5)
+        # 5 dense channels at 64x64: [tip_logit, any_tip_logit, shaft_logit, src_du, src_dv]
+        self.head = nn.Conv2d(w * 2, 5, 1)
+        nn.init.zeros_(self.head.bias)
+        with torch.no_grad():
+            self.head.bias[:3].fill_(-2.5)
 
-        in_f = (w * 2) + 3 * (w * 8) + 4
+        in_f = 2 * (w * 2) + 3 * (w * 8) + 11
         self.leader_head = nn.Sequential(
             nn.Dropout(0.30),
             nn.Linear(in_f, 128),
@@ -187,14 +209,14 @@ class ArrowNet(nn.Module):
         self.register_buffer("hm_u", h_u.contiguous())
         self.register_buffer("hm_v", h_v.contiguous())
 
-    def forward(self, x4: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        if x4.shape[1] < self.in_ch:
-            pad = torch.zeros((x4.shape[0], self.in_ch - x4.shape[1], x4.shape[2], x4.shape[3]), device=x4.device, dtype=x4.dtype)
-            x4 = torch.cat([x4, pad], dim=1)
-        elif x4.shape[1] > self.in_ch:
-            x4 = x4[:, : self.in_ch]
-        B = x4.shape[0]
-        x = torch.cat([x4, self.focus.expand(B, -1, -1, -1)], dim=1)
+    def forward(self, x_in: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        if x_in.shape[1] < self.in_ch:
+            pad = torch.zeros((x_in.shape[0], self.in_ch - x_in.shape[1], x_in.shape[2], x_in.shape[3]), device=x_in.device, dtype=x_in.dtype)
+            x_in = torch.cat([x_in, pad], dim=1)
+        elif x_in.shape[1] > self.in_ch:
+            x_in = x_in[:, : self.in_ch]
+        B = x_in.shape[0]
+        x = torch.cat([x_in, self.focus.expand(B, -1, -1, -1)], dim=1)
         s0 = self.d0(x)
         s1 = self.d1(F.max_pool2d(s0, 2))
         s2 = self.d2(F.max_pool2d(s1, 2))
@@ -205,43 +227,80 @@ class ArrowNet(nn.Module):
         h = self.u2(torch.cat([F.interpolate(h, size=s2.shape[-2:], mode="nearest"), s2], dim=1))
         out = self.head(h)
         tip_logit = out[:, 0]
-        shaft_logit = out[:, 1]
+        any_tip_logit = out[:, 1]
+        shaft_logit = out[:, 2]
+        source_off = out[:, 3:5]
 
-        att = F.softmax(tip_logit.detach().flatten(1) * 2.0, dim=1)
-        tip_feat = (h.flatten(2) * att.unsqueeze(1)).sum(dim=2)
+        # Local 5x5 peak-window pooling prevents 4,095 background cells from diluting traced source toward (0,0)
+        att_own = _local_peak_weights(tip_logit.detach(), scale=2.0)
+        att_any = _local_peak_weights(any_tip_logit.detach(), scale=2.0)
+        h_flat = h.flatten(2)
+        tip_feat = (h_flat * att_own.unsqueeze(1)).sum(dim=2)
+        any_feat = (h_flat * att_any.unsqueeze(1)).sum(dim=2)
+
+        u_flat = self.hm_u.flatten().unsqueeze(0)
+        v_flat = self.hm_v.flatten().unsqueeze(0)
+        any_u = (u_flat * att_any).sum(dim=1)
+        any_v = (v_flat * att_any).sum(dim=1)
+        src_u = any_u + (source_off[:, 0].flatten(1) * att_any).sum(dim=1)
+        src_v = any_v + (source_off[:, 1].flatten(1) * att_any).sum(dim=1)
+        src_dist = torch.sqrt(src_u * src_u + src_v * src_v + 1e-6)
+        tip_dist = torch.sqrt(any_u * any_u + any_v * any_v + 1e-6)
+
+        own_u = (u_flat * att_own).sum(dim=1) + (source_off[:, 0].flatten(1) * att_own).sum(dim=1)
+        own_v = (v_flat * att_own).sum(dim=1) + (source_off[:, 1].flatten(1) * att_own).sum(dim=1)
+        own_src_dist = torch.sqrt(own_u * own_u + own_v * own_v + 1e-6)
+
+        tip_max = tip_logit.flatten(1).amax(dim=1)
+        any_max = any_tip_logit.flatten(1).amax(dim=1)
+        sh_ctr = shaft_logit[:, 24:40, 24:40].flatten(1).amax(dim=1)
         stats = torch.stack([
-            tip_logit.flatten(1).amax(dim=1),
+            tip_max,
             tip_logit.flatten(1).mean(dim=1),
+            any_max,
+            tip_max - any_max,
             shaft_logit.flatten(1).amax(dim=1),
             shaft_logit.flatten(1).mean(dim=1),
+            sh_ctr,
+            src_dist,
+            own_src_dist,
+            tip_dist,
+            src_dist - tip_dist,
         ], dim=1)
         feat = torch.cat([
             tip_feat,
+            any_feat,
             b.mean(dim=(2, 3)),
             b.amax(dim=(2, 3)),
             b[:, :, 5:11, 5:11].mean(dim=(2, 3)),
             stats,
         ], dim=1)
         leader_logit = self.leader_head(feat).squeeze(-1)
-        return leader_logit, tip_logit, shaft_logit
+        return leader_logit, tip_logit, any_tip_logit, shaft_logit, source_off
 
 
 def decode_tip_uv(tip_logit: torch.Tensor) -> torch.Tensor:
     """Local `5x5` (`±24 ft`) soft-argmax refinement around the argmax peak of `tip_logit`."""
-    B, H, W = tip_logit.shape
-    flat_idx = tip_logit.flatten(1).argmax(dim=1)
-    pr_l = (flat_idx // W).tolist()
-    pc_l = (flat_idx % W).tolist()
-    out = torch.empty((B, 2), device=tip_logit.device, dtype=tip_logit.dtype)
-    hl_r = torch.linspace(-1.0 + 1.0 / H, 1.0 - 1.0 / H, H, device=tip_logit.device)
-    hl_c = torch.linspace(-1.0 + 1.0 / W, 1.0 - 1.0 / W, W, device=tip_logit.device)
-    for i in range(B):
-        r0, r1 = max(0, pr_l[i] - 2), min(H, pr_l[i] + 3)
-        c0, c1 = max(0, pc_l[i] - 2), min(W, pc_l[i] + 3)
-        w = F.softmax(tip_logit[i, r0:r1, c0:c1].reshape(-1), dim=0).view(r1 - r0, c1 - c0)
-        out[i, 0] = (w * hl_c[c0:c1][None, :]).sum()
-        out[i, 1] = (w * (-hl_r[r0:r1])[:, None]).sum()
-    return out
+    _, H, W = tip_logit.shape
+    att = _local_peak_weights(tip_logit, scale=1.0)
+    hl_r = torch.linspace(-1.0 + 1.0 / H, 1.0 - 1.0 / H, H, device=tip_logit.device, dtype=tip_logit.dtype)
+    hl_c = torch.linspace(-1.0 + 1.0 / W, 1.0 - 1.0 / W, W, device=tip_logit.device, dtype=tip_logit.dtype)
+    h_v, h_u = torch.meshgrid(-hl_r, hl_c, indexing="ij")
+    u = (att * h_u.flatten().unsqueeze(0)).sum(dim=1)
+    v = (att * h_v.flatten().unsqueeze(0)).sum(dim=1)
+    return torch.stack([u, v], dim=-1)
+
+
+def decode_traced_source_uv(any_tip_logit: torch.Tensor, source_off: torch.Tensor) -> torch.Tensor:
+    """Follow the detected arrow tip (`any_tip_logit` local `5x5` peak) back to its traced source `(u_src, v_src)`."""
+    _, H, W = any_tip_logit.shape
+    att = _local_peak_weights(any_tip_logit, scale=2.0)
+    hl_r = torch.linspace(-1.0 + 1.0 / H, 1.0 - 1.0 / H, H, device=any_tip_logit.device, dtype=any_tip_logit.dtype)
+    hl_c = torch.linspace(-1.0 + 1.0 / W, 1.0 - 1.0 / W, W, device=any_tip_logit.device, dtype=any_tip_logit.dtype)
+    h_v, h_u = torch.meshgrid(-hl_r, hl_c, indexing="ij")
+    su = (att * (h_u.flatten().unsqueeze(0) + source_off[:, 0].flatten(1))).sum(dim=1)
+    sv = (att * (h_v.flatten().unsqueeze(0) + source_off[:, 1].flatten(1))).sum(dim=1)
+    return torch.stack([su, sv], dim=-1)
 
 
 def centernet_focal_loss(tip_logit: torch.Tensor, gt_hm: torch.Tensor, is_peak: torch.Tensor) -> torch.Tensor:
@@ -253,13 +312,12 @@ def centernet_focal_loss(tip_logit: torch.Tensor, gt_hm: torch.Tensor, is_peak: 
     return (pos_loss.sum() + neg_loss.sum()) / is_peak.sum().clamp_min(1.0)
 
 
-def build_aligned_3ft_crops(crops8: np.ndarray) -> np.ndarray:
-    """Convert `(N, 8, 256, 256)` dual-scale cache into ONE pixel-aligned `(N, 4, 320, 320)` array at exact `3.0 ft/px`
-    (`[raw, txt, zbd, blk]`), mapping both close (`2.5 ft/px`) and wide (`5.0 ft/px`) centers directly onto pixel
-    center `159.5` with zero half-pixel shift or seam jump."""
-    N, C, S, _ = crops8.shape
-    n_ch = min(4, C // 2)
-    out = np.zeros((N, 4, ARROW_RAW_SIZE, ARROW_RAW_SIZE), dtype=np.uint8)
+def build_aligned_3ft_crops(crops_dual: np.ndarray) -> np.ndarray:
+    """Convert `(N, C, 256, 256)` dual-scale raw cache (`ch0=close 2.5 ft/px`, `ch1=wide 5.0 ft/px`) into ONE
+    pixel-aligned `(N, 416, 416)` `uint8` raw array at exact `3.0 ft/px`, mapping both close and wide centers
+    directly onto pixel center `207.5` with zero half-pixel shift or seam jump."""
+    N, _, S, _ = crops_dual.shape
+    out = np.zeros((N, ARROW_RAW_SIZE, ARROW_RAW_SIZE), dtype=np.uint8)
     s_center = (S - 1) * 0.5
     d_center = (ARROW_RAW_SIZE - 1) * 0.5
     # Exact center-aligned affine maps: `dst = scale * (src - s_center) + d_center`.
@@ -271,20 +329,18 @@ def build_aligned_3ft_crops(crops8: np.ndarray) -> np.ndarray:
     half_valid = int(math.floor(((S - 2) * 0.5) * sc))
     c0 = max(0, min(ARROW_RAW_SIZE, int(math.ceil(d_center - half_valid))))
     c1 = max(c0, min(ARROW_RAW_SIZE, int(math.floor(d_center + half_valid)) + 1))
-    for ch in range(n_ch):
-        ch_c, ch_w = ch * 2, ch * 2 + 1
-        for i in range(N):
-            wide_3 = cv2.warpAffine(
-                crops8[i, ch_w], M_wide, (ARROW_RAW_SIZE, ARROW_RAW_SIZE),
+    for i in range(N):
+        wide_3 = cv2.warpAffine(
+            crops_dual[i, 1], M_wide, (ARROW_RAW_SIZE, ARROW_RAW_SIZE),
+            flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0,
+        )
+        if c1 > c0:
+            close_3 = cv2.warpAffine(
+                crops_dual[i, 0], M_close, (ARROW_RAW_SIZE, ARROW_RAW_SIZE),
                 flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0,
             )
-            if c1 > c0:
-                close_3 = cv2.warpAffine(
-                    crops8[i, ch_c], M_close, (ARROW_RAW_SIZE, ARROW_RAW_SIZE),
-                    flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0,
-                )
-                wide_3[c0:c1, c0:c1] = close_3[c0:c1, c0:c1]
-            out[i, ch] = wide_3
+            wide_3[c0:c1, c0:c1] = close_3[c0:c1, c0:c1]
+        out[i] = wide_3
     return out
 
 
@@ -318,8 +374,13 @@ def warp_arrow_batch(
     out = F.grid_sample(raw, grid_s, mode="bilinear", padding_mode="zeros", align_corners=True)
     uv = None
     if dx_ft is not None and dy_ft is not None:
-        rx_v, ry_v = dx_ft - jx_ft, dy_ft - jy_ft
-        dx_p = scales * (rx_v * cos_t - ry_v * sin_t) * fx
-        dy_p = scales * (rx_v * sin_t + ry_v * cos_t)
+        if dx_ft.ndim == 2:
+            rx_v, ry_v = dx_ft - jx_ft.unsqueeze(1), dy_ft - jy_ft.unsqueeze(1)
+            dx_p = scales.unsqueeze(1) * (rx_v * cos_t.unsqueeze(1) - ry_v * sin_t.unsqueeze(1)) * fx.unsqueeze(1)
+            dy_p = scales.unsqueeze(1) * (rx_v * sin_t.unsqueeze(1) + ry_v * cos_t.unsqueeze(1))
+        else:
+            rx_v, ry_v = dx_ft - jx_ft, dy_ft - jy_ft
+            dx_p = scales * (rx_v * cos_t - ry_v * sin_t) * fx
+            dy_p = scales * (rx_v * sin_t + ry_v * cos_t)
         uv = torch.stack([dx_p / ARROW_HALF_FT, dy_p / ARROW_HALF_FT], dim=-1)
     return out, uv
