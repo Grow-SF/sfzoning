@@ -708,8 +708,12 @@ def train_inknet(
             ink_m = (x > 0.5).float()
             cross_blk = (y[:, 0:1] > 0.5).float() * (y[:, 2:3] > 0.5).float()
             cross_zbd = (y[:, 0:1] > 0.5).float() * (y[:, 1:2] > 0.5).float()
-            # Upweight text×block (4x) and text×zoning_border (6x) overlap pixels so BOTH channels stay 1.0!
-            w_pix = ink_m * (1.0 + 3.0 * cross_blk + 5.0 * cross_zbd)
+            # Symmetric neighborhood weighting around text×line crossings (both positive overlap pixels AND
+            # immediately adjacent non-overlap strokes get the same weight, keeping the Bayes threshold at 0.5
+            # so bold letters like `R` touching a border don't pick up false-positive `zbd` spurs!)
+            near_blk = F.max_pool2d(cross_blk, kernel_size=7, stride=1, padding=3)
+            near_zbd = F.max_pool2d(cross_zbd, kernel_size=9, stride=1, padding=4)
+            w_pix = ink_m * (1.0 + 2.0 * near_blk + 3.0 * near_zbd)
             bce = F.binary_cross_entropy_with_logits(logits, y, reduction="none")
             loss_bce = (bce * w_pix).sum() / w_pix.sum().clamp_min(1.0) / 3.0
             # Soft Dice loss strictly over ink pixels sharpens probabilities to crisp 0/1 (eliminating gray wall halos!)
