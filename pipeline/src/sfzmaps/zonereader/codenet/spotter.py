@@ -51,6 +51,13 @@ from sfzmaps.zonereader.codenet.infer import (
     marginalize_and_score_beam,
 )
 from sfzmaps.zonereader.codenet.model import (
+    ARROW_ARCH,
+    ARROW_FT_PER_PX,
+    ARROW_HALF_FT,
+    ARROW_HM_SIZE,
+    ARROW_HM_STRIDE,
+    ARROW_RAW_SIZE,
+    ARROW_WIDTH,
     ATTN_BOS,
     ATTN_EOS,
     ATTN_PAD,
@@ -64,10 +71,12 @@ from sfzmaps.zonereader.codenet.model import (
     RAW_SIZE,
     ResBlock,
     WIDE_FT_PER_PX,
-    WIDE_HALF_FT,
+    build_aligned_3ft_crops,
+    centernet_focal_loss,
+    decode_tip_uv,
     decode_tokens,
     encode_text,
-    warp_batch,
+    warp_arrow_batch,
 )
 
 log = logging.getLogger(__name__)
@@ -92,12 +101,14 @@ ROI_W = 256
 DEFAULT_WIDTH = 24
 DEFAULT_PRETRAIN_STEPS = 1200                       # ceiling (early-stopped on synth val)
 DEFAULT_STEPS = 1200                                # ceiling per fold (cosine + EMA + patience early stop)
-DEFAULT_ARROW_STEPS = 700
+DEFAULT_ARROW_STEPS = 750
 DEFAULT_SEED = 42
 SPOTTER_SYNTH_VERSION = 12
 SYNTH_BASE_PATH = paths.ZONEREADER_DIR / "zonespotter_synth_base.pt"
-ARROW_BATCH_POS = 8
-ARROW_BATCH_NEG = 40
+ARROW_BATCH_REAL_POS = 5
+ARROW_BATCH_SYNTH_POS = 3
+ARROW_BATCH_POS = ARROW_BATCH_REAL_POS + ARROW_BATCH_SYNTH_POS
+ARROW_BATCH_NEG = 24
 ARROW_PI_TRAIN = ARROW_BATCH_POS / float(ARROW_BATCH_POS + ARROW_BATCH_NEG)
 
 DEFAULT_CALIBRATION: dict[str, float] = {
@@ -3180,6 +3191,547 @@ def _split_sha256(
     return h.hexdigest()[:16]
 
 
+def _paint_synth_arrow_3ft(
+    crop4: np.ndarray,
+    rng: np.random.Generator,
+    *,
+    distractor: bool = False,
+) -> tuple[float, float, np.ndarray]:
+    """Paint one realistic SF leader arrow onto a pixel-aligned `(4, ARROW_RAW_SIZE, ARROW_RAW_SIZE)` `3.0 ft/px`
+    crop `[raw, txt, zbd, blk]` in-place, returning `(tx_ft, ty_ft, arrow_mask_u8)`.
+
+    Biases 60% of positive arrows to cross a real `zbd` wall into a pocket beyond it (matching real SF maps like
+    `NC-1 -> 5425`), and covers dot (`●`), filled triangle (`▶`), and open V (`>`) tips on straight, Bezier, and
+    elbow shafts. When `distractor=True`, stamps an off-center neighbor arrow to enforce center-label attachment."""
+    _, H, W = crop4.shape
+    half = (W - 1) * 0.5
+    ang0 = float(rng.uniform(0.0, 2.0 * math.pi))
+    if distractor:
+        r_off = float(rng.uniform(165.0, 360.0))
+        sx, sy = r_off * math.cos(ang0), r_off * math.sin(ang0)
+        dir_a = ang0 + float(rng.uniform(-1.1, 1.1))
+        seg_l = float(rng.uniform(65.0, 190.0))
+        tx, ty = sx + seg_l * math.cos(dir_a), sy + seg_l * math.sin(dir_a)
+    else:
+        chosen_wall = False
+        if rng.random() < 0.60:
+            z_sub = crop4[2, ::4, ::4] > 140
+            if z_sub.any():
+                zy, zx = np.nonzero(z_sub)
+                wx_z = (zx * 4.0 - half) * ARROW_FT_PER_PX
+                wy_z = (half - zy * 4.0) * ARROW_FT_PER_PX
+                rr_z = np.hypot(wx_z, wy_z)
+                ok = (rr_z >= 45.0) & (rr_z <= 220.0)
+                if ok.any():
+                    k = int(rng.integers(int(ok.sum())))
+                    w_x, w_y = float(wx_z[ok][k]), float(wy_z[ok][k])
+                    ang0 = math.atan2(w_y, w_x)
+                    r_w = max(math.hypot(w_x, w_y), 1.0)
+                    r_s = float(rng.uniform(22.0, min(85.0, max(26.0, r_w - 18.0))))
+                    sx, sy = r_s * math.cos(ang0), r_s * math.sin(ang0)
+                    r_t = min(335.0, r_w + float(rng.uniform(28.0, 95.0)))
+                    ang_t = ang0 + float(rng.uniform(-0.35, 0.35))
+                    tx, ty = r_t * math.cos(ang_t), r_t * math.sin(ang_t)
+                    chosen_wall = True
+        if not chosen_wall:
+            r_s = float(rng.uniform(25.0, 95.0))
+            sx, sy = r_s * math.cos(ang0), r_s * math.sin(ang0)
+            r_t = float(rng.uniform(max(r_s + 42.0, 72.0), 335.0))
+            ang_t = ang0 + float(rng.uniform(-0.65, 0.65))
+            tx, ty = r_t * math.cos(ang_t), r_t * math.sin(ang_t)
+
+    dx, dy = tx - sx, ty - sy
+    chord = max(math.hypot(dx, dy), 1e-3)
+    ux, uy = dx / chord, dy / chord
+    nx, ny = -uy, ux
+
+    u_shape = float(rng.random())
+    if u_shape < 0.35:
+        pts_w = np.array([[sx, sy], [tx, ty]], dtype=np.float64)
+        tan_x, tan_y = ux, uy
+    elif u_shape < 0.85:
+        bend = float(rng.choice([-1.0, 1.0]) * rng.uniform(14.0, min(90.0, 0.70 * chord)))
+        t_mid = float(rng.uniform(0.30, 0.70))
+        mx, my = sx + t_mid * dx + bend * nx, sy + t_mid * dy + bend * ny
+        ts = np.linspace(0.0, 1.0, 20, dtype=np.float64)[:, None]
+        pts_w = ((1.0 - ts) ** 2) * np.array([sx, sy]) + 2.0 * (1.0 - ts) * ts * np.array([mx, my]) + (ts ** 2) * np.array([tx, ty])
+        tv_x, tv_y = tx - mx, ty - my
+        tv_n = max(math.hypot(tv_x, tv_y), 1e-3)
+        tan_x, tan_y = tv_x / tv_n, tv_y / tv_n
+    else:
+        bend = float(rng.choice([-1.0, 1.0]) * rng.uniform(18.0, min(75.0, 0.55 * chord)))
+        t_mid = float(rng.uniform(0.35, 0.70))
+        mx, my = sx + t_mid * dx + bend * nx, sy + t_mid * dy + bend * ny
+        pts_w = np.array([[sx, sy], [mx, my], [tx, ty]], dtype=np.float64)
+        tv_x, tv_y = tx - mx, ty - my
+        tv_n = max(math.hypot(tv_x, tv_y), 1e-3)
+        tan_x, tan_y = tv_x / tv_n, tv_y / tv_n
+
+    tn_x, tn_y = -tan_y, tan_x
+    shaft_ft = float(rng.uniform(4.0, 10.5))
+    u_tip = float(rng.random())
+    tip_kind = "dot" if u_tip < 0.55 else ("tri" if u_tip < 0.85 else "v")
+    dot_r_ft = float(rng.uniform(8.0, 16.0))
+    head_l_ft = float(rng.uniform(18.0, 34.0))
+    head_w_ft = float(rng.uniform(7.5, 13.5))
+    ink_val = int(rng.integers(175, 256))
+
+    shaft_m = np.zeros((H, W), dtype=np.uint8)
+    tip_m = np.zeros((H, W), dtype=np.uint8)
+    px_pts = np.stack([half + pts_w[:, 0] / ARROW_FT_PER_PX, half - pts_w[:, 1] / ARROW_FT_PER_PX], axis=-1)
+    thick_px = max(1, int(round(shaft_ft / ARROW_FT_PER_PX)))
+    ltype = cv2.LINE_8 if rng.random() < 0.45 else cv2.LINE_AA
+    cv2.polylines(shaft_m, [np.rint(px_pts).astype(np.int32)], False, ink_val, thickness=thick_px, lineType=ltype)
+
+    tc = int(round(half + tx / ARROW_FT_PER_PX))
+    tr = int(round(half - ty / ARROW_FT_PER_PX))
+    if tip_kind == "dot":
+        cv2.circle(tip_m, (tc, tr), max(2, int(round(dot_r_ft / ARROW_FT_PER_PX))), ink_val, thickness=-1, lineType=ltype)
+    elif tip_kind == "tri":
+        b1 = (tx - head_l_ft * tan_x + head_w_ft * tn_x, ty - head_l_ft * tan_y + head_w_ft * tn_y)
+        b2 = (tx - head_l_ft * tan_x - head_w_ft * tn_x, ty - head_l_ft * tan_y - head_w_ft * tn_y)
+        tri = np.array([
+            [half + tx / ARROW_FT_PER_PX, half - ty / ARROW_FT_PER_PX],
+            [half + b1[0] / ARROW_FT_PER_PX, half - b1[1] / ARROW_FT_PER_PX],
+            [half + b2[0] / ARROW_FT_PER_PX, half - b2[1] / ARROW_FT_PER_PX],
+        ], dtype=np.float64)
+        cv2.fillConvexPoly(tip_m, np.rint(tri).astype(np.int32), ink_val, lineType=ltype)
+    else:
+        b1 = (tx - head_l_ft * tan_x + head_w_ft * tn_x, ty - head_l_ft * tan_y + head_w_ft * tn_y)
+        b2 = (tx - head_l_ft * tan_x - head_w_ft * tn_x, ty - head_l_ft * tan_y - head_w_ft * tn_y)
+        cv2.line(tip_m, (tc, tr), (int(round(half + b1[0] / ARROW_FT_PER_PX)), int(round(half - b1[1] / ARROW_FT_PER_PX))), ink_val, thickness=thick_px, lineType=ltype)
+        cv2.line(tip_m, (tc, tr), (int(round(half + b2[0] / ARROW_FT_PER_PX)), int(round(half - b2[1] / ARROW_FT_PER_PX))), ink_val, thickness=thick_px, lineType=ltype)
+
+    full_m = np.maximum(shaft_m, tip_m)
+    if rng.random() < 0.35:
+        full_m = cv2.GaussianBlur(full_m, (3, 3), sigmaX=float(rng.uniform(0.3, 0.7)))
+    u_txt = float(rng.uniform(0.55, 1.0))
+    u_blk = float(rng.uniform(0.15, 0.55)) if rng.random() < 0.45 else 0.0
+    crop4[0] = np.maximum(crop4[0], full_m)
+    crop4[1] = np.maximum(crop4[1], np.rint(full_m.astype(np.float32) * u_txt).astype(np.uint8))
+    if u_blk > 0.0:
+        crop4[3] = np.maximum(crop4[3], np.rint(shaft_m.astype(np.float32) * u_blk).astype(np.uint8))
+    return float(tx), float(ty), full_m
+
+
+@torch.no_grad()
+def _infer_arrow_tta4(
+    arrow_net: ArrowNet,
+    crops4_u8: np.ndarray,
+    dev: torch.device,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Run exact 4-way (`0/90/180/270 deg`) TTA over `(N, 4, ARROW_RAW_SIZE, ARROW_RAW_SIZE)` uint8 crops,
+    returning `(mean_leader_logits [N], tip_ft [N, 2])`."""
+    N = len(crops4_u8)
+    if N == 0:
+        return np.empty(0, dtype=np.float64), np.empty((0, 2), dtype=np.float64)
+    z_out = np.empty(N, dtype=np.float64)
+    xy_out = np.empty((N, 2), dtype=np.float64)
+    for s_i in range(0, N, 32):
+        sl = slice(s_i, min(s_i + 32, N))
+        B_v = sl.stop - sl.start
+        raw_t = torch.from_numpy(crops4_u8[sl]).to(dev, dtype=torch.float32).mul_(1.0 / 255.0)
+        z0, s1 = torch.zeros(B_v, device=dev), torch.ones(B_v, device=dev)
+        hm_acc = torch.zeros((B_v, ARROW_HM_SIZE, ARROW_HM_SIZE), device=dev)
+        l_acc = np.zeros(B_v, dtype=np.float64)
+        for k_rot in range(4):
+            kr = math.radians(k_rot * 90.0)
+            xv, _ = warp_arrow_batch(raw_t, torch.full((B_v,), kr, device=dev), s1, z0, z0)
+            ll, tl, _ = arrow_net(xv)
+            l_acc += ll.cpu().numpy().astype(np.float64)
+            hm_acc += torch.rot90(tl, k=-k_rot, dims=(1, 2))
+        z_out[sl] = l_acc / 4.0
+        uv_m = decode_tip_uv(hm_acc / 4.0).cpu().numpy().astype(np.float64)
+        xy_out[sl] = uv_m * ARROW_HALF_FT
+    return z_out, xy_out
+
+
+def _train_one_arrow_fold(
+    arrow: ArrowNet,
+    crops4: np.ndarray,
+    has_leader: np.ndarray,
+    has_vec: np.ndarray,
+    is_height: np.ndarray,
+    dx_arr: np.ndarray,
+    dy_arr: np.ndarray,
+    is_train: np.ndarray,
+    *,
+    dev: torch.device,
+    steps: int,
+    rng: np.random.Generator,
+) -> None:
+    """Train one 360-deg equivariant single-scale `3.0 ft/px` `ArrowNet` fold with CenterNet focal tip loss,
+    auxiliary synthetic shaft mask, peak-aware binary `leader_head`, and EMA weights."""
+    pool_neg = np.flatnonzero(is_train & (has_leader == 0))
+    pool_neg_h = np.flatnonzero(is_train & (has_leader == 0) & is_height)
+    pool_neg_z = np.flatnonzero(is_train & (has_leader == 0) & ~is_height)
+    pool_pos = np.flatnonzero(is_train & has_vec)
+    if not (len(pool_neg) and len(pool_pos)):
+        return
+    # Match the height-map rate between negative and positive minibatches so `leader_head` cannot
+    # exploit a height-map prior shortcut when real positive arrows come primarily from zoning maps.
+    p_neg_h = len(pool_neg_h) / len(pool_neg)
+    p_real_h = float(is_height[pool_pos].mean())
+    p_syn_h = float(np.clip(
+        (p_neg_h * (ARROW_BATCH_REAL_POS + ARROW_BATCH_SYNTH_POS) - p_real_h * ARROW_BATCH_REAL_POS)
+        / max(ARROW_BATCH_SYNTH_POS, 1),
+        0.0, 1.0,
+    )) if (len(pool_neg_h) and len(pool_neg_z)) else p_neg_h
+    ema_state = {k: v.detach().clone() for k, v in arrow.state_dict().items()}
+    opt = torch.optim.AdamW(arrow.parameters(), lr=1.5e-3, weight_decay=3e-4)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(steps, 1), eta_min=3e-5)
+    hu, hv = arrow.hm_u.unsqueeze(0), arrow.hm_v.unsqueeze(0)
+    sigma_uv = 22.0 / ARROW_HALF_FT
+    arrow.train()
+
+    def _make_batch() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        neg_idx = rng.choice(pool_neg, size=ARROW_BATCH_NEG, replace=True)
+        if len(pool_neg_h) and len(pool_neg_z):
+            n_syn_h = int((rng.random(ARROW_BATCH_SYNTH_POS) < p_syn_h).sum())
+            syn_parts = []
+            if n_syn_h:
+                syn_parts.append(rng.choice(pool_neg_h, size=n_syn_h, replace=True))
+            if ARROW_BATCH_SYNTH_POS - n_syn_h:
+                syn_parts.append(rng.choice(pool_neg_z, size=ARROW_BATCH_SYNTH_POS - n_syn_h, replace=True))
+            syn_bg = np.concatenate(syn_parts)
+        else:
+            syn_bg = rng.choice(pool_neg, size=ARROW_BATCH_SYNTH_POS, replace=True)
+        real_p = rng.choice(pool_pos, size=ARROW_BATCH_REAL_POS, replace=True)
+
+        b_crops = np.concatenate([crops4[neg_idx], crops4[syn_bg], crops4[real_p]], axis=0).copy()
+        B = len(b_crops)
+        shaft_gt = np.zeros((B, 1, crops4.shape[2], crops4.shape[3]), dtype=np.uint8)
+        has_shaft_sup = np.zeros(B, dtype=bool)
+        has_shaft_sup[: ARROW_BATCH_NEG + ARROW_BATCH_SYNTH_POS] = True
+        y_ldr = np.zeros(B, dtype=np.float32)
+        b_dx = np.zeros(B, dtype=np.float32)
+        b_dy = np.zeros(B, dtype=np.float32)
+
+        for j in range(ARROW_BATCH_NEG):
+            if rng.random() < 0.25:
+                _paint_synth_arrow_3ft(b_crops[j], rng, distractor=True)
+        for k in range(ARROW_BATCH_SYNTH_POS):
+            j = ARROW_BATCH_NEG + k
+            tx, ty, m_u8 = _paint_synth_arrow_3ft(b_crops[j], rng, distractor=False)
+            shaft_gt[j, 0] = m_u8
+            y_ldr[j] = 1.0
+            b_dx[j], b_dy[j] = tx, ty
+        sr = ARROW_BATCH_NEG + ARROW_BATCH_SYNTH_POS
+        y_ldr[sr:] = 1.0
+        b_dx[sr:] = np.nan_to_num(dx_arr[real_p], nan=0.0)
+        b_dy[sr:] = np.nan_to_num(dy_arr[real_p], nan=0.0)
+        pack5_u8 = np.concatenate([b_crops, shaft_gt], axis=1)
+        ang = np.deg2rad(rng.uniform(-180.0, 180.0, size=B).astype(np.float32))
+        scl = rng.uniform(0.84, 1.18, size=B).astype(np.float32)
+        jx = rng.uniform(-18.0, 18.0, size=B).astype(np.float32)
+        jy = rng.uniform(-18.0, 18.0, size=B).astype(np.float32)
+        flp = rng.random(B) < 0.5
+        return pack5_u8, y_ldr, b_dx, b_dy, has_shaft_sup, ang, scl, jx, jy, flp
+
+    import queue
+    import threading
+
+    q: queue.Queue = queue.Queue(maxsize=2)
+    stop_ev = threading.Event()
+    worker_err: list[BaseException] = []
+
+    def _producer() -> None:
+        try:
+            for _ in range(steps):
+                if stop_ev.is_set():
+                    break
+                item = _make_batch()
+                while not stop_ev.is_set():
+                    try:
+                        q.put(item, timeout=0.1)
+                        break
+                    except queue.Full:
+                        continue
+        except BaseException as exc:  # pragma: no cover
+            worker_err.append(exc)
+        finally:
+            while not stop_ev.is_set():
+                try:
+                    q.put(None, timeout=0.1)
+                    break
+                except queue.Full:
+                    continue
+
+    prod_th = threading.Thread(target=_producer, daemon=True)
+    prod_th.start()
+    try:
+        for step in range(steps):
+            batch = q.get()
+            if batch is None:
+                if worker_err:
+                    raise worker_err[0]
+                break
+            pack5_u8, y_ldr, b_dx, b_dy, has_shaft_sup, ang, scl, jx, jy, flp = batch
+
+            warped, tgt_uv = warp_arrow_batch(
+                torch.from_numpy(pack5_u8).to(dev, dtype=torch.float32).mul_(1.0 / 255.0),
+                torch.from_numpy(ang).to(dev),
+                torch.from_numpy(scl).to(dev),
+                torch.from_numpy(jx).to(dev),
+                torch.from_numpy(jy).to(dev),
+                torch.from_numpy(b_dx).to(dev),
+                torch.from_numpy(b_dy).to(dev),
+                flip_x=torch.from_numpy(flp).to(dev),
+            )
+            x4 = warped[:, :4]
+            sh_tgt = F.max_pool2d(warped[:, 4:5], ARROW_HM_STRIDE).squeeze(1) > 0.25
+
+            ldr_log, tip_log, sh_log = arrow(x4)
+            y_ldr_t = torch.from_numpy(y_ldr).to(dev)
+            in_box = tgt_uv.abs().amax(dim=-1) < 0.95
+            valid_pos = (y_ldr_t > 0.5) & in_box
+            valid_any = (y_ldr_t < 0.5) | valid_pos
+
+            gt_hm = torch.zeros_like(tip_log)
+            is_peak = torch.zeros_like(tip_log)
+            if valid_pos.any():
+                tu = tgt_uv[valid_pos, 0].view(-1, 1, 1)
+                tv = tgt_uv[valid_pos, 1].view(-1, 1, 1)
+                d2 = (hu - tu) ** 2 + (hv - tv) ** 2
+                gt_hm[valid_pos] = torch.exp(-d2 / (2.0 * sigma_uv ** 2))
+                flat_p = d2.flatten(1).argmin(dim=1)
+                vp_idx = torch.nonzero(valid_pos, as_tuple=False).squeeze(1)
+                pr_p = flat_p // ARROW_HM_SIZE
+                pc_p = flat_p % ARROW_HM_SIZE
+                gt_hm[vp_idx, pr_p, pc_p] = 1.0
+                is_peak[vp_idx, pr_p, pc_p] = 1.0
+
+            loss_focal = centernet_focal_loss(tip_log[valid_any], gt_hm[valid_any], is_peak[valid_any])
+            loss_ldr = F.binary_cross_entropy_with_logits(ldr_log[valid_any], y_ldr_t[valid_any])
+            sh_m = torch.from_numpy(has_shaft_sup).to(dev) & valid_any
+            if sh_m.any():
+                sh_y = sh_tgt[sh_m].float()
+                loss_sh = (F.binary_cross_entropy_with_logits(sh_log[sh_m], sh_y, reduction="none") * (1.0 + 10.0 * sh_y)).mean()
+            else:
+                loss_sh = torch.tensor(0.0, device=dev)
+
+            opt.zero_grad(set_to_none=True)
+            (loss_ldr + 0.8 * loss_focal + 0.4 * loss_sh).backward()
+            torch.nn.utils.clip_grad_norm_(arrow.parameters(), 2.0)
+            opt.step()
+            sched.step()
+            dec = min(0.985, (step + 1) / (step + 12.0))
+            with torch.no_grad():
+                for k, v in arrow.state_dict().items():
+                    if v.is_floating_point():
+                        ema_state[k].lerp_(v, 1.0 - dec)
+                    else:
+                        ema_state[k].copy_(v)
+    finally:
+        stop_ev.set()
+        while not q.empty():
+            try:
+                q.get_nowait()
+            except queue.Empty:
+                break
+        prod_th.join(timeout=2.0)
+    arrow.load_state_dict(ema_state)
+
+
+def retrain_arrownet(
+    model_dir: Path | None = None,
+    inputs_dir: Path | None = None,
+    device: str | None = None,
+    arrow_steps: int = DEFAULT_ARROW_STEPS,
+    seed: int = DEFAULT_SEED,
+) -> dict:
+    """Fast standalone retrain of all 4 held-out single-scale `3.0 ft/px` `ArrowNet` folds and nested OOF
+    `(tau_ldr, b_ldr)` calibration, updating `codenet_f0..f3.pt` without retraining `ZoneSpotter` OCR."""
+    t0 = time.perf_counter()
+    dev = torch.device(device or find_device.default_device())
+    mdir = Path(model_dir or paths.CODENET_MODEL_DIR)
+    meta, crops = data_mod.load_or_build_human_dataset(inputs_dir=inputs_dir)
+    if meta.empty:
+        raise RuntimeError("no human OCR labels found under pipeline/inputs/")
+    crops4 = build_aligned_3ft_crops(crops)
+
+    folds_arr = (
+        meta["ocr_fold"].to_numpy(dtype=np.int64)
+        if "ocr_fold" in meta.columns
+        else grid.ocr_fold_of(meta[["wx", "wy"]].to_numpy(dtype=np.float64)).astype(np.int64)
+    )
+    has_leader = meta["has_leader"].to_numpy(dtype=np.int64)
+    dx_arr = meta["dx_ft"].to_numpy(dtype=np.float32)
+    dy_arr = meta["dy_ft"].to_numpy(dtype=np.float32)
+    has_vec = (has_leader == 1) & np.isfinite(dx_arr) & np.isfinite(dy_arr)
+    is_height = meta["is_height"].to_numpy(dtype=bool)
+
+    ckpts = []
+    for fname in paths.OCR_FOLDS:
+        cp = mdir / f"codenet_{fname}.pt"
+        if not cp.is_file():
+            raise FileNotFoundError(f"missing {cp}: train ZoneSpotter first")
+        ckpts.append(torch.load(cp, map_location="cpu", weights_only=False))
+
+    oof_z, oof_y, vec_errs = [], [], []
+    with gpu.gpu_turn(exclusive=True, device=dev):
+        for fi, fname in enumerate(paths.OCR_FOLDS):
+            rng = np.random.default_rng(seed + fi * 131 + 77)
+            torch.manual_seed(seed + fi * 131 + 77)
+            is_val = folds_arr == fi
+            arrow = ArrowNet(in_ch=4, width=ARROW_WIDTH).to(dev)
+            _train_one_arrow_fold(
+                arrow, crops4, has_leader, has_vec, is_height, dx_arr, dy_arr,
+                ~is_val, dev=dev, steps=arrow_steps, rng=rng,
+            )
+            arrow.eval()
+            val_idx = np.flatnonzero(is_val & (has_leader >= 0))
+            fz, fxy = _infer_arrow_tta4(arrow, crops4[val_idx], dev)
+            fy = has_leader[val_idx].astype(np.float64)
+            for bi, gi in enumerate(val_idx):
+                if has_vec[gi]:
+                    vec_errs.append(float(math.hypot(fxy[bi, 0] - float(dx_arr[gi]), fxy[bi, 1] - float(dy_arr[gi]))))
+            oof_z.append(fz)
+            oof_y.append(fy)
+            ckpts[fi]["arrow_state"] = {k: v.cpu() for k, v in arrow.state_dict().items()}
+            ckpts[fi]["arrow_in_ch"] = 4
+            ckpts[fi]["arrow_width"] = ARROW_WIDTH
+            ckpts[fi]["arrow_arch"] = ARROW_ARCH
+
+    unb = meta["source"].isin(["human_leaders", "human_leaders_none", "human_leaders_neg"])
+    pi_map = float(np.clip((meta.loc[unb, "has_leader"] == 1).mean() if int(unb.sum()) >= 20 else 0.0571, 1e-4, 1.0 - 1e-4))
+    b_ldr_exact = float(math.log((pi_map / (1.0 - pi_map)) / (ARROW_PI_TRAIN / (1.0 - ARROW_PI_TRAIN))))
+
+    all_p, all_y, all_z = [], [], []
+    for fi, fname in enumerate(paths.OCR_FOLDS):
+        oz = np.concatenate([oof_z[j] for j in range(len(paths.OCR_FOLDS)) if j != fi])
+        oy = np.concatenate([oof_y[j] for j in range(len(paths.OCR_FOLDS)) if j != fi])
+        tau_ldr = _fit_binary_temperature(oz, oy, target_prior=ARROW_PI_TRAIN)
+        cal = dict(ckpts[fi].get("calibration", DEFAULT_CALIBRATION))
+        cal["tau_ldr"] = round(tau_ldr, 4)
+        cal["b_ldr"] = round(b_ldr_exact, 4)
+        ckpts[fi]["calibration"] = cal
+        tmp = mdir / f".codenet_{fname}.{os.getpid()}.tmp.pt"
+        torch.save(ckpts[fi], tmp)
+        os.replace(tmp, mdir / f"codenet_{fname}.pt")
+        all_p.append(_sigmoid(oof_z[fi] / tau_ldr + b_ldr_exact))
+        all_y.append(oof_y[fi])
+        all_z.append(oof_z[fi])
+
+    lp, ly, lz = np.concatenate(all_p), np.concatenate(all_y), np.concatenate(all_z)
+    tp = int(((lp >= 0.5) & (ly == 1)).sum())
+    fp = int(((lp >= 0.5) & (ly == 0)).sum())
+    fn = int(((lp < 0.5) & (ly == 1)).sum())
+    has_pos_and_neg = bool((ly == 1).any() and (ly == 0).any())
+    auroc = (
+        float((lz[ly == 1][:, None] > lz[ly == 0][None, :]).mean() + 0.5 * (lz[ly == 1][:, None] == lz[ly == 0][None, :]).mean())
+        if has_pos_and_neg
+        else None
+    )
+    ve = np.asarray(vec_errs, dtype=np.float64)
+    metrics = {
+        "arrow_arch": ARROW_ARCH,
+        "arrow_steps": arrow_steps,
+        "pi_map_leader": round(pi_map, 4),
+        "pi_train_leader": round(ARROW_PI_TRAIN, 4),
+        "leader_oof_auroc": round(auroc, 4) if auroc is not None else None,
+        "leader_cal_f1_at_0.5": round(2.0 * tp / max(2 * tp + fp + fn, 1), 4),
+        "leader_cal_precision": round(tp / max(tp + fp, 1), 4),
+        "leader_cal_recall": round(tp / max(tp + fn, 1), 4),
+        "leader_tp": tp, "leader_fp": fp, "leader_fn": fn,
+        "vec_n": int(len(ve)),
+        "vec_mae_ft": round(float(ve.mean()), 1) if len(ve) else None,
+        "vec_p50_ft": round(float(np.median(ve)), 1) if len(ve) else None,
+        "vec_within_50ft": round(float((ve <= 50.0).mean()), 4) if len(ve) else None,
+        "seconds": round(time.perf_counter() - t0, 1),
+    }
+    tr_p = mdir / "training.json"
+    if tr_p.is_file():
+        tr_j = json.loads(tr_p.read_text())
+        tr_j["arrow_arch"] = ARROW_ARCH
+        tr_j["arrow_steps"] = arrow_steps
+        cal_o = tr_j.setdefault("calibration_oof", {})
+        cal_o.update({k: metrics[k] for k in ("pi_map_leader", "pi_train_leader", "leader_oof_auroc", "leader_cal_f1_at_0.5", "leader_cal_precision", "leader_cal_recall")})
+        cal_o["arrow_vec_mae_ft"] = metrics["vec_mae_ft"]
+        cal_o["arrow_vec_p50_ft"] = metrics["vec_p50_ft"]
+        cal_o["arrow_vec_within_50ft"] = metrics["vec_within_50ft"]
+        for fi, fname in enumerate(paths.OCR_FOLDS):
+            if fname in tr_j.get("folds", {}):
+                tr_j["folds"][fname]["calibration"] = ckpts[fi]["calibration"]
+        tmp_tr = mdir / f".training.{os.getpid()}.tmp.json"
+        tmp_tr.write_text(json.dumps(tr_j, indent=1) + "\n")
+        os.replace(tmp_tr, tr_p)
+    print(f"ArrowNet standalone retrain OOF: {metrics}", flush=True)
+    return metrics
+
+
+def rescore_arrows(
+    series: str | None = None,
+    model_dir: Path | None = None,
+    device: str | None = None,
+) -> dict:
+    """Re-run ONLY `ArrowNet` 4-way TTA on existing `prints/prints.parquet` + `codenet/scores.npz` for `series`
+    (preserves all OCR codes/probs verbatim, takes ~12s per series on MPS)."""
+    t0 = time.perf_counter()
+    ser = series or paths.SERIES
+    dev = torch.device(device or find_device.default_device())
+    src = labels.assemble_source(ser)
+    df, sc = labels._load_prints_and_scores(src)
+    n = len(df)
+    if n == 0:
+        return {"series": ser, "kept": 0, "flagged_leaders": 0, "seconds": 0.0}
+
+    models = load_spotter_models(model_dir=model_dir, device=dev)
+    keep = labels.keep_print_mask(df, sc, ser)
+    p_ldr = np.zeros(n, dtype=np.float32)
+    aft = np.zeros((n, 2), dtype=np.float32)
+    xs_all = df["x"].to_numpy(dtype=np.float64)
+    ys_all = df["y"].to_numpy(dtype=np.float64)
+    sh_all = df["sheet"].astype(str).to_numpy()
+    folds_all = grid.ocr_fold_of(np.column_stack([xs_all, ys_all])).astype(np.int64)
+
+    from sfzmaps.zonereader.codenet import inknet as inknet_mod
+
+    with gpu.gpu_turn(exclusive=True, device=dev), torch.no_grad():
+        for sh in pd.unique(sh_all):
+            idxs = np.flatnonzero(sh_all == sh)
+            kept_i = idxs[keep[idxs]]
+            if not len(kept_i):
+                continue
+            ink_u8, layers_u8, _, tr = inknet_mod.load_ink_stripped_and_transform(ser, str(sh), device=str(dev))
+            crops8 = np.stack([
+                data_mod.extract_dual_crop(ink_u8, tr, float(xs_all[i]), float(ys_all[i]), size=RAW_SIZE, stripped_u8=layers_u8)
+                for i in kept_i
+            ], axis=0)
+            crops4 = build_aligned_3ft_crops(crops8)
+            f_loc = folds_all[kept_i]
+            for fi in range(len(paths.OCR_FOLDS)):
+                sub_k = np.flatnonzero(f_loc == fi)
+                if not len(sub_k):
+                    continue
+                _, arrow_net, cal = models[fi]
+                tau_ldr = max(float(cal.get("tau_ldr", 1.0)), 1e-3)
+                b_ldr = float(cal.get("b_ldr", 0.0))
+                z_b, xy_b = _infer_arrow_tta4(arrow_net, crops4[sub_k], dev)
+                p_cal = _sigmoid(z_b / tau_ldr + b_ldr)
+                for bi, loc_k in enumerate(sub_k):
+                    gi = int(kept_i[int(loc_k)])
+                    p_ldr[gi] = float(p_cal[bi])
+                    aft[gi, 0] = float(xy_b[bi, 0])
+                    aft[gi, 1] = float(xy_b[bi, 1])
+
+    sc["p_leader"] = p_ldr
+    sc["arrow_ft"] = aft
+    sf = src.labels_dir / "scores.npz"
+    tmp = sf.with_name(f".scores.{os.getpid()}.tmp.npz")
+    np.savez_compressed(tmp, **sc)
+    os.replace(tmp, sf)
+    flagged = int(((p_ldr >= labels.LEADER_PROB_MIN) & keep).sum())
+    sum_p = src.labels_dir / "summary.json"
+    if sum_p.is_file():
+        sum_j = json.loads(sum_p.read_text())
+        sum_j["flagged_leaders"] = flagged
+        tmp_s = sum_p.with_name(f".summary.{os.getpid()}.tmp.json")
+        tmp_s.write_text(json.dumps(sum_j, indent=1) + "\n")
+        os.replace(tmp_s, sum_p)
+    return {"series": ser, "kept": int(keep.sum()), "flagged_leaders": flagged, "seconds": round(time.perf_counter() - t0, 1)}
+
+
 def train_spotter(
     out_dir: Path | None = None,
     inputs_dir: Path | None = None,
@@ -3207,7 +3759,12 @@ def train_spotter(
             ck_p = target / f"codenet_{f}.pt"
             if ck_p.is_file():
                 ck_old = torch.load(ck_p, map_location="cpu", weights_only=False)
-                if "arrow_state" in ck_old:
+                if (
+                    "arrow_state" in ck_old
+                    and ck_old.get("arrow_arch") == ARROW_ARCH
+                    and int(ck_old.get("arrow_in_ch", 4)) == 4
+                    and int(ck_old.get("arrow_width", ARROW_WIDTH)) == ARROW_WIDTH
+                ):
                     existing_arrows[f] = ck_old["arrow_state"]
     part = runs.fresh_folder(target)
 
@@ -3229,7 +3786,7 @@ def train_spotter(
     has_leader = meta["has_leader"].to_numpy(dtype=np.int64)
     dx_arr = meta["dx_ft"].to_numpy(dtype=np.float32)
     dy_arr = meta["dy_ft"].to_numpy(dtype=np.float32)
-    has_vec = np.isfinite(dx_arr) & np.isfinite(dy_arr)
+    has_vec = (has_leader == 1) & np.isfinite(dx_arr) & np.isfinite(dy_arr)
     encoded = [encode_text(c) if ic == 1 else [] for ic, c in zip(is_code, ctc_arr)]
 
     full_bank = glyphbank.GlyphBank.from_dataset(meta, crops)
@@ -3245,7 +3802,8 @@ def train_spotter(
     ckpts: list[dict] = []
     oof_list: list[dict] = []
     summary: dict[str, dict] = {}
-    arrow_in_ch = 8 if crops.shape[1] >= 8 else 2
+    crops4_arrow = build_aligned_3ft_crops(crops)
+    arrow_in_ch = 4
 
     with gpu.gpu_turn(exclusive=True, device=dev):
         base_state = (
@@ -3818,54 +4376,15 @@ def train_spotter(
                     bw_arr, bh_arr, ba_arr, zero_d, zero_d, encoded, wt_aud, sib_map_s1,
                 )
 
-            # Train (or reuse) 360-deg equivariant ArrowNet on 8-ch dual crops
-            arrow = ArrowNet(in_ch=arrow_in_ch).to(dev)
+            # Train (or reuse) 360-deg equivariant single-scale 3.0 ft/px ArrowNet + synthetic SF leader arrows
+            arrow = ArrowNet(in_ch=arrow_in_ch, width=ARROW_WIDTH).to(dev)
             if fname in existing_arrows:
                 arrow.load_state_dict(existing_arrows[fname])
             else:
-                pool_lneg = np.flatnonzero(is_train & (has_leader == 0))
-                pool_lneg_h = np.flatnonzero(is_train & (has_leader == 0) & is_height)
-                pool_lvec = np.flatnonzero(is_train & has_vec)
-                opt_a = torch.optim.AdamW(arrow.parameters(), lr=1.4e-3, weight_decay=4e-4)
-                sched_a = torch.optim.lr_scheduler.CosineAnnealingLR(opt_a, T_max=max(arrow_steps, 1), eta_min=3e-5)
-                gu, gv = arrow.grid_u.unsqueeze(0), arrow.grid_v.unsqueeze(0)
-                arrow.train()
-                if len(pool_lneg) and len(pool_lvec):
-                    for _ in range(arrow_steps):
-                        n_nh = 8 if len(pool_lneg_h) else 0
-                        bp_l = [rng.choice(pool_lneg, size=ARROW_BATCH_NEG - n_nh, replace=True)]
-                        if n_nh:
-                            bp_l.append(rng.choice(pool_lneg_h, size=n_nh, replace=True))
-                        bp_l.append(rng.choice(pool_lvec, size=ARROW_BATCH_POS, replace=True))
-                        b_idx = np.concatenate(bp_l)
-                        B_a = len(b_idx)
-                        raw_a = torch.from_numpy(crops[b_idx, :arrow_in_ch].astype(np.float32) * (1.0 / 255.0)).to(dev)
-                        xa, tgt_uv = warp_batch(
-                            raw_a,
-                            torch.from_numpy(np.deg2rad(rng.uniform(-180.0, 180.0, size=B_a).astype(np.float32))).to(dev),
-                            torch.from_numpy(rng.uniform(0.84, 1.18, size=B_a).astype(np.float32)).to(dev),
-                            torch.from_numpy(rng.uniform(-18.0, 18.0, size=B_a).astype(np.float32)).to(dev),
-                            torch.from_numpy(rng.uniform(-18.0, 18.0, size=B_a).astype(np.float32)).to(dev),
-                            torch.from_numpy(np.nan_to_num(dx_arr[b_idx], nan=0.0)).to(dev),
-                            torch.from_numpy(np.nan_to_num(dy_arr[b_idx], nan=0.0)).to(dev),
-                            flip_x=torch.from_numpy(rng.random(B_a) < 0.5).to(dev),
-                        )
-                        l_log, a_log, a_uv = arrow(xa)
-                        loss_ldr = F.binary_cross_entropy_with_logits(l_log, torch.from_numpy(has_leader[b_idx]).to(dev).float())
-                        vm = torch.from_numpy(has_vec[b_idx]).to(dev) & (tgt_uv.abs().amax(dim=-1) < 0.95)
-                        if vm.any():
-                            tu, tv = tgt_uv[vm, 0].view(-1, 1, 1), tgt_uv[vm, 1].view(-1, 1, 1)
-                            gt_h = torch.exp(-((gu - tu) ** 2 + (gv - tv) ** 2) / (2.0 * 0.08 ** 2))
-                            gt_h = gt_h / gt_h.sum(dim=(1, 2), keepdim=True).clamp_min(1e-8)
-                            lp_h = F.log_softmax(a_log[vm].flatten(1), dim=1).view(-1, 32, 32)
-                            loss_vec = 0.5 * (-(gt_h * lp_h).sum(dim=(1, 2)).mean()) + 4.0 * F.smooth_l1_loss(a_uv[vm], tgt_uv[vm], beta=0.07)
-                        else:
-                            loss_vec = torch.tensor(0.0, device=dev)
-                        opt_a.zero_grad(set_to_none=True)
-                        (loss_ldr + loss_vec).backward()
-                        torch.nn.utils.clip_grad_norm_(arrow.parameters(), 2.0)
-                        opt_a.step()
-                        sched_a.step()
+                _train_one_arrow_fold(
+                    arrow, crops4_arrow, has_leader, has_vec, is_height, dx_arr, dy_arr,
+                    is_train, dev=dev, steps=arrow_steps, rng=rng,
+                )
 
             # --- Strictly held-out outer-fold OOF evaluation & exact per-threshold calibration collection ---
             net.eval()
@@ -4067,19 +4586,10 @@ def train_spotter(
 
                 # ArrowNet OOF logits using exact 4-way TTA (`0/90/180/270 deg`) matching `spot_series` inference!
                 l_idx = val_idx[has_leader[val_idx] >= 0]
-                for s_i in range(0, len(l_idx), 32):
-                    sl = l_idx[s_i : s_i + 32]
-                    B_a = len(sl)
-                    raw_a = torch.from_numpy(crops[sl, :arrow_in_ch].astype(np.float32) * (1.0 / 255.0)).to(dev)
-                    z0 = torch.zeros(B_a, device=dev)
-                    s1 = torch.ones(B_a, device=dev)
-                    l_acc = np.zeros(B_a, dtype=np.float64)
-                    for k_deg in (0.0, 90.0, 180.0, 270.0):
-                        xa, _ = warp_batch(raw_a, torch.full((B_a,), math.radians(k_deg), device=dev), s1, z0, z0)
-                        l_log, _, _ = arrow(xa)
-                        l_acc += l_log.cpu().numpy().astype(np.float64)
-                    oof["ldr_z"].extend((l_acc / 4.0).tolist())
-                    oof["ldr_y"].extend(has_leader[sl].astype(float).tolist())
+                if len(l_idx):
+                    fz_a, _ = _infer_arrow_tta4(arrow, crops4_arrow[l_idx], dev)
+                    oof["ldr_z"].extend(fz_a.tolist())
+                    oof["ldr_y"].extend(has_leader[l_idx].astype(float).tolist())
 
             for k in ("box_z", "core_z", "det_llr", "det_lltok", "det_y", "up_z", "up_y", "ldr_z", "ldr_y"):
                 oof[k] = np.asarray(oof[k], dtype=np.float64)
@@ -4121,6 +4631,8 @@ def train_spotter(
                 "roi_h": ROI_H,
                 "vocab_size": ATTN_VOCAB_SIZE,
                 "arrow_in_ch": arrow_in_ch,
+                "arrow_width": ARROW_WIDTH,
+                "arrow_arch": ARROW_ARCH,
                 "chars": CHARS,
                 "fold": fname,
                 "calibration": dict(DEFAULT_CALIBRATION),
@@ -4170,7 +4682,13 @@ def load_spotter_models(model_dir: Path | None = None, device: torch.device | No
         sp = ZoneSpotter(width=int(ck.get("width", DEFAULT_WIDTH)), vocab_size=int(ck.get("vocab_size", ATTN_VOCAB_SIZE))).to(dev)
         sp.load_state_dict(ck["spotter_state"])
         sp.eval()
-        an = ArrowNet(in_ch=int(ck.get("arrow_in_ch", 8))).to(dev)
+        ck_arrow_arch = ck.get("arrow_arch")
+        if ck_arrow_arch != ARROW_ARCH:
+            raise ValueError(
+                f"Checkpoint {d / f'codenet_{f}.pt'} has arrow_arch={ck_arrow_arch!r}, expected {ARROW_ARCH!r}; "
+                "retrain ArrowNet with `retrain_arrownet()` or `sfzmaps zonereader codenet-train`"
+            )
+        an = ArrowNet(in_ch=int(ck.get("arrow_in_ch", 4)), width=int(ck.get("arrow_width", ARROW_WIDTH))).to(dev)
         an.load_state_dict(ck["arrow_state"])
         an.eval()
         cal = dict(DEFAULT_CALIBRATION)
@@ -4568,10 +5086,11 @@ def spot_series(
             aft_v = np.zeros((n_sh, 2), dtype=np.float32)
             kept_local = [i for i, d in enumerate(sheet_spotted) if d["p_not"] < labels.NON_CODE_CUTOFF]
             if kept_local:
-                crops_a = np.stack([
+                crops8_a = np.stack([
                     data_mod.extract_dual_crop(ink_u8, tr, sheet_spotted[i]["wx"], sheet_spotted[i]["wy"], size=RAW_SIZE, stripped_u8=layers_u8)
                     for i in kept_local
                 ], axis=0)
+                crops4_a = build_aligned_3ft_crops(crops8_a)
                 f_local = np.array([sheet_spotted[i]["fold"] for i in kept_local], dtype=np.int64)
                 with torch.no_grad():
                     for fi in range(len(paths.OCR_FOLDS)):
@@ -4581,30 +5100,13 @@ def spot_series(
                         _, arrow_net, cal = models[fi]
                         tau_ldr = max(float(cal.get("tau_ldr", 1.0)), 1e-3)
                         b_ldr = float(cal.get("b_ldr", 0.0))
-                        in_ch = arrow_net.in_ch
-                        for s_i in range(0, len(sub_i), 32):
-                            sl = sub_i[s_i : s_i + 32]
-                            B_a = len(sl)
-                            raw_t = torch.from_numpy(crops_a[sl, :in_ch].astype(np.float32) * (1.0 / 255.0)).to(dev)
-                            z0 = torch.zeros(B_a, device=dev)
-                            s1 = torch.ones(B_a, device=dev)
-                            ldr_acc = np.zeros(B_a, dtype=np.float64)
-                            u_acc = np.zeros(B_a, dtype=np.float64)
-                            v_acc = np.zeros(B_a, dtype=np.float64)
-                            for k_deg in (0.0, 90.0, 180.0, 270.0):
-                                kr = math.radians(k_deg)
-                                xa, _ = warp_batch(raw_t, torch.full((B_a,), kr, device=dev), s1, z0, z0)
-                                ll, _, uv = arrow_net(xa)
-                                ldr_acc += _sigmoid(ll.cpu().numpy().astype(np.float64) / tau_ldr + b_ldr)
-                                uv_np = uv.cpu().numpy().astype(np.float64)
-                                ck_v, sk_v = math.cos(kr), math.sin(kr)
-                                u_acc += uv_np[:, 0] * ck_v + uv_np[:, 1] * sk_v
-                                v_acc += -uv_np[:, 0] * sk_v + uv_np[:, 1] * ck_v
-                            for idx_loc, orig_k in enumerate(sl):
-                                gi_sh = kept_local[int(orig_k)]
-                                pldr_v[gi_sh] = float(ldr_acc[idx_loc] / 4.0)
-                                aft_v[gi_sh, 0] = float((u_acc[idx_loc] / 4.0) * WIDE_HALF_FT)
-                                aft_v[gi_sh, 1] = float((v_acc[idx_loc] / 4.0) * WIDE_HALF_FT)
+                        z_b, xy_b = _infer_arrow_tta4(arrow_net, crops4_a[sub_i], dev)
+                        p_cal_batch = _sigmoid(z_b / tau_ldr + b_ldr)
+                        for idx_loc, orig_k in enumerate(sub_i):
+                            gi_sh = kept_local[int(orig_k)]
+                            pldr_v[gi_sh] = float(p_cal_batch[idx_loc])
+                            aft_v[gi_sh, 0] = float(xy_b[idx_loc, 0])
+                            aft_v[gi_sh, 1] = float(xy_b[idx_loc, 1])
 
             if sheet_spotted:
                 wxy_sh = np.array([[float(d["wx"]), float(d["wy"])] for d in sheet_spotted], dtype=np.float64)

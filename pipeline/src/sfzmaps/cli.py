@@ -1058,7 +1058,7 @@ def zonereader_codenet_train(
     device: str = _DEVICE_OPTION,
     pretrain_steps: int = typer.Option(1200, "--pretrain-steps", min=0, help="Synthetic scene pretrain ceiling (early-stopped on synth val)."),
     steps: int = typer.Option(1200, "--steps", min=1, help="ZoneSpotter end-to-end fine-tune ceiling per K-D tree fold (early-stopped on inner val)."),
-    arrow_steps: int = typer.Option(700, "--arrow-steps", min=1, help="ArrowNet train steps per fold."),
+    arrow_steps: int = typer.Option(750, "--arrow-steps", min=1, help="ArrowNet train steps per fold."),
     keep_existing_arrow: bool = typer.Option(False, "--keep-existing-arrow", help="Reuse existing ArrowNet weights."),
 ) -> None:
     """Train the 4 held-out unified `ZoneSpotter` (+ `ArrowNet`) models on human labels: data/zonereader/codenet/."""

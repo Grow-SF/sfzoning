@@ -491,13 +491,15 @@ def test_glyphbank_harvests_clean_fold_isolated_glyphs_and_composes_strings():
     rng = np.random.default_rng(7)
     im = b_no0.render_line("530-S", target_h=28, style="height", rng=rng)
     assert im is not None and im.shape[0] >= 20 and im.shape[1] >= 40
-    # ArrowNet still warps 8-ch dual crops cleanly at RAW_SIZE=256
-    an = model.ArrowNet(in_ch=8).eval()
-    raw8 = torch.zeros((2, 8, model.RAW_SIZE, model.RAW_SIZE))
+    # ArrowNet warps pixel-aligned 4-ch 3.0 ft/px crops cleanly (`320 -> 256`, `64x64` CenterNet tip map)
+    an = model.ArrowNet(in_ch=4).eval()
+    raw4 = torch.zeros((2, 4, model.ARROW_RAW_SIZE, model.ARROW_RAW_SIZE))
     z, o = torch.zeros(2), torch.ones(2)
-    xa, _ = model.warp_batch(raw8, z, o, z, z)
-    ll, al, uv = an(xa)
-    assert xa.shape == (2, 8, model.IN_SIZE, model.IN_SIZE) and ll.shape == (2,) and al.shape == (2, 32, 32) and uv.shape == (2, 2)
+    xa, _ = model.warp_arrow_batch(raw4, z, o, z, z)
+    ll, tl, sl = an(xa)
+    uv = model.decode_tip_uv(tl)
+    assert xa.shape == (2, 4, model.ARROW_IN_SIZE, model.ARROW_IN_SIZE)
+    assert ll.shape == (2,) and tl.shape == (2, model.ARROW_HM_SIZE, model.ARROW_HM_SIZE) and sl.shape == tl.shape and uv.shape == (2, 2)
 
 
 def test_spot_series_writes_exact_prints_and_scores_contract(tmp_path, monkeypatch):
@@ -547,7 +549,7 @@ def test_spot_series_writes_exact_prints_and_scores_contract(tmp_path, monkeypat
     monkeypatch.setattr(data_mod, "load_ink_stripped_and_transform", lambda s, sh, device=None: (ink, layers, crop, tr))
 
     sp_net = spotter.ZoneSpotter(width=8).eval()
-    ar_net = model.ArrowNet(in_ch=8).eval()
+    ar_net = model.ArrowNet(in_ch=4).eval()
     cal = dict(spotter.DEFAULT_CALIBRATION)
     monkeypatch.setattr(spotter, "load_spotter_models", lambda md, dev: [(sp_net, ar_net, cal) for _ in paths.OCR_FOLDS])
 
