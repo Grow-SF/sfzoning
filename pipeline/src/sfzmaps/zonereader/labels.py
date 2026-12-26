@@ -5,11 +5,12 @@ Replaces the legacy `trust`, `streetside`, `lotsize`, `strokes`, `placement`, `t
   - Leader-arrow target placement (`options`) comes directly from `ArrowNet` (`p_leader`, `arrow_ft`) mapped onto
     the parcel raster (`lots_.grown`).
   - Street-printed non-leader labels speak for both the nearest lot (`lab_lot`) and the opposite lot across the
-    street (within `FAR_SIDE_MAX_FT = 75 ft`) at `trust * FAR_SIDE_WEIGHT`.
+    street (within `FAR_SIDE_MAX_FT = 75 ft`), split 50/50 in `assemble.py`.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from pathlib import Path
 from typing import NamedTuple
 
@@ -100,7 +101,7 @@ def _opposite_street_lots(df: pd.DataFrame, lots_: lots_mod.Lots, max_ft: float 
     own = df.iloc[on_st]["lab_lot"].to_numpy(dtype=np.int64)
 
     for k, idx in enumerate(on_st):
-        cx, cy = int(round(cr[k, 0])), int(round(cr[k, 1]))
+        cx, cy = int(math.floor(float(cr[k, 0]))), int(math.floor(float(cr[k, 1])))
         r0, r1 = max(0, cy - rad_px), min(gh, cy + rad_px + 1)
         c0, c1 = max(0, cx - rad_px), min(gw, cx + rad_px + 1)
         if r1 <= r0 or c1 <= c0:
@@ -183,10 +184,11 @@ def readings(
     label = np.array(rows_label, dtype=np.int64)
     far = np.zeros(len(rows_lot), dtype=bool)
 
-    # Opposite-side copy for street-printed labels without a leader arrow
+    # Opposite-side copy for street-printed labels without an active leader arrow
+    p_ldr_eff = sc["arrow_tips_p"].astype(np.float64).max(axis=1) if "arrow_tips_p" in sc else p_ldr
     lots_ = lots_mod.load_lots(series)
     opp = _opposite_street_lots(df, lots_)
-    add_far = np.flatnonzero((opp[label] >= 0) & (p_ldr[label] < LEADER_PROB_MIN))
+    add_far = np.flatnonzero((opp[label] >= 0) & (p_ldr_eff[label] < LEADER_PROB_MIN))
     if len(add_far):
         lot = np.r_[lot, opp[label[add_far]]]
         code_idx = np.r_[code_idx, code_idx[add_far]]
@@ -202,8 +204,10 @@ def arrow_options(
     source: Source | None = None,
     series: str | None = None,
 ) -> dict[int, list[tuple[int, float, bool]]]:
-    """Leader-arrow placement options `{print_idx: [(target_lot, p_leader, False), (own_lot, 1-p_leader, True)]}`
-    directly from `ArrowNet` (`codenet/scores.npz`) mapped onto `lots_.grown`."""
+    """Leader-arrow placement options `{print_idx: [(target_lot_1, p_1, False), ..., (own_lot, stay_p, True)]}`
+    directly from `ArrowNet` (`codenet/scores.npz`) mapped onto `lots_.grown`.
+    Supports multi-arrow labels (emitting each distinct active target lot with its marginal probability);
+    `assemble.py` caps each physical print's combined vote mass per region to `<= 1.0`."""
     del q
     s = series or paths.SERIES
     src = source or assemble_source(series)
@@ -213,36 +217,56 @@ def arrow_options(
 
     p_ldr = sc["p_leader"].astype(np.float64)
     aft = sc["arrow_ft"].astype(np.float64)
+    if "arrow_tips_ft" in sc and "arrow_tips_p" in sc:
+        tips_ft = sc["arrow_tips_ft"].astype(np.float64)
+        tips_p = sc["arrow_tips_p"].astype(np.float64)
+    else:
+        tips_ft = aft[:, None, :]
+        tips_p = p_ldr[:, None]
     under = df["lab_lot"].to_numpy(dtype=np.int64)
     xy = df[["x", "y"]].to_numpy(dtype=np.float64)
     keep_p = keep_print_mask(df, sc, s)
 
-    cand = np.flatnonzero(
-        (p_ldr >= LEADER_PROB_MIN) & keep_p
-        & (under >= 0) & np.all(np.isfinite(aft), axis=1)
-    )
+    cand = np.flatnonzero((tips_p.max(axis=1) >= LEADER_PROB_MIN) & keep_p & (under >= 0))
     if not len(cand):
         return {}
 
     lots_ = lots_mod.load_lots(series)
     grown = lots_.grown
     gh, gw = grown.shape
-    tgt_xy = xy[cand] + aft[cand]
-    cr = grid.to_grid(tgt_xy)
-    ci = np.rint(cr[:, 0]).astype(np.int64)
-    ri = np.rint(cr[:, 1]).astype(np.int64)
 
     opts: dict[int, list[tuple[int, float, bool]]] = {}
-    for k, idx in enumerate(cand):
-        r, c = int(ri[k]), int(ci[k])
-        if not (0 <= r < gh and 0 <= c < gw):
-            continue
-        t_lot = int(grown[r, c])
+    for idx in cand:
         own = int(under[idx])
-        if t_lot < 0 or t_lot == own:
+        by_lot: dict[int, float] = {}
+        own_hit_p = 0.0
+        primary_k = int(np.argmax(tips_p[idx]))
+        for k in range(tips_p.shape[1]):
+            pk = float(tips_p[idx, k])
+            if pk < LEADER_PROB_MIN:
+                continue
+            dx, dy = float(tips_ft[idx, k, 0]), float(tips_ft[idx, k, 1])
+            if not (np.isfinite(dx) and np.isfinite(dy)):
+                continue
+            cr = grid.to_grid(np.array([[xy[idx, 0] + dx, xy[idx, 1] + dy]]))[0]
+            c, r = int(math.floor(float(cr[0]))), int(math.floor(float(cr[1])))
+            if not (0 <= r < gh and 0 <= c < gw):
+                continue
+            t_lot = int(grown[r, c])
+            if t_lot < 0:
+                continue
+            p_cl = float(np.clip(pk, LEADER_PROB_MIN, TRUST_MAX))
+            if t_lot == own:
+                if k == primary_k:
+                    own_hit_p = max(own_hit_p, p_cl)
+                continue
+            if p_cl > by_lot.get(t_lot, 0.0):
+                by_lot[t_lot] = p_cl
+        if not by_lot:
             continue
-        p = float(np.clip(p_ldr[idx], LEADER_PROB_MIN, 0.99))
-        opts[int(idx)] = [(t_lot, p, False), (own, 1.0 - p, True)]
+        max_p = max(by_lot.values())
+        stay_p = max(1.0 - max_p, own_hit_p)
+        opts[int(idx)] = [(tl, pl, False) for tl, pl in by_lot.items()] + [(own, stay_p, True)]
     return opts
 
 

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import csv
+import math
 from pathlib import Path
 
 import numpy as np
@@ -182,6 +183,33 @@ def benchmark_2000_citywide(series: str = paths.SERIES_2000) -> dict:
         for i in fn_idx[:20]
     ]
 
+    # Audit secondary tips (`>= 2` active tips on a print, counting all tips beyond the strongest one) citywide
+    sec_summary = {"n_multi_prints": 0, "secondary_tips_total": 0, "secondary_tip_match_near": 0, "secondary_tip_match_rate": None}
+    if "arrow_tips_ft" in sc and "arrow_tips_p" in sc:
+        t_ft = sc["arrow_tips_ft"].astype(np.float64)
+        t_p = sc["arrow_tips_p"].astype(np.float64)
+        act_m = keep[:, None] & (t_p >= labels.LEADER_PROB_MIN) & np.all(np.isfinite(t_ft), axis=2)
+        multi_i = np.flatnonzero(act_m.sum(axis=1) >= 2)
+        if len(multi_i):
+            si_list, sk_list = [], []
+            for i_m in multi_i:
+                ks = sorted(np.flatnonzero(act_m[i_m]).tolist(), key=lambda kk: -float(t_p[i_m, kk]))
+                for kk in ks[1:]:
+                    si_list.append(int(i_m))
+                    sk_list.append(int(kk))
+            si = np.asarray(si_list, dtype=np.int64)
+            sk_abs = np.asarray(sk_list, dtype=np.int64)
+            s_wx = wx[si] + t_ft[si, sk_abs, 0]
+            s_wy = wy[si] + t_ft[si, sk_abs, 1]
+            _, s_near, _ = _lookup_parcel_codes(s_wx, s_wy, lot_r, grown_r, tbl)
+            s_hit = int(((s_near == codes[si]) & (s_near != "")).sum())
+            sec_summary = {
+                "n_multi_prints": int(len(multi_i)),
+                "secondary_tips_total": int(len(si)),
+                "secondary_tip_match_near": s_hit,
+                "secondary_tip_match_rate": round(s_hit / max(len(si), 1), 4),
+            }
+
     return {
         "series": series,
         "kept_prints": int(keep.sum()),
@@ -191,6 +219,7 @@ def benchmark_2000_citywide(series: str = paths.SERIES_2000) -> dict:
             "low_0.15_0.30": _bucket(low_m),
             "unflagged_lt_0.15": _bucket(unflagged_m),
         },
+        "secondary_tips_ge_0.50": sec_summary,
         "suspect_fps_diff_zone_count": int(len(fp_idx)),
         "suspect_fps_top": suspect_fps,
         "suspect_fns_outside_count": int(len(fn_idx)),
@@ -203,6 +232,8 @@ def _binary_metrics(
     y: np.ndarray,
     tip_err: np.ndarray,
     thr: float = labels.LEADER_PROB_MIN,
+    parcel_hit: np.ndarray | None = None,
+    pi_map: float | None = None,
 ) -> dict:
     n = int(len(y))
     pos = y == 1
@@ -216,18 +247,18 @@ def _binary_metrics(
         if (n_pos > 0 and n_neg > 0)
         else None
     )
-    best_f1 = (
-        max(
+    if n_pos > 0 and n_neg > 0:
+        uniq_p = np.unique(p)
+        best_f1 = max(
             2.0 * int(((p >= t) & pos).sum())
             / max(2 * int(((p >= t) & pos).sum()) + int(((p >= t) & neg).sum()) + int(((p < t) & pos).sum()), 1)
-            for t in np.linspace(0.05, 0.95, 91)
+            for t in uniq_p
         )
-        if (n_pos > 0 and n_neg > 0)
-        else None
-    )
+    else:
+        best_f1 = None
     fin_te = tip_err[pos & np.isfinite(tip_err)]
     tp_te = tip_err[(p >= thr) & pos & np.isfinite(tip_err)]
-    return {
+    out = {
         "n": n,
         "pos": n_pos,
         "neg": n_neg,
@@ -245,6 +276,21 @@ def _binary_metrics(
         "tip_p50_tp_ft": round(float(np.median(tp_te)), 1) if len(tp_te) else None,
         "tip_within_50ft_tp": round(float((tp_te <= 50.0).mean()), 4) if len(tp_te) else None,
     }
+    if parcel_hit is not None:
+        ph_pos = parcel_hit[pos & (parcel_hit >= 0)]
+        ph_tp = parcel_hit[(p >= thr) & pos & (parcel_hit >= 0)]
+        if len(ph_pos):
+            out["tip_parcel_hit_all_pos"] = round(float((ph_pos == 1).mean()), 4)
+        if len(ph_tp):
+            out["tip_parcel_hit_tp"] = round(float((ph_tp == 1).mean()), 4)
+    if pi_map is not None and n_pos > 0 and n_neg > 0:
+        tpr = tp / n_pos
+        fpr = fp / n_neg
+        pw_prec = (pi_map * tpr) / max(pi_map * tpr + (1.0 - pi_map) * fpr, 1e-12)
+        pw_f1 = 2.0 * pw_prec * tpr / max(pw_prec + tpr, 1e-12)
+        out["prev_weighted_precision_at_0.50"] = round(float(pw_prec), 4)
+        out["prev_weighted_f1_at_0.50"] = round(float(pw_f1), 4)
+    return out
 
 
 def benchmark_human_arrows(
@@ -294,34 +340,54 @@ def benchmark_human_arrows(
          for r, st in zip(rows, statuses)],
         dtype=np.float64,
     )
+    gt_tips_list: list[list[tuple[float, float]]] = []
+    for i, (r, st) in enumerate(zip(rows, statuses)):
+        pts: list[tuple[float, float]] = []
+        if st == "leader" and np.isfinite(gt_dx[i]) and np.isfinite(gt_dy[i]):
+            pts.append((float(gt_dx[i]), float(gt_dy[i])))
+            ex_s = str(r.get("extra_tips", "")).strip()
+            if ex_s:
+                for tok in ex_s.split(";"):
+                    parts = tok.strip().split(",")
+                    if len(parts) == 2:
+                        try:
+                            ex_x, ex_y = float(parts[0].strip()), float(parts[1].strip())
+                            if math.isfinite(ex_x) and math.isfinite(ex_y):
+                                pts.append((ex_x, ex_y))
+                        except ValueError:
+                            pass
+        gt_tips_list.append(pts)
+
+    from sfzmaps.zonereader.codenet.model import ARROW_MAX_TIPS
 
     pred_p = np.full(n, np.nan, dtype=np.float64)
     pred_dx = np.full(n, np.nan, dtype=np.float64)
     pred_dy = np.full(n, np.nan, dtype=np.float64)
+    pred_tips_ft = np.full((n, ARROW_MAX_TIPS, 2), np.nan, dtype=np.float64)
+    pred_tips_p = np.zeros((n, ARROW_MAX_TIPS), dtype=np.float64)
     matched = np.zeros(n, dtype=bool)
 
     if rescore:
         import torch
         from sfzmaps import gpu
         from sfzmaps.find import device as find_device
-        from sfzmaps.zonereader.codenet import data as data_mod, inknet as inknet_mod, model as cmodel, spotter
+        from sfzmaps.zonereader.codenet import inknet as inknet_mod, model as cmodel, spotter
 
         dev = torch.device(device or find_device.default_device())
         with gpu.gpu_turn(exclusive=True, device=dev), torch.no_grad():
             models = spotter.load_spotter_models(device=dev)
-            ink_net = inknet_mod.load_inknet(device=dev)
             folds = grid.ocr_fold_of(np.column_stack([wx_arr, wy_arr])).astype(np.int64)
             for ser in sorted(set(series_arr.tolist())):
                 ser_i = np.flatnonzero(series_arr == ser)
                 for sh in sorted(set(sheet_arr[ser_i].tolist())):
                     sub_i = ser_i[sheet_arr[ser_i] == sh]
                     ink_u8, _, tr = inknet_mod.load_ink_and_transform(ser, sh)
-                    crops2 = np.stack([
-                        data_mod.extract_dual_crop(ink_u8, tr, float(wx_arr[i]), float(wy_arr[i]), size=cmodel.RAW_SIZE)
+                    fpp = inknet_mod.sheet_ft_per_px(tr, ink_u8.shape)
+                    layers6 = inknet_mod.load_or_predict_ink_layers_6ch(ser, sh, ink_u8, fpp, device=str(dev))
+                    crops7 = np.stack([
+                        cmodel.extract_arrow_crop_7ch(ink_u8, layers6, tr, float(wx_arr[i]), float(wy_arr[i]), out_size=cmodel.ARROW_IN_SIZE)
                         for i in sub_i
                     ], axis=0)
-                    raw3 = cmodel.build_aligned_3ft_crops(crops2)
-                    crops7 = inknet_mod.predict_inknet_crops_6ch(ink_net, raw3, dev)
                     f_loc = folds[sub_i]
                     for fi in range(len(paths.OCR_FOLDS)):
                         fk = np.flatnonzero(f_loc == fi)
@@ -330,13 +396,16 @@ def benchmark_human_arrows(
                         _, arrow_net, cal = models[fi]
                         tau_ldr = max(float(cal.get("tau_ldr", 1.0)), 1e-3)
                         b_ldr = float(cal.get("b_ldr", 0.0))
-                        z_b, xy_b, _ = spotter._infer_arrow_tta4(arrow_net, crops7[fk], dev)
+                        z_b, tips_b, _ = spotter._infer_arrow_tta4(arrow_net, crops7[fk], dev)
                         p_b = spotter._sigmoid(z_b / tau_ldr + b_ldr)
+                        p_b, tips_b = spotter._promote_active_arrow_tips(p_b, tips_b, labels.LEADER_PROB_MIN)
                         for bi, loc_k in enumerate(fk):
                             gi = int(sub_i[int(loc_k)])
-                            pred_p[gi] = float(p_b[bi])
-                            pred_dx[gi] = float(xy_b[bi, 0])
-                            pred_dy[gi] = float(xy_b[bi, 1])
+                            pred_p[gi] = float(p_b[bi, 0])
+                            pred_dx[gi] = float(tips_b[bi, 0, 0])
+                            pred_dy[gi] = float(tips_b[bi, 0, 1])
+                            pred_tips_ft[gi] = tips_b[bi]
+                            pred_tips_p[gi] = p_b[bi]
                             matched[gi] = True
     else:
         for ser in sorted(set(series_arr.tolist())):
@@ -349,6 +418,8 @@ def benchmark_human_arrows(
             s_y = df_s["y"].to_numpy(dtype=np.float64)
             s_p = sc_s["p_leader"].astype(np.float64)
             s_aft = sc_s["arrow_ft"].astype(np.float64)
+            s_t_ft = sc_s["arrow_tips_ft"].astype(np.float64) if "arrow_tips_ft" in sc_s else None
+            s_t_p = sc_s["arrow_tips_p"].astype(np.float64) if "arrow_tips_p" in sc_s else None
             if "p_not" in sc_s and "top_code" in sc_s:
                 s_keep = labels.keep_print_mask(df_s, sc_s, ser)
             else:
@@ -365,19 +436,115 @@ def benchmark_human_arrows(
                     pred_p[i] = float(s_p[pi])
                     pred_dx[i] = float(s_aft[pi, 0])
                     pred_dy[i] = float(s_aft[pi, 1])
+                    if s_t_ft is not None and s_t_p is not None:
+                        k_c = min(ARROW_MAX_TIPS, s_t_ft.shape[1])
+                        pred_tips_ft[i, :k_c] = s_t_ft[pi, :k_c]
+                        pred_tips_p[i, :k_c] = s_t_p[pi, :k_c]
+                    else:
+                        pred_tips_ft[i, 0] = s_aft[pi]
+                        pred_tips_p[i, 0] = float(s_p[pi])
                     matched[i] = True
 
     tip_err = np.hypot(pred_dx - gt_dx, pred_dy - gt_dy)
+    # One-to-one multi-arrow tip matching + secondary-tip false-positive accounting
+    multi_gt_total, multi_gt_hit, multi_items = 0, 0, 0
+    extra_tip_preds, extra_tip_fps = 0, 0
+    for i in range(n):
+        if not matched[i]:
+            continue
+        act = sorted(
+            (k for k in range(ARROW_MAX_TIPS) if pred_tips_p[i, k] >= labels.LEADER_PROB_MIN and np.all(np.isfinite(pred_tips_ft[i, k]))),
+            key=lambda k: -float(pred_tips_p[i, k]),
+        )
+        n_sec = max(0, len(act) - 1)
+        extra_tip_preds += n_sec
+        if len(gt_tips_list[i]) >= 2:
+            multi_items += 1
+            multi_gt_total += len(gt_tips_list[i])
+            if act:
+                tip_err[i] = min(float(np.hypot(pred_tips_ft[i, k, 0] - gt_tips_list[i][0][0], pred_tips_ft[i, k, 1] - gt_tips_list[i][0][1])) for k in act)
+            pairs = sorted(
+                (float(np.hypot(pred_tips_ft[i, pk, 0] - gx_i, pred_tips_ft[i, pk, 1] - gy_i)), gi_t, pk)
+                for gi_t, (gx_i, gy_i) in enumerate(gt_tips_list[i])
+                for pk in act
+            )
+            used_gt: set[int] = set()
+            used_pk: set[int] = set()
+            for dist_p, gi_t, pk in pairs:
+                if dist_p > 50.0:
+                    break
+                if gi_t in used_gt or pk in used_pk:
+                    continue
+                used_gt.add(gi_t)
+                used_pk.add(pk)
+            multi_gt_hit += len(used_gt)
+            # Symmetric extra-tip FP count (order-independent across act): every unmatched active tip when >=1 matched,
+            # or len(act)-1 when 0 matched (1 is the primary miss/FP, remaining are extra tip FPs).
+            extra_tip_fps += (len(act) - len(used_pk)) if used_pk else max(0, len(act) - 1)
+        else:
+            extra_tip_fps += n_sec
     ok = matched & np.isfinite(pred_p)
     ok_codes = ok & (~is_not_a_code)
     unmatched_ids = [str(rows[i]["id"]) for i in np.flatnonzero(~ok)]
 
+    # Exact parcel hit check (grown lot match against human-clicked GT tip) wherever `lots/lots.npz` is available
+    parcel_hit = np.full(n, -1, dtype=np.int8)
+    for ser in sorted(set(series_arr[ok].tolist())):
+        lp_f = paths.zonereader_dir(ser) / "lots" / "lots.npz"
+        if not lp_f.is_file():
+            continue
+        lz_s = np.load(lp_f, allow_pickle=False)
+        grown_s = lz_s["grown"]
+        gh_s, gw_s = grown_s.shape
+        ser_pos = np.flatnonzero(ok & (series_arr == ser) & (y == 1))
+        for i in ser_pos:
+            if not gt_tips_list[i]:
+                continue
+            cand_pts = [
+                (float(pred_tips_ft[i, k, 0]), float(pred_tips_ft[i, k, 1]))
+                for k in range(ARROW_MAX_TIPS)
+                if pred_tips_p[i, k] >= labels.LEADER_PROB_MIN and np.all(np.isfinite(pred_tips_ft[i, k]))
+            ] if len(gt_tips_list[i]) >= 2 else (
+                [(float(pred_dx[i]), float(pred_dy[i]))]
+                if (np.isfinite(pred_dx[i]) and np.isfinite(pred_dy[i]))
+                else []
+            )
+            if not cand_pts:
+                continue
+            gt_lots: set[int] = set()
+            for gx_i, gy_i in gt_tips_list[i]:
+                cg = grid.to_grid(np.array([[wx_arr[i] + gx_i, wy_arr[i] + gy_i]]))[0]
+                cc, rr = int(math.floor(float(cg[0]))), int(math.floor(float(cg[1])))
+                if 0 <= rr < gh_s and 0 <= cc < gw_s and int(grown_s[rr, cc]) >= 0:
+                    gt_lots.add(int(grown_s[rr, cc]))
+            if not gt_lots:
+                continue
+            hit = False
+            for pdx_c, pdy_c in cand_pts:
+                cp = grid.to_grid(np.array([[wx_arr[i] + pdx_c, wy_arr[i] + pdy_c]]))[0]
+                pc, pr = int(math.floor(float(cp[0]))), int(math.floor(float(cp[1])))
+                if 0 <= pr < gh_s and 0 <= pc < gw_s and int(grown_s[pr, pc]) in gt_lots:
+                    hit = True
+                    break
+            parcel_hit[i] = 1 if hit else 0
+
+    # Empirical unbiased map prevalence strictly from `exhaustive_sheet` codes (never pooled with enriched strata!)
+    ex_m = ok_codes & (strata == "exhaustive_sheet")
+    pi_est = float(y[ex_m].mean()) if int(ex_m.sum()) >= 50 and (y[ex_m] == 1).any() else 0.058
+
     by_stratum = {
-        str(st): _binary_metrics(pred_p[ok & (strata == st)], y[ok & (strata == st)], tip_err[ok & (strata == st)])
+        str(st): _binary_metrics(
+            pred_p[ok & (strata == st)], y[ok & (strata == st)], tip_err[ok & (strata == st)],
+            parcel_hit=parcel_hit[ok & (strata == st)],
+            pi_map=pi_est if st == "exhaustive_sheet" else None,
+        )
         for st in sorted(set(strata[ok].tolist()))
     }
     by_series = {
-        str(se): _binary_metrics(pred_p[ok & (series_arr == se)], y[ok & (series_arr == se)], tip_err[ok & (series_arr == se)])
+        str(se): _binary_metrics(
+            pred_p[ok & (series_arr == se)], y[ok & (series_arr == se)], tip_err[ok & (series_arr == se)],
+            parcel_hit=parcel_hit[ok & (series_arr == se)],
+        )
         for se in sorted(set(series_arr[ok].tolist()))
     }
 
@@ -393,8 +560,16 @@ def benchmark_human_arrows(
         "n_matched": int(ok.sum()),
         "n_not_a_code": int(is_not_a_code[ok].sum()),
         "unmatched_ids": unmatched_ids[:20],
-        "overall": _binary_metrics(pred_p[ok], y[ok], tip_err[ok]) if ok.any() else {},
-        "overall_codes_only": _binary_metrics(pred_p[ok_codes], y[ok_codes], tip_err[ok_codes]) if ok_codes.any() else {},
+        "overall": _binary_metrics(pred_p[ok], y[ok], tip_err[ok], parcel_hit=parcel_hit[ok]) if ok.any() else {},
+        "overall_codes_only": _binary_metrics(pred_p[ok_codes], y[ok_codes], tip_err[ok_codes], parcel_hit=parcel_hit[ok_codes]) if ok_codes.any() else {},
+        "multi_arrow": {
+            "items": multi_items,
+            "gt_tips": multi_gt_total,
+            "matched_tips_50ft": multi_gt_hit,
+            "tip_recall": round(multi_gt_hit / max(multi_gt_total, 1), 4) if multi_gt_total else None,
+            "extra_tip_preds": extra_tip_preds,
+            "extra_tip_fps": extra_tip_fps,
+        },
         "by_stratum": by_stratum,
         "by_series": by_series,
         "worst_fps": [

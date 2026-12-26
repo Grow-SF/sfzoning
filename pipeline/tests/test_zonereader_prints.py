@@ -444,16 +444,16 @@ def test_inknet_predict_layers_masks_whitespace_and_tiles_seamlessly():
     txt, zbd, blk = inknet.predict_ink_layers(net, ink, ft_per_px=3.0, device=torch.device("cpu"), tile=128, overlap=32)
     for arr in (txt, zbd, blk):
         assert arr.shape == ink.shape and arr.dtype == np.uint8
-        assert arr[ink <= 127].max() == 0
+        assert arr[ink <= inknet.INKNET_PAPER_CUTOFF].max() == 0
 
     z1, z2, z3 = inknet.predict_ink_layers(net, np.zeros((64, 64), dtype=np.uint8), ft_per_px=1.5, device=torch.device("cpu"))
     assert z1.max() == 0 and z2.max() == 0 and z3.max() == 0
 
     raw, tgt = inknet.make_synth_tile(np.random.default_rng(7), size=128)
     assert raw.shape == (1, 128, 128) and tgt.shape == (inknet.INKNET_CHANNELS, 128, 128)
-    assert ((tgt > 0.5) & (raw <= 0.5)).sum() == 0
+    assert ((tgt > 0.5) & (raw <= inknet.INKNET_PAPER_CUTOFF / 255.0)).sum() == 0
     l6 = inknet.predict_ink_layers_6ch(net, ink, ft_per_px=3.0, device=torch.device("cpu"), tile=128, overlap=32)
-    assert l6.shape == (200, 200, inknet.INKNET_CHANNELS) and l6[ink <= 127].max() == 0
+    assert l6.shape == (200, 200, inknet.INKNET_CHANNELS) and l6[ink <= inknet.INKNET_PAPER_CUTOFF].max() == 0
     crops7 = inknet.predict_inknet_crops_6ch(net, np.stack([ink[:64, :64]], axis=0), torch.device("cpu"))
     assert crops7.shape == (1, 1 + inknet.INKNET_CHANNELS, 64, 64)
 
@@ -502,18 +502,17 @@ def test_glyphbank_harvests_clean_fold_isolated_glyphs_and_composes_strings():
     rng = np.random.default_rng(7)
     im = b_no0.render_line("530-S", target_h=28, style="height", rng=rng)
     assert im is not None and im.shape[0] >= 20 and im.shape[1] >= 40
-    # ArrowNet v4 warps pixel-aligned 7-ch 3.0 ft/px crops (`416 -> 256`, 5 dense 64x64 maps + local 5x5 peak pooling)
+    # ArrowNet v5 warps pixel-aligned 7-ch 3.0 ft/px crops (`544 -> 256`, 4 dense 64x64 maps + per-tip verifier)
     an = model.ArrowNet(in_ch=model.ARROW_IN_CH).eval()
     raw7 = torch.zeros((2, model.ARROW_IN_CH, model.ARROW_RAW_SIZE, model.ARROW_RAW_SIZE))
     z, o = torch.zeros(2), torch.ones(2)
     xa, _ = model.warp_arrow_batch(raw7, z, o, z, z)
-    ll, tl, al, sl, soff = an(xa)
-    uv = model.decode_tip_uv(tl)
-    suv = model.decode_traced_source_uv(al, soff)
+    own_l, tips_uv, traced_src, tl, al, soff = an(xa)
     assert xa.shape == (2, model.ARROW_IN_CH, model.ARROW_IN_SIZE, model.ARROW_IN_SIZE)
-    assert ll.shape == (2,) and tl.shape == (2, model.ARROW_HM_SIZE, model.ARROW_HM_SIZE)
-    assert al.shape == tl.shape and sl.shape == tl.shape and soff.shape == (2, 2, model.ARROW_HM_SIZE, model.ARROW_HM_SIZE)
-    assert uv.shape == (2, 2) and suv.shape == (2, 2)
+    assert own_l.shape == (2, model.ARROW_MAX_TIPS) and tips_uv.shape == (2, model.ARROW_MAX_TIPS, 2)
+    assert traced_src.shape == (2, model.ARROW_MAX_TIPS, 2)
+    assert tl.shape == (2, model.ARROW_HM_SIZE, model.ARROW_HM_SIZE) and al.shape == tl.shape
+    assert soff.shape == (2, 2, model.ARROW_HM_SIZE, model.ARROW_HM_SIZE)
 
 
 def test_spot_series_writes_exact_prints_and_scores_contract(tmp_path, monkeypatch):
@@ -558,15 +557,15 @@ def test_spot_series_writes_exact_prints_and_scores_contract(tmp_path, monkeypat
         1.0,
     )
     ink = np.zeros((64, 64), dtype=np.uint8)
-    layers = np.zeros((64, 64, 3), dtype=np.uint8)
+    layers6 = np.zeros((64, 64, 6), dtype=np.uint8)
     crop = np.ones((64, 64), dtype=bool)
-    monkeypatch.setattr(data_mod, "load_ink_stripped_and_transform", lambda s, sh, device=None: (ink, layers, crop, tr))
+    monkeypatch.setattr(inknet, "load_ink_and_transform", lambda s, sh: (ink, crop, tr))
+    monkeypatch.setattr(inknet, "load_or_predict_ink_layers_6ch", lambda s, sh, iu, fpp, device=None: layers6)
 
     sp_net = spotter.ZoneSpotter(width=8).eval()
     ar_net = model.ArrowNet(in_ch=model.ARROW_IN_CH).eval()
     cal = dict(spotter.DEFAULT_CALIBRATION)
     monkeypatch.setattr(spotter, "load_spotter_models", lambda md, dev: [(sp_net, ar_net, cal) for _ in paths.OCR_FOLDS])
-    monkeypatch.setattr(inknet, "load_inknet", lambda model_dir=None, device=None: inknet.InkNet(width=8).eval())
 
     # Place one synthetic detection strictly inside fold 0 of our tiny mapped area
     wx_t = wx0 + 48.0
@@ -608,8 +607,9 @@ def test_spot_series_writes_exact_prints_and_scores_contract(tmp_path, monkeypat
     assert {"sheets", "prints", "in_street", "by_sheet"}.issubset(pr_sum.keys())
 
     sc = np.load(sdir / "codenet" / "scores.npz", allow_pickle=False)
-    for k in ("top_code", "top_prob", "top3_code", "top3_prob", "p_not", "p_not_raw", "p_leader", "arrow_ft"):
+    for k in ("top_code", "top_prob", "top3_code", "top3_prob", "p_not", "p_not_raw", "p_leader", "arrow_ft", "arrow_tips_ft", "arrow_tips_p"):
         assert k in sc, k
+    assert sc["arrow_tips_ft"].shape == (1, model.ARROW_MAX_TIPS, 2) and sc["arrow_tips_p"].shape == (1, model.ARROW_MAX_TIPS)
     assert sc["top_code"].dtype.kind == "U" and sc["top3_code"].dtype.kind == "U"
     keep = labels.keep_print_mask(df_pr, sc, ser)
     assert keep.tolist() == [True]

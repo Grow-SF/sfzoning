@@ -65,23 +65,24 @@ def _blended_wall_odds(q: str, walls_dir: Path | None = None) -> np.ndarray:
     return temporal.blend_walls(lo, nbrs)
 
 
-def _collect_lot_votes(
+def _collect_lot_votes_with_multi(
     n_lots: int,
     rd,
     options: dict | None = None,
-) -> tuple[dict[int, np.ndarray], dict[int, np.ndarray]]:
+) -> tuple[dict[int, np.ndarray], dict[int, np.ndarray], dict[int, list[tuple[int, float, np.ndarray]]]]:
     """Aggregate OOF-calibrated `ZoneSpotter v2` + `ArrowNet` label votes onto parcels without double-counting
-    street-printed labels across both sides of a street.
+    street-printed or multi-arrow labels inside any single merged district.
 
-    Returns `(votes_by_lot, peak_by_lot)` where `votes_by_lot` conserves total mass `1.0` per physical print
-    and `peak_by_lot[lot][c]` records the strongest single-print probability supporting `c` on `lot` (so a
-    confident street-printed label split 50/50 across facing lots still qualifies as a conflict anchor and
-    never falls below `min_region_vote` into `UNKNOWN`)."""
+    Returns `(votes_by_lot, peak_by_lot, multi_by_lot)` where `multi_by_lot[lot]` lists `(label, pi, v)` for
+    any physical print placed onto `>= 2` distinct lots so `assemble_quarter_regions` can cap each print's
+    total vote mass within any single region to `<= 1.0 * v` (conserving exact `0.5 + 0.5 = 1.0` for merged
+    street splits while preventing multi-arrow double-counting when two tips fall in the same district)."""
     K = len(rd.names)
     votes_by_lot: dict[int, np.ndarray] = {}
     peak_by_lot: dict[int, np.ndarray] = {}
+    multi_by_lot: dict[int, list[tuple[int, float, np.ndarray]]] = {}
     if K == 0 or len(rd.lot) == 0:
-        return votes_by_lot, peak_by_lot
+        return votes_by_lot, peak_by_lot, multi_by_lot
 
     by_label: dict[int, tuple[list[int], list[int]]] = {}
     for r in range(len(rd.lot)):
@@ -120,22 +121,36 @@ def _collect_lot_votes(
                 where = [(own, 0.5), (opp, 0.5)]
                 is_street_split = True
 
-        for lot_i, pi in where:
-            if pi <= 1e-4 or not (0 <= lot_i < n_lots):
-                continue
+        valid_where = [(lot_i, pi) for lot_i, pi in where if pi > 1e-4 and 0 <= lot_i < n_lots]
+        track_multi = len(valid_where) >= 2 and sum(pi for _, pi in valid_where) > 1.0 + 1e-6
+        for lot_i, pi in valid_where:
             cur = votes_by_lot.get(lot_i)
             if cur is None:
                 votes_by_lot[lot_i] = pi * v
             else:
                 cur += pi * v
-            # Record full single-print confidence when `pi >= 0.5` (including 50/50 street splits)
-            if pi >= 0.5 or is_street_split:
+            if track_multi:
+                multi_by_lot.setdefault(lot_i, []).append((int(label), float(pi), v))
+            # Street-split labels keep full reading confidence `v` on both facing sides;
+            # arrow tips weight peak confidence by `pi * v` so a coin-flip 0.50 tip never becomes a hard anchor.
+            if is_street_split or pi >= 0.5:
+                pk_val = v if is_street_split else (pi * v)
                 pk = peak_by_lot.get(lot_i)
                 if pk is None:
-                    peak_by_lot[lot_i] = v.copy()
+                    peak_by_lot[lot_i] = pk_val.copy()
                 else:
-                    np.maximum(pk, v, out=pk)
-    return votes_by_lot, peak_by_lot
+                    np.maximum(pk, pk_val, out=pk)
+    return votes_by_lot, peak_by_lot, multi_by_lot
+
+
+def _collect_lot_votes(
+    n_lots: int,
+    rd,
+    options: dict | None = None,
+) -> tuple[dict[int, np.ndarray], dict[int, np.ndarray]]:
+    """Aggregate per-lot label votes and peak single-print confidence (see `_collect_lot_votes_with_multi`)."""
+    v_by, pk_by, _ = _collect_lot_votes_with_multi(n_lots, rd, options)
+    return v_by, pk_by
 
 
 def assemble_quarter_regions(
@@ -169,7 +184,7 @@ def assemble_quarter_regions(
             names,
         )
 
-    votes_by_lot, peak_by_lot = _collect_lot_votes(n_lots, rd, options)
+    votes_by_lot, peak_by_lot, multi_by_lot = _collect_lot_votes_with_multi(n_lots, rd, options)
 
     # Fast pre-merge of guaranteed interior edges (`odds <= min(premerge_odds, conflict_override_odds)`),
     # skipping any edge touching a labeled parcel so conflicting anchors can never merge blindly!
@@ -187,9 +202,10 @@ def assemble_quarter_regions(
         init_reg = np.arange(n_lots, dtype=np.int32)
     R = int(init_reg.max()) + 1
 
-    # Aggregate votes and peak single-print confidence onto initial super-parcels
+    # Aggregate votes and peak single-print confidence onto initial super-parcels (capping multi-arrow mass <= 1.0)
     reg_votes: dict[int, np.ndarray] = {}
     reg_peak: dict[int, np.ndarray] = {}
+    reg_multi: dict[int, dict[int, tuple[float, np.ndarray]]] = {}
     for lot_i, v in votes_by_lot.items():
         r = int(init_reg[lot_i])
         cur = reg_votes.get(r)
@@ -197,6 +213,19 @@ def assemble_quarter_regions(
             reg_votes[r] = v.copy()
         else:
             cur += v
+    for lot_i, entries in multi_by_lot.items():
+        r = int(init_reg[lot_i])
+        rm = reg_multi.setdefault(r, {})
+        for lbl_i, pi_i, v_i in entries:
+            prev = rm.get(lbl_i)
+            if prev is None:
+                rm[lbl_i] = (pi_i, v_i)
+            else:
+                new_pi = min(1.0, prev[0] + pi_i)
+                excess = (prev[0] + pi_i) - new_pi
+                if excess > 1e-9:
+                    reg_votes[r] -= excess * v_i
+                rm[lbl_i] = (new_pi, v_i)
     for lot_i, pk in peak_by_lot.items():
         r = int(init_reg[lot_i])
         cur = reg_peak.get(r)
@@ -290,6 +319,22 @@ def assemble_quarter_regions(
                 reg_peak[ru] = pv
             else:
                 np.maximum(pu, pv, out=pu)
+        mv = reg_multi.pop(rv, None)
+        if mv is not None:
+            mu = reg_multi.get(ru)
+            if mu is None:
+                reg_multi[ru] = mv
+            else:
+                for lbl_i, (pi_v, v_i) in mv.items():
+                    prev = mu.get(lbl_i)
+                    if prev is None:
+                        mu[lbl_i] = (pi_v, v_i)
+                    else:
+                        new_pi = min(1.0, prev[0] + pi_v)
+                        excess = (prev[0] + pi_v) - new_pi
+                        if excess > 1e-9 and ru in reg_votes:
+                            reg_votes[ru] -= excess * v_i
+                        mu[lbl_i] = (new_pi, v_i)
 
         adj[ru].pop(rv, None)
         nbrs_v = adj[rv]

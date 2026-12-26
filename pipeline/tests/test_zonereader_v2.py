@@ -390,17 +390,17 @@ def test_walls_default_weights_uses_2000_zoning(tmp_path, monkeypatch):
         arr_px += int(((yt[4] > 0.5) | (yt[5] > 0.5)).sum())
     assert overlap_px > 50 and arr_px > 20
 
-    # Synthetic ArrowNet v4 leader painter stamps raw ONLY (zero-cheat invariant: arr7[1:] untouched!)
+    # Synthetic ArrowNet v5 leader painter stamps raw ONLY (zero-cheat invariant: arr9[1:7] InkNet channels untouched!)
     from sfzmaps.zonereader.codenet import model as cmodel, spotter
-    arr7 = np.zeros((cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
-    tx, ty, sx, sy, mask_u8 = spotter._paint_synth_arrow_3ft(arr7, np.random.default_rng(19), distractor=False)
-    assert 70.0 <= float(np.hypot(tx, ty)) <= 345.0 and mask_u8.shape == (cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE)
-    assert float(np.hypot(sx, sy)) <= 105.0
+    arr9 = np.zeros((cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
+    tx, ty, sx, sy, mask_u8 = spotter._paint_synth_arrow_3ft(arr9, np.random.default_rng(19), distractor=False)
+    assert 35.0 <= float(np.hypot(tx, ty)) <= 345.0 and mask_u8.shape == (cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE)
+    assert sx == 0.0 and sy == 0.0  # own-arrow source supervision points cleanly to own box center (0, 0)
     half3 = (cmodel.ARROW_RAW_SIZE - 1) * 0.5
     tc = int(round(half3 + tx / cmodel.ARROW_FT_PER_PX))
     tr = int(round(half3 - ty / cmodel.ARROW_FT_PER_PX))
-    assert int(arr7[0, max(0, tr - 2) : tr + 3, max(0, tc - 2) : tc + 3].max()) > 140
-    assert int(arr7[1:].max()) == 0  # never cheats by painting InkNet channels 1..6!
+    assert int(arr9[0, max(0, tr - 2) : tr + 3, max(0, tc - 2) : tc + 3].max()) > 140
+    assert int(arr9[1:7].max()) == 0  # never cheats by painting InkNet channels 1..6!
     # Wall-crossing branch: place a zbd wall at +126 ft East & verify tip lands across it without touching zbd
     arr_w = np.zeros((cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
     c_mid = cmodel.ARROW_RAW_SIZE // 2
@@ -414,41 +414,51 @@ def test_walls_default_weights_uses_2000_zoning(tmp_path, monkeypatch):
         if tx_w > 135.0:
             crossed = True
     assert crossed
-    # Distractor mode anchors tail on off-center code_txt (>=135 ft) while tip can land near center
+    # Distractor mode anchors at neighbor code (>=100 ft) and leaves InkNet channels 1..6 untouched!
     arr_d = np.zeros((cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
     arr_d[1, c_mid - 70 : c_mid - 62, c_mid + 60 : c_mid + 68] = 255  # off-center code_txt anchor at (+192, +198) ft
     ch1_before = arr_d[1].copy()
-    _, _, sx_d, sy_d, _ = spotter._paint_synth_arrow_3ft(arr_d, np.random.default_rng(23), distractor=True)
-    assert int(arr_d[0].max()) > 140 and np.array_equal(arr_d[1], ch1_before) and float(np.hypot(sx_d, sy_d)) >= 135.0
+    _, _, ox_d, oy_d, _ = spotter._paint_synth_arrow_3ft(arr_d, np.random.default_rng(23), distractor=True)
+    assert int(arr_d[0].max()) > 140 and np.array_equal(arr_d[1], ch1_before) and float(np.hypot(ox_d, oy_d)) >= 100.0
 
 
-def test_arrownet_v4_geometry_source_tracing_dedupe_and_guards(tmp_path, monkeypatch):
-    """Breakage-detecting tests for ArrowNet v4 alignment, local 5x5 peak source decoding (zero center drift),
-    4-way TTA source-vector equivariance, focal loss, one-owner-per-tip dedupe, live InkNet training, and guards."""
+def test_arrownet_v5_geometry_pertip_voronoi_dedupe_and_guards(tmp_path, monkeypatch):
+    """Breakage-detecting tests for ArrowNet v5 single-warp alignment (`align_corners=False`), Euclidean Voronoi
+    peak NMS, `source_off` gradient isolation, 4-way TTA equivariance across all K tips, one-owner-per-tip
+    dedupe (`0.0` loser), continuous-ink live InkNet training, and checkpoint guards."""
+    import math
     import pytest
     import torch
+    from sfzmaps.transform import GCP, SheetTransform
     from sfzmaps.zonereader import paths
     from sfzmaps.zonereader.codenet import inknet as inknet_mod, model as cmodel, spotter
 
-    # 1. `build_aligned_3ft_crops` maps both close (2.5 ft/px) and wide (5.0 ft/px) impulses with <= 0.25 ft error
-    S = cmodel.RAW_SIZE
-    sc_mid = (S - 1) * 0.5
+    # 1. `extract_arrow_crop_7ch` exact `align_corners=False` pixel centers (<= 0.75 ft error)
+    tr_id = SheetTransform(
+        [
+            GCP(0.0, 0.0, 0.0, 1500.0, "manual"),
+            GCP(500.0, 0.0, 1500.0, 1500.0, "manual"),
+            GCP(0.0, 500.0, 0.0, 0.0, "manual"),
+            GCP(500.0, 500.0, 1500.0, 0.0, "manual"),
+        ],
+        1.0,
+    )
+    sh_ink = np.zeros((500, 500), dtype=np.uint8)
+    sh_l6 = np.zeros((500, 500, 6), dtype=np.uint8)
+    yy_s, xx_s = np.meshgrid(np.arange(500, dtype=np.float32), np.arange(500, dtype=np.float32), indexing="ij")
+    px_t, py_t = tr_id.to_pixel(np.array([[890.0, 665.0]]))[0]
+    g_imp = np.exp(-((xx_s - px_t) ** 2 + (yy_s - py_t) ** 2) / (2.0 * 2.5 ** 2)) * 255.0
+    sh_ink[:] = np.clip(np.round(g_imp), 0, 255).astype(np.uint8)
+    sh_l6[..., 4] = sh_ink
+    c7 = cmodel.extract_arrow_crop_7ch(sh_ink, sh_l6, tr_id, 750.0, 750.0, out_size=cmodel.ARROW_RAW_SIZE)
+    assert c7.shape == (cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE)
     d_mid = (cmodel.ARROW_RAW_SIZE - 1) * 0.5
-    rr_s, cc_s = np.meshgrid(np.arange(S, dtype=np.float32), np.arange(S, dtype=np.float32), indexing="ij")
     rr_d, cc_d = np.meshgrid(np.arange(cmodel.ARROW_RAW_SIZE, dtype=np.float32), np.arange(cmodel.ARROW_RAW_SIZE, dtype=np.float32), indexing="ij")
-    for wx_t, wy_t in ((0.0, 0.0), (150.0, -90.0), (280.0, 0.0), (350.0, 0.0)):
-        c8 = np.zeros((1, 8, S, S), dtype=np.uint8)
-        for ch_i, fpp in ((0, cmodel.CLOSE_FT_PER_PX), (1, cmodel.WIDE_FT_PER_PX)):
-            cx = sc_mid + wx_t / fpp
-            cy = sc_mid - wy_t / fpp
-            sig_px = 9.0 / fpp
-            g = np.exp(-((cc_s - cx) ** 2 + (rr_s - cy) ** 2) / (2.0 * sig_px ** 2)) * 255.0
-            c8[0, ch_i] = np.clip(np.round(g), 0, 255).astype(np.uint8)
-        out3 = cmodel.build_aligned_3ft_crops(c8)[0].astype(np.float64)
-        wsum = out3.sum()
-        gx = ((cc_d * out3).sum() / wsum - d_mid) * cmodel.ARROW_FT_PER_PX
-        gy = (d_mid - (rr_d * out3).sum() / wsum) * cmodel.ARROW_FT_PER_PX
-        assert abs(gx - wx_t) < 0.25 and abs(gy - wy_t) < 0.25, f"({wx_t},{wy_t}) -> ({gx:.2f},{gy:.2f})"
+    for ch_chk in (0, 5):
+        w_c = c7[ch_chk].astype(np.float64)
+        gx = ((cc_d * w_c).sum() / w_c.sum() - d_mid) * cmodel.ARROW_FT_PER_PX
+        gy = (d_mid - (rr_d * w_c).sum() / w_c.sum()) * cmodel.ARROW_FT_PER_PX
+        assert abs(gx - 140.0) <= 0.75 and abs(gy - (-85.0)) <= 0.75, f"ch={ch_chk}: ({gx:.2f},{gy:.2f})"
 
     # 2. `warp_arrow_batch` exact world-coordinate transform for BOTH 1D `(B,)` and 2D `(B, K)` points
     dx_t, dy_t = 140.0, -85.0
@@ -485,60 +495,137 @@ def test_arrownet_v4_geometry_source_tracing_dedupe_and_guards(tmp_path, monkeyp
             vy = (o_mid - (rr_o * w).sum() / ws) / (cmodel.ARROW_IN_SIZE * 0.5)
             assert abs(float(ux - uv2[b, k_pt, 0])) < 0.015 and abs(float(vy - uv2[b, k_pt, 1])) < 0.015
 
-    # 3. Local 5x5 peak pooling: `decode_tip_uv` AND `decode_traced_source_uv` suffer ZERO background dilution toward (0,0)
-    #    even with a modest +1.0 peak logit over 4,095 cells at -3.0!
-    hm = torch.full((1, cmodel.ARROW_HM_SIZE, cmodel.ARROW_HM_SIZE), -3.0)
-    hm[0, 15, 48] = 1.0  # upper-right quadrant (+u, +v)
-    uv_dec = cmodel.decode_tip_uv(hm)[0]
-    expected_u = -1.0 + (2 * 48 + 1) / cmodel.ARROW_HM_SIZE
-    expected_v = 1.0 - (2 * 15 + 1) / cmodel.ARROW_HM_SIZE
-    assert abs(float(uv_dec[0]) - expected_u) < 0.02 and abs(float(uv_dec[1]) - expected_v) < 0.02
-    soff = torch.zeros((1, 2, cmodel.ARROW_HM_SIZE, cmodel.ARROW_HM_SIZE))
-    soff[0, 0] = -0.30
-    soff[0, 1] = +0.25
-    src_dec = cmodel.decode_traced_source_uv(hm, soff)[0]
-    assert abs(float(src_dec[0]) - (expected_u - 0.30)) < 0.02 and abs(float(src_dec[1]) - (expected_v + 0.25)) < 0.02
+    # 3. Euclidean Voronoi `decode_multi_tip_uvs`: separates close peaks (`4` cells = `48 ft`) with ZERO mutual pull,
+    #    handles 2x2 flat plateaus and near-ties, and respects differentiable `temp`!
+    hm2 = torch.full((1, cmodel.ARROW_HM_SIZE, cmodel.ARROW_HM_SIZE), -4.0)
+    hm2[0, 14:16, 18:20] = 3.0            # 2x2 flat plateau at NW peak
+    hm2[0, 46, 50] = 2.2                  # SE secondary peak
+    uvs2, pkz2 = cmodel.decode_multi_tip_uvs(hm2, max_tips=3)
+    assert uvs2.shape == (1, 3, 2) and float(pkz2[0, 0]) > 2.9 and float(pkz2[0, 1]) > 2.1 and float(pkz2[0, 2]) < -3.0
+    assert float(uvs2[0, 0, 0]) < -0.3 and float(uvs2[0, 0, 1]) > 0.3
+    assert float(uvs2[0, 1, 0]) > 0.4 and float(uvs2[0, 1, 1]) < -0.3
+    # Two adjacent peaks 4 cells apart (row 30, cols 28 & 32): Voronoi ownership prevents cross-peak pull!
+    hm_adj = torch.full((1, cmodel.ARROW_HM_SIZE, cmodel.ARROW_HM_SIZE), -5.0)
+    hm_adj[0, 30, 28] = 3.0
+    hm_adj[0, 30, 32] = 2.9
+    uvs_adj, pkz_adj = cmodel.decode_multi_tip_uvs(hm_adj, max_tips=2)
+    u_exp0 = -1.0 + (2 * 28 + 1) / cmodel.ARROW_HM_SIZE
+    u_exp1 = -1.0 + (2 * 32 + 1) / cmodel.ARROW_HM_SIZE
+    assert abs(float(uvs_adj[0, 0, 0]) - u_exp0) < 0.01 and abs(float(uvs_adj[0, 1, 0]) - u_exp1) < 0.01
+    # Near-tie (5e-7) adjacent cells collapse cleanly into 1 peak
+    hm_nt = torch.full((1, cmodel.ARROW_HM_SIZE, cmodel.ARROW_HM_SIZE), -4.0)
+    hm_nt[0, 20, 20] = 3.0
+    hm_nt[0, 20, 21] = 3.0 - 5e-7
+    uvs_nt, pkz_nt = cmodel.decode_multi_tip_uvs(hm_nt, max_tips=2)
+    assert float(pkz_nt[0, 0]) > 2.9 and float(pkz_nt[0, 1]) < -3.0
+    assert float(torch.hypot(uvs_nt[0, 0, 0] - uvs_nt[0, 1, 0], uvs_nt[0, 0, 1] - uvs_nt[0, 1, 1])) * cmodel.ARROW_HALF_FT >= 45.0
 
-    # 4. `_infer_arrow_tta4` inverse rot90 aligns BOTH tip heatmaps AND 2D source-offset vectors across all 4 rotations
+    # Smooth single Gaussian bump (`sigma=22 ft` = 1.83 cells, peak +4.0): 3x3 local-max filter MUST reject the
+    # entire monotonically-decreasing skirt (no fake secondary peaks 24-48 ft away)!
+    rr_h, cc_h = torch.meshgrid(torch.arange(cmodel.ARROW_HM_SIZE, dtype=torch.float32), torch.arange(cmodel.ARROW_HM_SIZE, dtype=torch.float32), indexing="ij")
+    hm_g = -4.0 + 8.0 * torch.exp(-((rr_h - 24.0) ** 2 + (cc_h - 36.0) ** 2) / (2.0 * (22.0 / 12.0) ** 2))
+    uvs_g, pkz_g = cmodel.decode_multi_tip_uvs(hm_g.unsqueeze(0), max_tips=3)
+    assert float(pkz_g[0, 0]) > 3.9 and float(pkz_g[0, 1]) < -3.5
+
+    # 3b. `ArrowNet.score_candidate_tips` strictly isolates `source_off`, `own_tip`, `any_tip` from verifier BCE gradients!
+    an_iso = cmodel.ArrowNet(in_ch=cmodel.ARROW_IN_CH, width=8)
+    x_iso = torch.zeros((2, cmodel.ARROW_IN_CH, cmodel.ARROW_IN_SIZE, cmodel.ARROW_IN_SIZE))
+    with pytest.raises(ValueError, match="expected"):
+        an_iso.forward_dense(x_iso[:, :5])
+    h_iso, b_iso, own_iso, any_iso, soff_iso = an_iso.forward_dense(x_iso)
+    h_iso.retain_grad(); b_iso.retain_grad(); own_iso.retain_grad(); any_iso.retain_grad(); soff_iso.retain_grad()
+    ct_i = torch.nn.functional.avg_pool2d(x_iso[:, 1:2], cmodel.ARROW_HM_STRIDE)
+    v_log, _ = an_iso.score_candidate_tips(h_iso, b_iso, own_iso, any_iso, soff_iso, ct_i, torch.zeros((2, 3, 2)))
+    v_log.sum().backward()
+    assert h_iso.grad is not None and float(h_iso.grad.abs().sum()) > 0.0
+    assert b_iso.grad is not None and float(b_iso.grad.abs().sum()) > 0.0
+    assert own_iso.grad is None and any_iso.grad is None and soff_iso.grad is None
+
+    # 4. `_infer_arrow_tta4` exact 4-way rotation equivariance for BOTH tips AND traced sources across all K tips!
     src_x_t, src_y_t = -90.0, 130.0
     sx0 = d_mid + src_x_t / cmodel.ARROW_FT_PER_PX
     sy0 = d_mid - src_y_t / cmodel.ARROW_FT_PER_PX
     src_blob = torch.exp(-((torch.from_numpy(cc_d) - sx0) ** 2 + (torch.from_numpy(rr_d) - sy0) ** 2) / (2.0 * 2.5 ** 2))
 
-    class _IdealSourceNet(torch.nn.Module):
-        def forward(self, x):
+    class _IdealV5Net(torch.nn.Module):
+        def peak_temp(self):
+            return torch.tensor(1.5)
+
+        def forward_dense(self, x):
             hm_tip = torch.nn.functional.avg_pool2d(x[:, 0:1], cmodel.ARROW_HM_STRIDE).squeeze(1) * 16.0 - 8.0
             hm_src = torch.nn.functional.avg_pool2d(x[:, 1:2], cmodel.ARROW_HM_STRIDE).squeeze(1) * 16.0 - 8.0
-            s_uv = cmodel.decode_tip_uv(hm_src)  # (B, 2)
+            s_uv, _ = cmodel.decode_multi_tip_uvs(hm_src, max_tips=1)
             hl = torch.linspace(-1.0 + 1.0 / cmodel.ARROW_HM_SIZE, 1.0 - 1.0 / cmodel.ARROW_HM_SIZE, cmodel.ARROW_HM_SIZE)
             h_v, h_u = torch.meshgrid(-hl, hl, indexing="ij")
-            du = s_uv[:, 0].view(-1, 1, 1) - h_u.unsqueeze(0)
-            dv = s_uv[:, 1].view(-1, 1, 1) - h_v.unsqueeze(0)
-            return torch.zeros(x.shape[0]), hm_tip, hm_tip, hm_tip, torch.stack([du, dv], dim=1)
+            du = s_uv[:, 0, 0].view(-1, 1, 1) - h_u.unsqueeze(0)
+            dv = s_uv[:, 0, 1].view(-1, 1, 1) - h_v.unsqueeze(0)
+            h = torch.zeros((x.shape[0], 4, cmodel.ARROW_HM_SIZE, cmodel.ARROW_HM_SIZE))
+            b = torch.zeros((x.shape[0], 4, 16, 16))
+            return h, b, hm_tip, hm_tip, torch.stack([du, dv], dim=1)
+
+        def score_candidate_tips(self, h, b, own_tip, any_tip, soff, ct_hm, tip_uvs):
+            own_z = cmodel._sample_uv_2d(own_tip.unsqueeze(1), tip_uvs).squeeze(-1)
+            off_k = cmodel._sample_uv_2d(soff, tip_uvs)
+            return own_z, tip_uvs + off_k
 
     crops_u8 = np.zeros((1, cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
     crops_u8[0, 0] = np.clip(np.round(blob.numpy() * 255.0), 0, 255).astype(np.uint8)
     crops_u8[0, 1] = np.clip(np.round(src_blob.numpy() * 255.0), 0, 255).astype(np.uint8)
-    _, xy_tta, src_tta = spotter._infer_arrow_tta4(_IdealSourceNet(), crops_u8, torch.device("cpu"))
-    assert abs(float(xy_tta[0, 0]) - dx_t) < 4.5 and abs(float(xy_tta[0, 1]) - dy_t) < 4.5
-    assert abs(float(src_tta[0, 0]) - src_x_t) < 4.5 and abs(float(src_tta[0, 1]) - src_y_t) < 4.5
+    z_tta, tips_tta, src_tta = spotter._infer_arrow_tta4(_IdealV5Net(), crops_u8, torch.device("cpu"))
+    assert z_tta.shape == (1, cmodel.ARROW_MAX_TIPS) and tips_tta.shape == (1, cmodel.ARROW_MAX_TIPS, 2) and src_tta.shape == (1, cmodel.ARROW_MAX_TIPS, 2)
+    assert abs(float(tips_tta[0, 0, 0]) - dx_t) < 4.5 and abs(float(tips_tta[0, 0, 1]) - dy_t) < 4.5
+    assert abs(float(src_tta[0, 0, 0]) - src_x_t) < 4.5 and abs(float(src_tta[0, 0, 1]) - src_y_t) < 4.5
 
-    # 5. Sheet-level `_dedupe_shared_arrow_tips`: suppresses weaker duplicate claiming the same dot (<= 22 ft),
+    # 5. Sheet-level `_dedupe_shared_arrow_tips`: suppresses weaker duplicate cleanly to `0.0`,
     #    preserves distinct arrows on adjacent 25-ft SF parcels, ignores NaN aft, and never lets keep=False suppress a winner!
     wx_d = np.array([1000.0, 1100.0, 1500.0, 1000.0, 1000.0])
     wy_d = np.array([2000.0, 1850.0, 2000.0, 2000.0, 2000.0])
     p_d = np.array([0.92, 0.78, 0.81, 0.99, 0.85], dtype=np.float32)
     aft_d = np.array([
         [100.0, -50.0],   # #0 kept winner at tip (1100, 1950)
-        [2.0, 98.0],      # #1 duplicate claiming same dot (1102, 1948) -> d=2.8 ft <= 22 ft -> suppressed
-        [125.0, -50.0],   # #2 adjacent 25-ft lot at (1125, 1950) -> wait: 1500+125=1625, test exact 25-ft neighbor below
+        [2.0, 98.0],      # #1 duplicate claiming same dot (1102, 1948) -> d=2.8 ft <= 22 ft -> suppressed to 0.0
+        [-375.0, -50.0],  # #2 adjacent 25-ft lot at (1125, 1950) -> 25.0 ft away -> preserved!
         [100.0, -50.0],   # #3 higher score 0.99 at same tip BUT keep=False -> MUST NOT suppress #0!
         [np.nan, 0.0],    # #4 non-finite aft -> safely ignored
     ], dtype=np.float32)
-    aft_d[2] = [-375.0, -50.0]  # tip at (1125, 1950): 25.0 ft away from #0 -> preserved!
     keep_d = np.array([True, True, True, False, True])
     p_clean = spotter._dedupe_shared_arrow_tips(wx_d, wy_d, p_d, aft_d, keep=keep_d)
-    assert p_clean[0] > 0.90 and p_clean[1] <= 0.05 and p_clean[2] > 0.80 and p_clean[4] > 0.80
+    assert p_clean[0] > 0.90 and p_clean[1] == 0.0 and p_clean[2] > 0.80 and p_clean[4] > 0.80
+
+    # 5c. `_promote_active_arrow_tips`: promotes surviving active tips (>=0.50) after dedupe while preserving
+    #     slot-0 order on sub-threshold negatives (zero max-of-K inflation on negatives!).
+    p_pr = np.array([[0.0, 0.72, 0.88], [0.12, 0.39, 0.05]], dtype=np.float32)
+    ft_pr = np.array([
+        [[10.0, 0.0], [20.0, 0.0], [30.0, 0.0]],
+        [[40.0, 0.0], [50.0, 0.0], [60.0, 0.0]],
+    ], dtype=np.float32)
+    p_pr_out, ft_pr_out = spotter._promote_active_arrow_tips(p_pr, ft_pr, 0.50)
+    assert np.allclose(p_pr_out[0], [0.88, 0.72, 0.0]) and np.allclose(ft_pr_out[0, 0], [30.0, 0.0])
+    assert np.allclose(p_pr_out[1], [0.12, 0.39, 0.05]) and np.allclose(ft_pr_out[1, 0], [40.0, 0.0])
+
+    # 5b. Multi-tip `_dedupe_shared_arrow_tips` (2D `(N, K)`) suppresses only the colliding slot cleanly to `0.0`
+    p_m = np.array([[0.92, 0.80, 0.01], [0.75, 0.88, 0.02]], dtype=np.float32)
+    aft_m = np.array([
+        [[100.0, 0.0], [-100.0, 0.0], [0.0, 0.0]],
+        [[0.0, 0.0], [0.0, 120.0], [0.0, 0.0]],
+    ], dtype=np.float32)
+    p_m_clean = spotter._dedupe_shared_arrow_tips(
+        np.array([1000.0, 1100.0]), np.array([2000.0, 2000.0]), p_m, aft_m,
+    )
+    assert p_m_clean[0, 0] > 0.90 and p_m_clean[0, 1] > 0.75
+    assert p_m_clean[1, 0] == 0.0 and p_m_clean[1, 1] > 0.85
+    p_1 = spotter._dedupe_shared_arrow_tips(
+        np.array([1000.0]), np.array([2000.0]),
+        np.array([[0.90, 0.82, 0.75]], dtype=np.float32),
+        np.array([[[100.0, 0.0], [105.0, 0.0], [-100.0, 0.0]]], dtype=np.float32),
+    )
+    assert p_1[0, 0] > 0.85 and p_1[0, 1] == 0.0 and p_1[0, 2] > 0.70
+
+    # 5c. Synthetic dual-arrow painter touches ONLY `crop[0]` (zero-cheat invariant: InkNet channels 1..6 untouched)
+    c_dual = np.zeros((cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
+    tx1, ty1, tx2, ty2, m_u8 = spotter._paint_synth_dual_arrow_3ft(c_dual, np.random.default_rng(19))
+    assert c_dual[0].max() > 0 and c_dual[1:7].max() == 0 and m_u8.max() > 0
+    assert float(np.hypot(tx1 - tx2, ty1 - ty2)) >= 35.0
 
     # 6. `centernet_focal_loss` handles N_pos=0 and N_pos=1 cleanly with finite non-zero gradients
     tl_neg = torch.full((2, 8, 8), -18.0, requires_grad=True)
@@ -551,31 +638,49 @@ def test_arrownet_v4_geometry_source_tracing_dedupe_and_guards(tmp_path, monkeyp
     loss1.backward()
     assert torch.isfinite(loss1) and float(tl_pos.grad[0, 3, 4]) < -0.5
 
-    # 7. `_train_one_arrow_fold` runs 2 CPU steps cleanly with pre-warp live InkNet v4, updates ALL 5 dense head
-    #    channels + leader_head, and refuses missing `ink_net` for 7-ch input!
+    # 7. `_train_one_arrow_fold` runs 2 CPU steps cleanly on 7-ch input with continuous live InkNet v5, updates
+    #    ALL 4 dense head channels + `tip_verifier`, verifies `ARROW_RAW_SIZE` zero corner clipping at worst-case REAL_HN,
+    #    and refuses missing `ink_net` or wrong channel count!
+    raw_half_ft = cmodel.ARROW_RAW_SIZE * 0.5 * cmodel.ARROW_FT_PER_PX
+    assert 205.0 + math.sqrt(2.0) * cmodel.ARROW_HALF_FT / 0.92 < raw_half_ft
     an = cmodel.ArrowNet(in_ch=cmodel.ARROW_IN_CH, width=8)
     ink_m = inknet_mod.InkNet(width=8).eval()
-    w_before = an.leader_head[-1].weight.detach().clone()
+    w_before = an.tip_verifier[-1].weight.detach().clone()
     h_before = an.head.weight.detach().clone()
     n_s = 6
-    c7 = np.zeros((n_s, cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
+    c7_tr = np.zeros((n_s, cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
     hl = np.array([0, 0, 0, 0, 1, 1], dtype=np.int64)
     hv = np.array([False, False, False, False, True, True], dtype=bool)
     ih = np.array([False, True, False, True, False, False], dtype=bool)
+    idig = np.array([True, False, True, False, True, False], dtype=bool)
     dx_a = np.array([0, 0, 0, 0, 120.0, -95.0], dtype=np.float32)
     dy_a = np.array([0, 0, 0, 0, -60.0, 110.0], dtype=np.float32)
     with pytest.raises(ValueError, match="ink_net"):
         spotter._train_one_arrow_fold(
-            an, c7, hl, hv, ih, dx_a, dy_a, np.ones(n_s, dtype=bool),
+            an, c7_tr, hl, hv, ih, dx_a, dy_a, np.ones(n_s, dtype=bool),
             dev=torch.device("cpu"), steps=1, rng=np.random.default_rng(31), ink_net=None,
         )
+    with pytest.raises(ValueError, match="ARROW_IN_CH"):
+        spotter._train_one_arrow_fold(
+            an, c7_tr[:, :5], hl, hv, ih, dx_a, dy_a, np.ones(n_s, dtype=bool),
+            dev=torch.device("cpu"), steps=1, rng=np.random.default_rng(31), ink_net=ink_m,
+        )
     spotter._train_one_arrow_fold(
-        an, c7, hl, hv, ih, dx_a, dy_a, np.ones(n_s, dtype=bool),
+        an, c7_tr, hl, hv, ih, dx_a, dy_a, np.ones(n_s, dtype=bool),
         dev=torch.device("cpu"), steps=2, rng=np.random.default_rng(31), ink_net=ink_m,
+        is_digital_2000=idig,
     )
-    assert not torch.equal(w_before, an.leader_head[-1].weight)
-    for ch_h in range(5):
+    assert not torch.equal(w_before, an.tip_verifier[-1].weight)
+    for ch_h in range(4):
         assert not torch.equal(h_before[ch_h], an.head.weight[ch_h]), f"dense head ch {ch_h} received zero gradient"
+    # Verify `log_peak_temp` receives finite non-zero gradient through `decode_multi_tip_uvs` when refining an off-center peak
+    an.zero_grad(set_to_none=True)
+    hm_t = torch.full((1, cmodel.ARROW_HM_SIZE, cmodel.ARROW_HM_SIZE), -4.0)
+    hm_t[0, 20, 20] = 3.0
+    hm_t[0, 20, 21] = 2.0
+    dec_t, _ = cmodel.decode_multi_tip_uvs(hm_t, max_tips=1, temp=an.peak_temp())
+    ((dec_t[0, 0, 0] - (-0.30)) ** 2).backward()
+    assert an.log_peak_temp.grad is not None and torch.isfinite(an.log_peak_temp.grad) and abs(float(an.log_peak_temp.grad)) > 1e-6
 
     # 7b. `load_or_predict_ink_layers_6ch` round-trips 6-ch PNG cache & ignores stale v3 `_layers.png`-only cache
     monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path)
@@ -703,7 +808,210 @@ def test_arrow_benchmark_metrics_and_zero_leakage(tmp_path, monkeypatch):
     assert len(rep["worst_fps"]) == 1 and rep["worst_fps"][0]["id"] == "a2" and rep["worst_fps"][0]["status"] == "not_a_code"
     assert len(rep["worst_fns"]) == 1 and rep["worst_fns"][0]["id"] == "a4"
 
-    # 3. Zero-leakage invariant: `codenet/data.py` MUST NOT read `arrow_benchmark.csv` into training!
+    # 3. Multi-arrow `labels.arrow_options` emits ALL distinct active target lots + `(own, 1 - max_p, True)`
+    #    even when slot 0 was suppressed below threshold while slot 1 survives!
+    grown_m = np.full((30, 30), 10, dtype=np.int32)
+    grown_m[5:12, 18:25] = 21
+    grown_m[18:25, 5:12] = 22
+    monkeypatch.setattr(labels.lots_mod, "load_lots", lambda s=None: type("L", (), {"grown": grown_m})())
+    p_ctr = grid.to_map(np.array([[15.0, 15.0]]))[0]
+    p_t1 = grid.to_map(np.array([[21.0, 8.0]]))[0] - p_ctr
+    p_t2 = grid.to_map(np.array([[8.0, 21.0]]))[0] - p_ctr
+    pdir2 = tmp_path / "ser_multi" / "prints"
+    ldir2 = tmp_path / "ser_multi" / "codenet"
+    pdir2.mkdir(parents=True)
+    ldir2.mkdir(parents=True)
+    pd.DataFrame({
+        "sheet": ["sh1", "sh1"],
+        "x": [float(p_ctr[0]), float(p_ctr[0])],
+        "y": [float(p_ctr[1]), float(p_ctr[1])],
+        "lab_lot": [10, 10],
+    }).to_parquet(pdir2 / "prints.parquet", index=False)
+    np.savez(
+        ldir2 / "scores.npz",
+        p_not=np.array([0.05, 0.05], dtype=np.float32),
+        top_code=np.array(["RH-3", "RM-2"]),
+        p_leader=np.array([0.90, 0.05], dtype=np.float32),
+        arrow_ft=np.array([[p_t1[0], p_t1[1]], [p_t1[0], p_t1[1]]], dtype=np.float32),
+        arrow_tips_ft=np.array([
+            [[p_t1[0], p_t1[1]], [p_t2[0], p_t2[1]], [0.0, 0.0]],
+            [[p_t1[0], p_t1[1]], [p_t2[0], p_t2[1]], [0.0, 0.0]],
+        ], dtype=np.float32),
+        arrow_tips_p=np.array([[0.90, 0.78, 0.02], [0.05, 0.84, 0.01]], dtype=np.float32),
+    )
+    src2 = type("S", (), {"prints_file": pdir2 / "prints.parquet", "labels_dir": ldir2})()
+    opts_m = labels.arrow_options("NE", source=src2, series=ser)
+    assert set(opts_m.keys()) == {0, 1}
+    assert sorted((tl, round(pl, 2), is_own) for tl, pl, is_own in opts_m[0]) == [(10, 0.10, True), (21, 0.90, False), (22, 0.78, False)]
+    assert sorted((tl, round(pl, 2), is_own) for tl, pl, is_own in opts_m[1]) == [(10, 0.16, True), (22, 0.84, False)]
+
+    # 4. Multi-arrow `extra_tips` one-to-one recall, secondary FP tracking, non-finite guard, and single-tip error purity
+    bcsv2 = tmp_path / "arrow_bench_multi.csv"
+    with bcsv2.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["id", "series", "sheet", "wx", "wy", "code", "stratum", "status", "dx_ft", "dy_ft", "extra_tips"])
+        w.writeheader()
+        w.writerow({
+            "id": "m1", "series": ser, "sheet": "sh1",
+            "wx": float(p_ctr[0]), "wy": float(p_ctr[1]), "code": "RH-3",
+            "stratum": "flagged_audit", "status": "leader",
+            "dx_ft": round(float(p_t1[0]), 1), "dy_ft": round(float(p_t1[1]), 1),
+            "extra_tips": f"{float(p_t2[0]):.1f},{float(p_t2[1]):.1f};nan,inf",
+        })
+    monkeypatch.setattr(labels, "assemble_source", lambda s: src2)
+    rep_m = arrow_benchmark.benchmark_human_arrows(csv_path=bcsv2)
+    assert rep_m["multi_arrow"] == {
+        "items": 1, "gt_tips": 2, "matched_tips_50ft": 2, "tip_recall": 1.0,
+        "extra_tip_preds": 1, "extra_tip_fps": 0,
+    }
+    # Many-to-one trap: 1 predicted tip at midpoint of two GT tips 70 ft apart MUST match only 1 of 2!
+    pdir3 = tmp_path / "ser_m2o" / "prints"
+    ldir3 = tmp_path / "ser_m2o" / "codenet"
+    pdir3.mkdir(parents=True)
+    ldir3.mkdir(parents=True)
+    pd.DataFrame({"sheet": ["sh1", "sh1"], "x": [1000.0, 2000.0], "y": [1000.0, 2000.0]}).to_parquet(pdir3 / "prints.parquet", index=False)
+    np.savez(
+        ldir3 / "scores.npz",
+        p_not=np.array([0.05, 0.05], dtype=np.float32),
+        top_code=np.array(["RH-3", "RM-2"]),
+        p_leader=np.array([0.90, 0.90], dtype=np.float32),
+        arrow_ft=np.array([[0.0, 0.0], [200.0, 0.0]], dtype=np.float32),
+        arrow_tips_ft=np.array([[[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]], [[200.0, 0.0], [0.0, 0.0], [0.0, 0.0]]], dtype=np.float32),
+        arrow_tips_p=np.array([[0.90, 0.01, 0.01], [0.90, 0.65, 0.01]], dtype=np.float32),
+    )
+    src3 = type("S", (), {"prints_file": pdir3 / "prints.parquet", "labels_dir": ldir3})()
+    bcsv3 = tmp_path / "arrow_bench_m2o.csv"
+    with bcsv3.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["id", "series", "sheet", "wx", "wy", "code", "stratum", "status", "dx_ft", "dy_ft", "extra_tips"])
+        w.writeheader()
+        w.writerow({"id": "g1", "series": ser, "sheet": "sh1", "wx": 1000.0, "wy": 1000.0, "code": "RH-3", "stratum": "all", "status": "leader", "dx_ft": -35.0, "dy_ft": 0.0, "extra_tips": "35.0,0.0"})
+        w.writerow({"id": "g2", "series": ser, "sheet": "sh1", "wx": 2000.0, "wy": 2000.0, "code": "RM-2", "stratum": "all", "status": "leader", "dx_ft": 0.0, "dy_ft": 0.0, "extra_tips": ""})
+    monkeypatch.setattr(labels, "assemble_source", lambda s: src3)
+    rep_m2o = arrow_benchmark.benchmark_human_arrows(csv_path=bcsv3)
+    assert rep_m2o["multi_arrow"] == {
+        "items": 1, "gt_tips": 2, "matched_tips_50ft": 1, "tip_recall": 0.5,
+        "extra_tip_preds": 1, "extra_tip_fps": 1,
+    }
+    # Single-tip item g2 has primary err 200 ft (NOT masked by secondary FP tip at 0,0!)
+    assert rep_m2o["overall"]["tip_p50_tp_ft"] == 117.5  # median of [35.0, 200.0]
+
+    # 4b. `assemble_quarter_regions` caps multi-arrow vote mass <= 1.0 even across a 3-way merge with `own` (`0.10`)!
+    from sfzmaps.zonereader import assemble as asm_mod
+    rd_m = labels.Readings(
+        lot=np.array([0, 1, 2], dtype=np.int64),
+        code=np.array([0, 1, 1], dtype=np.int64),       # print 0 = RH-3 (dual arrow -> lots 1 & 2); prints 1,2 = RM-2
+        trust=np.array([0.95, 0.50, 0.50], dtype=np.float64),
+        label=np.array([0, 1, 2], dtype=np.int64),
+        far=np.array([False, False, False], dtype=bool),
+        names=["RH-3", "RM-2"],
+    )
+    # All open edges (-5.0) so {0, 1, 2} merge: uncapped (0.90 + 0.85 + 0.10) * 0.95 = 1.76 (or 1.10 * 0.95 = 1.045)
+    # would beat 2 * 0.50 = 1.00; capped to <= 1.0 * 0.95 = 0.95 < 1.00, RM-2 cleanly wins!
+    opts_cap = {0: [(1, 0.90, False), (2, 0.85, False), (0, 0.10, True)]}
+    pred_c, _, _, names_c = asm_mod.assemble_quarter_regions(
+        3,
+        np.array([0, 1], dtype=np.int32),
+        np.array([1, 2], dtype=np.int32),
+        np.array([-5.0, -5.0], dtype=np.float32),
+        rd_m,
+        options=opts_cap,
+        log=lambda *a, **k: None,
+    )
+    assert names_c[int(pred_c[1])] == "RM-2" and names_c[int(pred_c[2])] == "RM-2"
+    # Verify `_collect_lot_votes`: street-split preserves full `v` in `peak_by_lot`, whereas a `0.50` arrow tip gets `0.50 * v`!
+    rd_st_v = labels.Readings(
+        lot=np.array([0, 1], dtype=np.int64), code=np.array([0, 0], dtype=np.int64),
+        trust=np.array([0.90, 0.90]), label=np.array([0, 0], dtype=np.int64),
+        far=np.array([False, True]), names=["RH-1"],
+    )
+    _, pk_st = asm_mod._collect_lot_votes(2, rd_st_v)
+    assert abs(float(pk_st[0][0]) - 0.90) < 1e-6 and abs(float(pk_st[1][0]) - 0.90) < 1e-6
+    rd_ar_v = labels.Readings(
+        lot=np.array([0], dtype=np.int64), code=np.array([0], dtype=np.int64),
+        trust=np.array([0.90]), label=np.array([0], dtype=np.int64),
+        far=np.array([False]), names=["RH-1"],
+    )
+    _, pk_ar = asm_mod._collect_lot_votes(2, rd_ar_v, options={0: [(1, 0.50, False), (0, 0.50, True)]})
+    assert abs(float(pk_ar[1][0]) - 0.45) < 1e-6
+
+    # 4c. `labels.readings` suppresses opposite-side street copy when ANY tip in `arrow_tips_p` is >= 0.50 (even if p_leader < 0.50)!
+    pdir_st = tmp_path / "ser_st" / "prints"
+    ldir_st = tmp_path / "ser_st" / "codenet"
+    pdir_st.mkdir(parents=True)
+    ldir_st.mkdir(parents=True)
+    pd.DataFrame({
+        "sheet": ["sh1"], "x": [1000.0], "y": [1000.0], "lab_lot": [0], "opp_lot": [1],
+        "street": [True], "dist_ft": [10.0],
+    }).to_parquet(pdir_st / "prints.parquet", index=False)
+    np.savez(
+        ldir_st / "scores.npz",
+        p_not=np.array([0.05], dtype=np.float32),
+        top_code=np.array(["RH-2"]),
+        top_prob=np.array([0.95], dtype=np.float32),
+        p_leader=np.array([0.20], dtype=np.float32),
+        arrow_ft=np.array([[0.0, 0.0]], dtype=np.float32),
+        arrow_tips_ft=np.array([[[0.0, 0.0], [100.0, 0.0], [0.0, 0.0]]], dtype=np.float32),
+        arrow_tips_p=np.array([[0.20, 0.82, 0.01]], dtype=np.float32),
+    )
+    src_st = type("S", (), {"prints_file": pdir_st / "prints.parquet", "labels_dir": ldir_st})()
+    monkeypatch.setattr(labels, "_opposite_street_lots", lambda df_, lots_: np.array([1], dtype=np.int64))
+    rd_sup = labels.readings("NW", source=src_st, series=ser)
+    assert len(rd_sup.lot) == 1 and int(rd_sup.lot[0]) == 0
+    # Control: when all tips < 0.50, opposite-side street copy IS emitted (lot 0 + far lot 1)!
+    np.savez(
+        ldir_st / "scores.npz",
+        p_not=np.array([0.05], dtype=np.float32),
+        top_code=np.array(["RH-2"]),
+        top_prob=np.array([0.95], dtype=np.float32),
+        p_leader=np.array([0.20], dtype=np.float32),
+        arrow_ft=np.array([[0.0, 0.0]], dtype=np.float32),
+        arrow_tips_ft=np.array([[[0.0, 0.0], [100.0, 0.0], [0.0, 0.0]]], dtype=np.float32),
+        arrow_tips_p=np.array([[0.20, 0.10, 0.01]], dtype=np.float32),
+    )
+    rd_unsup = labels.readings("NW", source=src_st, series=ser)
+    assert sorted(rd_unsup.lot.tolist()) == [0, 1]
+
+    # 4d. Symmetric `extra_tip_fps` (`[WRONG, HIT]` == `[HIT, WRONG]` == 1) + multi-tip `parcel_hit` when slot 0 is NaN!
+    pdir4 = tmp_path / "ser_sym" / "prints"
+    ldir4 = tmp_path / "ser_sym" / "codenet"
+    lotdir4 = tmp_path / "ser_sym" / "lots"
+    pdir4.mkdir(parents=True); ldir4.mkdir(parents=True); lotdir4.mkdir(parents=True)
+    g_xy0, g_xy1, g_xy2 = grid.to_map(np.array([[10.5, 10.5], [20.5, 10.5], [10.5, 20.5]]))
+    grown4 = np.full((32, 32), -1, dtype=np.int32)
+    grown4[10, 10] = 0; grown4[10, 20] = 1; grown4[20, 10] = 2
+    np.savez(lotdir4 / "lots.npz", grown=grown4)
+    dx1, dy1 = float(g_xy1[0] - g_xy0[0]), float(g_xy1[1] - g_xy0[1])
+    dx2, dy2 = float(g_xy2[0] - g_xy0[0]), float(g_xy2[1] - g_xy0[1])
+    pd.DataFrame({"sheet": ["sh1", "sh2", "sh3"], "x": [float(g_xy0[0])] * 3, "y": [float(g_xy0[1])] * 3}).to_parquet(pdir4 / "prints.parquet", index=False)
+    np.savez(
+        ldir4 / "scores.npz",
+        p_not=np.array([0.05, 0.05, 0.05], dtype=np.float32),
+        top_code=np.array(["RH-3", "RH-2", "RH-1"]),
+        p_leader=np.array([0.92, 0.85, 0.10], dtype=np.float32),
+        arrow_ft=np.array([[300.0, 300.0], [np.nan, np.nan], [0.0, 0.0]], dtype=np.float32),
+        arrow_tips_ft=np.array([
+            [[300.0, 300.0], [dx1, dy1], [0.0, 0.0]],     # slot0=WRONG (0.92), slot1=HIT (0.80) -> symmetric extra_tip_fps = 1!
+            [[np.nan, np.nan], [dx2, dy2], [0.0, 0.0]],   # slot0=NaN, slot1=HIT -> parcel_hit must still check slot1!
+            [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]],         # TN negative
+        ], dtype=np.float32),
+        arrow_tips_p=np.array([[0.92, 0.80, 0.01], [0.85, 0.80, 0.01], [0.10, 0.01, 0.01]], dtype=np.float32),
+    )
+    src4 = type("S", (), {"prints_file": pdir4 / "prints.parquet", "labels_dir": ldir4})()
+    bcsv4 = tmp_path / "arrow_bench_sym.csv"
+    with bcsv4.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["id", "series", "sheet", "wx", "wy", "code", "stratum", "status", "dx_ft", "dy_ft", "extra_tips"])
+        w.writeheader()
+        w.writerow({"id": "s1", "series": ser, "sheet": "sh1", "wx": float(g_xy0[0]), "wy": float(g_xy0[1]), "code": "RH-3", "stratum": "exhaustive_sheet", "status": "leader", "dx_ft": dx1, "dy_ft": dy1, "extra_tips": f"{dx2:.2f},{dy2:.2f}"})
+        w.writerow({"id": "s2", "series": ser, "sheet": "sh2", "wx": float(g_xy0[0]), "wy": float(g_xy0[1]), "code": "RH-2", "stratum": "exhaustive_sheet", "status": "leader", "dx_ft": dx1, "dy_ft": dy1, "extra_tips": f"{dx2:.2f},{dy2:.2f}"})
+        w.writerow({"id": "s3", "series": ser, "sheet": "sh3", "wx": float(g_xy0[0]), "wy": float(g_xy0[1]), "code": "RH-1", "stratum": "exhaustive_sheet", "status": "none", "dx_ft": "", "dy_ft": "", "extra_tips": ""})
+    monkeypatch.setattr(labels, "assemble_source", lambda s: src4)
+    monkeypatch.setattr(paths, "zonereader_dir", lambda s: tmp_path / "ser_sym")
+    rep4 = arrow_benchmark.benchmark_human_arrows(csv_path=bcsv4)
+    assert rep4["multi_arrow"]["extra_tip_fps"] == 1
+    assert rep4["overall"]["tip_parcel_hit_all_pos"] == 1.0
+    assert rep4["by_stratum"]["exhaustive_sheet"]["prev_weighted_precision_at_0.50"] == 1.0
+    assert rep4["by_stratum"]["exhaustive_sheet"]["prev_weighted_f1_at_0.50"] == 1.0
+
+    # 5. Zero-leakage invariant: `codenet/data.py` MUST NOT read `arrow_benchmark.csv` into training!
     assert "arrow_benchmark.csv" not in Path(data_mod.__file__).read_text()
 
 

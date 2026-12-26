@@ -217,7 +217,7 @@ SCHEMAS = {
     "arrow_bench": (
         "arrow_benchmark.csv",
         ["id", "series", "sheet", "wx", "wy", "page_x", "page_y", "quarter", "print_idx",
-         "code", "stratum", "status", "dx_ft", "dy_ft", "at"],
+         "code", "stratum", "status", "dx_ft", "dy_ft", "extra_tips", "at"],
     ),
     "codes": (
         "code_crops.csv",
@@ -461,6 +461,8 @@ const STATE = {
   rotDeg: 0,
   leaderZoom: 1,
   leaderLastId: null,
+  multiArrowMode: false,
+  multiTips: [],
   // Tab 4: OCR Training Data Audit & Oriented Bounding-Box Editor state
   auditFilter: { view: "suspects", series: "all", source: "all", search: "" },
   auditBox: null,       // { cx, cy, w, h, angleDeg } in 512x512 crop pixel coordinates
@@ -515,6 +517,12 @@ async function init() {
   updateHeaderCounts();
   const params = new URLSearchParams(window.location.search);
   const startTab = params.get("tab");
+  const startId = params.get("id");
+  const q0 = (startTab && ["areas", "leaders", "codes", "ocr_audit", "arrow_bench"].includes(startTab)) ? startTab : STATE.queue;
+  if (startId) {
+    const k = (STATE.cases[q0] || []).findIndex(c => c.id === startId);
+    if (k >= 0) STATE.idx[q0] = k;
+  }
   if (startTab && ["areas", "leaders", "codes", "ocr_audit", "arrow_bench"].includes(startTab)) {
     switchQueue(startTab);
   } else {
@@ -1169,17 +1177,59 @@ function cycleLeaderZoom() {
   const next = STATE.leaderZoom === 1 ? 2 : (STATE.leaderZoom === 2 ? 3 : 1);
   setLeaderZoom(next);
 }
+function _currentLeaderSavedTips() {
+  const q = STATE.queue;
+  const c = (STATE.cases[q] || [])[STATE.idx[q]];
+  if (!c) return [];
+  return _parseSavedTips((STATE.answers[q] || {})[c.id]);
+}
+function toggleMultiArrowMode() {
+  STATE.multiArrowMode = !STATE.multiArrowMode;
+  if (STATE.multiArrowMode) {
+    if (!STATE.multiTips.length) STATE.multiTips = _currentLeaderSavedTips();
+  } else {
+    STATE.multiTips = [];
+  }
+  render();
+}
+function clearMultiTips() {
+  STATE.multiTips = [];
+  render();
+}
+function _parseSavedTips(cur) {
+  const out = [];
+  if (!cur || cur.status !== "leader") return out;
+  const dxS = cur.dx_ft == null ? "" : String(cur.dx_ft).trim();
+  const dyS = cur.dy_ft == null ? "" : String(cur.dy_ft).trim();
+  if (!dxS || !dyS) return out;
+  const dx0 = parseFloat(dxS), dy0 = parseFloat(dyS);
+  if (!Number.isFinite(dx0) || !Number.isFinite(dy0)) return out;
+  out.push({ dx: dx0, dy: dy0 });
+  if (cur.extra_tips) {
+    for (const tok of String(cur.extra_tips).split(";")) {
+      const p = tok.trim().split(",");
+      if (p.length === 2) {
+        const ex = parseFloat(p[0]), ey = parseFloat(p[1]);
+        if (Number.isFinite(ex) && Number.isFinite(ey)) out.push({ dx: ex, dy: ey });
+      }
+    }
+  }
+  return out;
+}
 
 function renderLeader(el, c, cur, q = "leaders") {
   const baseFov = parseFloat(c.fov_ft || 640.0);
   const itemKey = `${q}:${c.id}`;
+  const savedTips = _parseSavedTips(cur);
   if (STATE.leaderLastId !== itemKey) {
     STATE.leaderLastId = itemKey;
+    STATE.multiTips = [];
+    STATE.multiArrowMode = false;
     let initZ = 1;
-    if (cur && cur.status === "leader" && cur.dx_ft !== "") {
-      const m = Math.max(Math.abs(parseFloat(cur.dx_ft)), Math.abs(parseFloat(cur.dy_ft)));
-      if (m > baseFov * 0.95) initZ = 3;
-      else if (m > baseFov * 0.48) initZ = 2;
+    for (const tp of savedTips) {
+      const m = Math.max(Math.abs(tp.dx), Math.abs(tp.dy));
+      if (m > baseFov * 0.95) initZ = Math.max(initZ, 3);
+      else if (m > baseFov * 0.48) initZ = Math.max(initZ, 2);
     }
     STATE.leaderZoom = initZ;
   }
@@ -1192,19 +1242,31 @@ function renderLeader(el, c, cur, q = "leaders") {
                  <line x1="244" y1="256" x2="268" y2="256" stroke="#16a34a" stroke-width="2"/>
                  <circle cx="256" cy="256" r="14" fill="none" stroke="#16a34a" stroke-width="1.5" stroke-dasharray="3,3"/>`;
   }
-  if (cur && cur.status === "leader" && cur.dx_ft !== "") {
-    const px = 256 + (parseFloat(cur.dx_ft) / fov) * 512.0;
-    const py = 256 - (parseFloat(cur.dy_ft) / fov) * 512.0;
-    svgInner += `<line x1="256" y1="256" x2="${px}" y2="${py}" stroke="#ef4444" stroke-width="3"/>
-                 <circle cx="${px}" cy="${py}" r="6" fill="#ef4444"/>`;
-  }
-  const curStr = cur ? (cur.status === "leader" ? `LEADER (${cur.dx_ft}ft, ${cur.dy_ft}ft)` : cur.status.toUpperCase()) : "unlabeled";
+  const drawTips = STATE.multiTips.length ? STATE.multiTips : savedTips;
+  drawTips.forEach((tp, idx_t) => {
+    const px = 256 + (tp.dx / fov) * 512.0;
+    const py = 256 - (tp.dy / fov) * 512.0;
+    const col = STATE.multiTips.length ? "#f97316" : "#ef4444";
+    svgInner += `<line x1="256" y1="256" x2="${px}" y2="${py}" stroke="${col}" stroke-width="3"/>
+                 <circle cx="${px}" cy="${py}" r="6" fill="${col}"/>`;
+    if (drawTips.length > 1) {
+      svgInner += `<text x="${px + 8}" y="${py + 4}" fill="${col}" font-size="13" font-weight="bold">${idx_t + 1}</text>`;
+    }
+  });
+  const curStr = cur
+    ? (cur.status === "leader" ? `LEADER (${savedTips.map(t => `${t.dx.toFixed(0)},${t.dy.toFixed(0)}`).join(" ; ")} ft)` : cur.status.toUpperCase())
+    : "unlabeled";
   const codeHtml = c.code ? `<b>Code:</b> <span style="color:#93c5fd">${c.code}</span> &nbsp;·&nbsp; ` : "";
   const locLine = q === "arrow_bench"
     ? `${codeHtml}<b>Quarter:</b> ${["NW","NE","SW","SE"][c.quarter]} &nbsp;·&nbsp; <b>ID:</b> <span style="color:#94a3b8">${c.id}</span>`
     : `<b>Series:</b> ${c.series} &nbsp;·&nbsp; <b>Sheet:</b> ${c.sheet}<br><b>World:</b> (${c.wx}, ${c.wy}) &nbsp;·&nbsp; <b>Quarter:</b> ${["NW","NE","SW","SE"][c.quarter]}`;
+  const multiControls = q === "arrow_bench" ? `
+        <div style="display:flex;gap:6px;margin:0 0 10px;align-items:center;flex-wrap:wrap">
+          <button class="btn ${STATE.multiArrowMode ? "active-tool" : ""}" onclick="toggleMultiArrowMode()"><kbd>M</kbd> Multi-arrow: ${STATE.multiArrowMode ? "ON" : "OFF"}</button>
+          ${STATE.multiTips.length ? `<button class="btn ok" onclick="saveMultiLeaderTips()">Save ${STATE.multiTips.length} tips (<kbd>Enter</kbd>)</button><button class="btn" onclick="clearMultiTips()">Clear</button>` : ""}
+        </div>` : "";
   const benchNote = q === "arrow_bench"
-    ? `<div style="margin-top:8px;font-size:12px;color:#fbbf24"><b>Blind Real-Map Benchmark (±${Math.round(fov/2)} ft):</b> Only click a tip if the arrow starts at the <b>center crosshair's</b> label. If a nearby arrow belongs to a <i>different</i> label, press <kbd>N</kbd> (No Leader).</div>`
+    ? `<div style="margin-top:8px;font-size:12px;color:#fbbf24"><b>Blind Real-Map Benchmark (±${Math.round(fov/2)} ft):</b> Only click a tip if the arrow starts at the <b>center crosshair's</b> label. For dual-arrow labels, press <kbd>M</kbd>, click each tip, then press <kbd>Enter</kbd>.</div>`
     : "";
   el.innerHTML = `
     <div class="stage">
@@ -1223,6 +1285,7 @@ function renderLeader(el, c, cur, q = "leaders") {
           <button class="btn ${z === 2 ? "active-tool" : ""}" onclick="setLeaderZoom(2)">2× (±${Math.round(baseFov)}ft)</button>
           <button class="btn ${z === 3 ? "active-tool" : ""}" onclick="setLeaderZoom(3)">3× (±${Math.round(baseFov*1.5)}ft)</button>
         </div>
+        ${multiControls}
         <div class="keys">
           <button class="key-btn ${cur && cur.status === "none" ? "selected" : ""}" onclick="pickLeaderStatus('none')">
             <kbd>N</kbd> <div><div>No Leader</div><div style="font-size:11px;font-weight:400;color:#94a3b8">No arrow from center label</div></div>
@@ -1246,6 +1309,36 @@ function renderLeader(el, c, cur, q = "leaders") {
 
 let _ldrAdvTimer = null;
 
+async function saveMultiLeaderTips() {
+  const q = STATE.queue;
+  const startIdx = STATE.idx[q];
+  const c = (STATE.cases[q] || [])[startIdx];
+  if (!c || !STATE.multiTips.length) return;
+  const first = STATE.multiTips[0];
+  const extra = STATE.multiTips.slice(1).map(t => `${t.dx.toFixed(1)},${t.dy.toFixed(1)}`).join(";");
+  const payload = {
+    id: c.id, series: c.series, sheet: c.sheet, wx: c.wx, wy: c.wy,
+    page_x: c.page_x, page_y: c.page_y, quarter: c.quarter, print_idx: c.print_idx,
+    status: "leader", dx_ft: first.dx.toFixed(1), dy_ft: first.dy.toFixed(1),
+  };
+  if (q === "arrow_bench") {
+    payload.code = c.code || "";
+    payload.stratum = c.stratum || "";
+    payload.extra_tips = extra;
+  }
+  const nTips = STATE.multiTips.length;
+  clearTimeout(_ldrAdvTimer);
+  await saveRow(q, payload, `Saved ${nTips} leader tip${nTips > 1 ? "s" : ""}`);
+  if (STATE.queue === q && STATE.idx[q] === startIdx) {
+    STATE.multiTips = [];
+    STATE.multiArrowMode = false;
+    render();
+    _ldrAdvTimer = setTimeout(() => {
+      if (STATE.queue === q && STATE.idx[q] === startIdx) advanceAfterSave();
+    }, 180);
+  }
+}
+
 async function clickLeader(ev) {
   const q = STATE.queue;
   const startIdx = STATE.idx[q];
@@ -1258,6 +1351,15 @@ async function clickLeader(ev) {
   const y = Math.max(0, Math.min(512.0, ((ev.clientY - rect.top) / rect.height) * 512.0));
   const dx_ft = ((x - 256.0) / 512.0) * fov;
   const dy_ft = ((256.0 - y) / 512.0) * fov;
+  if (q === "arrow_bench" && (STATE.multiArrowMode || ev.shiftKey)) {
+    if (!STATE.multiArrowMode && !STATE.multiTips.length) {
+      STATE.multiTips = _parseSavedTips((STATE.answers[q] || {})[c.id]);
+    }
+    STATE.multiArrowMode = true;
+    STATE.multiTips.push({ dx: dx_ft, dy: dy_ft });
+    render();
+    return;
+  }
   const payload = {
     id: c.id, series: c.series, sheet: c.sheet, wx: c.wx, wy: c.wy,
     page_x: c.page_x, page_y: c.page_y, quarter: c.quarter, print_idx: c.print_idx,
@@ -1266,6 +1368,7 @@ async function clickLeader(ev) {
   if (q === "arrow_bench") {
     payload.code = c.code || "";
     payload.stratum = c.stratum || "";
+    payload.extra_tips = "";
   }
   clearTimeout(_ldrAdvTimer);
   await saveRow(q, payload, `Leader → (${dx_ft.toFixed(0)}, ${dy_ft.toFixed(0)}) ft`);
@@ -1290,7 +1393,10 @@ async function pickLeaderStatus(status) {
   if (q === "arrow_bench") {
     payload.code = c.code || "";
     payload.stratum = c.stratum || "";
+    payload.extra_tips = "";
   }
+  STATE.multiTips = [];
+  STATE.multiArrowMode = false;
   clearTimeout(_ldrAdvTimer);
   await saveRow(q, payload, status.toUpperCase());
   if (STATE.queue === q && STATE.idx[q] === startIdx) advanceAfterSave();
@@ -1943,8 +2049,17 @@ document.addEventListener("keydown", ev => {
       ev.preventDefault(); goPrev(); return;
     }
   } else if (STATE.queue === "leaders" || STATE.queue === "arrow_bench") {
-    if (ev.key === "Backspace") { ev.preventDefault(); goPrev(); return; }
+    if (ev.key === "Backspace") {
+      ev.preventDefault();
+      if (STATE.queue === "arrow_bench" && STATE.multiTips.length) { STATE.multiTips.pop(); render(); return; }
+      goPrev(); return;
+    }
+    if (ev.key === "Escape" && STATE.queue === "arrow_bench" && (STATE.multiArrowMode || STATE.multiTips.length)) {
+      ev.preventDefault(); STATE.multiArrowMode = false; STATE.multiTips = []; render(); return;
+    }
     if (ev.key === "z" || ev.key === "Z") { ev.preventDefault(); cycleLeaderZoom(); }
+    else if ((ev.key === "m" || ev.key === "M") && STATE.queue === "arrow_bench") { ev.preventDefault(); toggleMultiArrowMode(); }
+    else if (ev.key === "Enter" && STATE.queue === "arrow_bench" && STATE.multiTips.length) { ev.preventDefault(); saveMultiLeaderTips(); }
     else if (ev.key === "n" || ev.key === "N") { ev.preventDefault(); pickLeaderStatus("none"); }
     else if (ev.key === "x" || ev.key === "X") { ev.preventDefault(); pickLeaderStatus("not_a_code"); }
     else if (ev.key === "s" || ev.key === "S") { ev.preventDefault(); pickLeaderStatus("skip"); }

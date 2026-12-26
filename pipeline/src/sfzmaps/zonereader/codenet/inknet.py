@@ -1,4 +1,4 @@
-"""InkNet v4: 4-level dilated-ASPP 2D U-Net pixel separator for historic SF line maps (`3.0 ft/px`).
+"""InkNet v5: 4-level dilated-ASPP 2D U-Net pixel separator for historic SF line maps (`3.0 ft/px`).
 
 Replaces morphological straight-line stripping (`run_lines`) with a lightweight neural model trained on
 100% synthetic SF-style map tiles (zero real scan pixels -> strictly held-out across every geographic fold
@@ -15,7 +15,7 @@ Predicts 6 independent, non-mutually-exclusive pixel probabilities strictly over
 Downstream 3-channel helpers (`predict_ink_layers`, `load_or_predict_ink_layers`) expose
 `[max(code_text, other_text), zoning_border, block_line]` for `ZoneSpotter` and `WallMapNet`, while
 `predict_ink_layers_6ch`, `load_or_predict_ink_layers_6ch`, and `predict_inknet_crops_6ch` expose all 6
-channels directly to source-tracing `ArrowNet v4`.
+channels directly to unified per-tip `ArrowNet v5`.
 
 Writes atomically into `paths.INKNET_MODEL_DIR` (`data/zonereader/inknet/`):
   inknet.pt
@@ -48,8 +48,9 @@ from sfzmaps.zonereader.codenet.model import BASE_CODES as _BASE_CODES, CANDIDAT
 log = logging.getLogger(__name__)
 
 INKNET_FT_PER_PX = 3.0
-INKNET_VERSION = 4
+INKNET_VERSION = 5
 INKNET_CHANNELS = 6
+INKNET_PAPER_CUTOFF = 15  # ~6% ink: separates real anti-aliased strokes from blank paper identically across train & infer
 DEFAULT_STEPS = 2400
 DEFAULT_WIDTH = 24
 DEFAULT_TILE_SIZE = 320
@@ -84,6 +85,14 @@ _LINUX_FALLBACK_FONTS = (
 )
 _FONT_CACHE_TLS = threading.local()
 _MODEL_CACHE: dict[tuple[str, str], "InkNet"] = {}
+_TAG_CACHE: dict[tuple[str, int, int], str] = {}
+
+
+def _gn_groups(ch: int) -> int:
+    for g in (8, 4, 2, 1):
+        if ch % g == 0:
+            return g
+    return 1
 
 
 def _available_fonts() -> list[str]:
@@ -246,7 +255,7 @@ def make_synth_tile(
         for dx in range(0, S, 16):
             cv2.line(block, (dx, y_d), (min(dx + 9, S - 1), y_d), 255, thickness=2)
 
-    # 2. Thick zoning boundaries + small enclosed pockets (cartographic thickness separation `wt >= blk_t + 2`)
+    # 2. Thick zoning boundaries + small enclosed pockets + tight enclosed-box codes (no arrow!)
     wt_lo = max(3, blk_t + 2)
     wt_choices = list(range(wt_lo, min(10, wt_lo + 5)))
     pockets: list[tuple[float, float, float]] = []
@@ -325,13 +334,14 @@ def make_synth_tile(
                 ins = int(rng.integers(-4, 6))
                 cv2.rectangle(border, (bx0 + ins, by0 + ins), (bx1 - ins, by1 - ins), 255, thickness=wt)
                 pockets.append(((bx0 + bx1) * 0.5, (by0 + by1) * 0.5, min(bx1 - bx0, by1 - by0) * 0.3))
-                if font_list and rng.random() < 0.50 and (bx1 - bx0) >= 24 and (by1 - by0) >= 20:
-                    tight_c = str(rng.choice(["P", "OS", "C-M", "NC-1", "RC-4", "40-X", "50-X", "RM-2", "RH-2"]))
+                if font_list and rng.random() < 0.65 and (bx1 - bx0) >= 22 and (by1 - by0) >= 18:
+                    tight_c = str(rng.choice(["P", "OS", "C-M", "NC-1", "RC-4", "40-X", "50-X", "RM-1", "RM-2", "RH-2", "RH-3"]))
+                    t_box_ang = float(rng.choice([-90.0, 90.0])) if ((by1 - by0) > (bx1 - bx0) * 1.15 or rng.random() < 0.35) else 0.0
                     if rng.random() < 0.5:
-                        _draw_hand_stroke_text(code_txt, tight_c, (bx0 + bx1) * 0.5, (by0 + by1) * 0.5, 0.0, float(rng.uniform(14, 24)), int(rng.choice([2, 3])), float(rng.uniform(-0.22, 0.22)))
+                        _draw_hand_stroke_text(code_txt, tight_c, (bx0 + bx1) * 0.5, (by0 + by1) * 0.5, t_box_ang, float(rng.uniform(14, 24)), int(rng.choice([2, 3])), float(rng.uniform(-0.22, 0.22)))
                     else:
                         _draw_rotated_text(
-                            code_txt, tight_c, (bx0 + bx1) * 0.5, (by0 + by1) * 0.5, 0.0,
+                            code_txt, tight_c, (bx0 + bx1) * 0.5, (by0 + by1) * 0.5, t_box_ang,
                             _get_font(str(rng.choice(font_list)), int(rng.integers(14, 28))),
                             stroke_w=int(rng.choice([1, 2])), shear_x=float(rng.uniform(-0.25, 0.25)),
                         )
@@ -425,30 +435,90 @@ def make_synth_tile(
                     _draw_rotated_text(code_txt, s_txt, px, py, float(rng.choice([0.0, 0.0, 90.0, -90.0])), _get_font(fp, int(rng.integers(16, 40))), stroke_w=int(rng.choice([1, 2])), shear_x=float(rng.uniform(-0.22, 0.22)))
                     code_anchors.append((px, py))
 
-    # 4. Realistic SF leader arrows (85% of tiles, 1-4 arrows, >= 24 px long, crossing `border` into pockets)
-    if rng.random() < 0.85:
-        n_arr = int(rng.integers(1, 5))
+    # 4. Realistic SF leader arrows (68% of tiles, 1-3 arrows, >= 12 px = 36 ft long covering real short arrows
+    #    as well as non-box sliver/corridor targets and occasional dual flanking arrows!)
+    def _stamp_arrow(sx: float, sy: float, tx: float, ty: float) -> None:
+        dx, dy = tx - sx, ty - sy
+        chord = max(math.hypot(dx, dy), 1e-3)
+        if chord < 12.0:
+            return
+        ux, uy = dx / chord, dy / chord
+        nx, ny = -uy, ux
+        u_sh = float(rng.random())
+        if u_sh < 0.22:
+            pts = np.array([[sx, sy], [tx, ty]], dtype=np.float64)
+            tan_x, tan_y = ux, uy
+        elif u_sh < 0.85:
+            b_lo = min(4.0, 0.25 * chord)
+            b_hi = max(b_lo + 1.0, min(36.0, 0.65 * chord))
+            bend = float(rng.choice([-1.0, 1.0]) * rng.uniform(b_lo, b_hi))
+            tm = float(rng.uniform(0.30, 0.70))
+            mx, my = sx + tm * dx + bend * nx, sy + tm * dy + bend * ny
+            ts = np.linspace(0.0, 1.0, 24, dtype=np.float64)[:, None]
+            pts = ((1.0 - ts) ** 2) * np.array([sx, sy]) + 2.0 * (1.0 - ts) * ts * np.array([mx, my]) + (ts ** 2) * np.array([tx, ty])
+            tvx, tvy = tx - mx, ty - my
+            tvn = max(math.hypot(tvx, tvy), 1e-3)
+            tan_x, tan_y = tvx / tvn, tvy / tvn
+        else:
+            b_lo = min(5.0, 0.25 * chord)
+            b_hi = max(b_lo + 1.0, min(30.0, 0.55 * chord))
+            bend = float(rng.choice([-1.0, 1.0]) * rng.uniform(b_lo, b_hi))
+            tm = float(rng.uniform(0.35, 0.70))
+            mx, my = sx + tm * dx + bend * nx, sy + tm * dy + bend * ny
+            pts = np.array([[sx, sy], [mx, my], [tx, ty]], dtype=np.float64)
+            tvx, tvy = tx - mx, ty - my
+            tvn = max(math.hypot(tvx, tvy), 1e-3)
+            tan_x, tan_y = tvx / tvn, tvy / tvn
+
+        tnx, tny = -tan_y, tan_x
+        thick = int(rng.choice([1, 2, 2, 3]))
+        cv2.polylines(arr_shaft, [np.rint(pts).astype(np.int32)], False, 255, thickness=thick, lineType=cv2.LINE_AA)
+        u_tip = float(rng.random())
+        tc, tr = int(round(tx)), int(round(ty))
+        if u_tip < 0.65:
+            rad = int(rng.choice([3, 3, 4, 4, 5]))
+            cv2.circle(arr_tip, (tc, tr), rad, 255, thickness=-1, lineType=cv2.LINE_AA)
+        elif u_tip < 0.86:
+            hl = min(float(rng.uniform(6.5, 11.5)), 0.45 * chord)
+            hw = min(float(rng.uniform(3.0, 5.0)), 0.25 * chord)
+            tri = np.array([[tx, ty], [tx - hl * tan_x + hw * tnx, ty - hl * tan_y + hw * tny], [tx - hl * tan_x - hw * tnx, ty - hl * tan_y - hw * tny]])
+            cv2.fillConvexPoly(arr_tip, np.rint(tri).astype(np.int32), 255, lineType=cv2.LINE_AA)
+        else:
+            hl = min(float(rng.uniform(6.5, 11.0)), 0.45 * chord)
+            hw = min(float(rng.uniform(3.0, 4.8)), 0.25 * chord)
+            b1 = (int(round(tx - hl * tan_x + hw * tnx)), int(round(ty - hl * tan_y + hw * tny)))
+            b2 = (int(round(tx - hl * tan_x - hw * tnx)), int(round(ty - hl * tan_y - hw * tny)))
+            cv2.line(arr_tip, (tc, tr), b1, 255, thickness=thick, lineType=cv2.LINE_AA)
+            cv2.line(arr_tip, (tc, tr), b2, 255, thickness=thick, lineType=cv2.LINE_AA)
+
+    if rng.random() < 0.68:
+        n_arr = int(rng.integers(1, 4))
         for a_i in range(n_arr):
             placed = False
-            if pockets and code_anchors and (a_i == 0 or rng.random() < 0.65):
+            short_mode = rng.random() < 0.25
+            anc_xy: tuple[float, float] | None = None
+            if pockets and code_anchors and (a_i == 0 or rng.random() < 0.55):
                 px_p, py_p, pr_p = pockets[int(rng.integers(0, len(pockets)))]
                 tx = px_p + float(rng.uniform(-pr_p * 0.4, pr_p * 0.4))
                 ty = py_p + float(rng.uniform(-pr_p * 0.4, pr_p * 0.4))
-                cands = [i for i, (ax, ay) in enumerate(code_anchors) if 34.0 <= math.hypot(ax - tx, ay - ty) <= 125.0]
+                d_lo, d_hi = (16.0, 46.0) if short_mode else (28.0, 125.0)
+                cands = [i for i, (ax, ay) in enumerate(code_anchors) if d_lo <= math.hypot(ax - tx, ay - ty) <= d_hi]
                 if cands:
                     ax, ay = code_anchors[cands[int(rng.integers(0, len(cands)))]]
                     d_at = math.hypot(tx - ax, ty - ay)
                     ang = math.atan2(ty - ay, tx - ax)
-                    r_off = float(rng.uniform(10.0, min(26.0, max(11.0, d_at - 24.0))))
+                    r_off = float(rng.uniform(4.0, min(20.0, max(4.5, d_at - 12.5))))
                     sx, sy = ax + r_off * math.cos(ang), ay + r_off * math.sin(ang)
+                    anc_xy = (ax, ay)
                     placed = True
                 else:
                     ang = float(rng.uniform(0.0, 2.0 * math.pi))
-                    seg = float(rng.uniform(35.0, 105.0))
+                    seg = float(rng.uniform(13.0, 32.0)) if short_mode else float(rng.uniform(32.0, 105.0))
                     sx, sy = tx - seg * math.cos(ang), ty - seg * math.sin(ang)
+                    anc_xy = (sx - 16.0 * math.cos(ang), sy - 16.0 * math.sin(ang))
                     if font_list:
                         ac = str(rng.choice(["RM-1", "RM-2", "RM-3", "RH-2", "RH-3", "NC-1", "C-3-G", "P"]))
-                        _draw_hand_stroke_text(code_txt, ac, sx - 18.0 * math.cos(ang), sy - 18.0 * math.sin(ang), 0.0, float(rng.uniform(16.0, 26.0)), int(rng.choice([2, 3])), float(rng.uniform(-0.2, 0.2)))
+                        _draw_hand_stroke_text(code_txt, ac, anc_xy[0], anc_xy[1], 0.0, float(rng.uniform(15.0, 25.0)), int(rng.choice([2, 3])), float(rng.uniform(-0.2, 0.2)))
                     placed = True
             if not placed:
                 z_pts = np.argwhere(border[pad : pad + size : 6, pad : pad + size : 6] > 0)
@@ -456,107 +526,91 @@ def make_synth_tile(
                     zy, zx = z_pts[int(rng.integers(0, len(z_pts)))]
                     wx_z, wy_z = float(pad + zx * 6), float(pad + zy * 6)
                     ang = float(rng.uniform(0.0, 2.0 * math.pi))
-                    r_back = float(rng.uniform(22.0, 75.0))
-                    r_fwd = float(rng.uniform(12.0, 38.0))
+                    r_back = float(rng.uniform(8.0, 22.0)) if short_mode else float(rng.uniform(22.0, 75.0))
+                    r_fwd = float(rng.uniform(6.0, 18.0)) if short_mode else float(rng.uniform(12.0, 38.0))
                     sx, sy = wx_z - r_back * math.cos(ang), wy_z - r_back * math.sin(ang)
                     tx, ty = wx_z + r_fwd * math.cos(ang), wy_z + r_fwd * math.sin(ang)
+                    anc_xy = (sx - 16.0 * math.cos(ang), sy - 16.0 * math.sin(ang))
                     if font_list and rng.random() < 0.7:
                         ac = str(rng.choice(["RM-1", "RH-2", "NC-1", "RH-1(S)", "C-2", "P"]))
-                        _draw_hand_stroke_text(code_txt, ac, sx - 18.0 * math.cos(ang), sy - 18.0 * math.sin(ang), 0.0, float(rng.uniform(16.0, 26.0)), int(rng.choice([2, 3])), float(rng.uniform(-0.2, 0.2)))
+                        _draw_hand_stroke_text(code_txt, ac, anc_xy[0], anc_xy[1], 0.0, float(rng.uniform(15.0, 25.0)), int(rng.choice([2, 3])), float(rng.uniform(-0.2, 0.2)))
                 else:
                     sx, sy = float(rng.uniform(pad, pad + size)), float(rng.uniform(pad, pad + size))
                     ang = float(rng.uniform(0.0, 2.0 * math.pi))
-                    seg = float(rng.uniform(35.0, 105.0))
+                    seg = float(rng.uniform(13.0, 32.0)) if short_mode else float(rng.uniform(32.0, 105.0))
                     tx, ty = sx + seg * math.cos(ang), sy + seg * math.sin(ang)
+                    anc_xy = (sx - 12.0 * math.cos(ang), sy - 12.0 * math.sin(ang))
+            _stamp_arrow(sx, sy, tx, ty)
+            # ~15% dual-arrow label: add a second flanking arrow starting from the same code anchor!
+            if a_i == 0 and anc_xy is not None and rng.random() < 0.15:
+                ang2 = math.atan2(ty - sy, tx - sx) + float(rng.choice([-1.0, 1.0]) * rng.uniform(1.0, math.pi))
+                seg2 = float(rng.uniform(16.0, 52.0))
+                sx2 = anc_xy[0] + 10.0 * math.cos(ang2)
+                sy2 = anc_xy[1] + 10.0 * math.sin(ang2)
+                _stamp_arrow(sx2, sy2, sx2 + seg2 * math.cos(ang2), sy2 + seg2 * math.sin(ang2))
 
-            dx, dy = tx - sx, ty - sy
-            chord = max(math.hypot(dx, dy), 1e-3)
-            if chord < 24.0:
-                continue
-            ux, uy = dx / chord, dy / chord
-            nx, ny = -uy, ux
-            u_sh = float(rng.random())
-            if u_sh < 0.22:
-                pts = np.array([[sx, sy], [tx, ty]], dtype=np.float64)
-                tan_x, tan_y = ux, uy
-            elif u_sh < 0.85:
-                bend = float(rng.choice([-1.0, 1.0]) * rng.uniform(6.0, max(7.0, min(36.0, 0.65 * chord))))
-                tm = float(rng.uniform(0.30, 0.70))
-                mx, my = sx + tm * dx + bend * nx, sy + tm * dy + bend * ny
-                ts = np.linspace(0.0, 1.0, 24, dtype=np.float64)[:, None]
-                pts = ((1.0 - ts) ** 2) * np.array([sx, sy]) + 2.0 * (1.0 - ts) * ts * np.array([mx, my]) + (ts ** 2) * np.array([tx, ty])
-                tvx, tvy = tx - mx, ty - my
-                tvn = max(math.hypot(tvx, tvy), 1e-3)
-                tan_x, tan_y = tvx / tvn, tvy / tvn
-            else:
-                bend = float(rng.choice([-1.0, 1.0]) * rng.uniform(8.0, max(9.0, min(30.0, 0.55 * chord))))
-                tm = float(rng.uniform(0.35, 0.70))
-                mx, my = sx + tm * dx + bend * nx, sy + tm * dy + bend * ny
-                pts = np.array([[sx, sy], [mx, my], [tx, ty]], dtype=np.float64)
-                tvx, tvy = tx - mx, ty - my
-                tvn = max(math.hypot(tvx, tvy), 1e-3)
-                tan_x, tan_y = tvx / tvn, tvy / tvn
-
-            tnx, tny = -tan_y, tan_x
-            thick = int(rng.choice([1, 2, 2, 3]))
-            cv2.polylines(arr_shaft, [np.rint(pts).astype(np.int32)], False, 255, thickness=thick, lineType=cv2.LINE_AA)
-            u_tip = float(rng.random())
-            tc, tr = int(round(tx)), int(round(ty))
-            if u_tip < 0.62:
-                rad = int(rng.choice([3, 3, 4, 4, 5]))
-                cv2.circle(arr_tip, (tc, tr), rad, 255, thickness=-1, lineType=cv2.LINE_AA)
-            elif u_tip < 0.85:
-                hl, hw = float(rng.uniform(7.0, 12.0)), float(rng.uniform(3.0, 5.2))
-                tri = np.array([[tx, ty], [tx - hl * tan_x + hw * tnx, ty - hl * tan_y + hw * tny], [tx - hl * tan_x - hw * tnx, ty - hl * tan_y - hw * tny]])
-                cv2.fillConvexPoly(arr_tip, np.rint(tri).astype(np.int32), 255, lineType=cv2.LINE_AA)
-            else:
-                hl, hw = float(rng.uniform(7.0, 11.5)), float(rng.uniform(3.0, 5.0))
-                b1 = (int(round(tx - hl * tan_x + hw * tnx)), int(round(ty - hl * tan_y + hw * tny)))
-                b2 = (int(round(tx - hl * tan_x - hw * tnx)), int(round(ty - hl * tan_y - hw * tny)))
-                cv2.line(arr_tip, (tc, tr), b1, 255, thickness=thick, lineType=cv2.LINE_AA)
-                cv2.line(arr_tip, (tc, tr), b2, 255, thickness=thick, lineType=cv2.LINE_AA)
-
-    ang = float(rng.choice([-45.0, -37.0, -37.0, -9.0, -9.0, 0.0, 37.0, 45.0, float(rng.uniform(-45.0, 45.0))]))
+    # Full [-90, +90] sheet/street orientation coverage (arrows already span full 360 deg via `_stamp_arrow`).
+    ang = float(rng.choice([-90.0, -45.0, -37.0, -9.0, 0.0, 0.0, 9.0, 37.0, 45.0, 90.0, float(rng.uniform(-90.0, 90.0))]))
     M = cv2.getRotationMatrix2D((S * 0.5, S * 0.5), -ang, 1.0)
     layers_raw = [code_txt, other_txt, border, block, arr_shaft, arr_tip]
-    thrs = [100, 100, 110, 110, 95, 95]
-    out_bin = []
-    for im, thr in zip(layers_raw, thrs):
+    # Binarize every layer identically BEFORE forming `raw_f` so `LINE_8` borders/blocks and `LINE_AA` text/arrows
+    # share identical edge sharpness (no anti-aliasing shortcut!); scan optics are applied uniformly to `raw_f` below.
+    warped_f: list[np.ndarray] = []
+    for im in layers_raw:
         w_im = cv2.warpAffine(im, M, (S, S), flags=cv2.INTER_LINEAR, borderValue=0)
-        out_bin.append((w_im[pad : pad + size, pad : pad + size] > thr).astype(np.uint8))
+        warped_f.append((w_im[pad : pad + size, pad : pad + size] > 110).astype(np.float32))
 
-    raw = np.zeros((size, size), dtype=np.uint8)
-    for lb in out_bin:
-        raw = np.maximum(raw, lb)
-    if rng.random() < 0.40:
-        k = np.ones((2, 2), np.uint8)
-        if rng.random() < 0.60:
-            raw = cv2.dilate(raw, k)
-            out_bin = [cv2.dilate(lb, k) & raw for lb in out_bin]
-        else:
-            raw = cv2.erode(raw, k)
-            out_bin = [lb & raw for lb in out_bin]
+    raw_f = np.zeros((size, size), dtype=np.float32)
+    for wf in warped_f:
+        raw_f = np.maximum(raw_f, wf)
+    # Symmetric 3x3 cross morphology (zero 0.5-px shift!)
     if rng.random() < 0.35:
-        holes = (rng.random((size, size)) < 0.015).astype(np.uint8)
-        raw = raw & (1 - holes)
-        out_bin = [lb & raw for lb in out_bin]
+        k_sym = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+        if rng.random() < 0.55:
+            raw_f = cv2.dilate(raw_f, k_sym)
+            warped_f = [cv2.dilate(wf, k_sym) for wf in warped_f]
+        else:
+            raw_f = cv2.erode(raw_f, k_sym)
+            warped_f = [np.minimum(wf, raw_f) for wf in warped_f]
+    # Multi-era shared optics applied uniformly to `raw_f`:
+    #   - ~40% crisp digital / resampled 1-bit scan (`2000-digital-zoning`, `1996-2000-zoning`),
+    #   - ~60% scanned grayscale PSF blur + ink-contrast jitter (`1948`..`1996`).
+    u_opt = float(rng.random())
+    if u_opt < 0.25:
+        pass  # crisp 1-bit strokes
+    elif u_opt < 0.45:
+        # Realistic sheet-to-3ft/px resampling anti-aliasing (e.g. 4.03 -> 3.0 ft/px)
+        ds_s = int(round(size * float(rng.uniform(0.68, 0.88))))
+        small = cv2.resize(raw_f, (ds_s, ds_s), interpolation=cv2.INTER_AREA)
+        raw_f = cv2.resize(small, (size, size), interpolation=cv2.INTER_LINEAR)
+    else:
+        sig = float(rng.uniform(0.35, 0.85))
+        raw_f = cv2.GaussianBlur(raw_f, (3, 3), sigmaX=sig)
+        gain = float(rng.uniform(0.76, 1.10))
+        raw_f = np.clip(raw_f * gain, 0.0, 1.0)
     if rng.random() < 0.30:
-        noise = (rng.random((size, size)) < 0.002).astype(np.uint8)
-        raw = np.maximum(raw, noise)
+        holes = rng.random((size, size)) < 0.012
+        raw_f[holes] *= float(rng.uniform(0.0, 0.35))
+    if rng.random() < 0.25:
+        noise = rng.random((size, size)) < 0.002
+        raw_f[noise] = np.maximum(raw_f[noise], float(rng.uniform(0.35, 0.95)))
 
-    tgt = np.stack(out_bin, axis=0).astype(np.float32)
-    return raw.astype(np.float32)[None, :, :], tgt
+    ink_vis = raw_f > (INKNET_PAPER_CUTOFF / 255.0)
+    tgt = np.stack([((wf > 0.5) & ink_vis).astype(np.float32) for wf in warped_f], axis=0)
+    return raw_f[None, :, :].astype(np.float32), tgt
 
 
 class _ConvBlock(nn.Module):
+    """GroupNorm + SiLU double-conv block (immune to synthetic-vs-real BatchNorm stat drift)."""
+
     def __init__(self, ci: int, co: int):
         super().__init__()
         self.net = nn.Sequential(
             nn.Conv2d(ci, co, 3, padding=1, bias=False),
-            nn.BatchNorm2d(co),
+            nn.GroupNorm(_gn_groups(co), co),
             nn.SiLU(inplace=True),
             nn.Conv2d(co, co, 3, padding=1, bias=False),
-            nn.BatchNorm2d(co),
+            nn.GroupNorm(_gn_groups(co), co),
             nn.SiLU(inplace=True),
         )
 
@@ -568,10 +622,10 @@ class _ASPP(nn.Module):
     def __init__(self, c: int):
         super().__init__()
         mid = c // 2
-        self.b0 = nn.Sequential(nn.Conv2d(c, mid, 1, bias=False), nn.BatchNorm2d(mid), nn.SiLU(inplace=True))
-        self.b1 = nn.Sequential(nn.Conv2d(c, mid, 3, padding=2, dilation=2, bias=False), nn.BatchNorm2d(mid), nn.SiLU(inplace=True))
-        self.b2 = nn.Sequential(nn.Conv2d(c, mid, 3, padding=4, dilation=4, bias=False), nn.BatchNorm2d(mid), nn.SiLU(inplace=True))
-        self.proj = nn.Sequential(nn.Conv2d(mid * 3, c, 1, bias=False), nn.BatchNorm2d(c), nn.SiLU(inplace=True))
+        self.b0 = nn.Sequential(nn.Conv2d(c, mid, 1, bias=False), nn.GroupNorm(_gn_groups(mid), mid), nn.SiLU(inplace=True))
+        self.b1 = nn.Sequential(nn.Conv2d(c, mid, 3, padding=2, dilation=2, bias=False), nn.GroupNorm(_gn_groups(mid), mid), nn.SiLU(inplace=True))
+        self.b2 = nn.Sequential(nn.Conv2d(c, mid, 3, padding=4, dilation=4, bias=False), nn.GroupNorm(_gn_groups(mid), mid), nn.SiLU(inplace=True))
+        self.proj = nn.Sequential(nn.Conv2d(mid * 3, c, 1, bias=False), nn.GroupNorm(_gn_groups(c), c), nn.SiLU(inplace=True))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return x + self.proj(torch.cat([self.b0(x), self.b1(x), self.b2(x)], dim=1))
@@ -663,11 +717,11 @@ def predict_ink_layers_6ch(
     overlap: int = 64,
     batch_size: int = 2,
 ) -> np.ndarray:
-    """Run 6-channel `InkNet v4` over a full sheet (`ink_u8` uint8, `0..255`), automatically scaling to `3.0 ft/px`
-    and returning `(H, W, 6)` uint8 `[code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]`,
-    strictly masked to `ink_u8 > 127`."""
+    """Run 6-channel continuous-ink `InkNet v5` over a full sheet (`ink_u8` uint8, `0..255`), automatically scaling
+    to `3.0 ft/px` with zero binarization threshold cliff and returning `(H, W, 6)` uint8
+    `[code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]` masked to `ink_u8 > INKNET_PAPER_CUTOFF`."""
     H0, W0 = ink_u8.shape
-    ink_mask0 = ink_u8 > 127
+    ink_mask0 = ink_u8 > INKNET_PAPER_CUTOFF
     if not ink_mask0.any():
         return np.zeros((H0, W0, INKNET_CHANNELS), dtype=np.uint8)
 
@@ -677,12 +731,10 @@ def predict_ink_layers_6ch(
     if resized:
         w3 = max(16, int(round(W0 * scale)))
         h3 = max(16, int(round(H0 * scale)))
-        if scale < 1.0:
-            work = (cv2.resize(ink_u8, (w3, h3), interpolation=cv2.INTER_AREA) > 63).astype(np.float32)
-        else:
-            work = (cv2.resize(ink_u8, (w3, h3), interpolation=cv2.INTER_LINEAR) > 127).astype(np.float32)
+        interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+        work = cv2.resize(ink_u8, (w3, h3), interpolation=interp).astype(np.float32) * (1.0 / 255.0)
     else:
-        work = ink_mask0.astype(np.float32)
+        work = ink_u8.astype(np.float32) * (1.0 / 255.0)
 
     H, W = work.shape
     if H <= tile and W <= tile:
@@ -757,15 +809,15 @@ def predict_ink_layers(
     overlap: int = 64,
     batch_size: int = 2,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Run `InkNet v4` and return the 3 consolidated layers `(all_text_u8, border_u8, block_u8)` at `ink_u8.shape`."""
+    """Run `InkNet v5` and return the 3 consolidated layers `(all_text_u8, border_u8, block_u8)` at `ink_u8.shape`."""
     l6 = predict_ink_layers_6ch(net, ink_u8, ft_per_px=ft_per_px, device=device, tile=tile, overlap=overlap, batch_size=batch_size)
     return np.maximum(l6[..., 0], l6[..., 1]), l6[..., 2], l6[..., 3]
 
 
 @torch.no_grad()
 def predict_inknet_crops_6ch(net: InkNet, raw_u8: np.ndarray, dev: torch.device, batch_size: int = 8) -> np.ndarray:
-    """Run `InkNet v4` directly on `(N, H, W)` `3.0 ft/px` uint8 raw crops, returning `(N, 7, H, W)` uint8
-    `[raw, code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]`."""
+    """Run continuous-ink `InkNet v5` directly on `(N, H, W)` `3.0 ft/px` uint8 raw crops (identical input
+    normalization and paper mask as `predict_ink_layers_6ch`), returning `(N, 7, H, W)` uint8."""
     N, H, W = raw_u8.shape
     out = np.zeros((N, 1 + INKNET_CHANNELS, H, W), dtype=np.uint8)
     out[:, 0] = raw_u8
@@ -777,11 +829,11 @@ def predict_inknet_crops_6ch(net: InkNet, raw_u8: np.ndarray, dev: torch.device,
     for i in range(0, N, batch_size):
         sl = slice(i, min(i + batch_size, N))
         r_np = raw_u8[sl]
-        inp = (r_np > 40).astype(np.float32)[:, None, :, :]
+        inp = (r_np.astype(np.float32) * (1.0 / 255.0))[:, None, :, :]
         if ph or pw:
             inp = np.pad(inp, ((0, 0), (0, 0), (0, ph), (0, pw)), mode="constant")
         pr = torch.sigmoid(net(torch.from_numpy(inp).to(dev)))[:, :, :H, :W].cpu().numpy()
-        ink = r_np > 20
+        ink = r_np > INKNET_PAPER_CUTOFF
         for c in range(INKNET_CHANNELS):
             u8 = np.clip(np.rint(pr[:, c] * 255.0), 0, 255).astype(np.uint8)
             u8[~ink] = 0
@@ -796,7 +848,13 @@ def _inknet_cache_tag(model_dir: Path | None = None) -> str:
     ckpt_p = mdir / "inknet.pt"
     if not ckpt_p.is_file():
         return f"v{INKNET_VERSION}"
-    return hashlib.sha256(ckpt_p.read_bytes()).hexdigest()[:16]
+    st = ckpt_p.stat()
+    key = (str(ckpt_p.resolve()), int(st.st_mtime_ns), int(st.st_size))
+    tag = _TAG_CACHE.get(key)
+    if tag is None:
+        tag = hashlib.sha256(ckpt_p.read_bytes()).hexdigest()[:16]
+        _TAG_CACHE[key] = tag
+    return tag
 
 
 def predict_text_u8(
@@ -821,7 +879,7 @@ def load_or_predict_ink_layers_6ch(
     device: torch.device | str | None = None,
 ) -> np.ndarray:
     """Return cached `(H, W, 6)` uint8 `[code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]`
-    predicted by `InkNet v4` for `(series, sheet)` (packed as two lossless RGB PNGs keyed by `inknet.pt` hash)."""
+    predicted by `InkNet v5` for `(series, sheet)` (packed as two lossless RGB PNGs keyed by `inknet.pt` hash)."""
     tag = _inknet_cache_tag(model_dir)
     cdir = paths.ZONEREADER_ROOT / "_inknet_cache" / tag / series
     p1 = cdir / f"{sheet}_layers.png"
@@ -851,7 +909,7 @@ def load_or_predict_ink_layers(
     model_dir: Path | None = None,
     device: torch.device | str | None = None,
 ) -> np.ndarray:
-    """Return cached `(H, W, 3)` uint8 `[all_text, zoning_border, block_line]` from the 6-channel `InkNet v4` cache."""
+    """Return cached `(H, W, 3)` uint8 `[all_text, zoning_border, block_line]` from the 6-channel `InkNet v5` cache."""
     l6 = load_or_predict_ink_layers_6ch(series, sheet, ink_u8, ft_per_px, model_dir=model_dir, device=device)
     return np.stack([np.maximum(l6[..., 0], l6[..., 1]), l6[..., 2], l6[..., 3]], axis=-1)
 
@@ -880,7 +938,7 @@ def sheet_ft_per_px(tr, shape: tuple[int, int]) -> float:
         fpp = 0.5 * (dx + dy)
         if 0.2 <= fpp <= 20.0:
             return fpp
-    return 2.5
+    return INKNET_FT_PER_PX
 
 
 def load_ink_and_transform(series: str, sheet: str):
@@ -930,6 +988,7 @@ def train_inknet(
 
     torch.manual_seed(seed)
     net = InkNet(width=width, out_ch=INKNET_CHANNELS).to(dev)
+    nn.init.constant_(net.head.bias, -2.0)
     opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=2e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(steps, 1), eta_min=3e-5)
 
@@ -942,10 +1001,7 @@ def train_inknet(
             ys_b.append(y1)
         return np.stack(xs_b), np.stack(ys_b)
 
-    # Symmetric per-channel weights: `1.6x` on `zbd` keeps 1968 walls wisp-free while `2.0x` Dice on arrows lifts sparse tips/shafts.
-    ch_bce_w = torch.tensor([1.0, 1.0, 1.6, 1.0, 1.0, 1.0], device=dev).view(1, INKNET_CHANNELS, 1, 1)
-    ch_dice_w = torch.tensor([1.0, 1.0, 1.6, 1.0, 2.0, 2.0], device=dev)
-
+    ink_thr = INKNET_PAPER_CUTOFF / 255.0
     with gpu.gpu_turn(exclusive=True, device=dev), concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         net.train()
         ema_loss = 0.0
@@ -958,26 +1014,19 @@ def train_inknet(
             y = torch.from_numpy(y_np).to(dev)
 
             logits = net(x)
-            ink_m = (x > 0.5).float()
-            all_t = torch.maximum(y[:, 0:1], y[:, 1:2])
-            all_a = torch.maximum(y[:, 4:5], y[:, 5:6])
-            near_blk = F.max_pool2d(all_t * y[:, 3:4], kernel_size=7, stride=1, padding=3)
-            near_zbd = F.max_pool2d(all_t * y[:, 2:3], kernel_size=9, stride=1, padding=4)
-            near_arr = F.max_pool2d(all_a, kernel_size=11, stride=1, padding=5)
-            w_pix = ink_m * (1.0 + 2.0 * near_blk + 3.0 * near_zbd + 4.0 * near_arr)
-            bce = F.binary_cross_entropy_with_logits(logits, y, reduction="none")
+            ink_m = (x > ink_thr).float()
+            ink_sum = ink_m.sum().clamp_min(1.0)
             p_sig = torch.sigmoid(logits)
-            pt = torch.where(y > 0.5, p_sig, 1.0 - p_sig)
-            focal_arr = (1.0 - pt[:, 4:6]).pow(1.5)
-            bce_mod = torch.cat([bce[:, :4], bce[:, 4:6] * (1.0 + 3.0 * focal_arr)], dim=1) * ch_bce_w
-            loss_bce = (bce_mod * w_pix).sum() / (w_pix.sum().clamp_min(1.0) * ch_bce_w.sum())
+            bce = F.binary_cross_entropy_with_logits(logits, y, reduction="none")
+            bce_ch = (bce * ink_m).sum(dim=(0, 2, 3)) / ink_sum
             probs = p_sig * ink_m
             y_ink = y * ink_m
             inter = (probs * y_ink).sum(dim=(0, 2, 3))
             denom = probs.sum(dim=(0, 2, 3)) + y_ink.sum(dim=(0, 2, 3))
             dice_ch = 1.0 - (2.0 * inter + 1.0) / (denom + 1.0)
-            loss_dice = (dice_ch * ch_dice_w).sum() / ch_dice_w.sum()
-            loss = loss_bce + 0.85 * loss_dice
+            # Equal-weight per-channel (BCE + Soft-Dice): Soft-Dice is naturally prevalence-invariant across 0.2%-32%
+            # channels without hand-tuned multipliers or homoscedastic downweighting of rare deterministic channels.
+            loss = (bce_ch + dice_ch).mean()
 
             opt.zero_grad(set_to_none=True)
             loss.backward()
@@ -987,7 +1036,7 @@ def train_inknet(
             lv = float(loss.item())
             ema_loss = lv if step == 0 else (0.95 * ema_loss + 0.05 * lv)
             if (step + 1) % 400 == 0 or step == 0 or step + 1 == steps:
-                print(f"InkNet v4 step {step+1}/{steps}: ema_loss={ema_loss:.4f} ({time.time()-t0:.1f}s)", flush=True)
+                print(f"InkNet v5 step {step+1}/{steps}: ema_loss={ema_loss:.4f} ({time.time()-t0:.1f}s)", flush=True)
 
         # Held-out synthetic validation across 64 fresh tiles
         net.eval()
@@ -1007,7 +1056,7 @@ def train_inknet(
                 x = torch.from_numpy(np.stack(xs)).to(dev)
                 y = np.stack(ys)
                 pr = torch.sigmoid(net(x)).cpu().numpy()
-                ink = np.stack(xs)[:, 0] > 0.5
+                ink = np.stack(xs)[:, 0] > ink_thr
                 for ch in range(INKNET_CHANNELS):
                     p_b = (pr[:, ch] >= 0.5) & ink
                     t_b = (y[:, ch] > 0.5) & ink
@@ -1018,15 +1067,15 @@ def train_inknet(
                 all_t_p = np.maximum(pr[:, 0], pr[:, 1])
                 cross = ink & all_t_y & ((y[:, 2] > 0.5) | (y[:, 3] > 0.5))
                 cross_tot += float(cross.sum())
-                cross_tp += float(((all_t_p >= 0.45) & cross).sum())
+                cross_tp += float(((all_t_p >= 0.5) & cross).sum())
                 zcross = ink & all_t_y & (y[:, 2] > 0.5)
                 zbd_cross_tot += float(zcross.sum())
-                zbd_cross_tp += float(((pr[:, 2] >= 0.45) & zcross).sum())
+                zbd_cross_tp += float(((pr[:, 2] >= 0.5) & zcross).sum())
 
     f1 = [round(float(2 * tp[c] / max(2 * tp[c] + fp[c] + fn[c], 1.0)), 4) for c in range(INKNET_CHANNELS)]
     metrics = {
         "version": INKNET_VERSION,
-        "arch": f"unet4_aspp_w{width}_6ch_3ft",
+        "arch": f"unet4_aspp_gn_w{width}_6ch_3ft",
         "out_ch": INKNET_CHANNELS,
         "ft_per_px": INKNET_FT_PER_PX,
         "steps": steps,
