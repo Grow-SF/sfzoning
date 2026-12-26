@@ -163,7 +163,7 @@ PUBLISH_MODULES = ("sfzmaps.districts.assemble", "sfzmaps.districts.categories",
 PUBLISHED = ("parcels.fgb", "districts.fgb", "stats.json", "unknown_codes.json")
 # What else publishing a series from its solve runs (solved.is_solved): its codes come from the series' solve.
 SOLVED_MODULES = ("sfzmaps.districts.solved", "sfzmaps.districts.read", "sfzmaps.zonereader.codes",
-                  "sfzmaps.zonereader.paths", "sfzmaps.zonereader.runs")
+                  "sfzmaps.zonereader.paths", "sfzmaps.zonereader.runs", "sfzmaps.zonereader.pattern.split")
 
 
 def _rules_csv() -> Path:
@@ -609,7 +609,8 @@ def publish(series: str, df: pd.DataFrame, year: int, *, partial: bool = False) 
     d = out_dir(series, partial=partial)
     d.mkdir(parents=True, exist_ok=True)
     g.to_file(d / "parcels.fgb", driver="FlatGeobuf")
-    districts = dissolve(g)
+    dissolve_src = solved.split_multi_zone(g, series, year) if solved.is_solved(series) and not partial else g
+    districts = dissolve(dissolve_src)
     districts.to_file(d / "districts.fgb", driver="FlatGeobuf")
     tiles = review_tiles_path(series, partial=partial)    # made again on demand (review_tiles)
     for p in (tiles, fresh.sidecar(tiles)):

@@ -1,304 +1,665 @@
-import gzip
-import json
+"""Tests for unified end-to-end `ZoneSpotter` (+ `ArrowNet` + `InkNet`), `prints`, and `codenet.infer`."""
+from __future__ import annotations
+
 import math
 
 import cv2
 import numpy as np
+import pandas as pd
 import pytest
-from pydantic import BaseModel
+import torch
 
-from sfzmaps import config, llm
-from sfzmaps.zonereader import grid, prints, saved
-
-SHEET = "2000-digital-zoning-p01"
+from sfzmaps.zonereader import grid, paths, prints
+from sfzmaps.zonereader.codenet import arrow, calibration, glyphbank, infer, inknet, model, spotter, spotter_model, spotter_train, synth
 
 
-def _box(text, x0, y0, x1, y1, kind="zoning code", edge=100):
-    return {"text": text, "kind": kind, "box": [x0, y0, x1, y1], "edge": edge}
+def test_under_maps_world_points_to_lots_and_streets():
+    lot = np.full((10, 10), -1, dtype=np.int32)
+    lot[2:5, 3:6] = 42
+    grown = np.full((10, 10), 42, dtype=np.int32)
+    mapped = np.zeros((10, 10), dtype=bool)
+    mapped[1:8, 1:8] = True
 
-
-def _label(code, x, y, confidence=0.9):
-    return {"code": code, "kind": "use", "x": float(x), "y": float(y), "confidence": confidence}
-
-
-def test_box_and_point_match_as_labread2():
-    boxes = [_box("rh-1", 100, 100, 200, 140),       # two of Sol's points inside: the one nearest the centre wins
-             _box("RM-2", 300, 100, 380, 140),       # no point inside: Terra only
-             _box("1234", 500, 500, 540, 520, kind="block number")]   # not a zoning code: no print
-    labels = [_label("RH-2", 110, 105, 0.5), _label("rh-1", 152, 121, 0.8),
-              _label("NC-3", 800, 800, 0.7),          # inside no box: Sol only
-              _label("P", 520, 510, 0.6),             # inside the block number's box only: still Sol only
-              {**_label("RH-3", 120, 130), "kind": "height"}]  # not a use label: ignored
-    rows = prints.match_prints(boxes, labels)
-    assert [r["kind"] for r in rows] == [0, 1, 2, 2]
-    a, b, c, d = rows
-    assert (a["page_x"], a["page_y"]) == (150.0, 120.0) and a["box"] == (100, 100, 200, 140)
-    assert (a["terra_code"], a["sol_code"], a["sol_confidence"]) == ("RH-1", "RH-1", 0.8)
-    assert (b["terra_code"], b["sol_code"], b["box"]) == ("RM-2", "", (300, 100, 380, 140))
-    assert math.isnan(b["sol_confidence"])
-    # the farther point inside the first box is used up too: it makes no print of its own
-    assert (c["page_x"], c["page_y"], c["sol_code"], c["terra_code"], c["box"]) == (800.0, 800.0, "NC-3", "", None)
-    assert (d["sol_code"], d["sol_confidence"]) == ("P", 0.6)
-
-
-def _print(x, y, box=None, kind=0):
-    return {"page_x": float(x), "page_y": float(y), "box": box, "kind": kind,
-            "turned_code": "", "turned_edge": -math.inf}
-
-
-def test_turned_box_joins_by_point_or_iou():
-    by_point = _print(1000, 1000, kind=2)                     # Sol only: joins only by its point
-    by_iou = _print(50, 10, box=(0, 0, 100, 20))              # Terra box (0, 0)-(100, 20)
-    alone = _print(400, 400, box=(380, 390, 420, 410))
-    on_edge = _print(2000, 2000, kind=2)                      # a point on a box's edge is inside it
-    turned = [
-        _box("RM-2", 1950, 1960, 2000, 2040, edge=20),        # on_edge's point is on its right edge
-        _box("RH-2", 990, 960, 1010, 1040, edge=50),          # holds by_point's point
-        _box("RH-3", 55, 0, 120, 20, edge=40),                # IoU 900 / 2400 = 0.375 with by_iou's box, point outside
-        _box("RM-1", 300, 380, 395, 420, edge=500),           # IoU 300 / 4300 = 0.07 with alone's box, point outside
-        _box("RH-1", 980, 950, 1020, 1050, edge=80),          # holds by_point's point too, farther from its tile's edge
-        _box("RH-2", 985, 955, 1015, 1045, edge=60),          # and again, nearer the edge than the last: it loses
-    ]
-    new = prints.join_turned([by_point, by_iou, alone, on_edge], turned, codes_known={"RH-1", "RH-2", "RH-3"})
-    assert (on_edge["turned_code"], on_edge["turned_edge"]) == ("RM-2", 20)
-    assert (by_point["turned_code"], by_point["turned_edge"]) == ("RH-1", 80)
-    assert (by_iou["turned_code"], by_iou["turned_edge"]) == ("RH-3", 40)
-    assert (alone["turned_code"], alone["turned_edge"]) == ("", -math.inf)
-    assert new == []                                          # RM-1 joins nothing, and is not a known code
-
-
-def test_unmatched_turned_box_with_a_code_becomes_a_print():
-    have = _print(50, 10, box=(0, 0, 100, 20))
-    turned = [_box("rh2", 500, 500, 520, 580, edge=70),       # a known code on no print: a new print
-              _box("XQ-9", 600, 500, 620, 580, edge=70),      # not a code anyone uses: dropped
-              _box("ELM", 700, 500, 720, 580, kind="street name", edge=70),
-              _box("RH-2", 40, 0, 60, 20, edge=30)]           # on the print we have: a reading, not a print
-    new = prints.join_turned([have], turned, codes_known={"RH-2"})
-    assert len(new) == 1
-    p = new[0]
-    assert (p["kind"], p["page_x"], p["page_y"], p["turned_code"], p["turned_edge"]) == (3, 510.0, 540.0, "RH-2", 70)
-    assert (p["box"], p["terra_code"], p["sol_code"]) == (None, "", "")
-    assert (have["turned_code"], have["turned_edge"]) == ("RH-2", 30)
-
-
-class CodeRead(BaseModel):   # read3.py's answer format, copied here apart from the module (its name is in the key too)
-    code: str
-    confidence: float
-    leader: bool
-
-
-def _page():
-    """A 1-bit page with a few black bars to crop."""
-    pg = np.full((900, 700), 255, np.uint8)
-    pg[300:330, 200:300] = 0
-    pg[600:700, 500:520] = 0
-    pg[100:120, 50:90] = 0
-    return pg
-
-
-def _crop_as_read3(pg, box):
-    """The crop read3.py made around a page box, and its box in the crop's px (floats)."""
-    bx0, by0, bx1, by1 = box
-    sz = max(bx1 - bx0, by1 - by0)
-    cx, cy, half = (bx0 + bx1) / 2, (by0 + by1) / 2, sz * 1.5
-    r0, r1 = int(max(0, cy - half)), int(min(pg.shape[0], cy + half))
-    c0, c1 = int(max(0, cx - half)), int(min(pg.shape[1], cx + half))
-    crop = pg[r0:r1, c0:c1]
-    z = max(1, int(np.ceil(640 / max(crop.shape))))
-    z = min(z, max(1, 2048 // max(crop.shape)))           # the pipeline's long-edge limit when they were asked
-    if z > 1:
-        crop = cv2.resize(crop, None, fx=z, fy=z, interpolation=cv2.INTER_CUBIC)
-    return crop, ((bx0 - c0) * z, (by0 - r0) * z, (bx1 - c0) * z, (by1 - r0) * z)
-
-
-ASKED_OF = (["openai", "gpt-6.1-sol"], [])     # Sol at low effort: the first key format, no trailing parts
-
-
-def _key(crop, prompt):
-    return f"llm/{llm._key(llm._encode(crop), prompt, CodeRead, model_parts=ASKED_OF)}.json"
-
-
-def _write_answers(root, read, records):
-    path = root / f"{read}.jsonl.gz"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with gzip.open(path, "wt") as f:
-        for r in records:
-            f.write(json.dumps(r) + "\n")
-
-
-def _prompt_as_read3(crop, x0, y0, x1, y1):
-    return prints.THIRD_PROMPT.format(w=crop.shape[1], h=crop.shape[0], x0=int(x0), y0=int(y0), x1=int(x1), y1=int(y1))
-
-
-def _on(sheet_print, terra, sol):
-    return {**sheet_print, "sheet": SHEET, "terra_code": terra, "sol_code": sol}
-
-
-def test_third_read_found_by_recomputed_key(tmp_path, monkeypatch):
-    pg = _page()
-    upright = _on(_print(250, 315, box=(200, 300, 300, 330)), "RH-2", "RH-2")
-    sideways = _on(_print(510, 650, box=(500, 600, 520, 700)), "RM-1", "")
-    point = _on(_print(70, 110, kind=2), "", "P")
-    # a point gets a box of the first run's median code size, 64 px wide and 32 high, whatever the boxes here are
-    want = {}
-    for name, box in (("upright", upright["box"]), ("sideways", sideways["box"]),
-                      ("point", (70 - 32.0, 110 - 16.0, 70 + 32.0, 110 + 16.0))):
-        crop, cbox = _crop_as_read3(pg, box)
-        want[name] = crop, cbox, _prompt_as_read3(crop, *cbox)
-    third = [{"cache_key": _key(want[n][0], want[n][2]), "answer": repr(a)} for n, a in (
-        ("upright", {"code": "rh2", "confidence": 0.9, "leader": False}),
-        ("sideways", {"code": "RM-1", "confidence": 0.6, "leader": True}),
-        ("point", {"code": "P", "confidence": 0.7, "leader": False}))]
-    # the sideways code is read again turned both ways; the surer answer wins
-    crop, (X0, Y0, X1, Y1), _ = want["sideways"]
-    h, w = crop.shape
-    recheck = []
-    for rot, f, ans in (
-            (cv2.ROTATE_90_CLOCKWISE, lambda x, y: (h - 1 - y, x),
-             {"code": "RM-2", "confidence": 0.5, "leader": False}),
-            (cv2.ROTATE_90_COUNTERCLOCKWISE, lambda x, y: (y, w - 1 - x),
-             {"code": "RM-3", "confidence": 0.8, "leader": False})):
-        turned = cv2.rotate(crop, rot)
-        (xa, ya), (xb, yb) = f(X0, Y0), f(X1, Y1)
-        prompt = _prompt_as_read3(turned, min(xa, xb), min(ya, yb), max(xa, xb), max(ya, yb)) + prints.TURNED_NOTE
-        recheck.append({"cache_key": _key(turned, prompt), "answer": repr(ans)})
-    monkeypatch.setattr(saved.paths, "SAVED_ANSWERS", tmp_path)
-    _write_answers(tmp_path, prints.THIRD_READ, third)
-    _write_answers(tmp_path, prints.RECHECK_READ, recheck)
-    rows = [upright, sideways, point]
-    counts = prints.third_reads(rows, {SHEET: pg}, saved.by_key(prints.THIRD_READ),
-                                saved.by_key(prints.RECHECK_READ))
-    assert [(r["third_code"], r["third_confidence"], r["third_leader"], r["third_found"]) for r in rows] == [
-        ("RH-2", 0.9, False, True), ("RM-1", 0.6, True, True), ("P", 0.7, False, True)]
-    assert [r["recheck_asked"] for r in rows] == [False, True, False]
-    assert (sideways["recheck_code"], sideways["recheck_confidence"]) == ("RM-3", 0.8) and sideways["recheck_found"]
-    assert upright["recheck_code"] == "" and math.isnan(upright["recheck_confidence"])
-    assert not upright["recheck_found"]
-    assert counts == {"third_read": {"asked": 3, "found": 3, "missing": 0, "saved": 3, "unused": 0},
-                      "recheck": {"asked": 2, "found": 2, "missing": 0, "saved": 2, "unused": 0}}
-
-
-def test_missing_third_read_is_counted_not_guessed():
-    pg = _page()
-    a = _on(_print(250, 315, box=(200, 300, 300, 330)), "RH-2", "RH-2")
-    b = _on(_print(70, 110, box=(50, 100, 90, 120)), "P", "P")
-    crop, cbox = _crop_as_read3(pg, a["box"])
-    prompt = _prompt_as_read3(crop, *cbox)
-    other = _key(np.zeros((8, 8), np.uint8), "not a third read")
-    table = {_key(crop, prompt): {"answer": {"code": "RH-2", "confidence": 0.9, "leader": False}},
-             other: {"answer": {"code": "C-2", "confidence": 1.0, "leader": False}}}
-    counts = prints.third_reads([a, b], {SHEET: pg}, table, {})
-    assert (a["third_code"], a["third_found"]) == ("RH-2", True)
-    assert (b["third_code"], b["third_found"], b["third_leader"]) == ("", False, False)
-    assert math.isnan(b["third_confidence"])
-    assert counts["third_read"] == {"asked": 2, "found": 1, "missing": 1, "saved": 2, "unused": 1}
-    with pytest.raises(prints.SavedReadsMissing, match="third_read: 1 of 2"):
-        prints.check_key_match(counts)
-
-
-def test_third_read_key_ignores_the_live_model_settings(monkeypatch):
-    pg = _page()
-    p = _on(_print(250, 315, box=(200, 300, 300, 330)), "RH-2", "RH-2")
-    crop, cbox = _crop_as_read3(pg, p["box"])
-    prompt = _prompt_as_read3(crop, *cbox)
-    table = {_key(crop, prompt): {"answer": {"code": "RH-2", "confidence": 0.9, "leader": False}}}
-    default_before = llm._key(llm._encode(crop), prompt, CodeRead)
-    for mod in (config, llm):
-        monkeypatch.setattr(mod, "VISION_MODEL", "gpt-9-other")
-        monkeypatch.setattr(mod, "VISION_REASONING_EFFORT", "high")
-        monkeypatch.setattr(mod, "VISION_PROVIDER", "elsewhere")
-    monkeypatch.setattr(llm, "MAX_EDGE", 512)                 # smaller than the crop: the limit they were asked under
-    assert llm._key(llm._encode(crop, max_edge=2048), prompt, CodeRead) != default_before   # the patch took
-    counts = prints.third_reads([p], {SHEET: pg}, table, {})
-    assert counts["third_read"]["found"] == 1 and p["third_code"] == "RH-2"
-
-
-def test_missing_sol_labels_stop_naming_the_file(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "WORK_DIR", tmp_path)
-    with pytest.raises(FileNotFoundError, match=f"{SHEET}/district_labels.json"):
-        saved.sol_labels(SHEET)
-    (tmp_path / prints.paths.SERIES / SHEET).mkdir(parents=True)
-    (tmp_path / prints.paths.SERIES / SHEET / "district_labels.json").write_text(
-        json.dumps({"labels": [_label("RH-1", 10, 20)]}))
-    assert saved.sol_labels(SHEET) == [_label("RH-1", 10, 20)]
-
-
-def test_saved_by_key_refuses_a_repeated_key(tmp_path, monkeypatch):
-    monkeypatch.setattr(saved.paths, "SAVED_ANSWERS", tmp_path)
-    _write_answers(tmp_path, "x", [{"cache_key": "llm/aa.json", "answer": {"code": "P"}},
-                                   {"cache_key": "llm/aa.json", "answer": {"code": "RH-1"}}])
-    with pytest.raises(ValueError, match="llm/aa.json"):
-        saved.by_key("x")
-
-
-def _tile(px, py, items, window="0,0,3300,5100", size=768):
-    return {"series": "2000-digital-zoning", "sheet": SHEET, "page_box": [px, py, px + size, py + size],
-            "answer": {"items": items},
-            "script": {"args": ["gpt-6.1-terra", "2000-digital-zoning", SHEET, window, "<out>"]}}
-
-
-def _item(text, x0, y0, x1, y1, kind="zoning code"):
-    """A Terra item as saved: its fields in alphabetical order."""
-    return {"angle_deg": 0, "direction": "left-to-right", "kind": kind, "text": text, "x0": x0, "x1": x1, "y0": y0,
-            "y1": y1}
-
-
-def test_terra_decode_offsets_tiles():
-    # the tiles are listed column by column; the script read them row by row, which decides ties in the edge distance
-    records = [
-        _tile(0, 0, [_item("RH-1", 700, 300, 760, 330)]),           # 8 px from this tile's right edge
-        _tile(0, 600, [_item("NC-3", 640, 40, 700, 100),            # 40 px from this tile's top edge
-                       _item("RM-2", 300, 100, 400, 140),           # a word inside the longer label beside it
-                       _item("RM-2 NCD", 300, 100, 700, 140)]),
-        _tile(0, 1200, [_item("RH-9", 100, 200, 150, 230)]),
-        _tile(600, 0, [_item("RH-1", 100, 300, 160, 330),           # the same RH-1, 100 px from every edge: kept
-                       _item("NC-3", 40, 640, 100, 700)]),          # the same NC-3, 40 px from this tile's left edge
-        _tile(600, 600, [_item("ELM ST", 10, 10, 60, 20, kind="street name")]),
-    ]
-    got = prints.terra_boxes(SHEET, records)
-    by_text = {}
-    for b in got:
-        by_text.setdefault(b["text"], []).append(b)
-    assert sorted(by_text) == ["ELM ST", "NC-3", "RH-1", "RH-9", "RM-2 NCD"]
-    rh1 = by_text["RH-1"]
-    assert len(rh1) == 1 and rh1[0]["box"] == [700, 300, 760, 330] and rh1[0]["tile"] == [600, 0]
-    assert rh1[0]["edge"] == 100 and rh1[0]["x0"] == 100
-    assert list(rh1[0]) == ["text", "kind", "x0", "y0", "x1", "y1", "direction", "angle_deg", "box", "edge", "tile"]
-    # NC-3 is 40 px from an edge in both tiles: tile (600, 0) comes first row by row, though (0, 600) is listed first
-    assert len(by_text["NC-3"]) == 1 and by_text["NC-3"][0]["tile"] == [600, 0]
-    assert by_text["NC-3"][0]["box"] == [640, 640, 700, 700]
-    # the word RM-2 lies inside the longer label "RM-2 NCD" that contains it: it is part of that label
-    assert by_text["RM-2 NCD"][0]["box"] == [300, 700, 700, 740]
-    assert by_text["ELM ST"][0]["kind"] == "street name" and by_text["ELM ST"][0]["box"] == [610, 610, 660, 620]
-    assert by_text["RH-9"][0]["box"] == [100, 1400, 150, 1430]
-    # a box outside the window the script was asked about is dropped
-    small = [_tile(0, 0, [_item("RH-1", 100, 100, 160, 130), _item("RM-1", 500, 500, 560, 530)], window="0,0,400,400")]
-    assert [b["text"] for b in prints.terra_boxes(SHEET, small)] == ["RH-1"]
-
-
-def test_saved_answers_read_literal_strings_and_key_by_cache_key(tmp_path, monkeypatch):
-    monkeypatch.setattr(saved.paths, "SAVED_ANSWERS", tmp_path)
-    _write_answers(tmp_path, "experiments-2000/x", [
-        {"cache_key": "llm/aa.json", "sheet": SHEET, "answer": "{'code': 'RH-1', 'confidence': 0.5, 'leader': False}"},
-        {"cache_key": "llm/bb.json", "sheet": "other", "answer": {"code": "P"}},
-        {"sheet": SHEET, "text": "RH-1"}])
-    got = saved.answers("experiments-2000/x")
-    assert got[0]["answer"] == {"code": "RH-1", "confidence": 0.5, "leader": False}
-    assert got[1]["answer"] == {"code": "P"} and "answer" not in got[2]
-    assert [r.get("text") for r in saved.by_sheet("experiments-2000/x", SHEET)] == [None, "RH-1"]
-    assert set(saved.by_key("experiments-2000/x")) == {"llm/aa.json", "llm/bb.json"}
-    assert saved.cache_key("aa") == "llm/aa.json"
-
-
-def test_lot_under_a_print_is_the_grid_pixel_holding_it():
-    lot = np.full((6, 8), -1, np.int32)
-    lot[2, 3] = 7
-    grown = np.full((6, 8), 7, np.int32)
-    grown[4, 5] = 9
-    mapped = np.ones((6, 8), bool)
-    mapped[0, 0] = False
-    # map points inside grid px (3, 2), (5, 4) and (0, 0), and one off the grid
-    xy = grid.to_map(np.array([[3.9, 2.1], [5.5, 4.5], [0.5, 0.5], [-0.5, 1.0]]))
-    on, lab, street = prints.under(xy, lot, grown, mapped)
+    pts = np.vstack([
+        grid.to_map(np.array([[4.5, 3.5]])),   # inside lot 42
+        grid.to_map(np.array([[2.5, 2.5]])),   # in street, grown -> 42
+        grid.to_map(np.array([[0.5, 0.5]])),   # unmapped
+        grid.to_map(np.array([[50.5, 50.5]])), # out of bounds
+    ])
+    on, lab, street = prints.under(pts, lot, grown, mapped)
     assert on.tolist() == [True, True, False, False]
-    assert lab[:2].tolist() == [7, 9] and street[:2].tolist() == [False, True]
+    assert lab.tolist() == [42, 42, -1, -1]
+    assert street.tolist() == [False, True, False, False]
+
+
+def test_build_prints_delegates_to_zonespotter_and_rejects_pattern(monkeypatch):
+    monkeypatch.setattr(paths, "SERIES", "2000-digital-zoning")
+    monkeypatch.setattr(paths, "sheet_names", lambda s=None: ["p01"])
+    called = []
+    monkeypatch.setattr(spotter, "spot_series", lambda s, model_dir=None, device=None: called.append(s) or {"series": s, "prints": 2})
+    summary = prints.build_prints()
+    assert summary["prints"] == 2 and called == ["2000-digital-zoning"]
+
+    monkeypatch.setattr(paths, "SERIES", "1921")
+    with pytest.raises(ValueError, match="pattern-infer"):
+        prints.build_prints()
+
+
+def test_deduplicate_scores_suppresses_cross_sheet_and_duplicate_core_without_dropping_neighbors():
+    cx, cy = 6008000.0, 2112000.0
+    xy = np.array([
+        [cx, cy],                # 0: strong 400-S on p01 (240x80 ft)
+        [cx + 15.0, cy + 5.0],   # 1: cross-sheet duplicate on p02 -> suppress!
+        [cx + 25.0, cy],         # 2: same-sheet duplicate core overlapping > 35% -> suppress!
+        [cx, cy - 110.0],        # 3: close parallel 400-S (only 110 ft away, zero overlap) -> KEEP!
+        [cx + 185.0, cy],        # 4: grazing corner neighbor (tiny overlap < 0.15) -> KEEP!
+    ])
+    top_code = np.array(["400-S", "400-S", "50-X", "400-S", "50-X"])
+    top_prob = np.array([0.92, 0.78, 0.65, 0.88, 0.80], dtype=np.float32)
+    p_not = np.array([0.02, 0.12, 0.15, 0.04, 0.06], dtype=np.float32)
+    bw = np.array([240.0, 230.0, 140.0, 240.0, 150.0], dtype=np.float32)
+    bh = np.array([80.0, 80.0, 70.0, 80.0, 75.0], dtype=np.float32)
+    ba = np.array([0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    sheets = np.array(["p01", "p02", "p01", "p01", "p01"])
+
+    out = infer.deduplicate_scores(xy, top_code, top_prob, p_not, box_w_ft=bw, box_h_ft=bh, box_angle_deg=ba, sheets=sheets)
+    assert out[0] < 0.50
+    assert out[1] == 1.0
+    assert out[2] == 1.0
+    assert out[3] < 0.50
+    assert out[4] < 0.50
+
+
+def test_kdtree16_partition_complete_balanced_and_deterministic():
+    leaves = grid.OCR_KDTREE_LEAVES
+    assert len(leaves) == 16
+    assert [len(grid.ocr_fold_leaves(f)) for f in range(4)] == [4, 4, 4, 4]
+    ctrs = np.array([[0.5 * (x0 + x1), 0.5 * (y0 + y1)] for x0, y0, x1, y1, _ in leaves], dtype=np.float64)
+    exp_f = np.array([f for *_, f in leaves], dtype=np.int8)
+    assert np.array_equal(grid.ocr_fold_of(ctrs), exp_f)
+    assert np.array_equal(grid.ocr_fold_of(ctrs), grid.ocr_fold_of(ctrs))
+    total_area = sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1, _ in leaves)
+    grid_area = (grid.WIDTH * grid.FT_PER_PX) * (grid.HEIGHT * grid.FT_PER_PX)
+    assert abs(total_area - grid_area) / grid_area < 1e-6
+
+
+def test_warp_sheet_3ft_preserves_exact_alignment_and_sanitizes_nans():
+    minx, maxy = 6000000.0, 2110000.0
+    W, H = 96, 80
+    ink = np.zeros((H, W), dtype=np.uint8)
+    for r, c in ((5, 4), (40, 47), (74, 91)):
+        ink[r, c] = 255
+
+    class _LinearTr:
+        def to_pixel(self, pts):
+            out = np.column_stack([
+                (pts[:, 0] - minx) / spotter.DETECT_FT_PER_PX - 0.5,
+                (maxy - pts[:, 1]) / spotter.DETECT_FT_PER_PX - 0.5,
+            ])
+            out[(pts[:, 0] > minx + 80 * spotter.DETECT_FT_PER_PX) & (pts[:, 1] > maxy - 16 * spotter.DETECT_FT_PER_PX)] = np.nan
+            return out
+
+    warped = spotter._warp_sheet_3ft(_LinearTr(), ink, minx, maxy, W, H, step_c=16)
+    assert warped.shape == (H, W)
+    for r, c in ((5, 4), (40, 47), (74, 91)):
+        assert warped[r, c] >= 250, f"shifted dot at {(r, c)}: got {warped[r, c]}"
+    assert warped[0:8, 82:96].max() == 0
+
+
+def test_era_trie_and_marginalize_beam_scores_aliases_and_height_vocab():
+    from sfzmaps.zonereader import codes
+
+    h_vocab = infer.era_code_vocabulary("2000-digital-height")
+    for expected_h in ("25-X", "26-X", "105-K", "118-K", "128-K", "200-400-S", "HZ-3", "140-X", "160-A", "200-D", "40-I", "450-I"):
+        assert expected_h in h_vocab, expected_h
+    # Combined-sheet historical series (`1972`/`1975`/`1980`) MUST support explicit `is_height=True` override!
+    h_1972 = infer.era_code_vocabulary("1972", is_height=True)
+    assert "40-X" in h_1972 and "RH-1" not in h_1972
+
+    z_trie = infer.build_era_trie("2000-digital-zoning")
+    for expected in ("RH-1", "CCB", "CRNC", "CVR", "RED", "SPD", "RSD", "HAYES-GOUGH", "NORTH BEACH", "24TH-NOE VALLEY"):
+        assert expected in z_trie.canon_codes
+    assert "S" not in z_trie.canon_codes and "X" not in z_trie.canon_codes
+
+    def _lookup_spelling(trie: infer.EraTrie, text: str) -> tuple[int, int]:
+        node = 0
+        for tok in model.encode_text(text):
+            node = int(trie.transitions[node, tok])
+            assert node >= 0, f"missing prefix for {text}"
+        end = int(trie.transitions[node, model.ATTN_EOS])
+        assert end <= -2, f"not terminal in trie: {text}"
+        si = -2 - end
+        return si, int(trie.spelling_canon_idx[si])
+
+    # Prefix + extension both live cleanly in EraTrie (`P` and `PDR`, `RH-1` and `RH-1(D)`)
+    si_rh1, ci_rh1 = _lookup_spelling(z_trie, "RH-1")
+    _lookup_spelling(z_trie, "P")
+    _lookup_spelling(z_trie, "RH-1(D)")
+    # Alias spelling `NOE VALLEY NCD` maps to the exact same canonical index as `24TH-NOE VALLEY`
+    si_nv1, ci_nv1 = _lookup_spelling(z_trie, "24TH-NOE VALLEY")
+    si_nv2, ci_nv2 = _lookup_spelling(z_trie, "NOE VALLEY NCD")
+    assert ci_nv1 == ci_nv2
+
+    # Marginalize beam hypotheses: bounded `seq_llr <= 0.0`, alias-invariant `ll_tok <= 0.0`, and sharp OOV separation
+    tok_rh1 = tuple(model.encode_text("RH-1"))
+    tok_nv1 = tuple(model.encode_text("24TH-NOE VALLEY"))
+    tok_nv2 = tuple(model.encode_text("NOE VALLEY NCD"))
+    tok_oov = tuple(model.encode_text("VALENCIA ST"))
+    trie_h = [(-1.0, tok_nv1, si_nv1), (-1.0, tok_nv2, si_nv2), (-4.0, tok_rh1, si_rh1)]
+    free_h = [(-1.0, tok_nv1), (-1.0, tok_nv2)]
+    cs, ps, seq_llr, ll_tok, c_ll = infer.marginalize_and_score_beam(trie_h, free_h, z_trie, tau_seq=1.0, k=3)
+    assert seq_llr <= 1e-6 and seq_llr > -0.1
+    assert -10.0 <= ll_tok <= 0.0
+    assert abs(c_ll[ci_nv1] - (-1.0 + math.log(2.0))) < 1e-4  # exact logsumexp of two aliases!
+    assert cs[0] == "24TH-NOE VALLEY" and ps[0] > 0.90
+
+    # Every `_STACKED_EXAMPLES` joined string (`HAYES GOUGH NCD`, `CR NC`, `200-400-S`, etc.) MUST be in EraTrie!
+    h_trie = infer.build_era_trie("2000-digital-height")
+    for parts in synth._STACKED_EXAMPLES:
+        joined = ""
+        for idx_p, p_s in enumerate(parts):
+            if idx_p == 0:
+                joined = p_s
+            elif joined.endswith("-") or joined.endswith("/") or p_s.startswith("-"):
+                joined += p_s
+            else:
+                joined += " " + p_s
+        ok_any = False
+        for tr_c in (z_trie, h_trie):
+            nd = 0
+            for tk in model.encode_text(joined):
+                nd = int(tr_c.transitions[nd, tk])
+                if nd < 0:
+                    break
+            if nd >= 0 and int(tr_c.transitions[nd, model.ATTN_EOS]) <= -2:
+                ok_any = True
+                break
+        assert ok_any, f"Stacked example {joined!r} missing from EraTrie!"
+
+    # OOV street name wins unconstrained beam -> large negative `seq_llr`!
+    _, _, llr_oov, _, _ = infer.marginalize_and_score_beam([(-12.0, tok_rh1, si_rh1)], [(-0.2, tok_oov)], z_trie)
+    assert llr_oov < -10.0
+
+    assert codes.canon_for_series("24TH-NOE NCD", "2000-digital-zoning") == "24TH-NOE VALLEY"
+    assert codes.is_valid_code("128-K", "2000-digital-height")
+
+
+def test_zonespotter_v2_end_to_end_gradients_kv_cache_and_alignment():
+    """Verify core ZoneSpotter v2 invariants:
+      1. End-to-end `_spotter_train_step` yields finite, non-zero gradients in detector + 2D-Attn decoder + `up_head`.
+      2. Exact `0.00 px` alignment of `Conv2d(k=4, s=2, p=1)` and odd-dim `forward_dense`.
+      3. KV-cached `decode_step` matches full `decode_teacher` to `<1e-4` across multiple timesteps.
+      4. Per-box `w_reg` normalization gives giant and tiny boxes equal regression weight."""
+    torch.manual_seed(0)
+    net = spotter.ZoneSpotter(width=8).train()
+    gen = synth._SynthSceneGen()
+    rng = np.random.default_rng(7)
+    tiles = [gen.sample_tile(rng) for _ in range(2)]
+    x = torch.from_numpy(np.stack([t["x"] for t in tiles]))
+    tb = torch.from_numpy(np.stack([t["t_box"] for t in tiles]))
+    tc = torch.from_numpy(np.stack([t["t_core"] for t in tiles]))
+    ms = torch.ones_like(tb)
+    toff = torch.from_numpy(np.stack([t["t_off"] for t in tiles]))
+    tsize = torch.from_numpy(np.stack([t["t_size"] for t in tiles]))
+    tori = torch.from_numpy(np.stack([t["t_ori"] for t in tiles]))
+    w_reg = torch.from_numpy(np.stack([t["w_reg"] for t in tiles]))
+    pos_b = []
+    neg_b = []
+    for bi, t in enumerate(tiles):
+        for pb in t["pos_boxes"]:
+            d = dict(pb); d["b"] = bi; pos_b.append(d)
+        for nb in t["neg_boxes"][:3]:
+            neg_b.append((bi, nb[0], nb[1], nb[2], nb[3], nb[4], nb[5]))
+    assert x.shape == (2, 3, spotter.PATCH_PX, spotter.PATCH_PX)
+    # Per-box `w_reg` sum equals the number of positive boxes in each tile!
+    for bi, t in enumerate(tiles):
+        assert abs(float(t["w_reg"].sum()) - len(t["pos_boxes"])) < 1e-4
+
+    # Zero-initialized ori_head has `(c2, s2) == (0, 0)` — step + auxiliary OOV strips must NOT produce NaNs!
+    aux_np, aux_toks = gen.sample_strip_batch(4, rng, oov_heavy=True)
+    loss, stats = spotter_train._spotter_train_step(
+        net, x, tb, ms, tc, ms, toff, tsize, tori, w_reg, pos_b, neg_b, rng,
+        label_smoothing=0.02, aux_strips=(torch.from_numpy(aux_np), aux_toks),
+    )
+    assert torch.isfinite(loss)
+    loss.backward()
+    for name, p in net.named_parameters():
+        if p.grad is not None:
+            assert torch.isfinite(p.grad).all(), f"non-finite grad in {name}"
+    assert float(net.geom_head[-1].weight.grad.abs().sum()) > 0.0
+    assert float(net.ori_head[-1].weight.grad.abs().sum()) > 0.0
+    assert float(net.out_proj.weight.grad.abs().sum()) > 0.0
+    assert float(net.up_head[-1].weight.grad.abs().sum()) > 0.0
+
+    # Odd spatial dimension check on `forward_dense` + `forward_dense_tta4` (exact equivariant TTA!)
+    net.eval()
+    with torch.no_grad():
+        d_odd, u_odd = net.forward_dense(torch.zeros(1, 1, 65, 73))
+        assert d_odd.shape == (1, 8, 33, 37) and u_odd.shape == (1, net.feat_ch, 33, 37)
+        d_tta, u_tta = net.forward_dense_tta4(torch.zeros(1, 3, 65, 73))
+        assert d_tta.shape == (1, 8, 33, 37) and u_tta.shape == (1, net.feat_ch, 33, 37)
+
+        # KV-cached incremental `decode_step` MUST match full parallel `decode_teacher`!
+        rx = torch.randn(3, 3, spotter.ROI_H, spotter_model.ROI_W)
+        ru = torch.randn(3, net.feat_ch, spotter.ROI_H // 2, spotter_model.ROI_W // 2)
+        mem, up_l = net.encode_rois(rx, ru)
+        assert mem.shape == (3, (spotter.ROI_H // 8) * (spotter_model.ROI_W // 4), net.dm) and up_l.shape == (3,)
+        tgt_in = torch.tensor([
+            [model.ATTN_BOS, 5, 12, 3, 18],
+            [model.ATTN_BOS, 1, 2, 3, 4],
+            [model.ATTN_BOS, 10, 20, 30, 5],
+        ], dtype=torch.long)
+        logits_full = net.decode_teacher(mem, tgt_in)
+        mem_kv = net.precompute_mem_kv(mem)
+        self_kv = None
+        step_logits = []
+        for s in range(tgt_in.shape[1]):
+            lg, self_kv = net.decode_step(tgt_in[:, s], s, mem_kv, self_kv)
+            step_logits.append(lg)
+        logits_inc = torch.stack(step_logits, dim=1)
+        assert float((logits_full - logits_inc).abs().max()) < 1e-4
+
+        # `score_forced_mem` matches exact sum of log_softmax along target tokens + EOS
+        toks = [5, 12, 3]
+        ll_forced = net.score_forced_mem(mem[:1], [toks])
+        lp0 = torch.log_softmax(logits_full[0], dim=-1)
+        expected_ll = float(lp0[0, 5] + lp0[1, 12] + lp0[2, 3] + lp0[3, model.ATTN_EOS])
+        assert abs(float(ll_forced[0]) - expected_ll) < 1e-4
+
+
+def test_extract_proposals_merges_split_cores_and_preserves_parallel_neighbors():
+    H, W = 180, 260
+    dense = np.zeros((8, H, W), dtype=np.float32)
+    dense[0] = -6.0
+    dense[1] = -6.0
+    gy, gx = np.mgrid[0:H, 0:W].astype(np.float32)
+    sc = spotter.DETECT_FT_PER_PX / spotter_model.OFFSET_SCALE_FT
+
+    def _paint(cx, cy, w_ft, h_ft, ang_deg, core_boxes=None, is_sq=False):
+        w_px, h_px = w_ft / 3.0, h_ft / 3.0
+        mb = np.zeros((H, W), dtype=np.uint8)
+        cv2.fillConvexPoly(mb, spotter_model._oriented_rect_poly(cx, cy, w_px, h_px, ang_deg), 1)
+        bm = mb > 0
+        dense[0, bm] = 3.0
+        dense[2, bm] = (cx - gx[bm]) * sc
+        dense[3, bm] = (cy - gy[bm]) * sc
+        dense[4, bm] = math.log(w_ft / spotter_model.BOX_W_REF_FT)
+        dense[5, bm] = math.log(h_ft / spotter_model.BOX_H_REF_FT)
+        if not is_sq:
+            rad = math.radians(ang_deg)
+            dense[6, bm] = math.cos(2.0 * rad)
+            dense[7, bm] = math.sin(2.0 * rad)
+        for ccx, ccy, cw, ch in (core_boxes or [(cx, cy, w_px * 0.6, h_px * 0.4)]):
+            mc = np.zeros((H, W), dtype=np.uint8)
+            cv2.fillConvexPoly(mc, spotter_model._oriented_rect_poly(ccx, ccy, cw, ch, ang_deg), 1)
+            dense[1, mc > 0] = 3.0
+
+    # 1. Wide-kerned `RC   4` with TWO split cores voting for the SAME full 240x66 ft box -> MUST merge into 1!
+    _paint(80.0, 50.0, 240.0, 66.0, 0.0, core_boxes=[(55.0, 50.0, 18.0, 10.0), (105.0, 50.0, 16.0, 10.0)])
+    # 2. Compact square `P` -> upright 0 deg, orient_conf == 0
+    _paint(210.0, 45.0, 42.0, 42.0, 0.0, is_sq=True)
+    # 3. Two close parallel horizontal codes at y=110 and y=132 -> MUST stay separate (2 proposals)!
+    _paint(160.0, 110.0, 180.0, 42.0, 0.0)
+    _paint(160.0, 132.0, 180.0, 42.0, 0.0)
+
+    props = spotter.extract_proposals(dense, dense_stride=1)
+    assert len(props) == 4
+    wide = min(props, key=lambda d: (d["cx_px"] - 80.0) ** 2 + (d["cy_px"] - 50.0) ** 2)
+    sq = min(props, key=lambda d: (d["cx_px"] - 210.0) ** 2 + (d["cy_px"] - 45.0) ** 2)
+    assert abs(wide["cx_px"] - 80.0) < 1.5 and 230.0 <= wide["w_ft"] <= 250.0
+    assert sq["angle_deg"] == 0.0 and sq["orient_conf"] == 0.0
+
+    # Empty-box core blob ("box around nothing") MUST be rejected!
+    d_empty = np.full((8, 64, 64), -6.0, dtype=np.float32)
+    d_empty[1, 20:32, 20:32] = 4.0
+    assert spotter.extract_proposals(d_empty) == []
+
+
+def test_fit_nested_spotter_calibration_and_inference_pipeline():
+    net = spotter.ZoneSpotter(width=8).eval()
+    blank = np.zeros((64, 64), dtype=np.uint8)
+    d_out, u_out = spotter.predict_dense_and_features(net, blank, torch.device("cpu"), tile=128, overlap=16)
+    assert d_out.shape == (8, 32, 32) and u_out.shape == (net.feat_ch, 32, 32)
+    assert spotter.extract_proposals(d_out) == []
+
+    # Recognize proposals on synthetic feature map (tests CPU local-crop 3-ch RoIRotate -> encode_rois -> KV-cached beam path)
+    props = [{
+        "cx_px": 32.0, "cy_px": 32.0, "w_ft": 180.0, "h_ft": 70.0,
+        "angle_deg": -9.0, "orient_conf": 0.9, "box_logit": 2.1, "core_logit": 1.9,
+        "det_logit": 2.0, "det_score": 0.88,
+    }]
+    scored = spotter.recognize_proposals_on_features(net, calibration.DEFAULT_CALIBRATION, u_out, blank, props, "2000-digital-zoning", torch.device("cpu"), raw_3ft=blank)
+    assert len(scored) == 1 and 0.0 <= scored[0]["p_not"] <= 1.0 and len(scored[0]["top3_code"]) == 3
+
+    # Nested OOF calibration fits strictly (prob_thr via inner LOO bal-Brier, w_box, w_core, w_llr, w_lltok, w_pseq, b_det)
+    rng = np.random.default_rng(7)
+    oofs = []
+    for _ in range(4):
+        ll_list = [{0: -0.2, 1: -4.0, 2: -6.0} if i % 2 == 0 else {0: -4.0, 1: -0.2, 2: -6.0} for i in range(12)]
+        ti_list = [0 if i % 2 == 0 else 1 for i in range(12)]
+        bz = np.concatenate([rng.normal(2.5, 0.8, 12), rng.normal(-1.5, 0.8, 12)])
+        cz = np.concatenate([rng.normal(2.2, 0.8, 12), rng.normal(-1.2, 0.8, 12)])
+        dl = np.concatenate([rng.normal(-0.3, 0.3, 12), rng.normal(-6.0, 1.5, 12)])
+        dt = np.concatenate([rng.normal(-0.08, 0.04, 12), rng.normal(-1.5, 0.4, 12)])
+        dcll = [(-0.2, -4.5, -7.0) for _ in range(12)] + [(-1.8, -2.0, -2.1) for _ in range(12)]
+        dy = np.concatenate([np.ones(12), np.zeros(12)])
+        # At thr=0.35: all pos survive & negs are clean; at thr=0.50: half pos missed!
+        td_35 = {"box_z": bz, "core_z": cz, "det_llr": dl, "det_lltok": dt, "det_canon_ll": dcll, "det_y": dy, "det_is_prop": np.ones(24, dtype=bool)}
+        ip_50 = np.ones(24, dtype=bool); ip_50[:6] = False
+        td_50 = {"box_z": bz, "core_z": cz, "det_llr": dl, "det_lltok": dt, "det_canon_ll": dcll, "det_y": dy, "det_is_prop": ip_50}
+        oofs.append({
+            "thr_data": {0.35: td_35, 0.50: td_50},
+            "seq_ll": ll_list, "seq_ti": ti_list,
+            "box_z": bz, "core_z": cz, "det_llr": dl, "det_lltok": dt, "det_canon_ll": dcll, "det_y": dy, "det_is_prop": np.ones(24, dtype=bool),
+            "up_z": np.concatenate([rng.normal(2.0, 0.8, 10), rng.normal(-2.0, 0.8, 10)]),
+            "up_y": np.concatenate([np.ones(10), np.zeros(10)]),
+            "ldr_z": np.concatenate([rng.normal(2.0, 0.8, 10), rng.normal(-2.0, 0.8, 10)]),
+            "ldr_y": np.concatenate([np.ones(10), np.zeros(10)]),
+        })
+    cals, diag = calibration.fit_nested_spotter_calibration(oofs, pi_map_leader=0.057)
+    assert len(cals) == 4
+    assert all("w_up" not in c and "w_lltok" in c and "w_pseq" in c and c["w_pseq"] >= 0.0 and c["prob_thr"] == 0.35 and 0.25 <= c["tau_seq"] <= 6.0 and c["b_ldr"] < 0.0 and 0.15 <= c["tau_ldr"] <= 7.0 for c in cals)
+    # Realistic overlapping logits calibrate weighted mean predicted probability to pi_map
+    z_ov = np.concatenate([rng.normal(1.2, 1.1, 100), rng.normal(-1.2, 1.1, 100)])
+    y_ov = np.concatenate([np.ones(100), np.zeros(100)])
+    t_ov, b_ov = calibration._fit_binary_platt(z_ov, y_ov, pi_map=0.057)
+    p_ov = 1.0 / (1.0 + np.exp(-np.clip(z_ov / t_ov + b_ov, -30.0, 30.0)))
+    w_ov = np.where(y_ov == 1, 0.057 / 100.0, (1.0 - 0.057) / 100.0)
+    assert b_ov < -1.0 and abs(float((w_ov * p_ov).sum()) - 0.057) < 0.01
+    assert "seq_nll_cal" in diag and "code_ece" in diag and "code_ece_bal" in diag
+
+    # `_corrupt_tgt_in` MUST NEVER corrupt PAD (0), BOS (43), or EOS (44), and MUST stay in [1..len(CHARS)]!
+    tin_test = torch.tensor([
+        [model.ATTN_BOS, 1, 2, len(model.CHARS), model.ATTN_PAD],
+        [model.ATTN_BOS, model.ATTN_PAD, model.ATTN_PAD, model.ATTN_PAD, model.ATTN_PAD],
+    ], dtype=torch.long)
+    tin_cor = spotter_train._corrupt_tgt_in(tin_test, prob=1.0)
+    assert (tin_cor[:, 0] == model.ATTN_BOS).all()
+    assert int(tin_cor[0, 4]) == model.ATTN_PAD and (tin_cor[1, 1:] == model.ATTN_PAD).all()
+    assert int(tin_cor[0, 1:4].min()) >= 1 and int(tin_cor[0, 1:4].max()) <= len(model.CHARS)
+
+    # `_dim_x_text_rois` MUST be non-in-place and only touch channel 0!
+    rx_orig = torch.ones(8, 3, 16, 32)
+    rx_clone = rx_orig.clone()
+    rx_dim = spotter_train._dim_x_text_rois(rx_orig, prob=1.0)
+    assert torch.equal(rx_orig, rx_clone)
+    assert float(rx_dim[:, 0].max()) <= 0.20 + 1e-6 and torch.equal(rx_dim[:, 1:], rx_orig[:, 1:])
+
+    # `EraTrie` maps `"24TH-MISSION NCD"` -> `"24TH MISSION"` cleanly
+    trie_z = infer.build_era_trie("2000-digital-zoning")
+    t_24m = tuple(model.encode_text("24TH-MISSION NCD"))
+    si_24m = [i for i, sp in enumerate(trie_z.spelling_tokens) if tuple(sp) == t_24m]
+    assert len(si_24m) == 1 and trie_z.canon_codes[int(trie_z.spelling_canon_idx[si_24m[0]])] == "24TH MISSION"
+
+    # `_SpotterEMA` preserves int64 `num_batches_tracked` AND matches `d * shadow + (1 - d) * src`
+    ema_m = spotter_train._SpotterEMA(net, max_decay=0.9)
+    first_w_key = next(k for k, v in net.state_dict().items() if v.is_floating_point() and v.numel() > 1)
+    before_w = ema_m.shadow[first_w_key].clone()
+    with torch.no_grad():
+        net.state_dict()[first_w_key].add_(2.0)
+    src_w = net.state_dict()[first_w_key].clone()
+    ema_m.update(net)
+    d1 = min(0.9, 2.0 / 11.0)
+    assert torch.allclose(ema_m.shadow[first_w_key], before_w * d1 + src_w * (1.0 - d1), atol=1e-5)
+    for k, v in ema_m.shadow.items():
+        if k.endswith("num_batches_tracked"):
+            assert v.dtype == torch.int64
+
+    # Batched (`B=2`) eval path matches single-item (`B=1`) dense + RoI + teacher CE + greedy decode
+    net.eval()
+    x2 = torch.randn(2, 3, 128, 128)
+    with torch.no_grad():
+        d2, u2 = net.forward_dense(x2)
+        rx2, ru2 = spotter.roi_rotate_differentiable(
+            u2, x2,
+            torch.tensor([0, 1], dtype=torch.long),
+            torch.tensor([64.0, 60.0]), torch.tensor([64.0, 68.0]),
+            torch.tensor([160.0, 200.0]), torch.tensor([64.0, 72.0]),
+            torch.tensor([0.0, 0.25]),
+        )
+        m2, uz2 = net.encode_rois(rx2, ru2)
+        g2, _ = net.greedy_decode_mem(m2)
+        for bi in range(2):
+            d1_s, u1_s = net.forward_dense(x2[bi : bi + 1])
+            rx1, ru1 = spotter.roi_rotate_differentiable(
+                u1_s, x2[bi : bi + 1],
+                torch.tensor([0], dtype=torch.long),
+                torch.tensor([64.0 if bi == 0 else 60.0]), torch.tensor([64.0 if bi == 0 else 68.0]),
+                torch.tensor([160.0 if bi == 0 else 200.0]), torch.tensor([64.0 if bi == 0 else 72.0]),
+                torch.tensor([0.0 if bi == 0 else 0.25]),
+            )
+            m1, uz1 = net.encode_rois(rx1, ru1)
+            g1, _ = net.greedy_decode_mem(m1)
+            assert torch.allclose(d2[bi], d1_s[0], atol=1e-5)
+            assert torch.allclose(uz2[bi], uz1[0], atol=1e-5)
+            assert g2[bi] == g1[0]
+
+
+def test_inknet_predict_layers_masks_whitespace_and_tiles_seamlessly():
+    net = inknet.InkNet(width=8).eval()
+    ink = np.zeros((200, 200), dtype=np.uint8)
+    ink[40:160, 100:104] = 255
+    ink[90:115, 80:120] = 255
+
+    txt, zbd, blk = inknet.predict_ink_layers(net, ink, ft_per_px=3.0, device=torch.device("cpu"), tile=128, overlap=32)
+    for arr in (txt, zbd, blk):
+        assert arr.shape == ink.shape and arr.dtype == np.uint8
+        assert arr[ink <= inknet.INKNET_PAPER_CUTOFF].max() == 0
+
+    z1, z2, z3 = inknet.predict_ink_layers(net, np.zeros((64, 64), dtype=np.uint8), ft_per_px=1.5, device=torch.device("cpu"))
+    assert z1.max() == 0 and z2.max() == 0 and z3.max() == 0
+
+    raw, tgt = inknet.make_synth_tile(np.random.default_rng(7), size=128)
+    assert raw.shape == (1, 128, 128) and tgt.shape == (inknet.INKNET_CHANNELS, 128, 128)
+    assert ((tgt > 0.5) & (raw <= inknet.INKNET_PAPER_CUTOFF / 255.0)).sum() == 0
+    l6 = inknet.predict_ink_layers_6ch(net, ink, ft_per_px=3.0, device=torch.device("cpu"), tile=128, overlap=32)
+    assert l6.shape == (200, 200, inknet.INKNET_CHANNELS) and l6[ink <= inknet.INKNET_PAPER_CUTOFF].max() == 0
+
+
+def test_obb_overlap_and_strict_non_overlapping_dedup():
+    cx, cy = 6008000.0, 2112000.0
+    iou, iomin = model.obb_overlap(cx, cy, 240.0, 90.0, -37.0, cx, cy, 240.0, 90.0, -37.0)
+    assert abs(iou - 1.0) < 1e-3 and abs(iomin - 1.0) < 1e-3
+
+    iou2, iomin2 = model.obb_overlap(cx, cy, 240.0, 80.0, -9.0, cx + 19.0, cy + 120.0, 240.0, 80.0, -9.0)
+    assert iou2 == 0.0 and iomin2 == 0.0
+
+    xy = np.array([
+        [cx, cy],
+        [cx + 120.0, cy + 20.0],
+        [cx, cy - 160.0],
+    ])
+    bw = np.array([360.0, 180.0, 220.0], dtype=np.float32)
+    bh = np.array([130.0, 100.0, 85.0], dtype=np.float32)
+    ba = np.array([-9.0, -9.0, -9.0], dtype=np.float32)
+    out = infer.deduplicate_scores(
+        xy,
+        np.array(["RH-3", "C-M", "RH-2"]),
+        np.array([0.92, 0.72, 0.85], dtype=np.float32),
+        np.array([0.02, 0.08, 0.03], dtype=np.float32),
+        box_w_ft=bw, box_h_ft=bh, box_angle_deg=ba,
+    )
+    assert out[0] < 0.35 and out[1] == 1.0 and out[2] < 0.35
+
+
+def test_glyphbank_harvests_clean_fold_isolated_glyphs_and_composes_strings():
+    crops = np.zeros((2, 8, model.RAW_SIZE, model.RAW_SIZE), dtype=np.uint8)
+    ctr = model.RAW_SIZE // 2
+    for bi, txt in enumerate(("40-X", "350-S")):
+        cv2.putText(crops[bi, 2], txt, (ctr - 44, ctr + 12), cv2.FONT_HERSHEY_SIMPLEX, 1.0, 255, 3, cv2.LINE_AA)
+        crops[bi, 0] = crops[bi, 2]
+    meta = pd.DataFrame([
+        {"series": "2000-digital-height", "is_height": True, "is_code": 1, "ocr_fold": 0, "has_box": True, "stacked": False, "ctc_text": "40-X", "box_w_ft": 240.0, "box_h_ft": 95.0, "box_angle_deg": 0.0},
+        {"series": "2000-digital-height", "is_height": True, "is_code": 1, "ocr_fold": 1, "has_box": True, "stacked": False, "ctc_text": "350-S", "box_w_ft": 260.0, "box_h_ft": 95.0, "box_angle_deg": 0.0},
+    ])
+    bank = glyphbank.GlyphBank.from_dataset(meta, crops)
+    assert len(bank.glyphs) == 9
+    b_no0 = bank.for_fold(0)
+    assert len(b_no0.glyphs) == 5 and all(g.ocr_fold == 1 for g in b_no0.glyphs)
+    assert len(bank.for_fold(0, exclude_indices={1}).glyphs) == 0  # inner-val exclusion works!
+    rng = np.random.default_rng(7)
+    im = b_no0.render_line("530-S", target_h=28, style="height", rng=rng)
+    assert im is not None and im.shape[0] >= 20 and im.shape[1] >= 40
+    # ArrowNet v5 warps pixel-aligned 7-ch 3.0 ft/px crops (`544 -> 256`, 4 dense 64x64 maps + per-tip verifier)
+    an = arrow.ArrowNet(in_ch=arrow.ARROW_IN_CH).eval()
+    raw7 = torch.zeros((2, arrow.ARROW_IN_CH, arrow.ARROW_RAW_SIZE, arrow.ARROW_RAW_SIZE))
+    z, o = torch.zeros(2), torch.ones(2)
+    xa, _ = arrow.warp_arrow_batch(raw7, z, o, z, z)
+    own_l, tips_uv, traced_src, tl, al, soff = an(xa)
+    assert xa.shape == (2, arrow.ARROW_IN_CH, arrow.ARROW_IN_SIZE, arrow.ARROW_IN_SIZE)
+    assert own_l.shape == (2, arrow.ARROW_MAX_TIPS) and tips_uv.shape == (2, arrow.ARROW_MAX_TIPS, 2)
+    assert traced_src.shape == (2, arrow.ARROW_MAX_TIPS, 2)
+    assert tl.shape == (2, arrow.ARROW_HM_SIZE, arrow.ARROW_HM_SIZE) and al.shape == tl.shape
+    assert soff.shape == (2, 2, arrow.ARROW_HM_SIZE, arrow.ARROW_HM_SIZE)
+
+
+def test_spot_series_writes_exact_prints_and_scores_contract(tmp_path, monkeypatch):
+    """Contract test: `spot_series` must write `prints.parquet` matching `prints.COLUMNS` and
+    `scores.npz` loadable with `allow_pickle=False` containing `p_not` for `labels.keep_print_mask`."""
+    import json
+
+    from sfzmaps.transform import GCP, SheetTransform
+    from sfzmaps.zonereader import grid, labels, lots as lots_mod, paths, prints as pr_mod
+    from sfzmaps.zonereader.codenet import data as data_mod
+
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path)
+    ser = "2000-digital-zoning"
+    sdir = paths.zonereader_dir(ser)
+    (sdir / "page").mkdir(parents=True)
+    H_g, W_g = 32, 32
+    sheets_png = np.full((H_g, W_g), 255, dtype=np.uint8)
+    cv2.imwrite(str(sdir / "page" / "sheets.png"), sheets_png)
+
+    lot = np.full((H_g, W_g), 7, dtype=np.int32)
+    lot[:, :4] = -1  # street strip on the west edge
+    grown = np.full((H_g, W_g), 7, dtype=np.int32)
+
+    class _FakeLots:
+        pass
+
+    fl = _FakeLots()
+    fl.lot = lot
+    fl.grown = grown
+    monkeypatch.setattr(lots_mod, "load_lots", lambda s: fl)
+    monkeypatch.setattr(paths, "sheet_names", lambda s: ["s01"])
+
+    # Sheet spanning the top-left 32x32 grid cells (`4 ft/px` grid -> 128 x 128 ft)
+    wx0, wy1 = grid.X0 + 8.0, grid.Y1 - 8.0
+    tr = SheetTransform(
+        [
+            GCP(0.0, 0.0, wx0, wy1, "manual"),
+            GCP(64.0, 0.0, wx0 + 112.0, wy1, "manual"),
+            GCP(0.0, 64.0, wx0, wy1 - 112.0, "manual"),
+            GCP(64.0, 64.0, wx0 + 112.0, wy1 - 112.0, "manual"),
+        ],
+        1.0,
+    )
+    ink = np.zeros((64, 64), dtype=np.uint8)
+    layers6 = np.zeros((64, 64, 6), dtype=np.uint8)
+    crop = np.ones((64, 64), dtype=bool)
+    monkeypatch.setattr(inknet, "load_ink_and_transform", lambda s, sh: (ink, crop, tr))
+    monkeypatch.setattr(inknet, "load_or_predict_ink_layers_6ch", lambda s, sh, iu, fpp, device=None: layers6)
+
+    sp_net = spotter.ZoneSpotter(width=8).eval()
+    ar_net = arrow.ArrowNet(in_ch=arrow.ARROW_IN_CH).eval()
+    cal = dict(calibration.DEFAULT_CALIBRATION)
+    monkeypatch.setattr(spotter, "load_spotter_models", lambda md, dev: [(sp_net, ar_net, cal) for _ in paths.OCR_FOLDS])
+
+    # Place one synthetic detection strictly inside fold 0 of our tiny mapped area
+    wx_t = wx0 + 48.0
+    wy_t = wy1 - 48.0
+    f_t = int(grid.ocr_fold_of(np.array([[wx_t, wy_t]]))[0])
+    minx_est = wx0 - 60.0
+    maxy_est = wy1 + 60.0
+    cx_t = (wx_t - minx_est) / spotter.DETECT_FT_PER_PX - 0.5
+    cy_t = (maxy_est - wy_t) / spotter.DETECT_FT_PER_PX - 0.5
+
+    monkeypatch.setattr(spotter, "predict_dense_and_features", lambda *a, **kw: (np.full((8, 16, 16), -6.0, np.float32), np.zeros((32, 16, 16), np.float32)))
+    call_n = {"i": 0}
+    def _fake_extract(dense, prob_thr=0.35):
+        # Emit our one proposal when its owning fold runs
+        call_n["i"] += 1
+        return [{
+            "cx_px": cx_t, "cy_px": cy_t, "w_ft": 180.0, "h_ft": 70.0,
+            "angle_deg": 0.0, "orient_conf": 0.9, "box_logit": 3.0, "core_logit": 3.0,
+            "det_logit": 3.0, "det_score": 0.95,
+        }]
+    monkeypatch.setattr(spotter, "extract_proposals", _fake_extract)
+    monkeypatch.setattr(
+        spotter,
+        "recognize_proposals_on_features",
+        lambda net, cal, u1, txt, props, ser, dev, raw_3ft=None, trie=None: [
+            dict(p, top_code="RH-1", top_prob=0.92, top3_code=["RH-1", "RH-2", "RM-1"], top3_prob=[0.92, 0.05, 0.02], p_not=0.04, seq_llr=-0.01, ll_tok=-0.05)
+            for p in props
+        ],
+    )
+    monkeypatch.setattr(grid, "ocr_fold_leaves", lambda fi: [(wx0 - 100.0, wy1 - 200.0, wx0 + 200.0, wy1 + 100.0, fi)] if fi == f_t else [])
+
+    out = spotter.spot_series(ser, device="cpu")
+    assert out["prints"] == 1 and out["kept_codes"] == 1
+
+    df_pr = pd.read_parquet(sdir / "prints" / "prints.parquet")
+    assert list(df_pr.columns) == pr_mod.COLUMNS
+    assert int(df_pr["lab_lot"].iloc[0]) == 7 and bool(df_pr["street"].iloc[0]) is False
+    pr_sum = json.loads((sdir / "prints" / "summary.json").read_text())
+    assert {"sheets", "prints", "in_street", "by_sheet"}.issubset(pr_sum.keys())
+
+    sc = np.load(sdir / "codenet" / "scores.npz", allow_pickle=False)
+    for k in ("top_code", "top_prob", "top3_code", "top3_prob", "p_not", "p_not_raw", "p_leader", "arrow_ft", "arrow_tips_ft", "arrow_tips_p"):
+        assert k in sc, k
+    assert sc["arrow_tips_ft"].shape == (1, arrow.ARROW_MAX_TIPS, 2) and sc["arrow_tips_p"].shape == (1, arrow.ARROW_MAX_TIPS)
+    assert sc["top_code"].dtype.kind == "U" and sc["top3_code"].dtype.kind == "U"
+    keep = labels.keep_print_mask(df_pr, sc, ser)
+    assert keep.tolist() == [True]
+
+
+def test_build_human_dataset_marks_audited_flag_without_purging_legacy_rows(tmp_path, monkeypatch):
+    """`build_human_dataset` must preserve all legacy rows for human auditing while marking `audited=True`
+    strictly on rows explicitly adjudicated in `ocr_training_boxes.csv`."""
+    from sfzmaps import config
+    from sfzmaps.transform import GCP, SheetTransform
+    from sfzmaps.zonereader.codenet import data as data_mod
+
+    in_dir = tmp_path / "inputs"
+    (in_dir / "hand-labels-training").mkdir(parents=True)
+    (in_dir / "hand-labels-2000").mkdir(parents=True)
+    warp_dir = tmp_path / "data" / "warp" / "2000-digital-zoning" / "2000-digital-zoning-p01"
+    warp_dir.mkdir(parents=True)
+    (warp_dir / "transform.json").write_text("{}")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+
+    tr = SheetTransform(
+        [
+            GCP(0.0, 0.0, 6000000.0, 2110000.0, "manual"),
+            GCP(100.0, 0.0, 6000250.0, 2110000.0, "manual"),
+            GCP(0.0, 100.0, 6000000.0, 2109750.0, "manual"),
+            GCP(100.0, 100.0, 6000250.0, 2109750.0, "manual"),
+        ],
+        1.0,
+    )
+    ink = np.full((128, 128), 255, dtype=np.uint8)
+    layers = np.full((128, 128, 3), 255, dtype=np.uint8)
+    crop = np.ones((128, 128), dtype=bool)
+    monkeypatch.setattr(data_mod, "load_ink_stripped_and_transform", lambda s, sh, device=None: (ink, layers, crop, tr))
+
+    # One audited positive (`ok`), one audited negative (`not_a_code`), one unaudited legacy positive
+    (in_dir / "hand-labels-training" / "code_crops.csv").write_text(
+        "id,series,sheet,wx,wy,page_x,page_y,quarter,print_idx,is_height,code,rot_deg,status,at\n"
+        "c1,2000-digital-zoning,2000-digital-zoning-p01,6000050.0,2109950.0,20,20,0,0,0,RH-1,0,ok,2026-12-21T00:00:00Z\n"
+        "c2,2000-digital-zoning,2000-digital-zoning-p01,6000150.0,2109850.0,60,60,0,1,0,RH-2,0,ok,2026-12-21T00:00:00Z\n"
+        "c3,2000-digital-zoning,2000-digital-zoning-p01,6000100.0,2109900.0,40,40,0,2,0,,0,not_a_code,2026-12-21T00:00:00Z\n"
+    )
+    (in_dir / "hand-labels-training" / "ocr_training_boxes.csv").write_text(
+        "id,series,sheet,quarter,source,is_height,orig_wx,orig_wy,orig_code,cx_ft,cy_ft,w_ft,h_ft,angle_deg,code,stacked,status,at\n"
+        "aud_1,2000-digital-zoning,2000-digital-zoning-p01,nw,human_codes,0,6000050.0,2109950.0,RH-1,6000052.0,2109951.0,180.0,70.0,0.0,RH-1,0,ok,2026-12-23T00:00:00Z\n"
+        "aud_3,2000-digital-zoning,2000-digital-zoning-p01,nw,human_codes_neg,0,6000100.0,2109900.0,,6000100.0,2109900.0,,,,,0,not_a_code,2026-12-23T00:00:00Z\n"
+    )
+
+    meta, _ = data_mod.build_human_dataset(inputs_dir=in_dir)
+    assert len(meta) == 3  # unaudited c2 is preserved for audit queue!
+    aud_rows = meta[meta["audited"]]
+    unaud_rows = meta[~meta["audited"]]
+    assert len(aud_rows) == 2 and set(aud_rows["audit_id"]) == {"aud_1", "aud_3"}
+    assert len(unaud_rows) == 1 and unaud_rows["code"].iloc[0] == "RH-2"
+    r1 = meta[meta["audit_id"] == "aud_1"].iloc[0]
+    assert abs(float(r1["orig_wx"]) - 6000050.0) < 1e-6 and abs(float(r1["wx"]) - 6000052.0) < 1e-6

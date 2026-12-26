@@ -170,7 +170,7 @@ def incidents(codes):
 
 def report(name, codes, exclude_data_errors=True):
     """print the measures of the run `name` (`codes`), leaving out its own data-error list unless told not to"""
-    ex = data_error_lots(runs.solve_dir(name)) if exclude_data_errors else np.zeros(city().n, bool)
+    ex = data_error_lots(runs.assemble_dir(name)) if exclude_data_errors else np.zeros(city().n, bool)
     s = score(codes, Table(ex))
     i = incidents(codes)
     print(f"{name}: district lines drawn {s['recall']:.1%} ({s['recall_ft']:.1%} by length); drawn lines that are "

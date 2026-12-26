@@ -102,9 +102,9 @@ def test_benchmark_table_scored_series_applies_corrections_scored_mask_and_score
     s = "1996-2000-zoning"
     (paths.zonereader_dir(s) / "lots").mkdir(parents=True)
     df_table[["blklot"]].to_parquet(paths.zonereader_dir(s) / "lots" / "table.parquet")
-    (paths.zonereader_dir(s) / "solve" / "runs").mkdir(parents=True)
+    (paths.zonereader_dir(s) / "assemble" / "runs").mkdir(parents=True)
     np.savez_compressed(
-        paths.zonereader_dir(s) / "solve" / "runs" / "final.npz",
+        paths.zonereader_dir(s) / "assemble" / "runs" / "final.npz",
         names=np.array(["RH-1(D)", "RH-1", "M-1"]),
         pred=np.array([0, 1, 2, 0]),
     )
@@ -118,8 +118,12 @@ def test_benchmark_table_scored_series_applies_corrections_scored_mask_and_score
     ).to_file(pub_dir / "parcels.fgb", driver="FlatGeobuf")
 
     res = benchmark.benchmark_series(s)
-    assert res["zonereader"]["april2000_table"] == {"wrong": 0, "n": 2, "unmatched": 0, "accuracy": 1.0}
-    assert res["published"]["april2000_table"] == {"wrong": 1, "n": 2, "unmatched": 0, "accuracy": 0.5}
+    assert res["zonereader"]["april2000_table"] == {
+        "wrong": 0, "unknown": 0, "n": 2, "unmatched": 0, "accuracy": 1.0, "assigned_precision": 1.0,
+    }
+    assert res["published"]["april2000_table"] == {
+        "wrong": 1, "unknown": 0, "n": 2, "unmatched": 0, "accuracy": 0.5, "assigned_precision": 0.5,
+    }
 
 
 def test_benchmark_series_handles_unbuilt_zonereader_while_scoring_published(tmp_path, monkeypatch):
@@ -147,3 +151,50 @@ def test_benchmark_series_handles_unbuilt_zonereader_while_scoring_published(tmp
     res = benchmark.benchmark_series("1921")
     assert res["zonereader"] is None
     assert res["published"]["random"]["right"] == 1 and res["published"]["random"]["n"] == 1
+
+
+def test_benchmark_series_scores_height_series_with_non_40x_and_direct_prints(tmp_path, monkeypatch):
+    from sfzmaps.zonereader import paths, table
+
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path / "zonereader")
+    monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
+
+    s = paths.SERIES_2000_HEIGHT
+    lots_dir = paths.zonereader_dir(s) / "lots"
+    lots_dir.mkdir(parents=True)
+    df_table = pd.DataFrame({
+        "blklot": ["0001001", "0001002", "0001003", "0001004"],
+        "zoning": ["RH-1", "C-3-O", "M-1", "P"],
+        "height_lim": ["40-X", "50-X (MB)", "110-MB", "SEE MAP"],
+    })
+    df_table.to_parquet(lots_dir / "table.parquet")
+    known, codes_arr = table.known_and_codes(df_table, force_table=True, series=s)
+    assert known.tolist() == [True, True, True, False]
+    assert codes_arr.tolist() == ["40-X", "50-X", "110-MB", ""]
+    np.savez_compressed(lots_dir / "lots.npz", scored=known)
+
+    (paths.zonereader_dir(s) / "assemble" / "runs").mkdir(parents=True)
+    np.savez_compressed(
+        paths.zonereader_dir(s) / "assemble" / "runs" / "final.npz",
+        names=np.array(["40-X", "50-X", "110-MB"]),
+        pred=np.array([0, 1, 0, 0]),  # 110-MB wrong -> 40-X
+    )
+    # Direct prints: lot 0 right, lot 1 right, lot 2 rejected by exact Bayes cutoff (`p_not >= 0.50`)!
+    (paths.zonereader_dir(s) / "prints").mkdir(parents=True)
+    pd.DataFrame({"lab_lot": [0, 1, 2], "street": [False, False, False]}).to_parquet(
+        paths.zonereader_dir(s) / "prints" / "prints.parquet"
+    )
+    (paths.zonereader_dir(s) / "codenet").mkdir(parents=True)
+    np.savez_compressed(
+        paths.zonereader_dir(s) / "codenet" / "scores.npz",
+        top_code=np.array(["40-X", "50-X", "40-X"]),
+        top_prob=np.array([0.80, 0.70, 0.15], dtype=np.float32),
+        p_not=np.array([0.02, 0.05, 0.80], dtype=np.float32),
+    )
+
+    res = benchmark.benchmark_series(s, include_published=False)
+    tbl = res["zonereader"]["april2000_table"]
+    assert tbl["n"] == 3 and tbl["wrong"] == 1
+    assert tbl["non_40-X_n"] == 2 and tbl["non_40-X_wrong"] == 1 and tbl["non_40-X_accuracy"] == 0.5
+    dp = res["zonereader"]["direct_prints"]
+    assert dp["n"] == 2 and dp["exact"] == 2 and dp["accuracy"] == 1.0

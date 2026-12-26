@@ -43,7 +43,7 @@ import numpy as np
 import pandas as pd
 
 from sfzmaps.zonereader import paths, runs
-from sfzmaps.zonereader.codes import canon
+from sfzmaps.zonereader.codes import NAMED_NCDS, canon
 
 SERIES = "2000-digital-zoning"     # the first series published from a solve, and `zonereader publish`'s default
 # The zoning series published from a solve.  Each has a publish stage (`stage_name`) and its edition or period stage
@@ -52,12 +52,6 @@ SERIES = "2000-digital-zoning"     # the first series published from a solve, an
 SOLVED = frozenset({SERIES, "1996-2000-zoning", "1990-1996-zoning", "1980-1990-zoning"})
 # what a publish stage writes in out/<series>/districts/: assemble.PUBLISHED and the publish's fingerprint
 PUBLISHED = ("parcels.fgb", "districts.fgb", "stats.json", "stats.json.inputs.json", "unknown_codes.json")
-# The named Neighborhood Commercial Districts of the April 2000 table, in the one spelling: each is published as
-# '<name> NCD', the spelling the research table (and the read) gives them.
-NAMED_NCDS = frozenset({
-    "24TH MISSION", "24TH-NOE VALLEY", "BROADWAY", "CASTRO", "HAIGHT", "HAYES-GOUGH", "INNER CLEMENT", "NORTH BEACH",
-    "OUTER CLEMENT", "POLK", "SACRAMENTO", "UNION", "UPPER FILLMORE", "UPPER MARKET", "VALENCIA", "WEST PORTAL AVENUE",
-})
 # how a stats.json provenance names a series' solver ("the 2000 solver's run final"); otherwise the series' name
 LABELS = {SERIES: "2000"}
 
@@ -94,16 +88,24 @@ class Solve:
         return self.lots_dir / "lots.npz"
 
     def inputs(self) -> list[Path]:
-        """The solver's files a publish reads."""
-        return [self.run_file(), self.report_file(), self.table_file(), self.lots_file()]
+        """The zone reader's files a publish reads."""
+        out = [self.run_file(), self.report_file(), self.table_file(), self.lots_file()]
+        if paths.is_pattern(self.series):
+            pdir = self.solve_dir.parent / "pattern"
+            out.extend([pdir / "class_grid.png", pdir / "conf_grid.png"])
+        return out
 
 
 def solve_of(series: str = SERIES, root: Path | str | None = None) -> Solve:
     """A series' solve: under `root` if given (or set by `rooted`), else `default_root(series)`
-    (`data/zonereader/<series>/{solve,lots}`)."""
+    (`data/zonereader/<series>/{solve,lots}`).  Pattern series (`1921`..`1948`) fall back to the shared
+    2000 parcel raster when they have no per-series `lots/` directory."""
     root = root if root is not None else _ROOTS.get(series)
     r = Path(root) if root is not None else default_root(series)
-    return Solve(series, r / "solve", r / "lots")
+    lots_dir = r / "lots"
+    if paths.is_pattern(series) and root is None and not (lots_dir / "lots.npz").is_file():
+        lots_dir = default_root(SERIES) / "lots"
+    return Solve(series, r / "assemble", lots_dir)
 
 
 def is_solved(series: str) -> bool:
@@ -149,9 +151,9 @@ def inputs(series: str = SERIES) -> list[Path]:
 
 
 def solved_codes(series: str = SERIES) -> np.ndarray:
-    """The solve's code per solve lot, in the one spelling ("" where it gave none)."""
+    """The assembled code per lot, in the one spelling (`"UNKNOWN"` preserved for unassigned bounded districts, `""` for blank)."""
     R = np.load(run_file(series))
-    return np.array([canon(x) for x in R["names"].astype(str)], dtype=object)[R["pred"]].astype(str)
+    return np.array(["UNKNOWN" if x == "UNKNOWN" else canon(x) for x in R["names"].astype(str)], dtype=object)[R["pred"]].astype(str)
 
 
 def score(series: str = SERIES) -> float | None:
@@ -182,7 +184,7 @@ def posterior(series: str = SERIES) -> np.ndarray | None:
         p, pred, names = R["posterior"].astype(float), R["pred"], R["names"].astype(str)
     if p.shape != pred.shape:
         raise ValueError(f"{run_file(series)}: posterior has {p.shape} values and pred {pred.shape}")
-    coded = np.array([canon(x) for x in names], dtype=object)[pred] != ""
+    coded = np.array(["" if x == "UNKNOWN" else canon(x) for x in names], dtype=object)[pred] != ""
     if not (np.isfinite(p[coded]).all() and ((p[coded] >= 0) & (p[coded] <= 1)).all()):
         raise ValueError(f"{run_file(series)}: posterior outside [0, 1] where the solve gave a code")
     return p
@@ -210,8 +212,10 @@ def provenance(series: str = SERIES) -> dict:
         out["confidence"] = score(series)
     else:
         p = posterior(series)
+        sc = solved_codes(series)
+        coded = (sc != "") & (sc != "UNKNOWN")
         out["confidence_from"] = "posterior"
-        out["mean_confidence"] = round(float(np.nanmean(p[solved_codes(series) != ""])), 3)
+        out["mean_confidence"] = round(float(np.nanmean(p[coded])), 3) if coded.any() else 0.0
     return out
 
 
@@ -277,11 +281,16 @@ def _majority(lots, table, codes, values) -> tuple[np.ndarray, np.ndarray, np.nd
         val[best["lot"].to_numpy()] = (best["weighted"] / best["area"]).to_numpy()
     rest = np.flatnonzero(has & (how == ""))
     if len(rest):
-        qi, qt = tree.query_nearest(_valid(lots[rest]), all_matches=False)
-        out[rest[qi]] = tc[qt]
-        how[rest[qi]] = "nearest"
-        if val is not None:
-            val[rest[qi]] = tv[qt]
+        coded_m = tc != "UNKNOWN"
+        if coded_m.any():
+            ntree = STRtree(tg[coded_m])
+            ntc = tc[coded_m]
+            ntv = None if tv is None else tv[coded_m]
+            qi, qt = ntree.query_nearest(_valid(lots[rest]), all_matches=False)
+            out[rest[qi]] = ntc[qt]
+            how[rest[qi]] = "nearest"
+            if val is not None:
+                val[rest[qi]] = ntv[qt]
     return out.astype(str), how.astype(str), val
 
 
@@ -306,7 +315,7 @@ def solved_read(raw: pd.DataFrame, parcels, year: int, series: str = SERIES) -> 
     table = gpd.read_parquet(s.table_file())
     codes = solved_codes(series)
     if len(codes) != len(table):
-        how = ("`sfzmaps zonereader solve final` after `sfzmaps zonereader lots`" if series == SERIES else
+        how = ("`sfzmaps zonereader assemble final` after `sfzmaps zonereader lots`" if series == SERIES else
                f"{series}'s solve after its lots")
         raise ValueError(f"{s.run_file()} codes {len(codes):,} lots and {s.table_file()} has {len(table):,}: rerun "
                          f"{how}")
@@ -315,12 +324,32 @@ def solved_read(raw: pd.DataFrame, parcels, year: int, series: str = SERIES) -> 
     lots = geom.reindex(raw["blklot"].astype(str)).to_numpy()
     code, _, post = _majority(lots, table.geometry.to_numpy(), codes,
                               posterior(series) if source == "posterior" else None)
-    spelled = {c: published_code(c, year, strict=series == SERIES) for c in set(code) if c}
+    spelled = {c: published_code(c, year, strict=series == SERIES) for c in set(code) if c and c != "UNKNOWN"}
     out = raw.copy()
     out["code"] = pd.Series([spelled.get(c) for c in code], index=out.index, dtype=object)
     given = score(series) if source == "score" else post
     out["confidence"] = np.where(out["code"].notna(), given, 0.0)
     return out
+
+
+def split_multi_zone(g, series: str, year: int):
+    """Option B for pattern series (`1921`..`1948`): split large multi-zone parcels (such as a merged school lot
+    spanning a historic `C` frontage strip and a `2R` interior) along `PatternNet`'s dense 8 ft/px `class_grid.png`
+    before dissolving into `districts.fgb`.  Parks (`category == 'public'`) and line-map series pass through unchanged."""
+    import geopandas as gpd
+    from sfzmaps.districts.categories import category_for
+    from sfzmaps.zonereader.pattern.split import split_multi_zone_parcels
+
+    if not paths.is_pattern(series) or g.empty:
+        return g
+    keep_as_is = (g["category"] == "public") | g["code"].isna() | (g["code"].astype(str) == "")
+    sub = g[~keep_as_is]
+    if sub.empty:
+        return g
+    split_gdf = split_multi_zone_parcels(sub, sub["code"].astype(str).to_numpy(), series)
+    split_gdf["category"] = [category_for(c, year) for c in split_gdf["code"].astype(str)]
+    parts = [g[keep_as_is][["code", "category", "geometry"]], split_gdf[["code", "category", "geometry"]]]
+    return gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs=g.crs)
 
 
 def publish(series: str = SERIES, *, force: bool = False, root: Path | str | None = None) -> Path:

@@ -70,21 +70,12 @@ def test_changed_npz_array_differs(tmp_path):
 
 def test_parquet_compared_by_content(tmp_path):
     df = pd.DataFrame({"a": [1, 2]})
-    same = _both(tmp_path, "zonereader-prints-2000-digital-zoning", "p.parquet",
+    same = _both(tmp_path, "zonereader-lots-2000-digital-zoning", "p.parquet",
                  lambda p: df.to_parquet(p), lambda p: df.to_parquet(p))
     assert same.status == "identical"
-    r = _both(tmp_path / "x", "zonereader-prints-2000-digital-zoning", "p.parquet", lambda p: df.to_parquet(p),
+    r = _both(tmp_path / "x", "zonereader-lots-2000-digital-zoning", "p.parquet", lambda p: df.to_parquet(p),
               lambda p: df.assign(a=[1, 3]).to_parquet(p))
     assert r.status == "differs"
-
-
-def test_text_chance_png_within_two_counts_but_not_three(tmp_path):
-    ref = [[10, 20], [30, 40]]
-    stage = "zonereader-text-chance-2000-digital-zoning"
-    near = _both(tmp_path, stage, "chance/a.png", _png([[12, 18], [30, 40]]), _png(ref))
-    assert near.status == "within epsilon"
-    far = _both(tmp_path / "x", stage, "chance/a.png", _png([[13, 20], [30, 40]]), _png(ref))
-    assert far.status == "differs"
 
 
 def test_png_in_an_exact_stage_must_match(tmp_path):
@@ -93,11 +84,10 @@ def test_png_in_an_exact_stage_must_match(tmp_path):
 
 
 def test_model_file_weights_are_within_epsilon_when_nonempty_and_empty_differs(tmp_path):
-    r = _both(tmp_path, "zonereader-text", "model.pt", lambda p: p.write_bytes(b"a"), lambda p: p.write_bytes(b"b"),
-              fill=False)
+    r = _both(tmp_path, "zonereader-boundary", "boundary_nw.pt", lambda p: p.write_bytes(b"a"), lambda p: p.write_bytes(b"b"))
     assert r.status == "within epsilon" and r.within == 1
-    empty = _both(tmp_path / "x", "zonereader-text", "model.pt", lambda p: p.write_bytes(b""),
-                  lambda p: p.write_bytes(b"b"), fill=False)
+    empty = _both(tmp_path / "x", "zonereader-boundary", "boundary_nw.pt", lambda p: p.write_bytes(b""),
+                  lambda p: p.write_bytes(b"b"))
     assert empty.status == "differs"
 
 
@@ -117,24 +107,8 @@ def test_a_required_output_missing_on_one_side_differs(tmp_path):
     assert r.status == "differs" and any("table.parquet" in d for d in r.differs)
 
 
-def test_text_chance_png_that_is_not_uint8_differs(tmp_path):
-    big = lambda v: (lambda p: cv2.imwrite(str(p), np.array([[v]], dtype=np.uint16)))
-    assert _both(tmp_path, "zonereader-text-chance-2000-digital-zoning", "chance/a.png",
-                 big(100), big(101)).status == "differs"
-
-
-def test_text_scores_json_within_one_percent(tmp_path):
-    ok = _both(tmp_path, "zonereader-text-scores", "e.json", _json({"auc": 0.995, "n": 5}), _json({"auc": 0.9954, "n": 5}))
-    assert ok.status == "within epsilon"
-    bad = _both(tmp_path / "x", "zonereader-text-scores", "e.json", _json({"auc": 0.95}), _json({"auc": 0.995}))
-    assert bad.status == "differs"
-    # the detector's own stage writes no JSON: one there is held byte for byte
-    own = _both(tmp_path / "y", "zonereader-text", "e.json", _json({"auc": 0.995}), _json({"auc": 0.9954}))
-    assert own.status == "differs"
-
-
 def test_json_of_an_exact_stage_is_byte_exact(tmp_path):
-    assert _both(tmp_path, "zonereader-solve-2000-digital-zoning", "r.json",
+    assert _both(tmp_path, "zonereader-assemble-2000-digital-zoning", "r.json",
                  _json({"a": 1.0}), _json({"a": 1.0000001})).status == "differs"
 
 
@@ -147,12 +121,10 @@ def test_missing_and_extra_files_differ(tmp_path):
 
 
 def test_after_a_stage_is_compared_the_references_outputs_replace_the_clones(tmp_path, capsys):
-    # the clone's text chances differ from the reference's within the epsilon; the stages after it must read the
-    # reference's, so each is held to its own epsilon and not to the ones above it as well
-    stage = "zonereader-text-chance-2000-digital-zoning"
-    _write(tmp_path / "new", stage, "chance/p01.png", _png([[0, 2]]))
-    _write(tmp_path / "new", stage, "chance/p99.png", _png([[1]]))            # made only in the clone
-    _write(tmp_path / "ref", stage, "chance/p01.png", _png([[0, 0]]))
+    stage = "zonereader-walls-2000-digital-zoning"
+    _write(tmp_path / "new", stage, "walls_nw.npz", lambda p: np.savez(p, lo_ab=np.array([0.0, 2.0])))
+    _write(tmp_path / "new", stage, "extra.txt", lambda p: p.write_text("only-new"))
+    _write(tmp_path / "ref", stage, "walls_nw.npz", lambda p: np.savez(p, lo_ab=np.array([0.0, 0.0])))
     assert co.compare_stage(stage, tmp_path / "new", tmp_path / "ref").status == "differs"
     assert co.main(["--use-reference", stage, str(tmp_path / "new"), str(tmp_path / "ref")]) == 0
     assert "copied" in capsys.readouterr().out
@@ -160,6 +132,5 @@ def test_after_a_stage_is_compared_the_references_outputs_replace_the_clones(tmp
     assert {p.relative_to(new): p.read_bytes() for p in new.rglob("*") if p.is_file()} == {
         p.relative_to(ref): p.read_bytes() for p in ref.rglob("*") if p.is_file()}
     assert co.compare_stage(stage, tmp_path / "new", tmp_path / "ref").status == "identical"
-    # no reference outputs to use: refused, and the clone's left as they are
     assert co.main(["--use-reference", "zonereader-page-2000-digital-zoning",
                     str(tmp_path / "new"), str(tmp_path / "ref")]) == 2

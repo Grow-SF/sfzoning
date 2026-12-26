@@ -190,15 +190,22 @@ def score_answers(
     return out
 
 
+def _table_path(series: str, base: Path) -> Path:
+    p = base / "lots" / "table.parquet"
+    if p.is_file() or not paths.is_pattern(series):
+        return p
+    return paths.zonereader_dir(paths.SERIES_2000) / "lots" / "table.parquet"
+
+
 def load_run_predictions(series: str, run: str = runs.FINAL_RUN, root: Path | None = None) -> dict[str, str]:
-    """Load `blklot -> code` from a zone-reader run (`<root>/lots/table.parquet` + `<root>/solve/runs/<run>.npz`)."""
+    """Load `blklot -> code` from a zone-reader run (`<root>/lots/table.parquet` + `<root>/assemble/runs/<run>.npz`)."""
     base = Path(root) if root is not None else paths.zonereader_dir(series)
-    table = pd.read_parquet(base / "lots" / "table.parquet", columns=["blklot"])
-    r = np.load(base / "solve" / "runs" / f"{run}.npz", allow_pickle=True)
+    table = pd.read_parquet(_table_path(series, base), columns=["blklot"])
+    r = np.load(base / "assemble" / "runs" / f"{run}.npz", allow_pickle=True)
     names = [str(x) for x in r["names"]]
     pred = r["pred"]
     return {
-        str(b): codes.canon_for_series(names[int(i)], series)
+        str(b): ("UNKNOWN" if names[int(i)] == "UNKNOWN" else codes.canon_for_series(names[int(i)], series))
         for b, i in zip(table["blklot"].astype(str), pred)
         if int(i) >= 0 and names[int(i)]
     }
@@ -215,17 +222,76 @@ def load_published_predictions(series: str) -> dict[str, str]:
     }
 
 
-def _score_table_truth(truth: dict[str, str], preds: dict[str, str]) -> dict:
-    """Score `preds` (`blklot -> canonical code`) against April 2000 table `truth`."""
+def _score_direct_prints(series: str, truth: dict[str, str]) -> dict | None:
+    """Directly score on-parcel (non-street) `prints.parquet` + `codenet/scores.npz` against `truth`
+    (`blklot -> canonical code`) with ZERO MRF / solver involvement."""
+    from sfzmaps.zonereader import labels
+
+    base = paths.zonereader_dir(series)
+    pf = base / "prints" / "prints.parquet"
+    sf = base / "codenet" / "scores.npz"
+    tf = base / "lots" / "table.parquet"
+    if not (pf.is_file() and sf.is_file() and tf.is_file()):
+        return None
+    df = pd.read_parquet(pf)
+    z = np.load(sf, allow_pickle=True)
+    sc = {k: z[k] for k in z.files}
+    blklots = pd.read_parquet(tf, columns=["blklot"])["blklot"].astype(str).to_numpy()
+    top_c = sc["top_code"].astype(str)
+    under = df["lab_lot"].to_numpy(dtype=np.int64)
+    street = df["street"].to_numpy(dtype=bool) if "street" in df.columns else np.zeros(len(df), dtype=bool)
+    keep = labels.keep_print_mask(df, sc, series) & (~street) & (under >= 0) & (under < len(blklots))
+    exact = part_ok = total = 0
+    for i in np.flatnonzero(keep):
+        gt = truth.get(str(blklots[int(under[i])]))
+        if not gt:
+            continue
+        pr = codes.canon_for_series(top_c[i], series)
+        total += 1
+        if pr == gt:
+            exact += 1
+            part_ok += 1
+        elif "/" in gt and pr in gt.split("/"):
+            part_ok += 1
+    out = {"exact": exact, "n": total, "accuracy": round(exact / total, 4) if total else 0.0}
+    if paths.is_height(series):
+        out["slash_part_ok"] = round(part_ok / total, 4) if total else 0.0
+    return out
+
+
+def _score_table_truth(truth: dict[str, str], preds: dict[str, str], *, majority_code: str | None = None) -> dict:
+    """Score `preds` (`blklot -> canonical code` or `'UNKNOWN'`) against April 2000 table `truth`."""
     total = sum(1 for b in truth if b in preds)
     unmatched = len(truth) - total
-    wrong = sum(1 for b, tr in truth.items() if b in preds and preds[b] != tr)
-    return {
+    unknown = sum(1 for b in truth if b in preds and preds[b] == "UNKNOWN")
+    assigned = total - unknown
+    assigned_wrong = sum(1 for b, tr in truth.items() if b in preds and preds[b] != "UNKNOWN" and preds[b] != tr)
+    wrong = assigned_wrong + unknown
+    out = {
         "wrong": wrong,
+        "unknown": unknown,
         "n": total,
         "unmatched": unmatched,
         "accuracy": round(1.0 - wrong / total, 4) if total else 0.0,
+        "assigned_precision": round(1.0 - assigned_wrong / assigned, 4) if assigned else 0.0,
     }
+    if majority_code is not None:
+        nm_total = sum(1 for b, tr in truth.items() if b in preds and tr != majority_code)
+        nm_unk = sum(1 for b, tr in truth.items() if b in preds and tr != majority_code and preds[b] == "UNKNOWN")
+        nm_asgn = nm_total - nm_unk
+        nm_asgn_wrong = sum(
+            1 for b, tr in truth.items()
+            if b in preds and tr != majority_code and preds[b] != "UNKNOWN" and preds[b] != tr
+        )
+        nm_flood = sum(1 for b, tr in truth.items() if b in preds and tr != majority_code and preds[b] == majority_code)
+        nm_wrong = nm_asgn_wrong + nm_unk
+        out[f"non_{majority_code}_n"] = nm_total
+        out[f"non_{majority_code}_wrong"] = nm_wrong
+        out[f"non_{majority_code}_unknown"] = nm_unk
+        out[f"non_{majority_code}_flooded_{majority_code}"] = nm_flood
+        out[f"non_{majority_code}_accuracy"] = round(1.0 - nm_wrong / nm_total, 4) if nm_total else 0.0
+        out[f"non_{majority_code}_assigned_precision"] = round(1.0 - nm_asgn_wrong / nm_asgn, 4) if nm_asgn else 0.0
+    return out
 
 
 def benchmark_series(series: str, run: str = runs.FINAL_RUN, *, include_published: bool = True) -> dict:
@@ -234,7 +300,7 @@ def benchmark_series(series: str, run: str = runs.FINAL_RUN, *, include_publishe
     If the series' zone-reader run has not been built yet, `result["zonereader"]` is `None` while `published` (if
     present) is still scored."""
     base = paths.zonereader_dir(series)
-    has_run = (base / "lots" / "table.parquet").is_file() and (base / "solve" / "runs" / f"{run}.npz").is_file()
+    has_run = _table_path(series, base).is_file() and (base / "assemble" / "runs" / f"{run}.npz").is_file()
     preds = load_run_predictions(series, run) if has_run else None
     result: dict = {"series": series, "run": run, "zonereader": {} if preds is not None else None}
     pub = load_published_predictions(series) if include_published and (config.OUT_DIR / series / "districts" / "parcels.fgb").is_file() else None
@@ -265,19 +331,33 @@ def benchmark_series(series: str, run: str = runs.FINAL_RUN, *, include_publishe
         return result
 
     if series in paths.TABLE_SCORED_SERIES:
-        lots_dir = paths.zonereader_dir(paths.SERIES_2000) / "lots"
-        t2000 = pd.read_parquet(lots_dir / "table.parquet", columns=["blklot", "zoning"])
-        corrected = table.corrected_codes(t2000, force_table=True)
+        is_h = paths.is_height(series)
+        ref_series = paths.SERIES_2000_HEIGHT if is_h else paths.SERIES_2000
+        lots_dir = paths.zonereader_dir(ref_series) / "lots"
+        if not (lots_dir / "table.parquet").is_file():
+            lots_dir = paths.zonereader_dir(paths.SERIES_2000) / "lots"
+        t2000 = pd.read_parquet(lots_dir / "table.parquet")
+        if is_h and "height_lim" not in t2000.columns:
+            raw_t = table.load_table()[["blklot", "height_lim"]]
+            t2000 = t2000.merge(raw_t, on="blklot", how="left")
+        corrected = table.corrected_codes(t2000, force_table=True, series=series)
         scored = np.asarray(np.load(lots_dir / "lots.npz")["scored"], dtype=bool)
+        # For height series falling back to 2000 zoning lots.npz, score every mapped lot with a known height_lim
+        if is_h and not scored.any():
+            scored = np.ones(len(t2000), dtype=bool)
         truth = {
             str(b): codes.canon_for_series(str(c), series)
             for b, c, ok in zip(t2000["blklot"].astype(str), corrected, scored)
             if ok and str(c)
         }
+        maj = "40-X" if is_h else None
         if preds is not None:
-            result["zonereader"]["april2000_table"] = _score_table_truth(truth, preds)
+            result["zonereader"]["april2000_table"] = _score_table_truth(truth, preds, majority_code=maj)
+            dp = _score_direct_prints(series, truth)
+            if dp is not None:
+                result["zonereader"]["direct_prints"] = dp
         if pub is not None:
-            result.setdefault("published", {})["april2000_table"] = _score_table_truth(truth, pub)
+            result.setdefault("published", {})["april2000_table"] = _score_table_truth(truth, pub, majority_code=maj)
         return result
 
     raise ValueError(f"no ground-truth benchmark defined for series {series!r}")

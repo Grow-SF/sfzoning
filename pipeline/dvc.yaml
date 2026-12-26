@@ -3338,416 +3338,6 @@ stages:
           persist: true
       - data/stitch/2000-digital-zoning:
           persist: true
-  zonereader-text:
-    cmd: uv run --frozen sfzmaps stage zonereader-text
-    deps:
-      - src/sfzmaps/__init__.py
-      - src/sfzmaps/config.py
-      - src/sfzmaps/zonereader/__init__.py
-      - src/sfzmaps/zonereader/grid.py
-      - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/saved.py
-      - src/sfzmaps/zonereader/textnet/__init__.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/textnet/data.py
-      - src/sfzmaps/zonereader/textnet/model.py
-      - src/sfzmaps/zonereader/textnet/stage.py
-      - src/sfzmaps/zonereader/textnet/train.py
-      - pyproject.toml
-      - uv.lock
-      - data/work/2000-digital-zoning/2000-digital-zoning-p01/page.png
-      - data/work/2000-digital-zoning/2000-digital-zoning-p01/district_labels.json
-      - data/work/2000-digital-zoning/2000-digital-zoning-p02/page.png
-      - data/work/2000-digital-zoning/2000-digital-zoning-p02/district_labels.json
-      - data/work/2000-digital-zoning/2000-digital-zoning-p03/page.png
-      - data/work/2000-digital-zoning/2000-digital-zoning-p03/district_labels.json
-      - data/work/2000-digital-zoning/2000-digital-zoning-p04/page.png
-      - data/work/2000-digital-zoning/2000-digital-zoning-p04/district_labels.json
-      - data/work/2000-digital-zoning/2000-digital-zoning-p05/page.png
-      - data/work/2000-digital-zoning/2000-digital-zoning-p05/district_labels.json
-      - data/work/2000-digital-zoning/2000-digital-zoning-p06/page.png
-      - data/work/2000-digital-zoning/2000-digital-zoning-p06/district_labels.json
-      - data/work/2000-digital-zoning/2000-digital-zoning-p07/page.png
-      - data/work/2000-digital-zoning/2000-digital-zoning-p07/district_labels.json
-      - data/work/2000-digital-zoning/2000-digital-zoning-p08/page.png
-      - data/work/2000-digital-zoning/2000-digital-zoning-p08/district_labels.json
-      - data/work/2000-digital-zoning/2000-digital-zoning-p09/page.png
-      - data/work/2000-digital-zoning/2000-digital-zoning-p09/district_labels.json
-      - data/work/2000-digital-zoning/2000-digital-zoning-p10/page.png
-      - data/work/2000-digital-zoning/2000-digital-zoning-p10/district_labels.json
-      - data/work/2000-digital-zoning/2000-digital-zoning-p11/page.png
-      - data/work/2000-digital-zoning/2000-digital-zoning-p11/district_labels.json
-      - data/work/2000-digital-zoning/2000-digital-zoning-p12/page.png
-      - data/work/2000-digital-zoning/2000-digital-zoning-p12/district_labels.json
-      - data/work/2000-digital-zoning/2000-digital-zoning-p13/page.png
-      - data/work/2000-digital-zoning/2000-digital-zoning-p13/district_labels.json
-      - data/work/1980-1990-zoning/1980-1990-zoning-p01/page.png
-      - data/work/1980-1990-zoning/1980-1990-zoning-p01/district_labels.json
-      - data/work/1980-1990-zoning/1980-1990-zoning-p02/page.png
-      - data/work/1980-1990-zoning/1980-1990-zoning-p02/district_labels.json
-      - data/work/1980-1990-zoning/1980-1990-zoning-p03/page.png
-      - data/work/1980-1990-zoning/1980-1990-zoning-p03/district_labels.json
-      - data/work/1980-1990-zoning/1980-1990-zoning-p04/page.png
-      - data/work/1980-1990-zoning/1980-1990-zoning-p04/district_labels.json
-      - data/work/1980-1990-zoning/1980-1990-zoning-p05/page.png
-      - data/work/1980-1990-zoning/1980-1990-zoning-p05/district_labels.json
-      - data/work/1980-1990-zoning/1980-1990-zoning-p06/page.png
-      - data/work/1980-1990-zoning/1980-1990-zoning-p06/district_labels.json
-      - data/work/1980-1990-zoning/1980-1990-zoning-p07/page.png
-      - data/work/1980-1990-zoning/1980-1990-zoning-p07/district_labels.json
-      - data/work/1980-1990-zoning/1980-1990-zoning-p08/page.png
-      - data/work/1980-1990-zoning/1980-1990-zoning-p08/district_labels.json
-      - data/work/1980-1990-zoning/1980-1990-zoning-p09/page.png
-      - data/work/1980-1990-zoning/1980-1990-zoning-p09/district_labels.json
-      - data/work/1980-1990-zoning/1980-1990-zoning-p10/page.png
-      - data/work/1980-1990-zoning/1980-1990-zoning-p10/district_labels.json
-      - data/work/1980-1990-zoning/1980-1990-zoning-p11/page.png
-      - data/work/1980-1990-zoning/1980-1990-zoning-p11/district_labels.json
-      - data/work/1980-1990-zoning/1980-1990-zoning-p12/page.png
-      - data/work/1980-1990-zoning/1980-1990-zoning-p12/district_labels.json
-      - data/work/1980-1990-zoning/1980-1990-zoning-p13/page.png
-      - data/work/1980-1990-zoning/1980-1990-zoning-p13/district_labels.json
-      - data/work/1990-1996-zoning/1990-1996-zoning-p22/page.png
-      - data/work/1990-1996-zoning/1990-1996-zoning-p22/district_labels.json
-      - data/work/1990-1996-zoning/1990-1996-zoning-p23/page.png
-      - data/work/1990-1996-zoning/1990-1996-zoning-p23/district_labels.json
-      - data/work/1990-1996-zoning/1990-1996-zoning-p24/page.png
-      - data/work/1990-1996-zoning/1990-1996-zoning-p24/district_labels.json
-      - data/work/1990-1996-zoning/1990-1996-zoning-p25/page.png
-      - data/work/1990-1996-zoning/1990-1996-zoning-p25/district_labels.json
-      - data/work/1990-1996-zoning/1990-1996-zoning-p26/page.png
-      - data/work/1990-1996-zoning/1990-1996-zoning-p26/district_labels.json
-      - data/work/1990-1996-zoning/1990-1996-zoning-p27/page.png
-      - data/work/1990-1996-zoning/1990-1996-zoning-p27/district_labels.json
-      - data/work/1990-1996-zoning/1990-1996-zoning-p28/page.png
-      - data/work/1990-1996-zoning/1990-1996-zoning-p28/district_labels.json
-      - data/work/1990-1996-zoning/1990-1996-zoning-p29/page.png
-      - data/work/1990-1996-zoning/1990-1996-zoning-p29/district_labels.json
-      - data/work/1990-1996-zoning/1990-1996-zoning-p30/page.png
-      - data/work/1990-1996-zoning/1990-1996-zoning-p30/district_labels.json
-      - data/work/1990-1996-zoning/1990-1996-zoning-p31/page.png
-      - data/work/1990-1996-zoning/1990-1996-zoning-p31/district_labels.json
-      - data/work/1990-1996-zoning/1990-1996-zoning-p32/page.png
-      - data/work/1990-1996-zoning/1990-1996-zoning-p32/district_labels.json
-      - data/work/1990-1996-zoning/1990-1996-zoning-p33/page.png
-      - data/work/1990-1996-zoning/1990-1996-zoning-p33/district_labels.json
-      - data/work/1960/1/page.png
-      - data/work/1960/1/district_labels.json
-      - data/work/1960/2/page.png
-      - data/work/1960/2/district_labels.json
-      - data/work/1960/3/page.png
-      - data/work/1960/3/district_labels.json
-      - data/work/1960/4/page.png
-      - data/work/1960/4/district_labels.json
-      - data/work/1960/5/page.png
-      - data/work/1960/5/district_labels.json
-      - data/work/1960/6/page.png
-      - data/work/1960/6/district_labels.json
-      - data/work/1960/7/page.png
-      - data/work/1960/7/district_labels.json
-      - data/work/1960/8/page.png
-      - data/work/1960/8/district_labels.json
-      - data/work/1960/9/page.png
-      - data/work/1960/9/district_labels.json
-      - data/work/1960/10/page.png
-      - data/work/1960/10/district_labels.json
-      - data/work/1960/11/page.png
-      - data/work/1960/11/district_labels.json
-      - data/work/1960/12/page.png
-      - data/work/1960/12/district_labels.json
-      - data/work/1960/13/page.png
-      - data/work/1960/13/district_labels.json
-      - data/work/1964/20180102105639444-p02/page.png
-      - data/work/1964/20180102105639444-p02/district_labels.json
-      - data/work/1964/20180102105639444-p03/page.png
-      - data/work/1964/20180102105639444-p03/district_labels.json
-      - data/work/1964/20180102105639444-p04/page.png
-      - data/work/1964/20180102105639444-p04/district_labels.json
-      - data/work/1964/20180102105639444-p05/page.png
-      - data/work/1964/20180102105639444-p05/district_labels.json
-      - data/work/1964/20180102105639444-p06/page.png
-      - data/work/1964/20180102105639444-p06/district_labels.json
-      - data/work/1964/20180102105639444-p07/page.png
-      - data/work/1964/20180102105639444-p07/district_labels.json
-      - data/work/1964/20180102105639444-p08/page.png
-      - data/work/1964/20180102105639444-p08/district_labels.json
-      - data/work/1964/20180102105639444-p09/page.png
-      - data/work/1964/20180102105639444-p09/district_labels.json
-      - data/work/1964/20180102105639444-p10/page.png
-      - data/work/1964/20180102105639444-p10/district_labels.json
-      - data/work/1964/20180102105639444-p11/page.png
-      - data/work/1964/20180102105639444-p11/district_labels.json
-      - data/work/1964/20180102105639444-p12/page.png
-      - data/work/1964/20180102105639444-p12/district_labels.json
-      - data/work/1964/20180102105639444-p13/page.png
-      - data/work/1964/20180102105639444-p13/district_labels.json
-      - data/work/1964/20180102105639444-p14/page.png
-      - data/work/1964/20180102105639444-p14/district_labels.json
-      - data/work/1964/20180102105639444-p15/page.png
-      - data/work/1964/20180102105639444-p15/district_labels.json
-      - data/work/1964/20180102105639444-p16/page.png
-      - data/work/1964/20180102105639444-p16/district_labels.json
-      - data/work/1964/20180102105639444-p17/page.png
-      - data/work/1964/20180102105639444-p17/district_labels.json
-      - data/work/1968/20180102110513967-p02/page.png
-      - data/work/1968/20180102110513967-p02/district_labels.json
-      - data/work/1968/20180102110513967-p03/page.png
-      - data/work/1968/20180102110513967-p03/district_labels.json
-      - data/work/1968/20180102110513967-p04/page.png
-      - data/work/1968/20180102110513967-p04/district_labels.json
-      - data/work/1968/20180102110513967-p05/page.png
-      - data/work/1968/20180102110513967-p05/district_labels.json
-      - data/work/1968/20180102110513967-p06/page.png
-      - data/work/1968/20180102110513967-p06/district_labels.json
-      - data/work/1968/20180102110513967-p07/page.png
-      - data/work/1968/20180102110513967-p07/district_labels.json
-      - data/work/1968/20180102110513967-p08/page.png
-      - data/work/1968/20180102110513967-p08/district_labels.json
-      - data/work/1968/20180102110513967-p09/page.png
-      - data/work/1968/20180102110513967-p09/district_labels.json
-      - data/work/1968/20180102110513967-p10/page.png
-      - data/work/1968/20180102110513967-p10/district_labels.json
-      - data/work/1968/20180102110513967-p11/page.png
-      - data/work/1968/20180102110513967-p11/district_labels.json
-      - data/work/1968/20180102110513967-p12/page.png
-      - data/work/1968/20180102110513967-p12/district_labels.json
-      - data/work/1968/20180102110513967-p13/page.png
-      - data/work/1968/20180102110513967-p13/district_labels.json
-      - data/work/1968/20180102110513967-p14/page.png
-      - data/work/1968/20180102110513967-p14/district_labels.json
-      - data/work/1968/20180102110513967-p15/page.png
-      - data/work/1968/20180102110513967-p15/district_labels.json
-      - data/work/1968/20180102110513967-p16/page.png
-      - data/work/1968/20180102110513967-p16/district_labels.json
-      - data/work/1968/20180102110513967-p17/page.png
-      - data/work/1968/20180102110513967-p17/district_labels.json
-      - data/work/1968/20180102110513967-p18/page.png
-      - data/work/1968/20180102110513967-p18/district_labels.json
-      - data/work/1968/20180102110513967-p19/page.png
-      - data/work/1968/20180102110513967-p19/district_labels.json
-      - data/work/1968/20180102110513967-p20/page.png
-      - data/work/1968/20180102110513967-p20/district_labels.json
-      - data/work/1968/20180102110513967-p21/page.png
-      - data/work/1968/20180102110513967-p21/district_labels.json
-      - saved-reads/answers/text-on-every-sheet.jsonl.gz
-      - saved-reads/answers/experiments-2000/text-positions
-    outs:
-      - data/zonereader/text:
-          persist: true
-  zonereader-text-scores:
-    cmd: uv run --frozen sfzmaps stage zonereader-text-scores
-    deps:
-      - src/sfzmaps/__init__.py
-      - src/sfzmaps/config.py
-      - src/sfzmaps/transform.py
-      - src/sfzmaps/zonereader/__init__.py
-      - src/sfzmaps/zonereader/grid.py
-      - src/sfzmaps/zonereader/page.py
-      - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/saved.py
-      - src/sfzmaps/zonereader/strokes.py
-      - src/sfzmaps/zonereader/textnet/__init__.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/textnet/data.py
-      - src/sfzmaps/zonereader/textnet/model.py
-      - src/sfzmaps/zonereader/textnet/predict.py
-      - src/sfzmaps/zonereader/textnet/score_stage.py
-      - src/sfzmaps/zonereader/textnet/scores.py
-      - src/sfzmaps/zonereader/textnet/train.py
-      - pyproject.toml
-      - uv.lock
-      - data/zonereader/text/model.pt
-      - data/work/1980/20180102115319417-p02/page.png
-      - data/work/1980/20180102115319417-p02/district_labels.json
-      - data/work/1980/20180102115319417-p03/page.png
-      - data/work/1980/20180102115319417-p03/district_labels.json
-      - data/work/1980/20180102115319417-p04/page.png
-      - data/work/1980/20180102115319417-p04/district_labels.json
-      - data/work/1980/20180102115319417-p05/page.png
-      - data/work/1980/20180102115319417-p05/district_labels.json
-      - data/work/1980/20180102115319417-p06/page.png
-      - data/work/1980/20180102115319417-p06/district_labels.json
-      - data/work/1980/20180102115319417-p07/page.png
-      - data/work/1980/20180102115319417-p07/district_labels.json
-      - data/work/1980/20180102115319417-p08/page.png
-      - data/work/1980/20180102115319417-p08/district_labels.json
-      - data/work/1980/20180102115319417-p09/page.png
-      - data/work/1980/20180102115319417-p09/district_labels.json
-      - data/work/1980/20180102115319417-p10/page.png
-      - data/work/1980/20180102115319417-p10/district_labels.json
-      - data/work/1980/20180102115319417-p11/page.png
-      - data/work/1980/20180102115319417-p11/district_labels.json
-      - data/work/1980/20180102115319417-p12/page.png
-      - data/work/1980/20180102115319417-p12/district_labels.json
-      - data/work/1980/20180102115319417-p13/page.png
-      - data/work/1980/20180102115319417-p13/district_labels.json
-      - data/work/1980/20180102115319417-p14/page.png
-      - data/work/1980/20180102115319417-p14/district_labels.json
-      - data/work/1980/20180102115319417-p15/page.png
-      - data/work/1980/20180102115319417-p15/district_labels.json
-      - data/work/1980/20180102115319417-p16/page.png
-      - data/work/1980/20180102115319417-p16/district_labels.json
-      - data/work/1980/20180102115319417-p17/page.png
-      - data/work/1980/20180102115319417-p17/district_labels.json
-      - data/work/1980/20180102115319417-p18/page.png
-      - data/work/1980/20180102115319417-p18/district_labels.json
-      - data/work/1980/20180102115319417-p19/page.png
-      - data/work/1980/20180102115319417-p19/district_labels.json
-      - data/work/1980/20180102115319417-p20/page.png
-      - data/work/1980/20180102115319417-p20/district_labels.json
-      - data/work/1980/20180102115319417-p21/page.png
-      - data/work/1980/20180102115319417-p21/district_labels.json
-      - data/work/1980/20180102115319417-p22/page.png
-      - data/work/1980/20180102115319417-p22/district_labels.json
-      - data/work/1980/20180102115319417-p23/page.png
-      - data/work/1980/20180102115319417-p23/district_labels.json
-      - data/work/1980/20180102115319417-p24/page.png
-      - data/work/1980/20180102115319417-p24/district_labels.json
-      - data/work/1980/20180102115319417-p25/page.png
-      - data/work/1980/20180102115319417-p25/district_labels.json
-      - data/work/1980/20180102115319417-p26/page.png
-      - data/work/1980/20180102115319417-p26/district_labels.json
-      - data/work/1980/20180102115319417-p27/page.png
-      - data/work/1980/20180102115319417-p27/district_labels.json
-      - data/work/1980/20180102115319417-p28/page.png
-      - data/work/1980/20180102115319417-p28/district_labels.json
-      - data/work/1980/20180102115319417-p29/page.png
-      - data/work/1980/20180102115319417-p29/district_labels.json
-      - data/work/1980/20180102115319417-p30/page.png
-      - data/work/1980/20180102115319417-p30/district_labels.json
-      - data/work/1980/20180102115319417-p31/page.png
-      - data/work/1980/20180102115319417-p31/district_labels.json
-      - data/work/1980/20180102115319417-p33/page.png
-      - data/work/1980/20180102115319417-p33/district_labels.json
-      - data/work/1980/20180102115319417-p34/page.png
-      - data/work/1980/20180102115319417-p34/district_labels.json
-      - data/work/1972/20180102113004574-p01/page.png
-      - data/work/1972/20180102113004574-p01/district_labels.json
-      - data/work/1972/20180102113004574-p02/page.png
-      - data/work/1972/20180102113004574-p02/district_labels.json
-      - data/work/1972/20180102113004574-p03/page.png
-      - data/work/1972/20180102113004574-p03/district_labels.json
-      - data/work/1972/20180102113004574-p04/page.png
-      - data/work/1972/20180102113004574-p04/district_labels.json
-      - data/work/1972/20180102113004574-p05/page.png
-      - data/work/1972/20180102113004574-p05/district_labels.json
-      - data/work/1972/20180102113004574-p06/page.png
-      - data/work/1972/20180102113004574-p06/district_labels.json
-      - data/work/1972/20180102113004574-p07/page.png
-      - data/work/1972/20180102113004574-p07/district_labels.json
-      - data/work/1972/20180102113004574-p08/page.png
-      - data/work/1972/20180102113004574-p08/district_labels.json
-      - data/work/1972/20180102113004574-p09/page.png
-      - data/work/1972/20180102113004574-p09/district_labels.json
-      - data/work/1972/20180102113004574-p10/page.png
-      - data/work/1972/20180102113004574-p10/district_labels.json
-      - data/work/1972/20180102113004574-p11/page.png
-      - data/work/1972/20180102113004574-p11/district_labels.json
-      - data/work/1972/20180102113004574-p12/page.png
-      - data/work/1972/20180102113004574-p12/district_labels.json
-      - data/work/1972/20180102113004574-p13/page.png
-      - data/work/1972/20180102113004574-p13/district_labels.json
-      - data/work/1972/20180102113004574-p14/page.png
-      - data/work/1972/20180102113004574-p14/district_labels.json
-      - data/work/1972/20180102113004574-p15/page.png
-      - data/work/1972/20180102113004574-p15/district_labels.json
-      - data/work/1972/20180102113004574-p16/page.png
-      - data/work/1972/20180102113004574-p16/district_labels.json
-      - data/work/1972/20180102113004574-p17/page.png
-      - data/work/1972/20180102113004574-p17/district_labels.json
-      - data/work/1972/20180102113004574-p18/page.png
-      - data/work/1972/20180102113004574-p18/district_labels.json
-      - data/work/1972/20180102113004574-p19/page.png
-      - data/work/1972/20180102113004574-p19/district_labels.json
-      - data/work/1972/20180102113004574-p20/page.png
-      - data/work/1972/20180102113004574-p20/district_labels.json
-      - data/work/1972/20180102113004574-p21/page.png
-      - data/work/1972/20180102113004574-p21/district_labels.json
-      - data/work/1972/20180102113004574-p22/page.png
-      - data/work/1972/20180102113004574-p22/district_labels.json
-      - data/work/1972/20180102113004574-p23/page.png
-      - data/work/1972/20180102113004574-p23/district_labels.json
-      - data/work/1972/20180102113004574-p24/page.png
-      - data/work/1972/20180102113004574-p24/district_labels.json
-      - data/work/1972/20180102113004574-p25/page.png
-      - data/work/1972/20180102113004574-p25/district_labels.json
-      - data/work/1972/20180102113004574-p26/page.png
-      - data/work/1972/20180102113004574-p26/district_labels.json
-      - data/work/1972/20180102113004574-p27/page.png
-      - data/work/1972/20180102113004574-p27/district_labels.json
-      - data/work/1972/20180102113004574-p28/page.png
-      - data/work/1972/20180102113004574-p28/district_labels.json
-      - data/work/1972/20180102113004574-p29/page.png
-      - data/work/1972/20180102113004574-p29/district_labels.json
-      - data/work/1972/20180102113004574-p31/page.png
-      - data/work/1972/20180102113004574-p31/district_labels.json
-      - data/work/1975/20180102114142444-p02/page.png
-      - data/work/1975/20180102114142444-p02/district_labels.json
-      - data/work/1975/20180102114142444-p03/page.png
-      - data/work/1975/20180102114142444-p03/district_labels.json
-      - data/work/1975/20180102114142444-p04/page.png
-      - data/work/1975/20180102114142444-p04/district_labels.json
-      - data/work/1975/20180102114142444-p05/page.png
-      - data/work/1975/20180102114142444-p05/district_labels.json
-      - data/work/1975/20180102114142444-p06/page.png
-      - data/work/1975/20180102114142444-p06/district_labels.json
-      - data/work/1975/20180102114142444-p07/page.png
-      - data/work/1975/20180102114142444-p07/district_labels.json
-      - data/work/1975/20180102114142444-p08/page.png
-      - data/work/1975/20180102114142444-p08/district_labels.json
-      - data/work/1975/20180102114142444-p09/page.png
-      - data/work/1975/20180102114142444-p09/district_labels.json
-      - data/work/1975/20180102114142444-p10/page.png
-      - data/work/1975/20180102114142444-p10/district_labels.json
-      - data/work/1975/20180102114142444-p11/page.png
-      - data/work/1975/20180102114142444-p11/district_labels.json
-      - data/work/1975/20180102114142444-p12/page.png
-      - data/work/1975/20180102114142444-p12/district_labels.json
-      - data/work/1975/20180102114142444-p13/page.png
-      - data/work/1975/20180102114142444-p13/district_labels.json
-      - data/work/1975/20180102114142444-p14/page.png
-      - data/work/1975/20180102114142444-p14/district_labels.json
-      - data/work/1975/20180102114142444-p15/page.png
-      - data/work/1975/20180102114142444-p15/district_labels.json
-      - data/work/1975/20180102114142444-p16/page.png
-      - data/work/1975/20180102114142444-p16/district_labels.json
-      - data/work/1975/20180102114142444-p17/page.png
-      - data/work/1975/20180102114142444-p17/district_labels.json
-      - data/work/1975/20180102114142444-p18/page.png
-      - data/work/1975/20180102114142444-p18/district_labels.json
-      - data/work/1975/20180102114142444-p19/page.png
-      - data/work/1975/20180102114142444-p19/district_labels.json
-      - data/work/1975/20180102114142444-p20/page.png
-      - data/work/1975/20180102114142444-p20/district_labels.json
-      - data/work/1975/20180102114142444-p21/page.png
-      - data/work/1975/20180102114142444-p21/district_labels.json
-      - data/work/1975/20180102114142444-p22/page.png
-      - data/work/1975/20180102114142444-p22/district_labels.json
-      - data/work/1975/20180102114142444-p23/page.png
-      - data/work/1975/20180102114142444-p23/district_labels.json
-      - data/work/1975/20180102114142444-p24/page.png
-      - data/work/1975/20180102114142444-p24/district_labels.json
-      - data/work/1975/20180102114142444-p25/page.png
-      - data/work/1975/20180102114142444-p25/district_labels.json
-      - data/work/1975/20180102114142444-p26/page.png
-      - data/work/1975/20180102114142444-p26/district_labels.json
-      - data/work/1975/20180102114142444-p27/page.png
-      - data/work/1975/20180102114142444-p27/district_labels.json
-      - data/work/1975/20180102114142444-p28/page.png
-      - data/work/1975/20180102114142444-p28/district_labels.json
-      - data/work/1975/20180102114142444-p29/page.png
-      - data/work/1975/20180102114142444-p29/district_labels.json
-      - data/work/1975/20180102114142444-p30/page.png
-      - data/work/1975/20180102114142444-p30/district_labels.json
-      - data/work/1975/20180102114142444-p32/page.png
-      - data/work/1975/20180102114142444-p32/district_labels.json
-      - data/warp/1980
-      - data/warp/1972
-      - data/warp/1975
-      - saved-reads/answers/text-on-every-sheet.jsonl.gz
-    outs:
-      - data/zonereader/text-scores:
-          persist: true
   zonereader-page-2000-digital-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-page-2000-digital-zoning
     deps:
@@ -3790,90 +3380,289 @@ stages:
     outs:
       - data/zonereader/2000-digital-zoning/lots:
           persist: true
-  zonereader-prints-2000-digital-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-prints-2000-digital-zoning
+  zonereader-page-2000-digital-height:
+    cmd: uv run --frozen sfzmaps stage zonereader-page-2000-digital-height
+    deps:
+      - src/sfzmaps/__init__.py
+      - src/sfzmaps/config.py
+      - src/sfzmaps/transform.py
+      - src/sfzmaps/zonereader/__init__.py
+      - src/sfzmaps/zonereader/grid.py
+      - src/sfzmaps/zonereader/page.py
+      - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/runs.py
+      - pyproject.toml
+      - uv.lock
+      - data/warp/2000-digital-height
+      - data/work/2000-digital-height
+      - data/frame/2000-digital-height
+    outs:
+      - data/zonereader/2000-digital-height/page:
+          persist: true
+  zonereader-lots-2000-digital-height:
+    cmd: uv run --frozen sfzmaps stage zonereader-lots-2000-digital-height
     deps:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
       - src/sfzmaps/districts/rules.py
       - src/sfzmaps/districts/series.py
-      - src/sfzmaps/llm.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
+      - src/sfzmaps/zonereader/lots.py
+      - src/sfzmaps/zonereader/page.py
+      - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/runs.py
+      - src/sfzmaps/zonereader/table.py
+      - pyproject.toml
+      - uv.lock
+      - inputs/zoning-2000/april2000.geojson.gz
+      - data/zonereader/2000-digital-height/page
+    outs:
+      - data/zonereader/2000-digital-height/lots:
+          persist: true
+  zonereader-inknet:
+    cmd: uv run --frozen sfzmaps stage zonereader-inknet
+    deps:
+      - src/sfzmaps/__init__.py
+      - src/sfzmaps/config.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
+      - src/sfzmaps/transform.py
+      - src/sfzmaps/zonereader/__init__.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
+      - src/sfzmaps/zonereader/grid.py
+      - src/sfzmaps/zonereader/page.py
+      - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/runs.py
+      - pyproject.toml
+      - uv.lock
+    outs:
+      - data/zonereader/inknet:
+          persist: true
+  zonereader-boundary:
+    cmd: uv run --frozen sfzmaps stage zonereader-boundary
+    deps:
+      - src/sfzmaps/__init__.py
+      - src/sfzmaps/config.py
+      - src/sfzmaps/districts/rules.py
+      - src/sfzmaps/districts/series.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
+      - src/sfzmaps/find/pages.py
+      - src/sfzmaps/frame/__init__.py
+      - src/sfzmaps/frame/data.py
+      - src/sfzmaps/transform.py
+      - src/sfzmaps/zonereader/__init__.py
+      - src/sfzmaps/zonereader/boundary/__init__.py
+      - src/sfzmaps/zonereader/boundary/cuts.py
+      - src/sfzmaps/zonereader/boundary/model.py
+      - src/sfzmaps/zonereader/boundary/train.py
+      - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
+      - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
+      - src/sfzmaps/zonereader/lots.py
+      - src/sfzmaps/zonereader/page.py
+      - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/runs.py
+      - src/sfzmaps/zonereader/table.py
+      - pyproject.toml
+      - uv.lock
+      - data/zonereader/inknet
+      - data/zonereader/2000-digital-zoning/lots
+      - data/work/2000-digital-zoning
+      - data/warp/2000-digital-zoning
+      - data/frame/2000-digital-zoning
+    outs:
+      - data/zonereader/boundary:
+          persist: true
+  zonereader-codenet:
+    cmd: uv run --frozen sfzmaps stage zonereader-codenet
+    deps:
+      - src/sfzmaps/__init__.py
+      - src/sfzmaps/config.py
+      - src/sfzmaps/districts/rules.py
+      - src/sfzmaps/districts/series.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
+      - src/sfzmaps/transform.py
+      - src/sfzmaps/zonereader/__init__.py
+      - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/arrow.py
+      - src/sfzmaps/zonereader/codenet/calibration.py
+      - src/sfzmaps/zonereader/codenet/data.py
+      - src/sfzmaps/zonereader/codenet/glyphbank.py
+      - src/sfzmaps/zonereader/codenet/infer.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
+      - src/sfzmaps/zonereader/codenet/spotter.py
+      - src/sfzmaps/zonereader/codenet/spotter_model.py
+      - src/sfzmaps/zonereader/codenet/spotter_train.py
+      - src/sfzmaps/zonereader/codenet/synth.py
+      - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
+      - src/sfzmaps/zonereader/labels.py
       - src/sfzmaps/zonereader/lots.py
       - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
       - src/sfzmaps/zonereader/prints.py
       - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/saved.py
       - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/textnet/__init__.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
       - pyproject.toml
       - uv.lock
-      - saved-reads/answers
-      - data/work/2000-digital-zoning
+      - data/zonereader/inknet
+      - inputs/zoning-2000/april2000.geojson.gz
+      - inputs/hand-labels-2000/label_fixes.csv
+      - inputs/hand-labels-training/ocr_training_boxes.csv
+      - inputs/hand-labels-training/code_crops.csv
+      - inputs/hand-labels-training/leader_arrows.csv
+      - inputs/code-check-2000/codecheck_answers.json
+      - inputs/code-check-2000/codecheck_cases_published.json
+      - inputs/code-check-2000/labeler_answers.json
+      - inputs/code-check-2000/labeler_cases_published.json
+      - data/warp/1960
+      - data/warp/1964
+      - data/warp/1968
+      - data/warp/1972
+      - data/warp/1975
+      - data/warp/1980
+      - data/warp/1980-1990-zoning
+      - data/warp/1990-1996-zoning
+      - data/warp/1996-2000-zoning
       - data/warp/2000-digital-zoning
-      - data/zonereader/2000-digital-zoning/lots
-      - data/zonereader/2000-digital-zoning/page
-    outs:
-      - data/zonereader/2000-digital-zoning/prints:
-          persist: true
-  zonereader-text-chance-2000-digital-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-text-chance-2000-digital-zoning
-    deps:
-      - src/sfzmaps/__init__.py
-      - src/sfzmaps/config.py
-      - src/sfzmaps/zonereader/__init__.py
-      - src/sfzmaps/zonereader/grid.py
-      - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/saved.py
-      - src/sfzmaps/zonereader/textnet/__init__.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/textnet/chance_stage.py
-      - src/sfzmaps/zonereader/textnet/data.py
-      - src/sfzmaps/zonereader/textnet/model.py
-      - src/sfzmaps/zonereader/textnet/predict.py
-      - src/sfzmaps/zonereader/textnet/train.py
-      - pyproject.toml
-      - uv.lock
-      - data/zonereader/text/model.pt
+      - data/warp/1980-1990-height
+      - data/warp/1990-1996-height
+      - data/warp/1996-2000-height
+      - data/warp/2000-digital-height
+      - data/work/1960
+      - data/work/1964
+      - data/work/1968
+      - data/work/1972
+      - data/work/1975
+      - data/work/1980
+      - data/work/1980-1990-zoning
+      - data/work/1990-1996-zoning
+      - data/work/1996-2000-zoning
       - data/work/2000-digital-zoning
-      - data/warp/2000-digital-zoning
+      - data/work/1980-1990-height
+      - data/work/1990-1996-height
+      - data/work/1996-2000-height
+      - data/work/2000-digital-height
+      - data/frame/1960
+      - data/frame/1964
+      - data/frame/1968
+      - data/frame/1972
+      - data/frame/1975
+      - data/frame/1980
+      - data/frame/1980-1990-zoning
+      - data/frame/1990-1996-zoning
+      - data/frame/1996-2000-zoning
+      - data/frame/2000-digital-zoning
+      - data/frame/1980-1990-height
+      - data/frame/1990-1996-height
+      - data/frame/1996-2000-height
+      - data/frame/2000-digital-height
     outs:
-      - data/zonereader/2000-digital-zoning/text:
+      - data/zonereader/codenet:
           persist: true
-  zonereader-labels-2000-digital-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-labels-2000-digital-zoning
+  zonereader-pattern:
+    cmd: uv run --frozen sfzmaps stage zonereader-pattern
     deps:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
       - src/sfzmaps/districts/rules.py
       - src/sfzmaps/districts/series.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
+      - src/sfzmaps/find/pages.py
+      - src/sfzmaps/frame/__init__.py
+      - src/sfzmaps/frame/data.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
-      - src/sfzmaps/zonereader/labels_stage.py
       - src/sfzmaps/zonereader/lots.py
-      - src/sfzmaps/zonereader/lotsize.py
       - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/__init__.py
+      - src/sfzmaps/zonereader/pattern/data.py
+      - src/sfzmaps/zonereader/pattern/model.py
+      - src/sfzmaps/zonereader/pattern/train.py
       - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/streetside.py
-      - src/sfzmaps/zonereader/strokes.py
       - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/trust.py
       - pyproject.toml
       - uv.lock
-      - data/zonereader/2000-digital-zoning/prints/prints.parquet
+      - inputs/hand-labels-training/pattern_areas
+      - data/warp/1921
+      - data/warp/1929
+      - data/warp/1935
+      - data/warp/1948
+      - data/work/1921
+      - data/work/1929
+      - data/work/1935
+      - data/work/1948
+      - data/frame/1921
+      - data/frame/1929
+      - data/frame/1935
+      - data/frame/1948
+      - data/streets/1921
+      - data/streets/1929
+      - data/streets/1935
+      - data/streets/1948
+      - data/find/runs/all-pieces/sheets/1921
+      - data/find/runs/all-pieces/sheets/1929
+      - data/find/runs/all-pieces/sheets/1935
+      - data/find/runs/all-pieces/sheets/1948
+    outs:
+      - data/zonereader/pattern:
+          persist: true
+  zonereader-codenet-score-2000-digital-zoning:
+    cmd: uv run --frozen sfzmaps stage zonereader-codenet-score-2000-digital-zoning
+    deps:
+      - src/sfzmaps/__init__.py
+      - src/sfzmaps/config.py
+      - src/sfzmaps/districts/rules.py
+      - src/sfzmaps/districts/series.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
+      - src/sfzmaps/transform.py
+      - src/sfzmaps/zonereader/__init__.py
+      - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/arrow.py
+      - src/sfzmaps/zonereader/codenet/calibration.py
+      - src/sfzmaps/zonereader/codenet/data.py
+      - src/sfzmaps/zonereader/codenet/infer.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
+      - src/sfzmaps/zonereader/codenet/spotter.py
+      - src/sfzmaps/zonereader/codenet/spotter_model.py
+      - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
+      - src/sfzmaps/zonereader/labels.py
+      - src/sfzmaps/zonereader/lots.py
+      - src/sfzmaps/zonereader/page.py
+      - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/prints.py
+      - src/sfzmaps/zonereader/runs.py
+      - src/sfzmaps/zonereader/table.py
+      - pyproject.toml
+      - uv.lock
+      - data/zonereader/inknet
+      - data/zonereader/codenet
       - data/zonereader/2000-digital-zoning/lots
       - data/zonereader/2000-digital-zoning/page
-      - data/ref
+      - data/work/2000-digital-zoning
+      - data/warp/2000-digital-zoning
+      - data/frame/2000-digital-zoning
+      - ../docs/research/zoning-districts.csv
     outs:
-      - data/zonereader/2000-digital-zoning/labels:
+      - data/zonereader/2000-digital-zoning/prints:
+          persist: true
+      - data/zonereader/2000-digital-zoning/codenet:
           persist: true
   zonereader-walls-2000-digital-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-walls-2000-digital-zoning
@@ -3882,44 +3671,55 @@ stages:
       - src/sfzmaps/config.py
       - src/sfzmaps/districts/rules.py
       - src/sfzmaps/districts/series.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
+      - src/sfzmaps/find/pages.py
+      - src/sfzmaps/frame/__init__.py
+      - src/sfzmaps/frame/data.py
       - src/sfzmaps/threads.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
+      - src/sfzmaps/zonereader/boundary/__init__.py
+      - src/sfzmaps/zonereader/boundary/cuts.py
+      - src/sfzmaps/zonereader/boundary/model.py
+      - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/lots.py
       - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
       - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/saved.py
       - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/textgrid.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/wallevidence.py
       - src/sfzmaps/zonereader/walls.py
       - pyproject.toml
       - uv.lock
-      - data/zonereader/2000-digital-zoning/page
-      - data/frame/2000-digital-zoning
+      - data/zonereader/inknet
+      - data/zonereader/boundary
       - data/zonereader/2000-digital-zoning/lots
-      - data/zonereader/2000-digital-zoning/labels/strokes.npz
-      - data/zonereader/2000-digital-zoning/prints/terra_boxes.json
-      - data/zonereader/2000-digital-zoning/text/chance
       - data/work/2000-digital-zoning
       - data/warp/2000-digital-zoning
+      - data/frame/2000-digital-zoning
     outs:
       - data/zonereader/2000-digital-zoning/walls:
           persist: true
-  zonereader-solve-2000-digital-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-solve-2000-digital-zoning
+  zonereader-assemble-2000-digital-zoning:
+    cmd: uv run --frozen sfzmaps stage zonereader-assemble-2000-digital-zoning
     deps:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
       - src/sfzmaps/districts/rules.py
       - src/sfzmaps/districts/series.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
+      - src/sfzmaps/find/pages.py
+      - src/sfzmaps/frame/__init__.py
+      - src/sfzmaps/frame/data.py
       - src/sfzmaps/threads.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
+      - src/sfzmaps/zonereader/assemble.py
       - src/sfzmaps/zonereader/borders.py
       - src/sfzmaps/zonereader/city.py
       - src/sfzmaps/zonereader/codes.py
@@ -3932,69 +3732,28 @@ stages:
       - src/sfzmaps/zonereader/mincut.py
       - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/placement.py
+      - src/sfzmaps/zonereader/pattern/__init__.py
+      - src/sfzmaps/zonereader/pattern/data.py
+      - src/sfzmaps/zonereader/pattern/infer.py
+      - src/sfzmaps/zonereader/pattern/model.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/qpbo.py
       - src/sfzmaps/zonereader/report.py
+      - src/sfzmaps/zonereader/reviews.py
       - src/sfzmaps/zonereader/runs.py
       - src/sfzmaps/zonereader/search.py
-      - src/sfzmaps/zonereader/solve.py
       - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/trust.py
+      - src/sfzmaps/zonereader/temporal.py
       - pyproject.toml
       - uv.lock
       - data/zonereader/2000-digital-zoning/lots
       - data/zonereader/2000-digital-zoning/page/ink.png
       - data/zonereader/2000-digital-zoning/prints/prints.parquet
-      - data/zonereader/2000-digital-zoning/labels
+      - data/zonereader/2000-digital-zoning/codenet
       - data/zonereader/2000-digital-zoning/walls
-      - data/warp/2000-digital-zoning
-      - inputs/hand-labels-2000/label_fixes.csv
       - inputs/zoning-2000/table-corrections.csv
     outs:
-      - data/zonereader/2000-digital-zoning/solve:
-          persist: true
-  zonereader-transfer:
-    cmd: uv run --frozen sfzmaps stage zonereader-transfer
-    deps:
-      - src/sfzmaps/__init__.py
-      - src/sfzmaps/config.py
-      - src/sfzmaps/districts/rules.py
-      - src/sfzmaps/districts/series.py
-      - src/sfzmaps/threads.py
-      - src/sfzmaps/transform.py
-      - src/sfzmaps/zonereader/__init__.py
-      - src/sfzmaps/zonereader/city.py
-      - src/sfzmaps/zonereader/codes.py
-      - src/sfzmaps/zonereader/grid.py
-      - src/sfzmaps/zonereader/lots.py
-      - src/sfzmaps/zonereader/page.py
-      - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/placement.py
-      - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/saved.py
-      - src/sfzmaps/zonereader/streetside.py
-      - src/sfzmaps/zonereader/strokes.py
-      - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/textgrid.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/transfer.py
-      - src/sfzmaps/zonereader/trust.py
-      - src/sfzmaps/zonereader/wallevidence.py
-      - src/sfzmaps/zonereader/walls.py
-      - pyproject.toml
-      - uv.lock
-      - data/zonereader/2000-digital-zoning/lots
-      - data/zonereader/2000-digital-zoning/prints/prints.parquet
-      - data/zonereader/2000-digital-zoning/labels
-      - data/zonereader/2000-digital-zoning/walls
-      - data/zonereader/2000-digital-zoning/page
-      - data/frame/2000-digital-zoning
-      - data/zonereader/2000-digital-zoning/text/chance
-      - data/work/2000-digital-zoning
-      - data/warp/2000-digital-zoning
-      - inputs/hand-labels-2000/label_fixes.csv
-    outs:
-      - data/zonereader/models-2000:
+      - data/zonereader/2000-digital-zoning/assemble:
           persist: true
   zonereader-page-1980-1990-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-page-1980-1990-zoning
@@ -4038,98 +3797,49 @@ stages:
     outs:
       - data/zonereader/1980-1990-zoning/lots:
           persist: true
-  zonereader-prints-1980-1990-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-prints-1980-1990-zoning
+  zonereader-codenet-score-1980-1990-zoning:
+    cmd: uv run --frozen sfzmaps stage zonereader-codenet-score-1980-1990-zoning
     deps:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
       - src/sfzmaps/districts/rules.py
       - src/sfzmaps/districts/series.py
-      - src/sfzmaps/llm.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
+      - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/arrow.py
+      - src/sfzmaps/zonereader/codenet/calibration.py
+      - src/sfzmaps/zonereader/codenet/data.py
+      - src/sfzmaps/zonereader/codenet/infer.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
+      - src/sfzmaps/zonereader/codenet/spotter.py
+      - src/sfzmaps/zonereader/codenet/spotter_model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
+      - src/sfzmaps/zonereader/labels.py
       - src/sfzmaps/zonereader/lots.py
       - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
       - src/sfzmaps/zonereader/prints.py
       - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/saved.py
       - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/textnet/__init__.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
       - pyproject.toml
       - uv.lock
-      - saved-reads/answers
-      - data/work/1980-1990-zoning
-      - data/warp/1980-1990-zoning
+      - data/zonereader/inknet
+      - data/zonereader/codenet
       - data/zonereader/1980-1990-zoning/lots
       - data/zonereader/1980-1990-zoning/page
+      - data/work/1980-1990-zoning
+      - data/warp/1980-1990-zoning
+      - data/frame/1980-1990-zoning
+      - ../docs/research/zoning-districts.csv
     outs:
       - data/zonereader/1980-1990-zoning/prints:
           persist: true
-  zonereader-text-chance-1980-1990-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-text-chance-1980-1990-zoning
-    deps:
-      - src/sfzmaps/__init__.py
-      - src/sfzmaps/config.py
-      - src/sfzmaps/zonereader/__init__.py
-      - src/sfzmaps/zonereader/grid.py
-      - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/saved.py
-      - src/sfzmaps/zonereader/textnet/__init__.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/textnet/chance_stage.py
-      - src/sfzmaps/zonereader/textnet/data.py
-      - src/sfzmaps/zonereader/textnet/model.py
-      - src/sfzmaps/zonereader/textnet/predict.py
-      - src/sfzmaps/zonereader/textnet/train.py
-      - pyproject.toml
-      - uv.lock
-      - data/zonereader/text/model.pt
-      - data/work/1980-1990-zoning
-      - data/warp/1980-1990-zoning
-    outs:
-      - data/zonereader/1980-1990-zoning/text:
-          persist: true
-  zonereader-labels-1980-1990-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-labels-1980-1990-zoning
-    deps:
-      - src/sfzmaps/__init__.py
-      - src/sfzmaps/config.py
-      - src/sfzmaps/districts/rules.py
-      - src/sfzmaps/districts/series.py
-      - src/sfzmaps/threads.py
-      - src/sfzmaps/transform.py
-      - src/sfzmaps/zonereader/__init__.py
-      - src/sfzmaps/zonereader/city.py
-      - src/sfzmaps/zonereader/codes.py
-      - src/sfzmaps/zonereader/grid.py
-      - src/sfzmaps/zonereader/lots.py
-      - src/sfzmaps/zonereader/page.py
-      - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/placement.py
-      - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/saved.py
-      - src/sfzmaps/zonereader/streetside.py
-      - src/sfzmaps/zonereader/strokes.py
-      - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/textgrid.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/transfer.py
-      - src/sfzmaps/zonereader/trust.py
-      - src/sfzmaps/zonereader/wallevidence.py
-      - src/sfzmaps/zonereader/walls.py
-      - pyproject.toml
-      - uv.lock
-      - data/zonereader/1980-1990-zoning/prints/prints.parquet
-      - data/zonereader/1980-1990-zoning/lots
-      - data/zonereader/1980-1990-zoning/page
-      - data/ref
-      - data/zonereader/models-2000
-    outs:
-      - data/zonereader/1980-1990-zoning/labels:
+      - data/zonereader/1980-1990-zoning/codenet:
           persist: true
   zonereader-walls-1980-1990-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-walls-1980-1990-zoning
@@ -4138,51 +3848,56 @@ stages:
       - src/sfzmaps/config.py
       - src/sfzmaps/districts/rules.py
       - src/sfzmaps/districts/series.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
+      - src/sfzmaps/find/pages.py
+      - src/sfzmaps/frame/__init__.py
+      - src/sfzmaps/frame/data.py
       - src/sfzmaps/threads.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
-      - src/sfzmaps/zonereader/city.py
+      - src/sfzmaps/zonereader/boundary/__init__.py
+      - src/sfzmaps/zonereader/boundary/cuts.py
+      - src/sfzmaps/zonereader/boundary/model.py
+      - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/lots.py
       - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/placement.py
       - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/saved.py
-      - src/sfzmaps/zonereader/streetside.py
-      - src/sfzmaps/zonereader/strokes.py
       - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/textgrid.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/transfer.py
-      - src/sfzmaps/zonereader/trust.py
-      - src/sfzmaps/zonereader/wallevidence.py
       - src/sfzmaps/zonereader/walls.py
       - pyproject.toml
       - uv.lock
-      - data/zonereader/1980-1990-zoning/page
-      - data/frame/1980-1990-zoning
+      - data/zonereader/inknet
+      - data/zonereader/boundary
+      - data/zonereader/2000-digital-zoning/walls/weights.npz
       - data/zonereader/1980-1990-zoning/lots
-      - data/zonereader/1980-1990-zoning/labels/strokes.npz
-      - data/zonereader/1980-1990-zoning/text/chance
       - data/work/1980-1990-zoning
       - data/warp/1980-1990-zoning
-      - data/zonereader/models-2000
-      - data/zonereader/2000-digital-zoning/labels/strokes.npz
+      - data/frame/1980-1990-zoning
     outs:
       - data/zonereader/1980-1990-zoning/walls:
           persist: true
-  zonereader-solve-1980-1990-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-solve-1980-1990-zoning
+  zonereader-assemble-1980-1990-zoning:
+    cmd: uv run --frozen sfzmaps stage zonereader-assemble-1980-1990-zoning
     deps:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
       - src/sfzmaps/districts/rules.py
       - src/sfzmaps/districts/series.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
+      - src/sfzmaps/find/pages.py
+      - src/sfzmaps/frame/__init__.py
+      - src/sfzmaps/frame/data.py
       - src/sfzmaps/threads.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
+      - src/sfzmaps/zonereader/assemble.py
       - src/sfzmaps/zonereader/borders.py
       - src/sfzmaps/zonereader/city.py
       - src/sfzmaps/zonereader/codes.py
@@ -4195,34 +3910,28 @@ stages:
       - src/sfzmaps/zonereader/mincut.py
       - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/placement.py
+      - src/sfzmaps/zonereader/pattern/__init__.py
+      - src/sfzmaps/zonereader/pattern/data.py
+      - src/sfzmaps/zonereader/pattern/infer.py
+      - src/sfzmaps/zonereader/pattern/model.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/qpbo.py
       - src/sfzmaps/zonereader/report.py
+      - src/sfzmaps/zonereader/reviews.py
       - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/saved.py
       - src/sfzmaps/zonereader/search.py
-      - src/sfzmaps/zonereader/solve.py
-      - src/sfzmaps/zonereader/streetside.py
-      - src/sfzmaps/zonereader/strokes.py
       - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/textgrid.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/transfer.py
-      - src/sfzmaps/zonereader/trust.py
-      - src/sfzmaps/zonereader/wallevidence.py
-      - src/sfzmaps/zonereader/walls.py
+      - src/sfzmaps/zonereader/temporal.py
       - pyproject.toml
       - uv.lock
       - data/zonereader/1980-1990-zoning/lots
       - data/zonereader/1980-1990-zoning/page/ink.png
       - data/zonereader/1980-1990-zoning/prints/prints.parquet
-      - data/zonereader/1980-1990-zoning/labels
+      - data/zonereader/1980-1990-zoning/codenet
       - data/zonereader/1980-1990-zoning/walls
-      - data/zonereader/models-2000
-      - data/work/1980-1990-zoning/districts_raw.parquet
       - ../docs/research/zoning-districts.csv
     outs:
-      - data/zonereader/1980-1990-zoning/solve:
+      - data/zonereader/1980-1990-zoning/assemble:
           persist: true
   zonereader-page-1990-1996-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-page-1990-1996-zoning
@@ -4266,98 +3975,49 @@ stages:
     outs:
       - data/zonereader/1990-1996-zoning/lots:
           persist: true
-  zonereader-prints-1990-1996-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-prints-1990-1996-zoning
+  zonereader-codenet-score-1990-1996-zoning:
+    cmd: uv run --frozen sfzmaps stage zonereader-codenet-score-1990-1996-zoning
     deps:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
       - src/sfzmaps/districts/rules.py
       - src/sfzmaps/districts/series.py
-      - src/sfzmaps/llm.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
+      - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/arrow.py
+      - src/sfzmaps/zonereader/codenet/calibration.py
+      - src/sfzmaps/zonereader/codenet/data.py
+      - src/sfzmaps/zonereader/codenet/infer.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
+      - src/sfzmaps/zonereader/codenet/spotter.py
+      - src/sfzmaps/zonereader/codenet/spotter_model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
+      - src/sfzmaps/zonereader/labels.py
       - src/sfzmaps/zonereader/lots.py
       - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
       - src/sfzmaps/zonereader/prints.py
       - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/saved.py
       - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/textnet/__init__.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
       - pyproject.toml
       - uv.lock
-      - saved-reads/answers
-      - data/work/1990-1996-zoning
-      - data/warp/1990-1996-zoning
+      - data/zonereader/inknet
+      - data/zonereader/codenet
       - data/zonereader/1990-1996-zoning/lots
       - data/zonereader/1990-1996-zoning/page
+      - data/work/1990-1996-zoning
+      - data/warp/1990-1996-zoning
+      - data/frame/1990-1996-zoning
+      - ../docs/research/zoning-districts.csv
     outs:
       - data/zonereader/1990-1996-zoning/prints:
           persist: true
-  zonereader-text-chance-1990-1996-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-text-chance-1990-1996-zoning
-    deps:
-      - src/sfzmaps/__init__.py
-      - src/sfzmaps/config.py
-      - src/sfzmaps/zonereader/__init__.py
-      - src/sfzmaps/zonereader/grid.py
-      - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/saved.py
-      - src/sfzmaps/zonereader/textnet/__init__.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/textnet/chance_stage.py
-      - src/sfzmaps/zonereader/textnet/data.py
-      - src/sfzmaps/zonereader/textnet/model.py
-      - src/sfzmaps/zonereader/textnet/predict.py
-      - src/sfzmaps/zonereader/textnet/train.py
-      - pyproject.toml
-      - uv.lock
-      - data/zonereader/text/model.pt
-      - data/work/1990-1996-zoning
-      - data/warp/1990-1996-zoning
-    outs:
-      - data/zonereader/1990-1996-zoning/text:
-          persist: true
-  zonereader-labels-1990-1996-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-labels-1990-1996-zoning
-    deps:
-      - src/sfzmaps/__init__.py
-      - src/sfzmaps/config.py
-      - src/sfzmaps/districts/rules.py
-      - src/sfzmaps/districts/series.py
-      - src/sfzmaps/threads.py
-      - src/sfzmaps/transform.py
-      - src/sfzmaps/zonereader/__init__.py
-      - src/sfzmaps/zonereader/city.py
-      - src/sfzmaps/zonereader/codes.py
-      - src/sfzmaps/zonereader/grid.py
-      - src/sfzmaps/zonereader/lots.py
-      - src/sfzmaps/zonereader/page.py
-      - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/placement.py
-      - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/saved.py
-      - src/sfzmaps/zonereader/streetside.py
-      - src/sfzmaps/zonereader/strokes.py
-      - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/textgrid.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/transfer.py
-      - src/sfzmaps/zonereader/trust.py
-      - src/sfzmaps/zonereader/wallevidence.py
-      - src/sfzmaps/zonereader/walls.py
-      - pyproject.toml
-      - uv.lock
-      - data/zonereader/1990-1996-zoning/prints/prints.parquet
-      - data/zonereader/1990-1996-zoning/lots
-      - data/zonereader/1990-1996-zoning/page
-      - data/ref
-      - data/zonereader/models-2000
-    outs:
-      - data/zonereader/1990-1996-zoning/labels:
+      - data/zonereader/1990-1996-zoning/codenet:
           persist: true
   zonereader-walls-1990-1996-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-walls-1990-1996-zoning
@@ -4366,51 +4026,56 @@ stages:
       - src/sfzmaps/config.py
       - src/sfzmaps/districts/rules.py
       - src/sfzmaps/districts/series.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
+      - src/sfzmaps/find/pages.py
+      - src/sfzmaps/frame/__init__.py
+      - src/sfzmaps/frame/data.py
       - src/sfzmaps/threads.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
-      - src/sfzmaps/zonereader/city.py
+      - src/sfzmaps/zonereader/boundary/__init__.py
+      - src/sfzmaps/zonereader/boundary/cuts.py
+      - src/sfzmaps/zonereader/boundary/model.py
+      - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/lots.py
       - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/placement.py
       - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/saved.py
-      - src/sfzmaps/zonereader/streetside.py
-      - src/sfzmaps/zonereader/strokes.py
       - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/textgrid.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/transfer.py
-      - src/sfzmaps/zonereader/trust.py
-      - src/sfzmaps/zonereader/wallevidence.py
       - src/sfzmaps/zonereader/walls.py
       - pyproject.toml
       - uv.lock
-      - data/zonereader/1990-1996-zoning/page
-      - data/frame/1990-1996-zoning
+      - data/zonereader/inknet
+      - data/zonereader/boundary
+      - data/zonereader/2000-digital-zoning/walls/weights.npz
       - data/zonereader/1990-1996-zoning/lots
-      - data/zonereader/1990-1996-zoning/labels/strokes.npz
-      - data/zonereader/1990-1996-zoning/text/chance
       - data/work/1990-1996-zoning
       - data/warp/1990-1996-zoning
-      - data/zonereader/models-2000
-      - data/zonereader/2000-digital-zoning/labels/strokes.npz
+      - data/frame/1990-1996-zoning
     outs:
       - data/zonereader/1990-1996-zoning/walls:
           persist: true
-  zonereader-solve-1990-1996-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-solve-1990-1996-zoning
+  zonereader-assemble-1990-1996-zoning:
+    cmd: uv run --frozen sfzmaps stage zonereader-assemble-1990-1996-zoning
     deps:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
       - src/sfzmaps/districts/rules.py
       - src/sfzmaps/districts/series.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
+      - src/sfzmaps/find/pages.py
+      - src/sfzmaps/frame/__init__.py
+      - src/sfzmaps/frame/data.py
       - src/sfzmaps/threads.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
+      - src/sfzmaps/zonereader/assemble.py
       - src/sfzmaps/zonereader/borders.py
       - src/sfzmaps/zonereader/city.py
       - src/sfzmaps/zonereader/codes.py
@@ -4423,34 +4088,28 @@ stages:
       - src/sfzmaps/zonereader/mincut.py
       - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/placement.py
+      - src/sfzmaps/zonereader/pattern/__init__.py
+      - src/sfzmaps/zonereader/pattern/data.py
+      - src/sfzmaps/zonereader/pattern/infer.py
+      - src/sfzmaps/zonereader/pattern/model.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/qpbo.py
       - src/sfzmaps/zonereader/report.py
+      - src/sfzmaps/zonereader/reviews.py
       - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/saved.py
       - src/sfzmaps/zonereader/search.py
-      - src/sfzmaps/zonereader/solve.py
-      - src/sfzmaps/zonereader/streetside.py
-      - src/sfzmaps/zonereader/strokes.py
       - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/textgrid.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/transfer.py
-      - src/sfzmaps/zonereader/trust.py
-      - src/sfzmaps/zonereader/wallevidence.py
-      - src/sfzmaps/zonereader/walls.py
+      - src/sfzmaps/zonereader/temporal.py
       - pyproject.toml
       - uv.lock
       - data/zonereader/1990-1996-zoning/lots
       - data/zonereader/1990-1996-zoning/page/ink.png
       - data/zonereader/1990-1996-zoning/prints/prints.parquet
-      - data/zonereader/1990-1996-zoning/labels
+      - data/zonereader/1990-1996-zoning/codenet
       - data/zonereader/1990-1996-zoning/walls
-      - data/zonereader/models-2000
-      - data/work/1990-1996-zoning/districts_raw.parquet
       - ../docs/research/zoning-districts.csv
     outs:
-      - data/zonereader/1990-1996-zoning/solve:
+      - data/zonereader/1990-1996-zoning/assemble:
           persist: true
   zonereader-page-1996-2000-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-page-1996-2000-zoning
@@ -4494,98 +4153,49 @@ stages:
     outs:
       - data/zonereader/1996-2000-zoning/lots:
           persist: true
-  zonereader-prints-1996-2000-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-prints-1996-2000-zoning
+  zonereader-codenet-score-1996-2000-zoning:
+    cmd: uv run --frozen sfzmaps stage zonereader-codenet-score-1996-2000-zoning
     deps:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
       - src/sfzmaps/districts/rules.py
       - src/sfzmaps/districts/series.py
-      - src/sfzmaps/llm.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
+      - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/arrow.py
+      - src/sfzmaps/zonereader/codenet/calibration.py
+      - src/sfzmaps/zonereader/codenet/data.py
+      - src/sfzmaps/zonereader/codenet/infer.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
+      - src/sfzmaps/zonereader/codenet/spotter.py
+      - src/sfzmaps/zonereader/codenet/spotter_model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
+      - src/sfzmaps/zonereader/labels.py
       - src/sfzmaps/zonereader/lots.py
       - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
       - src/sfzmaps/zonereader/prints.py
       - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/saved.py
       - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/textnet/__init__.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
       - pyproject.toml
       - uv.lock
-      - saved-reads/answers
-      - data/work/1996-2000-zoning
-      - data/warp/1996-2000-zoning
+      - data/zonereader/inknet
+      - data/zonereader/codenet
       - data/zonereader/1996-2000-zoning/lots
       - data/zonereader/1996-2000-zoning/page
+      - data/work/1996-2000-zoning
+      - data/warp/1996-2000-zoning
+      - data/frame/1996-2000-zoning
+      - ../docs/research/zoning-districts.csv
     outs:
       - data/zonereader/1996-2000-zoning/prints:
           persist: true
-  zonereader-text-chance-1996-2000-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-text-chance-1996-2000-zoning
-    deps:
-      - src/sfzmaps/__init__.py
-      - src/sfzmaps/config.py
-      - src/sfzmaps/zonereader/__init__.py
-      - src/sfzmaps/zonereader/grid.py
-      - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/saved.py
-      - src/sfzmaps/zonereader/textnet/__init__.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/textnet/chance_stage.py
-      - src/sfzmaps/zonereader/textnet/data.py
-      - src/sfzmaps/zonereader/textnet/model.py
-      - src/sfzmaps/zonereader/textnet/predict.py
-      - src/sfzmaps/zonereader/textnet/train.py
-      - pyproject.toml
-      - uv.lock
-      - data/zonereader/text/model.pt
-      - data/work/1996-2000-zoning
-      - data/warp/1996-2000-zoning
-    outs:
-      - data/zonereader/1996-2000-zoning/text:
-          persist: true
-  zonereader-labels-1996-2000-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-labels-1996-2000-zoning
-    deps:
-      - src/sfzmaps/__init__.py
-      - src/sfzmaps/config.py
-      - src/sfzmaps/districts/rules.py
-      - src/sfzmaps/districts/series.py
-      - src/sfzmaps/threads.py
-      - src/sfzmaps/transform.py
-      - src/sfzmaps/zonereader/__init__.py
-      - src/sfzmaps/zonereader/city.py
-      - src/sfzmaps/zonereader/codes.py
-      - src/sfzmaps/zonereader/grid.py
-      - src/sfzmaps/zonereader/lots.py
-      - src/sfzmaps/zonereader/page.py
-      - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/placement.py
-      - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/saved.py
-      - src/sfzmaps/zonereader/streetside.py
-      - src/sfzmaps/zonereader/strokes.py
-      - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/textgrid.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/transfer.py
-      - src/sfzmaps/zonereader/trust.py
-      - src/sfzmaps/zonereader/wallevidence.py
-      - src/sfzmaps/zonereader/walls.py
-      - pyproject.toml
-      - uv.lock
-      - data/zonereader/1996-2000-zoning/prints/prints.parquet
-      - data/zonereader/1996-2000-zoning/lots
-      - data/zonereader/1996-2000-zoning/page
-      - data/ref
-      - data/zonereader/models-2000
-    outs:
-      - data/zonereader/1996-2000-zoning/labels:
+      - data/zonereader/1996-2000-zoning/codenet:
           persist: true
   zonereader-walls-1996-2000-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-walls-1996-2000-zoning
@@ -4594,51 +4204,56 @@ stages:
       - src/sfzmaps/config.py
       - src/sfzmaps/districts/rules.py
       - src/sfzmaps/districts/series.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
+      - src/sfzmaps/find/pages.py
+      - src/sfzmaps/frame/__init__.py
+      - src/sfzmaps/frame/data.py
       - src/sfzmaps/threads.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
-      - src/sfzmaps/zonereader/city.py
+      - src/sfzmaps/zonereader/boundary/__init__.py
+      - src/sfzmaps/zonereader/boundary/cuts.py
+      - src/sfzmaps/zonereader/boundary/model.py
+      - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/inknet.py
+      - src/sfzmaps/zonereader/codenet/model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/lots.py
       - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/placement.py
       - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/saved.py
-      - src/sfzmaps/zonereader/streetside.py
-      - src/sfzmaps/zonereader/strokes.py
       - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/textgrid.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/transfer.py
-      - src/sfzmaps/zonereader/trust.py
-      - src/sfzmaps/zonereader/wallevidence.py
       - src/sfzmaps/zonereader/walls.py
       - pyproject.toml
       - uv.lock
-      - data/zonereader/1996-2000-zoning/page
-      - data/frame/1996-2000-zoning
+      - data/zonereader/inknet
+      - data/zonereader/boundary
+      - data/zonereader/2000-digital-zoning/walls/weights.npz
       - data/zonereader/1996-2000-zoning/lots
-      - data/zonereader/1996-2000-zoning/labels/strokes.npz
-      - data/zonereader/1996-2000-zoning/text/chance
       - data/work/1996-2000-zoning
       - data/warp/1996-2000-zoning
-      - data/zonereader/models-2000
-      - data/zonereader/2000-digital-zoning/labels/strokes.npz
+      - data/frame/1996-2000-zoning
     outs:
       - data/zonereader/1996-2000-zoning/walls:
           persist: true
-  zonereader-solve-1996-2000-zoning:
-    cmd: uv run --frozen sfzmaps stage zonereader-solve-1996-2000-zoning
+  zonereader-assemble-1996-2000-zoning:
+    cmd: uv run --frozen sfzmaps stage zonereader-assemble-1996-2000-zoning
     deps:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
       - src/sfzmaps/districts/rules.py
       - src/sfzmaps/districts/series.py
+      - src/sfzmaps/find/__init__.py
+      - src/sfzmaps/find/device.py
+      - src/sfzmaps/find/pages.py
+      - src/sfzmaps/frame/__init__.py
+      - src/sfzmaps/frame/data.py
       - src/sfzmaps/threads.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
+      - src/sfzmaps/zonereader/assemble.py
       - src/sfzmaps/zonereader/borders.py
       - src/sfzmaps/zonereader/city.py
       - src/sfzmaps/zonereader/codes.py
@@ -4651,34 +4266,28 @@ stages:
       - src/sfzmaps/zonereader/mincut.py
       - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/placement.py
+      - src/sfzmaps/zonereader/pattern/__init__.py
+      - src/sfzmaps/zonereader/pattern/data.py
+      - src/sfzmaps/zonereader/pattern/infer.py
+      - src/sfzmaps/zonereader/pattern/model.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/qpbo.py
       - src/sfzmaps/zonereader/report.py
+      - src/sfzmaps/zonereader/reviews.py
       - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/saved.py
       - src/sfzmaps/zonereader/search.py
-      - src/sfzmaps/zonereader/solve.py
-      - src/sfzmaps/zonereader/streetside.py
-      - src/sfzmaps/zonereader/strokes.py
       - src/sfzmaps/zonereader/table.py
-      - src/sfzmaps/zonereader/textgrid.py
-      - src/sfzmaps/zonereader/textnet/boxes.py
-      - src/sfzmaps/zonereader/transfer.py
-      - src/sfzmaps/zonereader/trust.py
-      - src/sfzmaps/zonereader/wallevidence.py
-      - src/sfzmaps/zonereader/walls.py
+      - src/sfzmaps/zonereader/temporal.py
       - pyproject.toml
       - uv.lock
       - data/zonereader/1996-2000-zoning/lots
       - data/zonereader/1996-2000-zoning/page/ink.png
       - data/zonereader/1996-2000-zoning/prints/prints.parquet
-      - data/zonereader/1996-2000-zoning/labels
+      - data/zonereader/1996-2000-zoning/codenet
       - data/zonereader/1996-2000-zoning/walls
-      - data/zonereader/models-2000
-      - data/work/1996-2000-zoning/districts_raw.parquet
       - ../docs/research/zoning-districts.csv
     outs:
-      - data/zonereader/1996-2000-zoning/solve:
+      - data/zonereader/1996-2000-zoning/assemble:
           persist: true
   zonereader-publish-1980-1990-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-publish-1980-1990-zoning
@@ -4713,7 +4322,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -4727,8 +4338,8 @@ stages:
       - inputs/park_maps.csv
       - data/ref/parcels.parquet
       - ../docs/research/zoning-districts.csv
-      - data/zonereader/1980-1990-zoning/solve/runs/final.npz
-      - data/zonereader/1980-1990-zoning/solve/report.json
+      - data/zonereader/1980-1990-zoning/assemble/runs/final.npz
+      - data/zonereader/1980-1990-zoning/assemble/report.json
       - data/zonereader/1980-1990-zoning/lots/table.parquet
       - data/zonereader/1980-1990-zoning/lots/lots.npz
     outs:
@@ -4775,7 +4386,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -4789,8 +4402,8 @@ stages:
       - inputs/park_maps.csv
       - data/ref/parcels.parquet
       - ../docs/research/zoning-districts.csv
-      - data/zonereader/1990-1996-zoning/solve/runs/final.npz
-      - data/zonereader/1990-1996-zoning/solve/report.json
+      - data/zonereader/1990-1996-zoning/assemble/runs/final.npz
+      - data/zonereader/1990-1996-zoning/assemble/report.json
       - data/zonereader/1990-1996-zoning/lots/table.parquet
       - data/zonereader/1990-1996-zoning/lots/lots.npz
     outs:
@@ -4837,7 +4450,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -4851,8 +4466,8 @@ stages:
       - inputs/park_maps.csv
       - data/ref/parcels.parquet
       - ../docs/research/zoning-districts.csv
-      - data/zonereader/1996-2000-zoning/solve/runs/final.npz
-      - data/zonereader/1996-2000-zoning/solve/report.json
+      - data/zonereader/1996-2000-zoning/assemble/runs/final.npz
+      - data/zonereader/1996-2000-zoning/assemble/report.json
       - data/zonereader/1996-2000-zoning/lots/table.parquet
       - data/zonereader/1996-2000-zoning/lots/lots.npz
     outs:
@@ -4899,7 +4514,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -4913,8 +4530,8 @@ stages:
       - inputs/park_maps.csv
       - data/ref/parcels.parquet
       - ../docs/research/zoning-districts.csv
-      - data/zonereader/2000-digital-zoning/solve/runs/final.npz
-      - data/zonereader/2000-digital-zoning/solve/report.json
+      - data/zonereader/2000-digital-zoning/assemble/runs/final.npz
+      - data/zonereader/2000-digital-zoning/assemble/report.json
       - data/zonereader/2000-digital-zoning/lots/table.parquet
       - data/zonereader/2000-digital-zoning/lots/lots.npz
     outs:
@@ -4962,7 +4579,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -5025,7 +4644,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -5088,7 +4709,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -5151,7 +4774,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -5213,7 +4838,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -5274,7 +4901,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -5351,7 +4980,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -5428,7 +5059,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -5505,7 +5138,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -5583,7 +5218,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -5661,7 +5298,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -5721,7 +5360,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -5781,7 +5422,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -5842,7 +5485,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -5902,7 +5547,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -5962,7 +5609,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -6024,7 +5673,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -6084,7 +5735,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -6161,7 +5814,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -6222,7 +5877,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -6282,7 +5939,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock
@@ -6358,7 +6017,9 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
+      - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/paths.py
+      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/runs.py
       - pyproject.toml
       - uv.lock

@@ -108,9 +108,9 @@ def city() -> City:
 
 def run_file(run: str, part: str = "", folder: Path | None = None) -> Path:
     """Where a file of the run `run` is kept: <folder>/runs/{run}{part}.npz, in the run's own folder
-    (`runs.solve_dir`) unless `folder` is given.  `part`: "" for the join, "-{q}" for the solve that held out
+    (`runs.assemble_dir`) unless `folder` is given.  `part`: "" for the join, "-{q}" for the assembly that held out
     quarter q, "-{q}-costs" for its costs."""
-    return Path(folder or runs.solve_dir(run)) / "runs" / f"{run}{part}.npz"
+    return Path(folder or runs.assemble_dir(run)) / "runs" / f"{run}{part}.npz"
 
 
 def load_run(run: str, folder: Path | None = None) -> np.ndarray:
