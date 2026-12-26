@@ -14,7 +14,7 @@ Predicts 6 independent, non-mutually-exclusive pixel probabilities strictly over
 
 Downstream 3-channel helpers (`predict_ink_layers`, `load_or_predict_ink_layers`) expose
 `[max(code_text, other_text), zoning_border, block_line]` for `ZoneSpotter` and `WallMapNet`, while
-`predict_ink_layers_6ch`, `load_or_predict_ink_layers_6ch`, and `predict_inknet_crops_6ch` expose all 6
+`predict_ink_layers_6ch` and `load_or_predict_ink_layers_6ch` expose all 6
 channels directly to unified per-tip `ArrowNet v5`.
 
 Writes atomically into `paths.INKNET_MODEL_DIR` (`data/zonereader/inknet/`):
@@ -43,7 +43,11 @@ from PIL import Image, ImageDraw, ImageFont
 from sfzmaps import gpu
 from sfzmaps.find import device as find_device
 from sfzmaps.zonereader import paths, runs
-from sfzmaps.zonereader.codenet.model import BASE_CODES as _BASE_CODES, CANDIDATE_FONTS as _CANDIDATE_FONTS
+from sfzmaps.zonereader.codenet.model import (
+    BASE_CODES as _BASE_CODES,
+    CANDIDATE_FONTS as _CANDIDATE_FONTS,
+    _gn_groups,
+)
 
 log = logging.getLogger(__name__)
 
@@ -86,13 +90,6 @@ _LINUX_FALLBACK_FONTS = (
 _FONT_CACHE_TLS = threading.local()
 _MODEL_CACHE: dict[tuple[str, str], "InkNet"] = {}
 _TAG_CACHE: dict[tuple[str, int, int], str] = {}
-
-
-def _gn_groups(ch: int) -> int:
-    for g in (8, 4, 2, 1):
-        if ch % g == 0:
-            return g
-    return 1
 
 
 def _available_fonts() -> list[str]:
@@ -814,35 +811,6 @@ def predict_ink_layers(
     return np.maximum(l6[..., 0], l6[..., 1]), l6[..., 2], l6[..., 3]
 
 
-@torch.no_grad()
-def predict_inknet_crops_6ch(net: InkNet, raw_u8: np.ndarray, dev: torch.device, batch_size: int = 8) -> np.ndarray:
-    """Run continuous-ink `InkNet v5` directly on `(N, H, W)` `3.0 ft/px` uint8 raw crops (identical input
-    normalization and paper mask as `predict_ink_layers_6ch`), returning `(N, 7, H, W)` uint8."""
-    N, H, W = raw_u8.shape
-    out = np.zeros((N, 1 + INKNET_CHANNELS, H, W), dtype=np.uint8)
-    out[:, 0] = raw_u8
-    if N == 0:
-        return out
-    net.eval()
-    ph = ((H + 15) // 16) * 16 - H
-    pw = ((W + 15) // 16) * 16 - W
-    for i in range(0, N, batch_size):
-        sl = slice(i, min(i + batch_size, N))
-        r_np = raw_u8[sl]
-        inp = (r_np.astype(np.float32) * (1.0 / 255.0))[:, None, :, :]
-        if ph or pw:
-            inp = np.pad(inp, ((0, 0), (0, 0), (0, ph), (0, pw)), mode="constant")
-        pr = torch.sigmoid(net(torch.from_numpy(inp).to(dev)))[:, :, :H, :W].cpu().numpy()
-        ink = r_np > INKNET_PAPER_CUTOFF
-        for c in range(INKNET_CHANNELS):
-            u8 = np.clip(np.rint(pr[:, c] * 255.0), 0, 255).astype(np.uint8)
-            u8[~ink] = 0
-            out[sl, c + 1] = u8
-    if dev.type == "mps":
-        torch.mps.empty_cache()
-    return out
-
-
 def _inknet_cache_tag(model_dir: Path | None = None) -> str:
     mdir = Path(model_dir or paths.INKNET_MODEL_DIR)
     ckpt_p = mdir / "inknet.pt"
@@ -855,19 +823,6 @@ def _inknet_cache_tag(model_dir: Path | None = None) -> str:
         tag = hashlib.sha256(ckpt_p.read_bytes()).hexdigest()[:16]
         _TAG_CACHE[key] = tag
     return tag
-
-
-def predict_text_u8(
-    ink_u8: np.ndarray,
-    ft_per_px: float = INKNET_FT_PER_PX,
-    net: InkNet | None = None,
-    model_dir: Path | None = None,
-    device: torch.device | str | None = None,
-) -> np.ndarray:
-    """Convenience wrapper returning just the recovered unbroken `text_u8` ink channel (`0..255`)."""
-    model = net if net is not None else load_inknet(model_dir=model_dir, device=device)
-    text_u8, _, _ = predict_ink_layers(model, ink_u8, ft_per_px=ft_per_px, device=device)
-    return text_u8
 
 
 def load_or_predict_ink_layers_6ch(
@@ -912,18 +867,6 @@ def load_or_predict_ink_layers(
     """Return cached `(H, W, 3)` uint8 `[all_text, zoning_border, block_line]` from the 6-channel `InkNet v5` cache."""
     l6 = load_or_predict_ink_layers_6ch(series, sheet, ink_u8, ft_per_px, model_dir=model_dir, device=device)
     return np.stack([np.maximum(l6[..., 0], l6[..., 1]), l6[..., 2], l6[..., 3]], axis=-1)
-
-
-def load_or_predict_text_u8(
-    series: str,
-    sheet: str,
-    ink_u8: np.ndarray,
-    ft_per_px: float,
-    model_dir: Path | None = None,
-    device: torch.device | str | None = None,
-) -> np.ndarray:
-    """Return cached `InkNet` recovered `text_u8` channel (`0..255`) from the packed 3-layer cache."""
-    return load_or_predict_ink_layers(series, sheet, ink_u8, ft_per_px, model_dir=model_dir, device=device)[..., 0]
 
 
 def sheet_ft_per_px(tr, shape: tuple[int, int]) -> float:

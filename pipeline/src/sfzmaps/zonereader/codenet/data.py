@@ -505,7 +505,7 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
             merged = [it for i, it in enumerate(merged) if i not in drop_indices]
         # Deduplicate overlapping same-sheet, same-canonical-code audited boxes (e.g. legacy codecheck + label_fixes
         # entries pointing to the same physical label, keeping the most recently audited box!)
-        from sfzmaps.zonereader.codenet.spotter import obb_overlap
+        from sfzmaps.zonereader.codenet.model import obb_overlap
 
         dedup_drop: set[int] = set()
         boxed_by_ss: dict[tuple[str, str], list[int]] = {}

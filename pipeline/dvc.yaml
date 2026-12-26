@@ -3492,12 +3492,17 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/arrow.py
+      - src/sfzmaps/zonereader/codenet/calibration.py
       - src/sfzmaps/zonereader/codenet/data.py
       - src/sfzmaps/zonereader/codenet/glyphbank.py
       - src/sfzmaps/zonereader/codenet/infer.py
       - src/sfzmaps/zonereader/codenet/inknet.py
       - src/sfzmaps/zonereader/codenet/model.py
       - src/sfzmaps/zonereader/codenet/spotter.py
+      - src/sfzmaps/zonereader/codenet/spotter_model.py
+      - src/sfzmaps/zonereader/codenet/spotter_train.py
+      - src/sfzmaps/zonereader/codenet/synth.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/labels.py
@@ -3627,12 +3632,14 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/arrow.py
+      - src/sfzmaps/zonereader/codenet/calibration.py
       - src/sfzmaps/zonereader/codenet/data.py
-      - src/sfzmaps/zonereader/codenet/glyphbank.py
       - src/sfzmaps/zonereader/codenet/infer.py
       - src/sfzmaps/zonereader/codenet/inknet.py
       - src/sfzmaps/zonereader/codenet/model.py
       - src/sfzmaps/zonereader/codenet/spotter.py
+      - src/sfzmaps/zonereader/codenet/spotter_model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/labels.py
@@ -3802,12 +3809,14 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/arrow.py
+      - src/sfzmaps/zonereader/codenet/calibration.py
       - src/sfzmaps/zonereader/codenet/data.py
-      - src/sfzmaps/zonereader/codenet/glyphbank.py
       - src/sfzmaps/zonereader/codenet/infer.py
       - src/sfzmaps/zonereader/codenet/inknet.py
       - src/sfzmaps/zonereader/codenet/model.py
       - src/sfzmaps/zonereader/codenet/spotter.py
+      - src/sfzmaps/zonereader/codenet/spotter_model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/labels.py
@@ -3978,12 +3987,14 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/arrow.py
+      - src/sfzmaps/zonereader/codenet/calibration.py
       - src/sfzmaps/zonereader/codenet/data.py
-      - src/sfzmaps/zonereader/codenet/glyphbank.py
       - src/sfzmaps/zonereader/codenet/infer.py
       - src/sfzmaps/zonereader/codenet/inknet.py
       - src/sfzmaps/zonereader/codenet/model.py
       - src/sfzmaps/zonereader/codenet/spotter.py
+      - src/sfzmaps/zonereader/codenet/spotter_model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/labels.py
@@ -4154,12 +4165,14 @@ stages:
       - src/sfzmaps/transform.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codenet/__init__.py
+      - src/sfzmaps/zonereader/codenet/arrow.py
+      - src/sfzmaps/zonereader/codenet/calibration.py
       - src/sfzmaps/zonereader/codenet/data.py
-      - src/sfzmaps/zonereader/codenet/glyphbank.py
       - src/sfzmaps/zonereader/codenet/infer.py
       - src/sfzmaps/zonereader/codenet/inknet.py
       - src/sfzmaps/zonereader/codenet/model.py
       - src/sfzmaps/zonereader/codenet/spotter.py
+      - src/sfzmaps/zonereader/codenet/spotter_model.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
       - src/sfzmaps/zonereader/labels.py

@@ -28,7 +28,7 @@ def test_codenet_seq2seq_encode_decode():
 
 
 def test_zonespotter_roi_rotate_differentiable_preserves_shape_and_backprops():
-    from sfzmaps.zonereader.codenet import spotter
+    from sfzmaps.zonereader.codenet import spotter_model
 
     feat = torch.randn(2, 32, 48, 48, requires_grad=True)
     x_pair = torch.rand(2, 2, 96, 96)
@@ -37,9 +37,9 @@ def test_zonespotter_roi_rotate_differentiable_preserves_shape_and_backprops():
     w_ft = torch.tensor([180.0, 240.0], requires_grad=True)
     h_ft = torch.tensor([70.0, 80.0], requires_grad=True)
     ang = torch.tensor([0.2, -0.5], requires_grad=True)
-    rx, ru = spotter.roi_rotate_differentiable(feat, x_pair, torch.tensor([0, 1]), cx, cy, w_ft, h_ft, ang)
-    assert rx.shape == (2, 3, spotter.ROI_H, spotter.ROI_W)
-    assert ru.shape == (2, 32, spotter.ROI_H // 2, spotter.ROI_W // 2)
+    rx, ru = spotter_model.roi_rotate_differentiable(feat, x_pair, torch.tensor([0, 1]), cx, cy, w_ft, h_ft, ang)
+    assert rx.shape == (2, 3, spotter_model.ROI_H, spotter_model.ROI_W)
+    assert ru.shape == (2, 32, spotter_model.ROI_H // 2, spotter_model.ROI_W // 2)
     (rx.pow(2).mean() + ru.pow(2).mean()).backward()
     for t in (feat, cx, cy, w_ft, h_ft, ang):
         assert t.grad is not None and torch.isfinite(t.grad).all() and float(t.grad.abs().sum()) > 0.0
@@ -391,9 +391,9 @@ def test_walls_default_weights_uses_2000_zoning(tmp_path, monkeypatch):
     assert overlap_px > 50 and arr_px > 20
 
     # Synthetic ArrowNet v5 leader painter stamps raw ONLY (zero-cheat invariant: arr9[1:7] InkNet channels untouched!)
-    from sfzmaps.zonereader.codenet import model as cmodel, spotter
+    from sfzmaps.zonereader.codenet import arrow as cmodel
     arr9 = np.zeros((cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
-    tx, ty, sx, sy, mask_u8 = spotter._paint_synth_arrow_3ft(arr9, np.random.default_rng(19), distractor=False)
+    tx, ty, sx, sy, mask_u8 = cmodel._paint_synth_arrow_3ft(arr9, np.random.default_rng(19), distractor=False)
     assert 35.0 <= float(np.hypot(tx, ty)) <= 345.0 and mask_u8.shape == (cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE)
     assert sx == 0.0 and sy == 0.0  # own-arrow source supervision points cleanly to own box center (0, 0)
     half3 = (cmodel.ARROW_RAW_SIZE - 1) * 0.5
@@ -409,7 +409,7 @@ def test_walls_default_weights_uses_2000_zoning(tmp_path, monkeypatch):
     crossed = False
     for s_seed in range(10):
         arr_t = arr_w.copy()
-        tx_w, ty_w, _, _, _ = spotter._paint_synth_arrow_3ft(arr_t, np.random.default_rng(100 + s_seed), distractor=False)
+        tx_w, ty_w, _, _, _ = cmodel._paint_synth_arrow_3ft(arr_t, np.random.default_rng(100 + s_seed), distractor=False)
         assert np.array_equal(arr_t[3], zbd_before)
         if tx_w > 135.0:
             crossed = True
@@ -418,7 +418,7 @@ def test_walls_default_weights_uses_2000_zoning(tmp_path, monkeypatch):
     arr_d = np.zeros((cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
     arr_d[1, c_mid - 70 : c_mid - 62, c_mid + 60 : c_mid + 68] = 255  # off-center code_txt anchor at (+192, +198) ft
     ch1_before = arr_d[1].copy()
-    _, _, ox_d, oy_d, _ = spotter._paint_synth_arrow_3ft(arr_d, np.random.default_rng(23), distractor=True)
+    _, _, ox_d, oy_d, _ = cmodel._paint_synth_arrow_3ft(arr_d, np.random.default_rng(23), distractor=True)
     assert int(arr_d[0].max()) > 140 and np.array_equal(arr_d[1], ch1_before) and float(np.hypot(ox_d, oy_d)) >= 100.0
 
 
@@ -431,7 +431,7 @@ def test_arrownet_v5_geometry_pertip_voronoi_dedupe_and_guards(tmp_path, monkeyp
     import torch
     from sfzmaps.transform import GCP, SheetTransform
     from sfzmaps.zonereader import paths
-    from sfzmaps.zonereader.codenet import inknet as inknet_mod, model as cmodel, spotter
+    from sfzmaps.zonereader.codenet import arrow as cmodel, inknet as inknet_mod, spotter
 
     # 1. `extract_arrow_crop_7ch` exact `align_corners=False` pixel centers (<= 0.75 ft error)
     tr_id = SheetTransform(
@@ -571,7 +571,7 @@ def test_arrownet_v5_geometry_pertip_voronoi_dedupe_and_guards(tmp_path, monkeyp
     crops_u8 = np.zeros((1, cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
     crops_u8[0, 0] = np.clip(np.round(blob.numpy() * 255.0), 0, 255).astype(np.uint8)
     crops_u8[0, 1] = np.clip(np.round(src_blob.numpy() * 255.0), 0, 255).astype(np.uint8)
-    z_tta, tips_tta, src_tta = spotter._infer_arrow_tta4(_IdealV5Net(), crops_u8, torch.device("cpu"))
+    z_tta, tips_tta, src_tta = cmodel._infer_arrow_tta4(_IdealV5Net(), crops_u8, torch.device("cpu"))
     assert z_tta.shape == (1, cmodel.ARROW_MAX_TIPS) and tips_tta.shape == (1, cmodel.ARROW_MAX_TIPS, 2) and src_tta.shape == (1, cmodel.ARROW_MAX_TIPS, 2)
     assert abs(float(tips_tta[0, 0, 0]) - dx_t) < 4.5 and abs(float(tips_tta[0, 0, 1]) - dy_t) < 4.5
     assert abs(float(src_tta[0, 0, 0]) - src_x_t) < 4.5 and abs(float(src_tta[0, 0, 1]) - src_y_t) < 4.5
@@ -589,7 +589,7 @@ def test_arrownet_v5_geometry_pertip_voronoi_dedupe_and_guards(tmp_path, monkeyp
         [np.nan, 0.0],    # #4 non-finite aft -> safely ignored
     ], dtype=np.float32)
     keep_d = np.array([True, True, True, False, True])
-    p_clean = spotter._dedupe_shared_arrow_tips(wx_d, wy_d, p_d, aft_d, keep=keep_d)
+    p_clean = cmodel._dedupe_shared_arrow_tips(wx_d, wy_d, p_d, aft_d, keep=keep_d)
     assert p_clean[0] > 0.90 and p_clean[1] == 0.0 and p_clean[2] > 0.80 and p_clean[4] > 0.80
 
     # 5c. `_promote_active_arrow_tips`: promotes surviving active tips (>=0.50) after dedupe while preserving
@@ -599,7 +599,7 @@ def test_arrownet_v5_geometry_pertip_voronoi_dedupe_and_guards(tmp_path, monkeyp
         [[10.0, 0.0], [20.0, 0.0], [30.0, 0.0]],
         [[40.0, 0.0], [50.0, 0.0], [60.0, 0.0]],
     ], dtype=np.float32)
-    p_pr_out, ft_pr_out = spotter._promote_active_arrow_tips(p_pr, ft_pr, 0.50)
+    p_pr_out, ft_pr_out = cmodel._promote_active_arrow_tips(p_pr, ft_pr, 0.50)
     assert np.allclose(p_pr_out[0], [0.88, 0.72, 0.0]) and np.allclose(ft_pr_out[0, 0], [30.0, 0.0])
     assert np.allclose(p_pr_out[1], [0.12, 0.39, 0.05]) and np.allclose(ft_pr_out[1, 0], [40.0, 0.0])
 
@@ -609,12 +609,12 @@ def test_arrownet_v5_geometry_pertip_voronoi_dedupe_and_guards(tmp_path, monkeyp
         [[100.0, 0.0], [-100.0, 0.0], [0.0, 0.0]],
         [[0.0, 0.0], [0.0, 120.0], [0.0, 0.0]],
     ], dtype=np.float32)
-    p_m_clean = spotter._dedupe_shared_arrow_tips(
+    p_m_clean = cmodel._dedupe_shared_arrow_tips(
         np.array([1000.0, 1100.0]), np.array([2000.0, 2000.0]), p_m, aft_m,
     )
     assert p_m_clean[0, 0] > 0.90 and p_m_clean[0, 1] > 0.75
     assert p_m_clean[1, 0] == 0.0 and p_m_clean[1, 1] > 0.85
-    p_1 = spotter._dedupe_shared_arrow_tips(
+    p_1 = cmodel._dedupe_shared_arrow_tips(
         np.array([1000.0]), np.array([2000.0]),
         np.array([[0.90, 0.82, 0.75]], dtype=np.float32),
         np.array([[[100.0, 0.0], [105.0, 0.0], [-100.0, 0.0]]], dtype=np.float32),
@@ -623,7 +623,7 @@ def test_arrownet_v5_geometry_pertip_voronoi_dedupe_and_guards(tmp_path, monkeyp
 
     # 5c. Synthetic dual-arrow painter touches ONLY `crop[0]` (zero-cheat invariant: InkNet channels 1..6 untouched)
     c_dual = np.zeros((cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
-    tx1, ty1, tx2, ty2, m_u8 = spotter._paint_synth_dual_arrow_3ft(c_dual, np.random.default_rng(19))
+    tx1, ty1, tx2, ty2, m_u8 = cmodel._paint_synth_dual_arrow_3ft(c_dual, np.random.default_rng(19))
     assert c_dual[0].max() > 0 and c_dual[1:7].max() == 0 and m_u8.max() > 0
     assert float(np.hypot(tx1 - tx2, ty1 - ty2)) >= 35.0
 
@@ -656,16 +656,16 @@ def test_arrownet_v5_geometry_pertip_voronoi_dedupe_and_guards(tmp_path, monkeyp
     dx_a = np.array([0, 0, 0, 0, 120.0, -95.0], dtype=np.float32)
     dy_a = np.array([0, 0, 0, 0, -60.0, 110.0], dtype=np.float32)
     with pytest.raises(ValueError, match="ink_net"):
-        spotter._train_one_arrow_fold(
+        cmodel._train_one_arrow_fold(
             an, c7_tr, hl, hv, ih, dx_a, dy_a, np.ones(n_s, dtype=bool),
             dev=torch.device("cpu"), steps=1, rng=np.random.default_rng(31), ink_net=None,
         )
     with pytest.raises(ValueError, match="ARROW_IN_CH"):
-        spotter._train_one_arrow_fold(
+        cmodel._train_one_arrow_fold(
             an, c7_tr[:, :5], hl, hv, ih, dx_a, dy_a, np.ones(n_s, dtype=bool),
             dev=torch.device("cpu"), steps=1, rng=np.random.default_rng(31), ink_net=ink_m,
         )
-    spotter._train_one_arrow_fold(
+    cmodel._train_one_arrow_fold(
         an, c7_tr, hl, hv, ih, dx_a, dy_a, np.ones(n_s, dtype=bool),
         dev=torch.device("cpu"), steps=2, rng=np.random.default_rng(31), ink_net=ink_m,
         is_digital_2000=idig,
@@ -711,7 +711,7 @@ def test_arrownet_v5_geometry_pertip_voronoi_dedupe_and_guards(tmp_path, monkeyp
         torch.save({
             "roi_h": spotter.ROI_H,
             "width": 8,
-            "vocab_size": cmodel.ATTN_VOCAB_SIZE,
+            "vocab_size": ATTN_VOCAB_SIZE,
             "spotter_state": sp.state_dict(),
             "arrow_state": {},
         }, tmp_path / f"codenet_{f}.pt")
@@ -725,13 +725,13 @@ def test_arrownet_v5_geometry_pertip_voronoi_dedupe_and_guards(tmp_path, monkeyp
 
 
 def test_zonespotter_synth_scene_includes_april2000_height_codes():
-    from sfzmaps.zonereader.codenet import spotter
+    from sfzmaps.zonereader.codenet import spotter_model, synth
 
-    gen = spotter._SynthSceneGen()
+    gen = synth._SynthSceneGen()
     for code in ("28-X", "65-J", "50-N", "80-130-F", "40-X/85-B", "110-MB", "350-S", "200-400-S"):
         assert code in gen.codes, code
     tile = gen.sample_tile(np.random.default_rng(7))
-    assert tile["x"].shape == (3, spotter.PATCH_PX, spotter.PATCH_PX)
+    assert tile["x"].shape == (3, spotter_model.PATCH_PX, spotter_model.PATCH_PX)
     assert len(tile["pos_boxes"]) >= 1
 
 

@@ -300,7 +300,7 @@ def _zonereader_stages(owner: dict[str, str]) -> dict[str, Stage]:
                *(f"data/work/{s}" for s in paths.LINE_SERIES),
                *(f"data/frame/{s}" for s in paths.LINE_SERIES)),
         writes=("data/zonereader/codenet",),
-        code=("sfzmaps.zonereader.codenet.spotter",), alone=True)
+        code=("sfzmaps.zonereader.codenet.spotter_train",), alone=True)
     out["zonereader-pattern"] = Stage(
         "zonereader-pattern", (), (),
         ("frame", *(f"warp-{s}" for s in paths.PATTERN_SERIES), *(f"streets-{s}" for s in paths.PATTERN_SERIES)),

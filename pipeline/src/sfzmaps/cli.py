@@ -1064,10 +1064,10 @@ def zonereader_codenet_train(
     """Train the 4 held-out unified `ZoneSpotter` (+ `ArrowNet`) models on human labels: data/zonereader/codenet/."""
     import logging
 
-    from sfzmaps.zonereader.codenet import spotter
+    from sfzmaps.zonereader.codenet import spotter_train
     _check_device(device)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    typer.echo(json.dumps(spotter.train_spotter(
+    typer.echo(json.dumps(spotter_train.train_spotter(
         device=device, pretrain_steps=pretrain_steps, steps=steps,
         arrow_steps=arrow_steps, keep_existing_arrow=keep_existing_arrow,
     ), indent=1))
@@ -1101,10 +1101,10 @@ def zonereader_benchmark_arrows(
 @zonereader_app.command("inknet-train")
 def zonereader_inknet_train(
     device: str = _DEVICE_OPTION,
-    steps: int = typer.Option(2400, "--steps", min=1, help="Synthetic training steps for InkNet v4."),
+    steps: int = typer.Option(2400, "--steps", min=1, help="Synthetic training steps for InkNet v5."),
     width: int = typer.Option(24, "--width", min=8, help="Base U-Net channel width."),
 ) -> None:
-    """Train the synthetic 6-channel ASPP pixel separator `InkNet v4` ([code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]): data/zonereader/inknet/."""
+    """Train the synthetic 6-channel ASPP pixel separator `InkNet v5` ([code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]): data/zonereader/inknet/."""
     import logging
 
     from sfzmaps.zonereader.codenet import inknet as inknet_mod
@@ -1151,7 +1151,7 @@ def _in_one_thread(argv: list[str]) -> None:
 
 @zonereader_app.command("walls")
 def zonereader_walls(device: str = _DEVICE_OPTION) -> None:
-    """Build held-out `BoundaryNet` wall log-odds for the series: data/zonereader/<series>/walls/."""
+    """Build held-out `WallMapNet` wall log-odds for the series: data/zonereader/<series>/walls/."""
     import logging
 
     from sfzmaps.zonereader import walls
@@ -1180,7 +1180,7 @@ def zonereader_assemble(
                                       help="The ceiling check: the table's own borders as walls (not for 'final')."),
 ) -> None:
     """Assemble the series into `runs/final.npz`, `report.json`, and `review_queue.{json,html}` (`PatternNet` for
-    1921-1948 pattern maps; flood-free wall-bounded `BoundaryNet` + `CodeNet` region assembly for line maps)."""
+    1921-1948 pattern maps; flood-free wall-bounded `WallMapNet` + `ZoneSpotter` region assembly for line maps)."""
     from sfzmaps.zonereader import assemble, paths, report, runs
     try:
         assemble.check_run(run, walls, true_borders)

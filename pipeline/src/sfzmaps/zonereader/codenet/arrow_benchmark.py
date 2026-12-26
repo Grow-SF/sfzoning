@@ -358,7 +358,7 @@ def benchmark_human_arrows(
                             pass
         gt_tips_list.append(pts)
 
-    from sfzmaps.zonereader.codenet.model import ARROW_MAX_TIPS
+    from sfzmaps.zonereader.codenet.arrow import ARROW_MAX_TIPS
 
     pred_p = np.full(n, np.nan, dtype=np.float64)
     pred_dx = np.full(n, np.nan, dtype=np.float64)
@@ -371,7 +371,7 @@ def benchmark_human_arrows(
         import torch
         from sfzmaps import gpu
         from sfzmaps.find import device as find_device
-        from sfzmaps.zonereader.codenet import inknet as inknet_mod, model as cmodel, spotter
+        from sfzmaps.zonereader.codenet import arrow as arrow_mod, calibration, inknet as inknet_mod, spotter
 
         dev = torch.device(device or find_device.default_device())
         with gpu.gpu_turn(exclusive=True, device=dev), torch.no_grad():
@@ -385,7 +385,7 @@ def benchmark_human_arrows(
                     fpp = inknet_mod.sheet_ft_per_px(tr, ink_u8.shape)
                     layers6 = inknet_mod.load_or_predict_ink_layers_6ch(ser, sh, ink_u8, fpp, device=str(dev))
                     crops7 = np.stack([
-                        cmodel.extract_arrow_crop_7ch(ink_u8, layers6, tr, float(wx_arr[i]), float(wy_arr[i]), out_size=cmodel.ARROW_IN_SIZE)
+                        arrow_mod.extract_arrow_crop_7ch(ink_u8, layers6, tr, float(wx_arr[i]), float(wy_arr[i]), out_size=arrow_mod.ARROW_IN_SIZE)
                         for i in sub_i
                     ], axis=0)
                     f_loc = folds[sub_i]
@@ -396,9 +396,9 @@ def benchmark_human_arrows(
                         _, arrow_net, cal = models[fi]
                         tau_ldr = max(float(cal.get("tau_ldr", 1.0)), 1e-3)
                         b_ldr = float(cal.get("b_ldr", 0.0))
-                        z_b, tips_b, _ = spotter._infer_arrow_tta4(arrow_net, crops7[fk], dev)
-                        p_b = spotter._sigmoid(z_b / tau_ldr + b_ldr)
-                        p_b, tips_b = spotter._promote_active_arrow_tips(p_b, tips_b, labels.LEADER_PROB_MIN)
+                        z_b, tips_b, _ = arrow_mod._infer_arrow_tta4(arrow_net, crops7[fk], dev)
+                        p_b = calibration._sigmoid(z_b / tau_ldr + b_ldr)
+                        p_b, tips_b = arrow_mod._promote_active_arrow_tips(p_b, tips_b, labels.LEADER_PROB_MIN)
                         for bi, loc_k in enumerate(fk):
                             gi = int(sub_i[int(loc_k)])
                             pred_p[gi] = float(p_b[bi, 0])

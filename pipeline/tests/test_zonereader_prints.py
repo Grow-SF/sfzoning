@@ -10,7 +10,7 @@ import pytest
 import torch
 
 from sfzmaps.zonereader import grid, paths, prints
-from sfzmaps.zonereader.codenet import glyphbank, infer, inknet, model, spotter
+from sfzmaps.zonereader.codenet import arrow, calibration, glyphbank, infer, inknet, model, spotter, spotter_model, spotter_train, synth
 
 
 def test_under_maps_world_points_to_lots_and_streets():
@@ -155,7 +155,7 @@ def test_era_trie_and_marginalize_beam_scores_aliases_and_height_vocab():
 
     # Every `_STACKED_EXAMPLES` joined string (`HAYES GOUGH NCD`, `CR NC`, `200-400-S`, etc.) MUST be in EraTrie!
     h_trie = infer.build_era_trie("2000-digital-height")
-    for parts in spotter._STACKED_EXAMPLES:
+    for parts in synth._STACKED_EXAMPLES:
         joined = ""
         for idx_p, p_s in enumerate(parts):
             if idx_p == 0:
@@ -192,7 +192,7 @@ def test_zonespotter_v2_end_to_end_gradients_kv_cache_and_alignment():
       4. Per-box `w_reg` normalization gives giant and tiny boxes equal regression weight."""
     torch.manual_seed(0)
     net = spotter.ZoneSpotter(width=8).train()
-    gen = spotter._SynthSceneGen()
+    gen = synth._SynthSceneGen()
     rng = np.random.default_rng(7)
     tiles = [gen.sample_tile(rng) for _ in range(2)]
     x = torch.from_numpy(np.stack([t["x"] for t in tiles]))
@@ -217,7 +217,7 @@ def test_zonespotter_v2_end_to_end_gradients_kv_cache_and_alignment():
 
     # Zero-initialized ori_head has `(c2, s2) == (0, 0)` — step + auxiliary OOV strips must NOT produce NaNs!
     aux_np, aux_toks = gen.sample_strip_batch(4, rng, oov_heavy=True)
-    loss, stats = spotter._spotter_train_step(
+    loss, stats = spotter_train._spotter_train_step(
         net, x, tb, ms, tc, ms, toff, tsize, tori, w_reg, pos_b, neg_b, rng,
         label_smoothing=0.02, aux_strips=(torch.from_numpy(aux_np), aux_toks),
     )
@@ -240,10 +240,10 @@ def test_zonespotter_v2_end_to_end_gradients_kv_cache_and_alignment():
         assert d_tta.shape == (1, 8, 33, 37) and u_tta.shape == (1, net.feat_ch, 33, 37)
 
         # KV-cached incremental `decode_step` MUST match full parallel `decode_teacher`!
-        rx = torch.randn(3, 3, spotter.ROI_H, spotter.ROI_W)
-        ru = torch.randn(3, net.feat_ch, spotter.ROI_H // 2, spotter.ROI_W // 2)
+        rx = torch.randn(3, 3, spotter.ROI_H, spotter_model.ROI_W)
+        ru = torch.randn(3, net.feat_ch, spotter.ROI_H // 2, spotter_model.ROI_W // 2)
         mem, up_l = net.encode_rois(rx, ru)
-        assert mem.shape == (3, (spotter.ROI_H // 8) * (spotter.ROI_W // 4), net.dm) and up_l.shape == (3,)
+        assert mem.shape == (3, (spotter.ROI_H // 8) * (spotter_model.ROI_W // 4), net.dm) and up_l.shape == (3,)
         tgt_in = torch.tensor([
             [model.ATTN_BOS, 5, 12, 3, 18],
             [model.ATTN_BOS, 1, 2, 3, 4],
@@ -273,25 +273,25 @@ def test_extract_proposals_merges_split_cores_and_preserves_parallel_neighbors()
     dense[0] = -6.0
     dense[1] = -6.0
     gy, gx = np.mgrid[0:H, 0:W].astype(np.float32)
-    sc = spotter.DETECT_FT_PER_PX / spotter.OFFSET_SCALE_FT
+    sc = spotter.DETECT_FT_PER_PX / spotter_model.OFFSET_SCALE_FT
 
     def _paint(cx, cy, w_ft, h_ft, ang_deg, core_boxes=None, is_sq=False):
         w_px, h_px = w_ft / 3.0, h_ft / 3.0
         mb = np.zeros((H, W), dtype=np.uint8)
-        cv2.fillConvexPoly(mb, spotter._oriented_rect_poly(cx, cy, w_px, h_px, ang_deg), 1)
+        cv2.fillConvexPoly(mb, spotter_model._oriented_rect_poly(cx, cy, w_px, h_px, ang_deg), 1)
         bm = mb > 0
         dense[0, bm] = 3.0
         dense[2, bm] = (cx - gx[bm]) * sc
         dense[3, bm] = (cy - gy[bm]) * sc
-        dense[4, bm] = math.log(w_ft / spotter.BOX_W_REF_FT)
-        dense[5, bm] = math.log(h_ft / spotter.BOX_H_REF_FT)
+        dense[4, bm] = math.log(w_ft / spotter_model.BOX_W_REF_FT)
+        dense[5, bm] = math.log(h_ft / spotter_model.BOX_H_REF_FT)
         if not is_sq:
             rad = math.radians(ang_deg)
             dense[6, bm] = math.cos(2.0 * rad)
             dense[7, bm] = math.sin(2.0 * rad)
         for ccx, ccy, cw, ch in (core_boxes or [(cx, cy, w_px * 0.6, h_px * 0.4)]):
             mc = np.zeros((H, W), dtype=np.uint8)
-            cv2.fillConvexPoly(mc, spotter._oriented_rect_poly(ccx, ccy, cw, ch, ang_deg), 1)
+            cv2.fillConvexPoly(mc, spotter_model._oriented_rect_poly(ccx, ccy, cw, ch, ang_deg), 1)
             dense[1, mc > 0] = 3.0
 
     # 1. Wide-kerned `RC   4` with TWO split cores voting for the SAME full 240x66 ft box -> MUST merge into 1!
@@ -328,7 +328,7 @@ def test_fit_nested_spotter_calibration_and_inference_pipeline():
         "angle_deg": -9.0, "orient_conf": 0.9, "box_logit": 2.1, "core_logit": 1.9,
         "det_logit": 2.0, "det_score": 0.88,
     }]
-    scored = spotter.recognize_proposals_on_features(net, spotter.DEFAULT_CALIBRATION, u_out, blank, props, "2000-digital-zoning", torch.device("cpu"), raw_3ft=blank)
+    scored = spotter.recognize_proposals_on_features(net, calibration.DEFAULT_CALIBRATION, u_out, blank, props, "2000-digital-zoning", torch.device("cpu"), raw_3ft=blank)
     assert len(scored) == 1 and 0.0 <= scored[0]["p_not"] <= 1.0 and len(scored[0]["top3_code"]) == 3
 
     # Nested OOF calibration fits strictly (prob_thr via inner LOO bal-Brier, w_box, w_core, w_llr, w_lltok, w_pseq, b_det)
@@ -356,13 +356,13 @@ def test_fit_nested_spotter_calibration_and_inference_pipeline():
             "ldr_z": np.concatenate([rng.normal(2.0, 0.8, 10), rng.normal(-2.0, 0.8, 10)]),
             "ldr_y": np.concatenate([np.ones(10), np.zeros(10)]),
         })
-    cals, diag = spotter.fit_nested_spotter_calibration(oofs, pi_map_leader=0.057)
+    cals, diag = calibration.fit_nested_spotter_calibration(oofs, pi_map_leader=0.057)
     assert len(cals) == 4
     assert all("w_up" not in c and "w_lltok" in c and "w_pseq" in c and c["w_pseq"] >= 0.0 and c["prob_thr"] == 0.35 and 0.25 <= c["tau_seq"] <= 6.0 and c["b_ldr"] < 0.0 and 0.15 <= c["tau_ldr"] <= 7.0 for c in cals)
     # Realistic overlapping logits calibrate weighted mean predicted probability to pi_map
     z_ov = np.concatenate([rng.normal(1.2, 1.1, 100), rng.normal(-1.2, 1.1, 100)])
     y_ov = np.concatenate([np.ones(100), np.zeros(100)])
-    t_ov, b_ov = spotter._fit_binary_platt(z_ov, y_ov, pi_map=0.057)
+    t_ov, b_ov = calibration._fit_binary_platt(z_ov, y_ov, pi_map=0.057)
     p_ov = 1.0 / (1.0 + np.exp(-np.clip(z_ov / t_ov + b_ov, -30.0, 30.0)))
     w_ov = np.where(y_ov == 1, 0.057 / 100.0, (1.0 - 0.057) / 100.0)
     assert b_ov < -1.0 and abs(float((w_ov * p_ov).sum()) - 0.057) < 0.01
@@ -373,7 +373,7 @@ def test_fit_nested_spotter_calibration_and_inference_pipeline():
         [model.ATTN_BOS, 1, 2, len(model.CHARS), model.ATTN_PAD],
         [model.ATTN_BOS, model.ATTN_PAD, model.ATTN_PAD, model.ATTN_PAD, model.ATTN_PAD],
     ], dtype=torch.long)
-    tin_cor = spotter._corrupt_tgt_in(tin_test, prob=1.0)
+    tin_cor = spotter_train._corrupt_tgt_in(tin_test, prob=1.0)
     assert (tin_cor[:, 0] == model.ATTN_BOS).all()
     assert int(tin_cor[0, 4]) == model.ATTN_PAD and (tin_cor[1, 1:] == model.ATTN_PAD).all()
     assert int(tin_cor[0, 1:4].min()) >= 1 and int(tin_cor[0, 1:4].max()) <= len(model.CHARS)
@@ -381,7 +381,7 @@ def test_fit_nested_spotter_calibration_and_inference_pipeline():
     # `_dim_x_text_rois` MUST be non-in-place and only touch channel 0!
     rx_orig = torch.ones(8, 3, 16, 32)
     rx_clone = rx_orig.clone()
-    rx_dim = spotter._dim_x_text_rois(rx_orig, prob=1.0)
+    rx_dim = spotter_train._dim_x_text_rois(rx_orig, prob=1.0)
     assert torch.equal(rx_orig, rx_clone)
     assert float(rx_dim[:, 0].max()) <= 0.20 + 1e-6 and torch.equal(rx_dim[:, 1:], rx_orig[:, 1:])
 
@@ -392,7 +392,7 @@ def test_fit_nested_spotter_calibration_and_inference_pipeline():
     assert len(si_24m) == 1 and trie_z.canon_codes[int(trie_z.spelling_canon_idx[si_24m[0]])] == "24TH MISSION"
 
     # `_SpotterEMA` preserves int64 `num_batches_tracked` AND matches `d * shadow + (1 - d) * src`
-    ema_m = spotter._SpotterEMA(net, max_decay=0.9)
+    ema_m = spotter_train._SpotterEMA(net, max_decay=0.9)
     first_w_key = next(k for k, v in net.state_dict().items() if v.is_floating_point() and v.numel() > 1)
     before_w = ema_m.shadow[first_w_key].clone()
     with torch.no_grad():
@@ -454,16 +454,14 @@ def test_inknet_predict_layers_masks_whitespace_and_tiles_seamlessly():
     assert ((tgt > 0.5) & (raw <= inknet.INKNET_PAPER_CUTOFF / 255.0)).sum() == 0
     l6 = inknet.predict_ink_layers_6ch(net, ink, ft_per_px=3.0, device=torch.device("cpu"), tile=128, overlap=32)
     assert l6.shape == (200, 200, inknet.INKNET_CHANNELS) and l6[ink <= inknet.INKNET_PAPER_CUTOFF].max() == 0
-    crops7 = inknet.predict_inknet_crops_6ch(net, np.stack([ink[:64, :64]], axis=0), torch.device("cpu"))
-    assert crops7.shape == (1, 1 + inknet.INKNET_CHANNELS, 64, 64)
 
 
 def test_obb_overlap_and_strict_non_overlapping_dedup():
     cx, cy = 6008000.0, 2112000.0
-    iou, iomin = spotter.obb_overlap(cx, cy, 240.0, 90.0, -37.0, cx, cy, 240.0, 90.0, -37.0)
+    iou, iomin = model.obb_overlap(cx, cy, 240.0, 90.0, -37.0, cx, cy, 240.0, 90.0, -37.0)
     assert abs(iou - 1.0) < 1e-3 and abs(iomin - 1.0) < 1e-3
 
-    iou2, iomin2 = spotter.obb_overlap(cx, cy, 240.0, 80.0, -9.0, cx + 19.0, cy + 120.0, 240.0, 80.0, -9.0)
+    iou2, iomin2 = model.obb_overlap(cx, cy, 240.0, 80.0, -9.0, cx + 19.0, cy + 120.0, 240.0, 80.0, -9.0)
     assert iou2 == 0.0 and iomin2 == 0.0
 
     xy = np.array([
@@ -503,16 +501,16 @@ def test_glyphbank_harvests_clean_fold_isolated_glyphs_and_composes_strings():
     im = b_no0.render_line("530-S", target_h=28, style="height", rng=rng)
     assert im is not None and im.shape[0] >= 20 and im.shape[1] >= 40
     # ArrowNet v5 warps pixel-aligned 7-ch 3.0 ft/px crops (`544 -> 256`, 4 dense 64x64 maps + per-tip verifier)
-    an = model.ArrowNet(in_ch=model.ARROW_IN_CH).eval()
-    raw7 = torch.zeros((2, model.ARROW_IN_CH, model.ARROW_RAW_SIZE, model.ARROW_RAW_SIZE))
+    an = arrow.ArrowNet(in_ch=arrow.ARROW_IN_CH).eval()
+    raw7 = torch.zeros((2, arrow.ARROW_IN_CH, arrow.ARROW_RAW_SIZE, arrow.ARROW_RAW_SIZE))
     z, o = torch.zeros(2), torch.ones(2)
-    xa, _ = model.warp_arrow_batch(raw7, z, o, z, z)
+    xa, _ = arrow.warp_arrow_batch(raw7, z, o, z, z)
     own_l, tips_uv, traced_src, tl, al, soff = an(xa)
-    assert xa.shape == (2, model.ARROW_IN_CH, model.ARROW_IN_SIZE, model.ARROW_IN_SIZE)
-    assert own_l.shape == (2, model.ARROW_MAX_TIPS) and tips_uv.shape == (2, model.ARROW_MAX_TIPS, 2)
-    assert traced_src.shape == (2, model.ARROW_MAX_TIPS, 2)
-    assert tl.shape == (2, model.ARROW_HM_SIZE, model.ARROW_HM_SIZE) and al.shape == tl.shape
-    assert soff.shape == (2, 2, model.ARROW_HM_SIZE, model.ARROW_HM_SIZE)
+    assert xa.shape == (2, arrow.ARROW_IN_CH, arrow.ARROW_IN_SIZE, arrow.ARROW_IN_SIZE)
+    assert own_l.shape == (2, arrow.ARROW_MAX_TIPS) and tips_uv.shape == (2, arrow.ARROW_MAX_TIPS, 2)
+    assert traced_src.shape == (2, arrow.ARROW_MAX_TIPS, 2)
+    assert tl.shape == (2, arrow.ARROW_HM_SIZE, arrow.ARROW_HM_SIZE) and al.shape == tl.shape
+    assert soff.shape == (2, 2, arrow.ARROW_HM_SIZE, arrow.ARROW_HM_SIZE)
 
 
 def test_spot_series_writes_exact_prints_and_scores_contract(tmp_path, monkeypatch):
@@ -563,8 +561,8 @@ def test_spot_series_writes_exact_prints_and_scores_contract(tmp_path, monkeypat
     monkeypatch.setattr(inknet, "load_or_predict_ink_layers_6ch", lambda s, sh, iu, fpp, device=None: layers6)
 
     sp_net = spotter.ZoneSpotter(width=8).eval()
-    ar_net = model.ArrowNet(in_ch=model.ARROW_IN_CH).eval()
-    cal = dict(spotter.DEFAULT_CALIBRATION)
+    ar_net = arrow.ArrowNet(in_ch=arrow.ARROW_IN_CH).eval()
+    cal = dict(calibration.DEFAULT_CALIBRATION)
     monkeypatch.setattr(spotter, "load_spotter_models", lambda md, dev: [(sp_net, ar_net, cal) for _ in paths.OCR_FOLDS])
 
     # Place one synthetic detection strictly inside fold 0 of our tiny mapped area
@@ -609,7 +607,7 @@ def test_spot_series_writes_exact_prints_and_scores_contract(tmp_path, monkeypat
     sc = np.load(sdir / "codenet" / "scores.npz", allow_pickle=False)
     for k in ("top_code", "top_prob", "top3_code", "top3_prob", "p_not", "p_not_raw", "p_leader", "arrow_ft", "arrow_tips_ft", "arrow_tips_p"):
         assert k in sc, k
-    assert sc["arrow_tips_ft"].shape == (1, model.ARROW_MAX_TIPS, 2) and sc["arrow_tips_p"].shape == (1, model.ARROW_MAX_TIPS)
+    assert sc["arrow_tips_ft"].shape == (1, arrow.ARROW_MAX_TIPS, 2) and sc["arrow_tips_p"].shape == (1, arrow.ARROW_MAX_TIPS)
     assert sc["top_code"].dtype.kind == "U" and sc["top3_code"].dtype.kind == "U"
     keep = labels.keep_print_mask(df_pr, sc, ser)
     assert keep.tolist() == [True]

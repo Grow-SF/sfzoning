@@ -1,10 +1,9 @@
 """Era vocabularies, compiled Trie for exact batched Seq2Seq beam decoding, bounded `seq_llr <= 0`,
-physical OBB deduplication, and unified `ZoneSpotter` scoring entry point (`score_series`)."""
+and physical OBB deduplication."""
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from pathlib import Path
 
 import numpy as np
 
@@ -290,7 +289,7 @@ def deduplicate_scores(
       2. Same-sheet duplicate core (`iomin >= 0.35`, or center inside box with `iomin >= 0.20`), OR
       3. Unboxed fallback (`box` unavailable): duplicate within `40 ft` reading the same code.
     Returns an updated copy of `p_not` with suppressed duplicates set to `1.0`."""
-    from sfzmaps.zonereader.codenet.spotter import obb_overlap, point_in_obb
+    from sfzmaps.zonereader.codenet.model import obb_overlap, point_in_obb
 
     del p_leader
     out = p_not.astype(np.float32).copy()
@@ -350,15 +349,3 @@ def deduplicate_scores(
         else:
             kept.append(ii)
     return out
-
-
-def score_series(
-    series: str | None = None,
-    model_dir: Path | None = None,
-    device: str | None = None,
-) -> dict:
-    """Detect and read every printed zoning/height code for `series` in ONE unified `ZoneSpotter` (+ `ArrowNet`)
-    pass, writing both `prints/prints.parquet` and `codenet/scores.npz` atomically."""
-    from sfzmaps.zonereader.codenet import spotter
-
-    return spotter.spot_series(series=series, model_dir=model_dir, device=device)
