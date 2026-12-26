@@ -301,9 +301,9 @@ def benchmark_human_arrows(
     """Evaluate `ArrowNet` against the frozen human-audited real-map benchmark (`arrow_benchmark.csv`).
 
     - `rescore=False` (default): matches each labeled row to its nearest kept print (`<= 30 ft` on same sheet)
-      in the series' saved `codenet/scores.npz` (reflects full production scoring including sheet-level tip dedupe).
-    - `rescore=True`: runs raw per-crop held-out 4-way TTA `ArrowNet` directly at each benchmark coordinate
-      (pre-dedupe, using `grid.ocr_fold_of((wx, wy))` and `find_device.default_device()`).
+      in the series' saved `codenet/scores.npz`.
+    - `rescore=True`: runs live held-out sheet-wide 4-way TTA `ArrowNet v6` + strict OBB tail assignment on each
+      benchmark sheet against its kept `ZoneSpotter` prints.
     """
     path = Path(csv_path or DEFAULT_BENCHMARK_CSV)
     if not path.is_file():
@@ -371,41 +371,66 @@ def benchmark_human_arrows(
         import torch
         from sfzmaps import gpu
         from sfzmaps.find import device as find_device
-        from sfzmaps.zonereader.codenet import arrow as arrow_mod, calibration, inknet as inknet_mod, spotter
+        from sfzmaps.zonereader.codenet import arrow as arrow_mod, inknet as inknet_mod, spotter
 
         dev = torch.device(device or find_device.default_device())
         with gpu.gpu_turn(exclusive=True, device=dev), torch.no_grad():
             models = spotter.load_spotter_models(device=dev)
-            folds = grid.ocr_fold_of(np.column_stack([wx_arr, wy_arr])).astype(np.int64)
+            arrow_models = [m[1] for m in models]
+            cals = [m[2] for m in models]
             for ser in sorted(set(series_arr.tolist())):
+                src = labels.assemble_source(ser)
+                if not (src.prints_file.is_file() and (src.labels_dir / "scores.npz").is_file()):
+                    continue
+                df_s, sc_s = labels._load_prints_and_scores(src)
+                s_sh = df_s["sheet"].astype(str).to_numpy()
+                s_x = df_s["x"].to_numpy(dtype=np.float64)
+                s_y = df_s["y"].to_numpy(dtype=np.float64)
+                s_bw = df_s["box_w_ft"].to_numpy(dtype=np.float64) if "box_w_ft" in df_s.columns else np.full(len(df_s), 80.0, dtype=np.float64)
+                s_bh = df_s["box_h_ft"].to_numpy(dtype=np.float64) if "box_h_ft" in df_s.columns else np.full(len(df_s), 45.0, dtype=np.float64)
+                s_ba = df_s["box_angle_deg"].to_numpy(dtype=np.float64) if "box_angle_deg" in df_s.columns else np.zeros(len(df_s), dtype=np.float64)
+                s_keep = labels.keep_print_mask(df_s, sc_s, ser) if ("p_not" in sc_s and "top_code" in sc_s) else np.ones(len(df_s), dtype=bool)
                 ser_i = np.flatnonzero(series_arr == ser)
                 for sh in sorted(set(sheet_arr[ser_i].tolist())):
                     sub_i = ser_i[sheet_arr[ser_i] == sh]
-                    ink_u8, _, tr = inknet_mod.load_ink_and_transform(ser, sh)
+                    cands = np.flatnonzero(s_keep & (s_sh == sh))
+                    if not len(cands):
+                        continue
+                    ink_u8, crop_mask, tr = inknet_mod.load_ink_and_transform(ser, sh)
                     fpp = inknet_mod.sheet_ft_per_px(tr, ink_u8.shape)
                     layers6 = inknet_mod.load_or_predict_ink_layers_6ch(ser, sh, ink_u8, fpp, device=str(dev))
-                    crops7 = np.stack([
-                        arrow_mod.extract_arrow_crop_7ch(ink_u8, layers6, tr, float(wx_arr[i]), float(wy_arr[i]), out_size=arrow_mod.ARROW_IN_SIZE)
-                        for i in sub_i
-                    ], axis=0)
-                    f_loc = folds[sub_i]
-                    for fi in range(len(paths.OCR_FOLDS)):
-                        fk = np.flatnonzero(f_loc == fi)
-                        if not len(fk):
-                            continue
-                        _, arrow_net, cal = models[fi]
-                        tau_ldr = max(float(cal.get("tau_ldr", 1.0)), 1e-3)
-                        b_ldr = float(cal.get("b_ldr", 0.0))
-                        z_b, tips_b, _ = arrow_mod._infer_arrow_tta4(arrow_net, crops7[fk], dev)
-                        p_b = calibration._sigmoid(z_b / tau_ldr + b_ldr)
-                        p_b, tips_b = arrow_mod._promote_active_arrow_tips(p_b, tips_b, labels.LEADER_PROB_MIN)
-                        for bi, loc_k in enumerate(fk):
-                            gi = int(sub_i[int(loc_k)])
-                            pred_p[gi] = float(p_b[bi, 0])
-                            pred_dx[gi] = float(tips_b[bi, 0, 0])
-                            pred_dy[gi] = float(tips_b[bi, 0, 1])
-                            pred_tips_ft[gi] = tips_b[bi]
-                            pred_tips_p[gi] = p_b[bi]
+                    ys_c, xs_c = np.nonzero(crop_mask)
+                    if not len(xs_c):
+                        continue
+                    bx0, bx1, by0, by1 = float(xs_c.min()), float(xs_c.max()), float(ys_c.min()), float(ys_c.max())
+                    wc = np.asarray(tr.to_world(np.array([
+                        [bx0, by0], [bx1, by0], [bx0, by1], [bx1, by1],
+                        [0.5 * (bx0 + bx1), by0], [0.5 * (bx0 + bx1), by1],
+                        [bx0, 0.5 * (by0 + by1)], [bx1, 0.5 * (by0 + by1)],
+                    ], dtype=np.float64)), dtype=np.float64)
+                    wc = wc[np.all(np.isfinite(wc), axis=1)]
+                    if not len(wc):
+                        continue
+                    minx, maxx = float(wc[:, 0].min()) - 60.0, float(wc[:, 0].max()) + 60.0
+                    miny, maxy = float(wc[:, 1].min()) - 60.0, float(wc[:, 1].max()) + 60.0
+                    W_3 = int(math.ceil((maxx - minx) / arrow_mod.ARROW_FT_PER_PX))
+                    H_3 = int(math.ceil((maxy - miny) / arrow_mod.ARROW_FT_PER_PX))
+                    if W_3 < 32 or H_3 < 32:
+                        continue
+                    w7 = spotter._warp_sheet_3ft(tr, np.concatenate([ink_u8[..., None], layers6], axis=-1), minx, maxy, W_3, H_3)
+                    arrs = arrow_mod.predict_sheet_arrows(arrow_models, w7, minx, maxy, dev)
+                    p_s, a_s, tf_s, tp_s = arrow_mod.assign_arrows_to_codes(
+                        arrs, s_x[cands], s_y[cands], s_bw[cands], s_bh[cands], s_ba[cands], cals,
+                    )
+                    for gi in sub_i:
+                        dists = np.hypot(s_x[cands] - wx_arr[gi], s_y[cands] - wy_arr[gi])
+                        best_k = int(np.argmin(dists))
+                        if float(dists[best_k]) <= 30.0:
+                            pred_p[gi] = float(p_s[best_k])
+                            pred_dx[gi] = float(a_s[best_k, 0])
+                            pred_dy[gi] = float(a_s[best_k, 1])
+                            pred_tips_ft[gi] = tf_s[best_k]
+                            pred_tips_p[gi] = tp_s[best_k]
                             matched[gi] = True
     else:
         for ser in sorted(set(series_arr.tolist())):
@@ -555,7 +580,7 @@ def benchmark_human_arrows(
 
     return {
         "csv": str(path),
-        "mode": "live_rescore_pre_dedupe" if rescore else "saved_scores",
+        "mode": "live_rescore" if rescore else "saved_scores",
         "n_labeled": n,
         "n_matched": int(ok.sum()),
         "n_not_a_code": int(is_not_a_code[ok].sum()),

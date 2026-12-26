@@ -292,6 +292,7 @@ def _zonereader_stages(owner: dict[str, str]) -> dict[str, Stage]:
                *_present("inputs/hand-labels-training/ocr_training_boxes.csv",
                          "inputs/hand-labels-training/code_crops.csv",
                          "inputs/hand-labels-training/leader_arrows.csv",
+                         "inputs/hand-labels-training/arrow_crops.csv",
                          "inputs/code-check-2000/codecheck_answers.json",
                          "inputs/code-check-2000/codecheck_cases_published.json",
                          "inputs/code-check-2000/labeler_answers.json",

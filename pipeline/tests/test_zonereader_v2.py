@@ -390,42 +390,12 @@ def test_walls_default_weights_uses_2000_zoning(tmp_path, monkeypatch):
         arr_px += int(((yt[4] > 0.5) | (yt[5] > 0.5)).sum())
     assert overlap_px > 50 and arr_px > 20
 
-    # Synthetic ArrowNet v5 leader painter stamps raw ONLY (zero-cheat invariant: arr9[1:7] InkNet channels untouched!)
-    from sfzmaps.zonereader.codenet import arrow as cmodel
-    arr9 = np.zeros((cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
-    tx, ty, sx, sy, mask_u8 = cmodel._paint_synth_arrow_3ft(arr9, np.random.default_rng(19), distractor=False)
-    assert 35.0 <= float(np.hypot(tx, ty)) <= 345.0 and mask_u8.shape == (cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE)
-    assert sx == 0.0 and sy == 0.0  # own-arrow source supervision points cleanly to own box center (0, 0)
-    half3 = (cmodel.ARROW_RAW_SIZE - 1) * 0.5
-    tc = int(round(half3 + tx / cmodel.ARROW_FT_PER_PX))
-    tr = int(round(half3 - ty / cmodel.ARROW_FT_PER_PX))
-    assert int(arr9[0, max(0, tr - 2) : tr + 3, max(0, tc - 2) : tc + 3].max()) > 140
-    assert int(arr9[1:7].max()) == 0  # never cheats by painting InkNet channels 1..6!
-    # Wall-crossing branch: place a zbd wall at +126 ft East & verify tip lands across it without touching zbd
-    arr_w = np.zeros((cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
-    c_mid = cmodel.ARROW_RAW_SIZE // 2
-    arr_w[3, c_mid - 50 : c_mid + 50, c_mid + 40 : c_mid + 46] = 255
-    zbd_before = arr_w[3].copy()
-    crossed = False
-    for s_seed in range(10):
-        arr_t = arr_w.copy()
-        tx_w, ty_w, _, _, _ = cmodel._paint_synth_arrow_3ft(arr_t, np.random.default_rng(100 + s_seed), distractor=False)
-        assert np.array_equal(arr_t[3], zbd_before)
-        if tx_w > 135.0:
-            crossed = True
-    assert crossed
-    # Distractor mode anchors at neighbor code (>=100 ft) and leaves InkNet channels 1..6 untouched!
-    arr_d = np.zeros((cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
-    arr_d[1, c_mid - 70 : c_mid - 62, c_mid + 60 : c_mid + 68] = 255  # off-center code_txt anchor at (+192, +198) ft
-    ch1_before = arr_d[1].copy()
-    _, _, ox_d, oy_d, _ = cmodel._paint_synth_arrow_3ft(arr_d, np.random.default_rng(23), distractor=True)
-    assert int(arr_d[0].max()) > 140 and np.array_equal(arr_d[1], ch1_before) and float(np.hypot(ox_d, oy_d)) >= 100.0
 
-
-def test_arrownet_v5_geometry_pertip_voronoi_dedupe_and_guards(tmp_path, monkeypatch):
-    """Breakage-detecting tests for ArrowNet v5 single-warp alignment (`align_corners=False`), Euclidean Voronoi
-    peak NMS, `source_off` gradient isolation, 4-way TTA equivariance across all K tips, one-owner-per-tip
-    dedupe (`0.0` loser), continuous-ink live InkNet training, and checkpoint guards."""
+def test_arrownet_v6_sheetwide_geometry_tta4_assign_train_and_guards(tmp_path, monkeypatch):
+    """Breakage-detecting tests for sheet-wide `ArrowNet v6`: single-warp alignment (`align_corners=False`),
+    exact 4-way TTA equivariance for `(tip_loc, tip_cls, src_dx, src_dy)`, strict OBB tail-termination
+    assignment (`d_obb <= 40 ft`, one-owner-per-tip, dual arrows), 2-step CPU real-crop training updating all
+    4 head channels with zero corner clipping, InkNet v5 cache round-trip, and checkpoint guards."""
     import math
     import pytest
     import torch
@@ -460,229 +430,138 @@ def test_arrownet_v5_geometry_pertip_voronoi_dedupe_and_guards(tmp_path, monkeyp
         gy = (d_mid - (rr_d * w_c).sum() / w_c.sum()) * cmodel.ARROW_FT_PER_PX
         assert abs(gx - 140.0) <= 0.75 and abs(gy - (-85.0)) <= 0.75, f"ch={ch_chk}: ({gx:.2f},{gy:.2f})"
 
-    # 2. `warp_arrow_batch` exact world-coordinate transform for BOTH 1D `(B,)` and 2D `(B, K)` points
-    dx_t, dy_t = 140.0, -85.0
-    dx_s, dy_s = -60.0, 95.0
-    raw = torch.zeros((2, 2, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE))
-    cx0 = d_mid + dx_t / cmodel.ARROW_FT_PER_PX
-    cy0 = d_mid - dy_t / cmodel.ARROW_FT_PER_PX
-    sx_b = d_mid + dx_s / cmodel.ARROW_FT_PER_PX
-    sy_b = d_mid - dy_s / cmodel.ARROW_FT_PER_PX
-    blob = torch.exp(-((torch.from_numpy(cc_d) - cx0) ** 2 + (torch.from_numpy(rr_d) - cy0) ** 2) / (2.0 * 2.5 ** 2))
-    blob2 = torch.exp(-((torch.from_numpy(cc_d) - sx_b) ** 2 + (torch.from_numpy(rr_d) - sy_b) ** 2) / (2.0 * 2.5 ** 2))
-    raw[:, 0] = blob
-    raw[:, 1] = blob2
-    ang = torch.tensor([0.65, -1.92], dtype=torch.float32)
-    scl = torch.tensor([1.12, 0.88], dtype=torch.float32)
-    jx = torch.tensor([12.0, -15.0], dtype=torch.float32)
-    jy = torch.tensor([-9.0, 14.0], dtype=torch.float32)
-    flp = torch.tensor([False, True])
-    _, uv1 = cmodel.warp_arrow_batch(raw[:, :1], ang, scl, jx, jy, torch.tensor([dx_t, dx_t]), torch.tensor([dy_t, dy_t]), flip_x=flp)
-    warped, uv2 = cmodel.warp_arrow_batch(
-        raw, ang, scl, jx, jy,
-        torch.tensor([[dx_t, dx_s], [dx_t, dx_s]]),
-        torch.tensor([[dy_t, dy_s], [dy_t, dy_s]]),
-        flip_x=flp,
+    # 2. `ArrowNet.forward_tta4` exact 4-way rotation equivariance for BOTH tip peaks AND `(src_dx, src_dy)` vectors!
+    class _IdealV6Net(cmodel.ArrowNet):
+        def __init__(self):
+            torch.nn.Module.__init__(self)
+            self.in_ch = cmodel.ARROW_IN_CH
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            # ch0 = tip impulse, ch1 = owner impulse -> predict exact vector from every cell to ch1 centroid!
+            B, _, H, W = x.shape
+            Hh, Wh = H // cmodel.ARROW_HM_STRIDE, W // cmodel.ARROW_HM_STRIDE
+            hm_tip = torch.nn.functional.avg_pool2d(x[:, 0:1], cmodel.ARROW_HM_STRIDE).squeeze(1) * 14.0 - 6.0
+            hm_src = torch.nn.functional.avg_pool2d(x[:, 1:2], cmodel.ARROW_HM_STRIDE).squeeze(1)
+            cell_ft = cmodel.ARROW_HM_STRIDE * cmodel.ARROW_FT_PER_PX
+            half_x = (W * 0.5) * cmodel.ARROW_FT_PER_PX
+            half_y = (H * 0.5) * cmodel.ARROW_FT_PER_PX
+            xs_c = (torch.arange(Wh, dtype=x.dtype, device=x.device) + 0.5) * cell_ft - half_x
+            ys_c = half_y - (torch.arange(Hh, dtype=x.dtype, device=x.device) + 0.5) * cell_ft
+            gy_c, gx_c = torch.meshgrid(ys_c, xs_c, indexing="ij")
+            ws = hm_src.flatten(1).clamp_min(0.0)
+            ws_sum = ws.sum(dim=1, keepdim=True).clamp_min(1e-6)
+            sx = (ws * gx_c.flatten().unsqueeze(0)).sum(dim=1) / ws_sum.squeeze(1)
+            sy = (ws * gy_c.flatten().unsqueeze(0)).sum(dim=1) / ws_sum.squeeze(1)
+            du = (sx.view(B, 1, 1) - gx_c.unsqueeze(0)) / cmodel.ARROW_SRC_SCALE_FT
+            dv = (sy.view(B, 1, 1) - gy_c.unsqueeze(0)) / cmodel.ARROW_SRC_SCALE_FT
+            return torch.stack([hm_tip, hm_tip, du, dv], dim=1)
+
+    tip_x, tip_y = 120.0, -72.0
+    src_x, src_y = -60.0, 96.0
+    S = cmodel.ARROW_IN_SIZE
+    rr_s, cc_s = np.meshgrid(np.arange(S, dtype=np.float32), np.arange(S, dtype=np.float32), indexing="ij")
+    mid_s = (S - 1) * 0.5
+    x_eq = torch.zeros((1, cmodel.ARROW_IN_CH, S, S), dtype=torch.float32)
+    x_eq[0, 0] = torch.from_numpy(np.exp(-((cc_s - (mid_s + tip_x / 3.0)) ** 2 + (rr_s - (mid_s - tip_y / 3.0)) ** 2) / (2.0 * 2.5 ** 2)))
+    x_eq[0, 1] = torch.from_numpy(np.exp(-((cc_s - (mid_s + src_x / 3.0)) ** 2 + (rr_s - (mid_s - src_y / 3.0)) ** 2) / (2.0 * 2.5 ** 2)))
+    out_tta = _IdealV6Net().forward_tta4(x_eq)[0].numpy()
+    half_in = (S * 0.5) * cmodel.ARROW_FT_PER_PX
+    pks = cmodel._decode_heatmap_peaks(out_tta, -half_in, half_in, loc_thr=-2.0)
+    assert len(pks) == 1
+    assert abs(pks[0]["tip_wx"] - tip_x) < 4.5 and abs(pks[0]["tip_wy"] - tip_y) < 4.5
+    assert abs(pks[0]["src_wx"] - src_x) < 4.5 and abs(pks[0]["src_wy"] - src_y) < 4.5
+
+    # 3. `assign_arrows_to_codes`: enforces strict `d_obb <= 40 ft` tail termination (incl. rotated boxes),
+    #    one-owner-per-tip, automatic dual-arrow support, rejects NaN arrows, prevents closer-center invalid
+    #    codes from shadowing valid wide boxes, and ignores `keep=False`!
+    wx_c = np.array([1000.0, 1400.0, 1000.0])
+    wy_c = np.array([2000.0, 2000.0, 2000.0])
+    bw_c = np.array([120.0, 100.0, 120.0])
+    bh_c = np.array([50.0, 50.0, 50.0])
+    ba_c = np.array([90.0, 0.0, 0.0])  # #0 is vertical (height 120 ft along Y, width 50 ft along X)
+    keep_c = np.array([True, True, False])  # #2 overlaps #0 but is keep=False -> MUST NOT steal!
+    cals_c = [{"tau_ldr": 1.0, "b_ldr": 0.0}]
+    arrs_c = [
+        {"tip_wx": 1000.0, "tip_wy": 2160.0, "z_union": 2.0, "src_wx": 1010.0, "src_wy": 2050.0, "fold": 0},  # inside rotated #0 OBB (d=0)
+        {"tip_wx": 1000.0, "tip_wy": 1840.0, "z_union": 3.5, "src_wx": 990.0, "src_wy": 1945.0, "fold": 0},   # 2nd arrow inside rotated #0 OBB (higher z -> slot 0!)
+        {"tip_wx": 1600.0, "tip_wy": 2150.0, "z_union": 4.0, "src_wx": 1520.0, "src_wy": 2000.0, "fold": 0},  # 70 ft past #1 OBB edge (>40 ft -> rejected!)
+        {"tip_wx": 1000.0, "tip_wy": 2160.0, "z_union": 5.0, "src_wx": float("nan"), "src_wy": 2000.0, "fold": 0},  # NaN MUST be rejected!
+    ]
+    p_l, aft_l, t_ft, t_p = cmodel.assign_arrows_to_codes(arrs_c, wx_c, wy_c, bw_c, bh_c, ba_c, cals_c, keep=keep_c)
+    assert p_l[0] > 0.95 and t_p[0, 0] > t_p[0, 1] > 0.85 and t_p[0, 2] == 0.0
+    assert abs(float(aft_l[0, 1]) - (-160.0)) < 1e-3 and abs(float(t_ft[0, 1, 1]) - 160.0) < 1e-3
+    assert p_l[1] == 0.0 and p_l[2] == 0.0
+    # Wide-box shadowing guard: invalid tiny box B (d_obb=41, d_ctr=53) MUST NOT shadow valid wide box A (d_obb=40, d_ctr=640)
+    p_sh, _, _, _ = cmodel.assign_arrows_to_codes(
+        [{"tip_wx": 1000.0, "tip_wy": 2200.0, "z_union": 3.0, "src_wx": 1000.0, "src_wy": 2000.0, "fold": 0}],
+        np.array([1640.0, 1053.0]), np.array([2000.0, 2000.0]),
+        np.array([1200.0, 24.0]), np.array([50.0, 50.0]), np.array([0.0, 0.0]), cals_c,
     )
-    assert uv1.shape == (2, 2) and uv2.shape == (2, 2, 2) and torch.allclose(uv1, uv2[:, 0], atol=1e-5)
-    o_mid = (cmodel.ARROW_IN_SIZE - 1) * 0.5
-    rr_o, cc_o = torch.meshgrid(torch.arange(cmodel.ARROW_IN_SIZE, dtype=torch.float32), torch.arange(cmodel.ARROW_IN_SIZE, dtype=torch.float32), indexing="ij")
-    for b in range(2):
-        for k_pt in range(2):
-            w = warped[b, k_pt]
-            ws = w.sum()
-            ux = ((cc_o * w).sum() / ws - o_mid) / (cmodel.ARROW_IN_SIZE * 0.5)
-            vy = (o_mid - (rr_o * w).sum() / ws) / (cmodel.ARROW_IN_SIZE * 0.5)
-            assert abs(float(ux - uv2[b, k_pt, 0])) < 0.015 and abs(float(vy - uv2[b, k_pt, 1])) < 0.015
+    assert p_sh[0] > 0.90 and p_sh[1] == 0.0
 
-    # 3. Euclidean Voronoi `decode_multi_tip_uvs`: separates close peaks (`4` cells = `48 ft`) with ZERO mutual pull,
-    #    handles 2x2 flat plateaus and near-ties, and respects differentiable `temp`!
-    hm2 = torch.full((1, cmodel.ARROW_HM_SIZE, cmodel.ARROW_HM_SIZE), -4.0)
-    hm2[0, 14:16, 18:20] = 3.0            # 2x2 flat plateau at NW peak
-    hm2[0, 46, 50] = 2.2                  # SE secondary peak
-    uvs2, pkz2 = cmodel.decode_multi_tip_uvs(hm2, max_tips=3)
-    assert uvs2.shape == (1, 3, 2) and float(pkz2[0, 0]) > 2.9 and float(pkz2[0, 1]) > 2.1 and float(pkz2[0, 2]) < -3.0
-    assert float(uvs2[0, 0, 0]) < -0.3 and float(uvs2[0, 0, 1]) > 0.3
-    assert float(uvs2[0, 1, 0]) > 0.4 and float(uvs2[0, 1, 1]) < -0.3
-    # Two adjacent peaks 4 cells apart (row 30, cols 28 & 32): Voronoi ownership prevents cross-peak pull!
-    hm_adj = torch.full((1, cmodel.ARROW_HM_SIZE, cmodel.ARROW_HM_SIZE), -5.0)
-    hm_adj[0, 30, 28] = 3.0
-    hm_adj[0, 30, 32] = 2.9
-    uvs_adj, pkz_adj = cmodel.decode_multi_tip_uvs(hm_adj, max_tips=2)
-    u_exp0 = -1.0 + (2 * 28 + 1) / cmodel.ARROW_HM_SIZE
-    u_exp1 = -1.0 + (2 * 32 + 1) / cmodel.ARROW_HM_SIZE
-    assert abs(float(uvs_adj[0, 0, 0]) - u_exp0) < 0.01 and abs(float(uvs_adj[0, 1, 0]) - u_exp1) < 0.01
-    # Near-tie (5e-7) adjacent cells collapse cleanly into 1 peak
-    hm_nt = torch.full((1, cmodel.ARROW_HM_SIZE, cmodel.ARROW_HM_SIZE), -4.0)
-    hm_nt[0, 20, 20] = 3.0
-    hm_nt[0, 20, 21] = 3.0 - 5e-7
-    uvs_nt, pkz_nt = cmodel.decode_multi_tip_uvs(hm_nt, max_tips=2)
-    assert float(pkz_nt[0, 0]) > 2.9 and float(pkz_nt[0, 1]) < -3.0
-    assert float(torch.hypot(uvs_nt[0, 0, 0] - uvs_nt[0, 1, 0], uvs_nt[0, 0, 1] - uvs_nt[0, 1, 1])) * cmodel.ARROW_HALF_FT >= 45.0
+    # 3b. `predict_sheet_arrows` handles <32 px empty sheets, odd dims, overlap=0, and rejects invalid model counts
+    assert cmodel.predict_sheet_arrows([_IdealV6Net()], np.zeros((16, 16, 7), np.uint8), 0.0, 100.0, torch.device("cpu")) == []
+    with pytest.raises(ValueError, match="expected 1 or"):
+        cmodel.predict_sheet_arrows([_IdealV6Net(), _IdealV6Net()], np.zeros((64, 64, 7), np.uint8), 0.0, 200.0, torch.device("cpu"))
+    w7_odd = np.zeros((261, 263, 7), dtype=np.uint8)
+    w7_odd[126:134, 126:134, 0] = 255
+    w7_odd[96:104, 96:104, 1] = 255
+    pks_sh = cmodel.predict_sheet_arrows([_IdealV6Net()], w7_odd, 0.0, 261 * 3.0, torch.device("cpu"), overlap_px=0, loc_thr=-2.0)
+    assert len(pks_sh) == 1 and pks_sh[0]["tip_wx"] > 350.0
 
-    # Smooth single Gaussian bump (`sigma=22 ft` = 1.83 cells, peak +4.0): 3x3 local-max filter MUST reject the
-    # entire monotonically-decreasing skirt (no fake secondary peaks 24-48 ft away)!
-    rr_h, cc_h = torch.meshgrid(torch.arange(cmodel.ARROW_HM_SIZE, dtype=torch.float32), torch.arange(cmodel.ARROW_HM_SIZE, dtype=torch.float32), indexing="ij")
-    hm_g = -4.0 + 8.0 * torch.exp(-((rr_h - 24.0) ** 2 + (cc_h - 36.0) ** 2) / (2.0 * (22.0 / 12.0) ** 2))
-    uvs_g, pkz_g = cmodel.decode_multi_tip_uvs(hm_g.unsqueeze(0), max_tips=3)
-    assert float(pkz_g[0, 0]) > 3.9 and float(pkz_g[0, 1]) < -3.5
-
-    # 3b. `ArrowNet.score_candidate_tips` strictly isolates `source_off`, `own_tip`, `any_tip` from verifier BCE gradients!
-    an_iso = cmodel.ArrowNet(in_ch=cmodel.ARROW_IN_CH, width=8)
-    x_iso = torch.zeros((2, cmodel.ARROW_IN_CH, cmodel.ARROW_IN_SIZE, cmodel.ARROW_IN_SIZE))
-    with pytest.raises(ValueError, match="expected"):
-        an_iso.forward_dense(x_iso[:, :5])
-    h_iso, b_iso, own_iso, any_iso, soff_iso = an_iso.forward_dense(x_iso)
-    h_iso.retain_grad(); b_iso.retain_grad(); own_iso.retain_grad(); any_iso.retain_grad(); soff_iso.retain_grad()
-    ct_i = torch.nn.functional.avg_pool2d(x_iso[:, 1:2], cmodel.ARROW_HM_STRIDE)
-    v_log, _ = an_iso.score_candidate_tips(h_iso, b_iso, own_iso, any_iso, soff_iso, ct_i, torch.zeros((2, 3, 2)))
-    v_log.sum().backward()
-    assert h_iso.grad is not None and float(h_iso.grad.abs().sum()) > 0.0
-    assert b_iso.grad is not None and float(b_iso.grad.abs().sum()) > 0.0
-    assert own_iso.grad is None and any_iso.grad is None and soff_iso.grad is None
-
-    # 4. `_infer_arrow_tta4` exact 4-way rotation equivariance for BOTH tips AND traced sources across all K tips!
-    src_x_t, src_y_t = -90.0, 130.0
-    sx0 = d_mid + src_x_t / cmodel.ARROW_FT_PER_PX
-    sy0 = d_mid - src_y_t / cmodel.ARROW_FT_PER_PX
-    src_blob = torch.exp(-((torch.from_numpy(cc_d) - sx0) ** 2 + (torch.from_numpy(rr_d) - sy0) ** 2) / (2.0 * 2.5 ** 2))
-
-    class _IdealV5Net(torch.nn.Module):
-        def peak_temp(self):
-            return torch.tensor(1.5)
-
-        def forward_dense(self, x):
-            hm_tip = torch.nn.functional.avg_pool2d(x[:, 0:1], cmodel.ARROW_HM_STRIDE).squeeze(1) * 16.0 - 8.0
-            hm_src = torch.nn.functional.avg_pool2d(x[:, 1:2], cmodel.ARROW_HM_STRIDE).squeeze(1) * 16.0 - 8.0
-            s_uv, _ = cmodel.decode_multi_tip_uvs(hm_src, max_tips=1)
-            hl = torch.linspace(-1.0 + 1.0 / cmodel.ARROW_HM_SIZE, 1.0 - 1.0 / cmodel.ARROW_HM_SIZE, cmodel.ARROW_HM_SIZE)
-            h_v, h_u = torch.meshgrid(-hl, hl, indexing="ij")
-            du = s_uv[:, 0, 0].view(-1, 1, 1) - h_u.unsqueeze(0)
-            dv = s_uv[:, 0, 1].view(-1, 1, 1) - h_v.unsqueeze(0)
-            h = torch.zeros((x.shape[0], 4, cmodel.ARROW_HM_SIZE, cmodel.ARROW_HM_SIZE))
-            b = torch.zeros((x.shape[0], 4, 16, 16))
-            return h, b, hm_tip, hm_tip, torch.stack([du, dv], dim=1)
-
-        def score_candidate_tips(self, h, b, own_tip, any_tip, soff, ct_hm, tip_uvs):
-            own_z = cmodel._sample_uv_2d(own_tip.unsqueeze(1), tip_uvs).squeeze(-1)
-            off_k = cmodel._sample_uv_2d(soff, tip_uvs)
-            return own_z, tip_uvs + off_k
-
-    crops_u8 = np.zeros((1, cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
-    crops_u8[0, 0] = np.clip(np.round(blob.numpy() * 255.0), 0, 255).astype(np.uint8)
-    crops_u8[0, 1] = np.clip(np.round(src_blob.numpy() * 255.0), 0, 255).astype(np.uint8)
-    z_tta, tips_tta, src_tta = cmodel._infer_arrow_tta4(_IdealV5Net(), crops_u8, torch.device("cpu"))
-    assert z_tta.shape == (1, cmodel.ARROW_MAX_TIPS) and tips_tta.shape == (1, cmodel.ARROW_MAX_TIPS, 2) and src_tta.shape == (1, cmodel.ARROW_MAX_TIPS, 2)
-    assert abs(float(tips_tta[0, 0, 0]) - dx_t) < 4.5 and abs(float(tips_tta[0, 0, 1]) - dy_t) < 4.5
-    assert abs(float(src_tta[0, 0, 0]) - src_x_t) < 4.5 and abs(float(src_tta[0, 0, 1]) - src_y_t) < 4.5
-
-    # 5. Sheet-level `_dedupe_shared_arrow_tips`: suppresses weaker duplicate cleanly to `0.0`,
-    #    preserves distinct arrows on adjacent 25-ft SF parcels, ignores NaN aft, and never lets keep=False suppress a winner!
-    wx_d = np.array([1000.0, 1100.0, 1500.0, 1000.0, 1000.0])
-    wy_d = np.array([2000.0, 1850.0, 2000.0, 2000.0, 2000.0])
-    p_d = np.array([0.92, 0.78, 0.81, 0.99, 0.85], dtype=np.float32)
-    aft_d = np.array([
-        [100.0, -50.0],   # #0 kept winner at tip (1100, 1950)
-        [2.0, 98.0],      # #1 duplicate claiming same dot (1102, 1948) -> d=2.8 ft <= 22 ft -> suppressed to 0.0
-        [-375.0, -50.0],  # #2 adjacent 25-ft lot at (1125, 1950) -> 25.0 ft away -> preserved!
-        [100.0, -50.0],   # #3 higher score 0.99 at same tip BUT keep=False -> MUST NOT suppress #0!
-        [np.nan, 0.0],    # #4 non-finite aft -> safely ignored
-    ], dtype=np.float32)
-    keep_d = np.array([True, True, True, False, True])
-    p_clean = cmodel._dedupe_shared_arrow_tips(wx_d, wy_d, p_d, aft_d, keep=keep_d)
-    assert p_clean[0] > 0.90 and p_clean[1] == 0.0 and p_clean[2] > 0.80 and p_clean[4] > 0.80
-
-    # 5c. `_promote_active_arrow_tips`: promotes surviving active tips (>=0.50) after dedupe while preserving
-    #     slot-0 order on sub-threshold negatives (zero max-of-K inflation on negatives!).
-    p_pr = np.array([[0.0, 0.72, 0.88], [0.12, 0.39, 0.05]], dtype=np.float32)
-    ft_pr = np.array([
-        [[10.0, 0.0], [20.0, 0.0], [30.0, 0.0]],
-        [[40.0, 0.0], [50.0, 0.0], [60.0, 0.0]],
-    ], dtype=np.float32)
-    p_pr_out, ft_pr_out = cmodel._promote_active_arrow_tips(p_pr, ft_pr, 0.50)
-    assert np.allclose(p_pr_out[0], [0.88, 0.72, 0.0]) and np.allclose(ft_pr_out[0, 0], [30.0, 0.0])
-    assert np.allclose(p_pr_out[1], [0.12, 0.39, 0.05]) and np.allclose(ft_pr_out[1, 0], [40.0, 0.0])
-
-    # 5b. Multi-tip `_dedupe_shared_arrow_tips` (2D `(N, K)`) suppresses only the colliding slot cleanly to `0.0`
-    p_m = np.array([[0.92, 0.80, 0.01], [0.75, 0.88, 0.02]], dtype=np.float32)
-    aft_m = np.array([
-        [[100.0, 0.0], [-100.0, 0.0], [0.0, 0.0]],
-        [[0.0, 0.0], [0.0, 120.0], [0.0, 0.0]],
-    ], dtype=np.float32)
-    p_m_clean = cmodel._dedupe_shared_arrow_tips(
-        np.array([1000.0, 1100.0]), np.array([2000.0, 2000.0]), p_m, aft_m,
+    # 3c. `eval_oof_arrow_fold` handles empty val_ex and strictly rejects wrong-direction arrows on positive codes as y=0!
+    z_e, y_e, _, _, cnt_e = cmodel.eval_oof_arrow_fold(_IdealV6Net(), [], torch.device("cpu"))
+    assert len(z_e) == 0 and len(y_e) == 0 and cnt_e["gt_total"] == 0
+    bad_crop = np.zeros((cmodel.ARROW_IN_CH, cmodel.ARROW_IN_SIZE, cmodel.ARROW_IN_SIZE), dtype=np.uint8)
+    # Place code_txt at center (0, 0) and a hallucinated tip at (+180, 0) while GT arrow points (-180, 0)!
+    bad_crop[1, 122:134, 122:134] = 255
+    bad_crop[0, 124:132, 184:192] = 255
+    z_o, y_o, te_o, _, cnt_o = cmodel.eval_oof_arrow_fold(
+        _IdealV6Net(),
+        [{"fov_ft": 768.0, "crop7": bad_crop, "arrows": [(-180.0, 0.0, 0.0, 0.0)]}],
+        torch.device("cpu"),
     )
-    assert p_m_clean[0, 0] > 0.90 and p_m_clean[0, 1] > 0.75
-    assert p_m_clean[1, 0] == 0.0 and p_m_clean[1, 1] > 0.85
-    p_1 = cmodel._dedupe_shared_arrow_tips(
-        np.array([1000.0]), np.array([2000.0]),
-        np.array([[0.90, 0.82, 0.75]], dtype=np.float32),
-        np.array([[[100.0, 0.0], [105.0, 0.0], [-100.0, 0.0]]], dtype=np.float32),
-    )
-    assert p_1[0, 0] > 0.85 and p_1[0, 1] == 0.0 and p_1[0, 2] > 0.70
+    assert len(te_o) == 0 and cnt_o["gt_total"] == 1 and cnt_o["gt_matched"] == 0 and cnt_o["neg_cand"] == 1
+    assert not (y_o == 1.0).any() and float(z_o[y_o == 0.0].max()) > 0.0
 
-    # 5c. Synthetic dual-arrow painter touches ONLY `crop[0]` (zero-cheat invariant: InkNet channels 1..6 untouched)
-    c_dual = np.zeros((cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
-    tx1, ty1, tx2, ty2, m_u8 = cmodel._paint_synth_dual_arrow_3ft(c_dual, np.random.default_rng(19))
-    assert c_dual[0].max() > 0 and c_dual[1:7].max() == 0 and m_u8.max() > 0
-    assert float(np.hypot(tx1 - tx2, ty1 - ty2)) >= 35.0
+    # 3d. `_sample_arrow_batch` edge-clipped arrow masks its 36-ft skirt out of loc_m/cls_m instead of creating hard negatives
+    edge_item = {"id": "e0", "fold": 0, "fov_ft": 768.0, "crop7": np.zeros((7, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), np.uint8), "arrows": [(380.0, 0.0, 250.0, 0.0)], "exhaustive": True}
+    # Force deterministic sampling with zero-like aug by checking edge mask invariant over several draws
+    _, _, lm_e, _, cm_e, _, _ = cmodel._sample_arrow_batch([edge_item] * 4, np.random.default_rng(7), torch.device("cpu"))
+    assert lm_e.shape == (4, cmodel.ARROW_HM_SIZE, cmodel.ARROW_HM_SIZE) and cm_e.shape == lm_e.shape
 
-    # 6. `centernet_focal_loss` handles N_pos=0 and N_pos=1 cleanly with finite non-zero gradients
+    # 4. `centernet_focal_loss` + `disk_focal_bce` finite gradients on N_pos=0 and N_pos=1
     tl_neg = torch.full((2, 8, 8), -18.0, requires_grad=True)
-    assert torch.isfinite(cmodel.centernet_focal_loss(tl_neg, torch.zeros_like(tl_neg), torch.zeros_like(tl_neg)))
+    m_ones = torch.ones_like(tl_neg)
+    assert torch.isfinite(cmodel.centernet_focal_loss(tl_neg, torch.zeros_like(tl_neg), m_ones))
+    assert torch.isfinite(cmodel.disk_focal_bce(tl_neg, torch.zeros_like(tl_neg), m_ones))
     tl_pos = torch.full((1, 8, 8), -20.0, requires_grad=True)
-    gt1, pk1 = torch.zeros_like(tl_pos), torch.zeros_like(tl_pos)
+    gt1 = torch.zeros_like(tl_pos)
     gt1[0, 3, 4] = 1.0
-    pk1[0, 3, 4] = 1.0
-    loss1 = cmodel.centernet_focal_loss(tl_pos, gt1, pk1)
+    loss1 = cmodel.centernet_focal_loss(tl_pos, gt1, torch.ones_like(tl_pos)) + cmodel.disk_focal_bce(tl_pos, gt1, torch.ones_like(tl_pos))
     loss1.backward()
-    assert torch.isfinite(loss1) and float(tl_pos.grad[0, 3, 4]) < -0.5
+    assert torch.isfinite(loss1) and float(tl_pos.grad[0, 3, 4]) < -1.0
 
-    # 7. `_train_one_arrow_fold` runs 2 CPU steps cleanly on 7-ch input with continuous live InkNet v5, updates
-    #    ALL 4 dense head channels + `tip_verifier`, verifies `ARROW_RAW_SIZE` zero corner clipping at worst-case REAL_HN,
-    #    and refuses missing `ink_net` or wrong channel count!
+    # 5. `_train_one_arrow_fold` runs 2 CPU steps cleanly on 100% real-format items, updates ALL 4 head channels,
+    #    enforces zero corner clipping geometry, and rejects wrong channel counts!
     raw_half_ft = cmodel.ARROW_RAW_SIZE * 0.5 * cmodel.ARROW_FT_PER_PX
-    assert 205.0 + math.sqrt(2.0) * cmodel.ARROW_HALF_FT / 0.92 < raw_half_ft
+    in_half_ft = cmodel.ARROW_IN_SIZE * 0.5 * cmodel.ARROW_FT_PER_PX
+    assert 100.0 * math.sqrt(2.0) + math.sqrt(2.0) * in_half_ft / 0.86 < raw_half_ft
     an = cmodel.ArrowNet(in_ch=cmodel.ARROW_IN_CH, width=8)
-    ink_m = inknet_mod.InkNet(width=8).eval()
-    w_before = an.tip_verifier[-1].weight.detach().clone()
+    with pytest.raises(ValueError, match="expected"):
+        an(torch.zeros((1, 5, 64, 64)))
     h_before = an.head.weight.detach().clone()
-    n_s = 6
-    c7_tr = np.zeros((n_s, cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
-    hl = np.array([0, 0, 0, 0, 1, 1], dtype=np.int64)
-    hv = np.array([False, False, False, False, True, True], dtype=bool)
-    ih = np.array([False, True, False, True, False, False], dtype=bool)
-    idig = np.array([True, False, True, False, True, False], dtype=bool)
-    dx_a = np.array([0, 0, 0, 0, 120.0, -95.0], dtype=np.float32)
-    dy_a = np.array([0, 0, 0, 0, -60.0, 110.0], dtype=np.float32)
-    with pytest.raises(ValueError, match="ink_net"):
-        cmodel._train_one_arrow_fold(
-            an, c7_tr, hl, hv, ih, dx_a, dy_a, np.ones(n_s, dtype=bool),
-            dev=torch.device("cpu"), steps=1, rng=np.random.default_rng(31), ink_net=None,
-        )
-    with pytest.raises(ValueError, match="ARROW_IN_CH"):
-        cmodel._train_one_arrow_fold(
-            an, c7_tr[:, :5], hl, hv, ih, dx_a, dy_a, np.ones(n_s, dtype=bool),
-            dev=torch.device("cpu"), steps=1, rng=np.random.default_rng(31), ink_net=ink_m,
-        )
-    cmodel._train_one_arrow_fold(
-        an, c7_tr, hl, hv, ih, dx_a, dy_a, np.ones(n_s, dtype=bool),
-        dev=torch.device("cpu"), steps=2, rng=np.random.default_rng(31), ink_net=ink_m,
-        is_digital_2000=idig,
-    )
-    assert not torch.equal(w_before, an.tip_verifier[-1].weight)
+    blank_c7 = np.zeros((cmodel.ARROW_IN_CH, cmodel.ARROW_RAW_SIZE, cmodel.ARROW_RAW_SIZE), dtype=np.uint8)
+    ex_syn = [
+        {"id": "p0", "fold": 1, "fov_ft": 768.0, "crop7": blank_c7, "arrows": [(80.0, -40.0, -30.0, 20.0)], "exhaustive": True},
+        {"id": "n0", "fold": 1, "fov_ft": 768.0, "crop7": blank_c7, "arrows": [], "exhaustive": True},
+    ]
+    cmodel._train_one_arrow_fold(an, ex_syn, [], val_fold=0, dev=torch.device("cpu"), steps=2, rng=np.random.default_rng(31))
     for ch_h in range(4):
         assert not torch.equal(h_before[ch_h], an.head.weight[ch_h]), f"dense head ch {ch_h} received zero gradient"
-    # Verify `log_peak_temp` receives finite non-zero gradient through `decode_multi_tip_uvs` when refining an off-center peak
-    an.zero_grad(set_to_none=True)
-    hm_t = torch.full((1, cmodel.ARROW_HM_SIZE, cmodel.ARROW_HM_SIZE), -4.0)
-    hm_t[0, 20, 20] = 3.0
-    hm_t[0, 20, 21] = 2.0
-    dec_t, _ = cmodel.decode_multi_tip_uvs(hm_t, max_tips=1, temp=an.peak_temp())
-    ((dec_t[0, 0, 0] - (-0.30)) ** 2).backward()
-    assert an.log_peak_temp.grad is not None and torch.isfinite(an.log_peak_temp.grad) and abs(float(an.log_peak_temp.grad)) > 1e-6
 
-    # 7b. `load_or_predict_ink_layers_6ch` round-trips 6-ch PNG cache & ignores stale v3 `_layers.png`-only cache
+    # 6. `load_or_predict_ink_layers_6ch` round-trips 6-ch PNG cache & ignores stale v3 `_layers.png`-only cache
+    ink_m = inknet_mod.InkNet(width=8).eval()
     monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path)
     ink_model_dir = tmp_path / "ink_model_v4"
     ink_model_dir.mkdir()

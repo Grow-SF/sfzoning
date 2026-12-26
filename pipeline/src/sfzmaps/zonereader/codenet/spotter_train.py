@@ -21,16 +21,16 @@ import torch.nn.functional as F
 from sfzmaps import gpu
 from sfzmaps.find import device as find_device
 from sfzmaps.zonereader import grid, paths, runs
-from sfzmaps.zonereader.codenet import data as data_mod, glyphbank, inknet as inknet_mod
+from sfzmaps.zonereader.codenet import data as data_mod, glyphbank
 from sfzmaps.zonereader.codenet.arrow import (
     ARROW_ARCH,
     ARROW_IN_CH,
     ARROW_WIDTH,
     DEFAULT_ARROW_STEPS,
     ArrowNet,
-    _build_arrow_dataset_7ch,
-    _infer_arrow_tta4,
     _train_one_arrow_fold,
+    eval_oof_arrow_fold,
+    load_arrow_training_items,
 )
 from sfzmaps.zonereader.codenet.calibration import (
     DEFAULT_CALIBRATION,
@@ -1070,9 +1070,9 @@ def train_spotter(
     seed: int = DEFAULT_SEED,
     keep_existing_arrow: bool = False,
 ) -> dict:
-    """Train all 4 strictly held-out Spatial K-D Tree unified `ZoneSpotter v3` (+ `ArrowNet v5`) models
-    strictly on human-audited boxes (`ocr_training_boxes.csv`), with inner-validation early stopping and
-    nested OOF calibration."""
+    """Train all 4 strictly held-out Spatial K-D Tree unified `ZoneSpotter v3` (+ sheet-wide `ArrowNet v6`) models
+    strictly on human-audited boxes (`ocr_training_boxes.csv`) and exhaustive real arrow crops (`arrow_crops.csv`),
+    with inner-validation early stopping and nested OOF calibration."""
     dev = torch.device(device or find_device.default_device())
     meta, crops = data_mod.load_or_build_human_dataset(inputs_dir=inputs_dir)
     if meta.empty:
@@ -1108,10 +1108,6 @@ def train_spotter(
     ba_arr = meta["box_angle_deg"].to_numpy(dtype=np.float32) if "box_angle_deg" in meta.columns else np.full(len(meta), np.nan, dtype=np.float32)
     wx_arr = meta["wx"].to_numpy(dtype=np.float64)
     wy_arr = meta["wy"].to_numpy(dtype=np.float64)
-    has_leader = meta["has_leader"].to_numpy(dtype=np.int64)
-    dx_arr = meta["dx_ft"].to_numpy(dtype=np.float32)
-    dy_arr = meta["dy_ft"].to_numpy(dtype=np.float32)
-    has_vec = (has_leader == 1) & np.isfinite(dx_arr) & np.isfinite(dy_arr)
     encoded = [encode_text(c) if ic == 1 else [] for ic, c in zip(is_code, ctc_arr)]
 
     full_bank = glyphbank.GlyphBank.from_dataset(meta, crops)
@@ -1128,14 +1124,9 @@ def train_spotter(
     oof_list: list[dict] = []
     summary: dict[str, dict] = {}
     arrow_in_ch = ARROW_IN_CH
-    keep_ldr_idx = np.flatnonzero((has_leader == 1) | ((has_leader == 0) & (is_code != 0)))
-    ldr_pos_of = {int(gi): loc for loc, gi in enumerate(keep_ldr_idx)}
 
     with gpu.gpu_turn(exclusive=True, device=dev):
-        ink_net = inknet_mod.load_inknet(device=dev)
-        meta_ldr = meta.iloc[keep_ldr_idx].reset_index(drop=True)
-        crops7_arrow = _build_arrow_dataset_7ch(meta_ldr, dev)
-        is_dig2000_ldr = (meta_ldr["series"].astype(str).to_numpy() == paths.SERIES_2000) if len(meta_ldr) else np.empty(0, dtype=bool)
+        ex_arrow_items, leg_pos_arrows, pi_map_ldr = load_arrow_training_items(inputs_dir=inputs_dir, meta=meta, dev=dev)
         base_state = (
             pretrain_synth_spotter(
                 dev, steps=pretrain_steps, seed=seed,
@@ -1510,16 +1501,13 @@ def train_spotter(
             sib_map_s1 = _build_sib_map(tr_pos_boxed, wx_arr, wy_arr, bw_arr, bh_arr, ba_arr, encoded, wt_aud)
             net, ema = _train_one_stage(fname, steps, seed + fi * 131, tr_pos_boxed, tr_neg, inner_val_idx, sib_map_s1)
 
-            # Train (or reuse) unified per-tip 7-ch ArrowNet v5 on single-warp cached InkNet v5 features
+            # Train (or reuse) unconditioned sheet-wide 7-ch ArrowNet v6 on 100% REAL crops (`arrow_crops.csv` + legacy pos)
             arrow = ArrowNet(in_ch=arrow_in_ch, width=ARROW_WIDTH).to(dev)
             if fname in existing_arrows:
                 arrow.load_state_dict(existing_arrows[fname])
             else:
                 _train_one_arrow_fold(
-                    arrow, crops7_arrow, has_leader[keep_ldr_idx], has_vec[keep_ldr_idx],
-                    is_height[keep_ldr_idx], dx_arr[keep_ldr_idx], dy_arr[keep_ldr_idx],
-                    is_train[keep_ldr_idx], dev=dev, steps=arrow_steps, rng=rng, ink_net=ink_net,
-                    is_digital_2000=is_dig2000_ldr,
+                    arrow, ex_arrow_items, leg_pos_arrows, fi, dev=dev, steps=arrow_steps, rng=rng,
                 )
 
             # --- Strictly held-out outer-fold OOF evaluation & exact per-threshold calibration collection ---
@@ -1713,13 +1701,15 @@ def train_spotter(
                                 if has_b:
                                     boxed_hits_v.append(hit_v); boxed_hits_g.append(hit_g)
 
-                # ArrowNet v5 OOF logits using exact 4-way TTA (`0/90/180/270 deg`) on real codes (`is_code != 0`)!
-                l_idx = val_idx[(has_leader[val_idx] == 1) | ((has_leader[val_idx] == 0) & (is_code[val_idx] != 0))]
-                if len(l_idx):
-                    l_loc = np.array([ldr_pos_of[int(gi)] for gi in l_idx], dtype=np.int64)
-                    fz_a, _, _ = _infer_arrow_tta4(arrow, crops7_arrow[l_loc], dev)
-                    oof["ldr_z"].extend(fz_a[:, 0].tolist())
-                    oof["ldr_y"].extend(has_leader[l_idx].astype(float).tolist())
+                # ArrowNet v6 OOF candidate-peak `z_union` on strictly held-out exhaustive crops!
+                val_ex_f = [it for it in ex_arrow_items if int(it["fold"]) == fi]
+                fz_a, fy_a, _, _, fcnt_a = eval_oof_arrow_fold(arrow, val_ex_f, dev)
+                oof["ldr_z"].extend(fz_a.tolist())
+                oof["ldr_y"].extend(fy_a.tolist())
+                oof["ldr_gt_total"] = fcnt_a["gt_total"]
+                oof["ldr_gt_matched"] = fcnt_a["gt_matched"]
+                oof["ldr_neg_codes"] = fcnt_a["neg_codes"]
+                oof["ldr_neg_cand"] = fcnt_a["neg_cand"]
 
             for k in ("det_z", "code_z", "det_llr", "det_lltok", "det_y", "ldr_z", "ldr_y"):
                 oof[k] = np.asarray(oof[k], dtype=np.float64)
@@ -1772,8 +1762,6 @@ def train_spotter(
             summary[fname] = m_dict
             print(f"ZoneSpotter v3 [{fname}]: {m_dict}", flush=True)
 
-    unb = meta["source"].isin(["human_leaders", "human_leaders_none"]) & (is_code != 0)
-    pi_map_ldr = float((meta.loc[unb, "has_leader"] == 1).mean()) if int(unb.sum()) >= 20 else 0.0571
     cals, cal_diag = fit_nested_spotter_calibration(oof_list, pi_map_leader=pi_map_ldr)
     for fi, fname in enumerate(paths.OCR_FOLDS):
         ckpts[fi]["calibration"] = cals[fi]

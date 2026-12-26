@@ -166,6 +166,25 @@ def _fit_code_cal_on_oof_folds(folds_list: list[dict], thr: float | None, tau_se
     return _fit_spotter_code_cal(det_z[sel], code_z[sel], det_llr[sel], det_lltok[sel], det_lpseq[sel], det_y[sel], sw)
 
 
+def _conditional_arrow_prior(
+    pi_map: float,
+    gt_matched: int,
+    gt_total: int,
+    neg_cand: int,
+    neg_codes: int,
+) -> float:
+    """Exact conditional Bayes prior `P(TP | candidate peak assigned)` from map prevalence `pi_map`,
+    eliminating `-10.0` non-peak outlier distortion in Platt scaling."""
+    pi_c = float(np.clip(pi_map, 1e-4, 1.0 - 1e-4))
+    if gt_total <= 0 or neg_codes <= 0 or gt_matched <= 0 or neg_cand <= 0:
+        return pi_c
+    rec_c = float(gt_matched) / float(gt_total)
+    fpr_c = float(neg_cand) / float(neg_codes)
+    num = pi_c * rec_c
+    den = num + (1.0 - pi_c) * fpr_c
+    return float(np.clip(num / max(den, 1e-9), 1e-4, 1.0 - 1e-4))
+
+
 def _fit_binary_platt(z: np.ndarray, y: np.ndarray, pi_map: float) -> tuple[float, float]:
     """Fit exact 2-parameter `(tau_ldr, b_ldr)` Platt scaling on held-out OOF logits weighted to map prior `pi_map`."""
     pi_c = float(np.clip(pi_map, 1e-4, 1.0 - 1e-4))
@@ -237,11 +256,21 @@ def fit_nested_spotter_calibration(oof_by_fold: list[dict], pi_map_leader: float
         seq_ti = [ti for o in others for ti in o["seq_ti"]]
         ldr_z = np.concatenate([o["ldr_z"] for o in others]) if others else np.empty(0)
         ldr_y = np.concatenate([o["ldr_y"] for o in others]) if others else np.empty(0)
+        if others and all("ldr_gt_total" in o for o in others):
+            pi_ldr_eff = _conditional_arrow_prior(
+                pi_map,
+                sum(int(o["ldr_gt_matched"]) for o in others),
+                sum(int(o["ldr_gt_total"]) for o in others),
+                sum(int(o["ldr_neg_cand"]) for o in others),
+                sum(int(o["ldr_neg_codes"]) for o in others),
+            )
+        else:
+            pi_ldr_eff = pi_map
 
         tau_seq = _fit_seq_temperature_sparse(seq_ll, seq_ti)
         use_tk = best_thr if (thr_data_keys and best_thr in thr_data_keys) else None
         w_det, w_code, w_llr, w_lltok, w_pseq, b_code = _fit_code_cal_on_oof_folds(others, use_tk, tau_seq=tau_seq)
-        tau_ldr, b_ldr = _fit_binary_platt(ldr_z, ldr_y, pi_map=pi_map)
+        tau_ldr, b_ldr = _fit_binary_platt(ldr_z, ldr_y, pi_map=pi_ldr_eff)
         cals.append({
             "prob_thr": round(best_thr, 3),
             "tau_seq": round(tau_seq, 4),

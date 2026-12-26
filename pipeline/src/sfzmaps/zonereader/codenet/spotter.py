@@ -1,4 +1,4 @@
-"""Unified End-to-End Inference (`ZoneSpotter v3` + `ArrowNet v5`) over `InkNet v5` — ZERO LLM!
+"""Unified End-to-End Inference (`ZoneSpotter v3` + `ArrowNet v6`) over `InkNet v5` — ZERO LLM!
 
 Reads held-out 4-fold checkpoints from `data/zonereader/codenet/` and writes both
 `prints/prints.parquet` and `codenet/scores.npz` atomically in one pass (`spot_series`).
@@ -25,14 +25,11 @@ from sfzmaps.zonereader.codenet import inknet as inknet_mod
 from sfzmaps.zonereader.codenet.arrow import (
     ARROW_ARCH,
     ARROW_IN_CH,
-    ARROW_IN_SIZE,
     ARROW_MAX_TIPS,
     ARROW_WIDTH,
     ArrowNet,
-    _dedupe_shared_arrow_tips,
-    _infer_arrow_tta4,
-    _promote_active_arrow_tips,
-    extract_arrow_crop_7ch,
+    assign_arrows_to_codes,
+    predict_sheet_arrows,
 )
 from sfzmaps.zonereader.codenet.calibration import DEFAULT_CALIBRATION, _sigmoid
 from sfzmaps.zonereader.codenet.infer import (
@@ -395,7 +392,7 @@ def spot_series(
     model_dir: Path | None = None,
     device: str | None = None,
 ) -> dict:
-    """Run ONE unified end-to-end `ZoneSpotter v3` (+ `ArrowNet v5`) pass over `series`, writing BOTH
+    """Run ONE unified end-to-end `ZoneSpotter v3` (+ sheet-wide `ArrowNet v6`) pass over `series`, writing BOTH
     `prints/prints.parquet` AND `codenet/scores.npz` atomically!"""
     from sfzmaps.zonereader import prints as pr_mod
 
@@ -418,16 +415,17 @@ def spot_series(
 
     rows_pr: list[dict] = []
     rows_sc: list[dict] = []
+    sheet_arrows: dict[str, list[dict]] = {}
 
     with gpu.gpu_turn(exclusive=True, device=dev):
         models = load_spotter_models(model_dir, dev)
+        arrow_models = [m[1] for m in models]
+        cals = [m[2] for m in models]
         for sh in sheets:
             ink_u8, crop, tr = inknet_mod.load_ink_and_transform(s, sh)
             fpp_sh = inknet_mod.sheet_ft_per_px(tr, ink_u8.shape)
             layers6_u8 = inknet_mod.load_or_predict_ink_layers_6ch(s, sh, ink_u8, fpp_sh, device=str(dev))
             h_s, w_s = ink_u8.shape
-            text_u8 = np.maximum(layers6_u8[..., 0], layers6_u8[..., 1])
-            zbd_u8 = layers6_u8[..., 2]
             ys_c, xs_c = np.nonzero(crop)
             if not len(xs_c):
                 continue
@@ -449,10 +447,12 @@ def spot_series(
             if W_3 < 32 or H_3 < 32:
                 continue
 
-            print(f"ZoneSpotter v3 [{s}] {sh} ({w_s}x{h_s}): unified 3-ch GN + TTA-4x detection + reading...", flush=True)
+            print(f"ZoneSpotter v3 [{s}] {sh} ({w_s}x{h_s}): unified 3-ch GN + TTA-4x detection + sheet-wide ArrowNet v6...", flush=True)
             t_sh = time.perf_counter()
-            w_3ch = _warp_sheet_3ft(tr, np.stack([ink_u8, text_u8, zbd_u8], axis=-1), minx, maxy, W_3, H_3)
-            w_raw, w_text, w_zbd = w_3ch[..., 0], w_3ch[..., 1], w_3ch[..., 2]
+            w7 = _warp_sheet_3ft(tr, np.concatenate([ink_u8[..., None], layers6_u8], axis=-1), minx, maxy, W_3, H_3)
+            w_raw = w7[..., 0]
+            w_text = np.maximum(w7[..., 1], w7[..., 2])
+            w_zbd = w7[..., 3]
 
             wx_v = minx + (np.arange(W_3, dtype=np.float64) + 0.5) * DETECT_FT_PER_PX
             wy_v = maxy - (np.arange(H_3, dtype=np.float64) + 0.5) * DETECT_FT_PER_PX
@@ -514,39 +514,11 @@ def spot_series(
                 if not any(obb_overlap(st["wx"], st["wy"], st["w_ft"], st["h_ft"], st["angle_deg"], cp["wx"], cp["wy"], cp["w_ft"], cp["h_ft"], cp["angle_deg"])[1] >= 0.25 for cp in canonical_spotted):
                     sheet_spotted.append(st)
 
-            # ArrowNet v5 4-way TTA on kept candidates (`p_not < 0.50`) over single-warp cached InkNet v5 7-ch crops!
+            # Sheet-wide `ArrowNet v6` 4-way TTA ONCE per sheet (assigned to final deduplicated kept code OBBs below!)
             n_sh = len(sheet_spotted)
-            pldr_v = np.zeros(n_sh, dtype=np.float32)
-            aft_v = np.zeros((n_sh, 2), dtype=np.float32)
-            tips_ft_v = np.full((n_sh, ARROW_MAX_TIPS, 2), np.nan, dtype=np.float32)
-            tips_p_v = np.zeros((n_sh, ARROW_MAX_TIPS), dtype=np.float32)
             kept_local = [i for i, d in enumerate(sheet_spotted) if d["p_not"] < labels.NON_CODE_CUTOFF]
             if kept_local:
-                crops7_a = np.stack([
-                    extract_arrow_crop_7ch(
-                        ink_u8, layers6_u8, tr, float(sheet_spotted[i]["wx"]), float(sheet_spotted[i]["wy"]),
-                        out_size=ARROW_IN_SIZE,
-                    )
-                    for i in kept_local
-                ], axis=0)
-                f_local = np.array([sheet_spotted[i]["fold"] for i in kept_local], dtype=np.int64)
-                with torch.no_grad():
-                    for fi in range(len(paths.OCR_FOLDS)):
-                        sub_i = np.flatnonzero(f_local == fi)
-                        if not len(sub_i):
-                            continue
-                        _, arrow_net, cal = models[fi]
-                        tau_ldr = max(float(cal.get("tau_ldr", 1.0)), 1e-3)
-                        b_ldr = float(cal.get("b_ldr", 0.0))
-                        z_b, tips_b, _ = _infer_arrow_tta4(arrow_net, crops7_a[sub_i], dev)
-                        p_b = _sigmoid(z_b / tau_ldr + b_ldr)
-                        for idx_loc, orig_k in enumerate(sub_i):
-                            gi_sh = kept_local[int(orig_k)]
-                            pldr_v[gi_sh] = float(p_b[idx_loc, 0])
-                            aft_v[gi_sh, 0] = float(tips_b[idx_loc, 0, 0])
-                            aft_v[gi_sh, 1] = float(tips_b[idx_loc, 0, 1])
-                            tips_ft_v[gi_sh] = tips_b[idx_loc]
-                            tips_p_v[gi_sh] = p_b[idx_loc]
+                sheet_arrows[sh] = predict_sheet_arrows(arrow_models, w7, minx, maxy, dev)
 
             if sheet_spotted:
                 wxy_sh = np.array([[float(d["wx"]), float(d["wy"])] for d in sheet_spotted], dtype=np.float64)
@@ -572,13 +544,9 @@ def spot_series(
                         "top3_code": list(d["top3_code"]),
                         "top3_prob": list(d["top3_prob"]),
                         "p_not": float(d["p_not"]),
-                        "p_leader": float(pldr_v[i]),
-                        "arrow_ft": [float(aft_v[i, 0]), float(aft_v[i, 1])],
-                        "arrow_tips_ft": tips_ft_v[i].tolist(),
-                        "arrow_tips_p": tips_p_v[i].tolist(),
                     })
             n_k = len(kept_local)
-            print(f"  -> {sh}: {n_sh} spotted ({n_k} kept) in {time.perf_counter()-t_sh:.1f}s", flush=True)
+            print(f"  -> {sh}: {n_sh} spotted ({n_k} kept, {len(sheet_arrows.get(sh, []))} arrow peaks) in {time.perf_counter()-t_sh:.1f}s", flush=True)
 
     # Atomic write of `prints/prints.parquet` (exact `prints.COLUMNS` schema) AND `codenet/scores.npz` (`allow_pickle=False`!)
     df = pr_mod._frame(pd.DataFrame(rows_pr, columns=pr_mod.COLUMNS))
@@ -588,10 +556,10 @@ def spot_series(
     top3_code = np.array([r["top3_code"] for r in rows_sc], dtype=str).reshape(N, 3) if N else np.empty((0, 3), dtype="<U1")
     top3_prob = np.array([r["top3_prob"] for r in rows_sc], dtype=np.float32).reshape(N, 3) if N else np.empty((0, 3), dtype=np.float32)
     p_not_raw = np.array([r["p_not"] for r in rows_sc], dtype=np.float32) if N else np.empty(0, dtype=np.float32)
-    p_ldr = np.array([r["p_leader"] for r in rows_sc], dtype=np.float32) if N else np.empty(0, dtype=np.float32)
-    arrow_ft = np.array([r["arrow_ft"] for r in rows_sc], dtype=np.float32).reshape(N, 2) if N else np.empty((0, 2), dtype=np.float32)
-    arrow_tips_ft = np.array([r["arrow_tips_ft"] for r in rows_sc], dtype=np.float32).reshape(N, ARROW_MAX_TIPS, 2) if N else np.empty((0, ARROW_MAX_TIPS, 2), dtype=np.float32)
-    arrow_tips_p = np.array([r["arrow_tips_p"] for r in rows_sc], dtype=np.float32).reshape(N, ARROW_MAX_TIPS) if N else np.empty((0, ARROW_MAX_TIPS), dtype=np.float32)
+    p_ldr = np.zeros(N, dtype=np.float32)
+    arrow_ft = np.zeros((N, 2), dtype=np.float32)
+    arrow_tips_ft = np.full((N, ARROW_MAX_TIPS, 2), np.nan, dtype=np.float32)
+    arrow_tips_p = np.zeros((N, ARROW_MAX_TIPS), dtype=np.float32)
 
     p_not = deduplicate_scores(
         df[["x", "y"]].to_numpy(dtype=np.float64) if N else np.empty((0, 2), dtype=np.float64),
@@ -601,18 +569,27 @@ def spot_series(
         box_angle_deg=df["box_angle_deg"].to_numpy(dtype=np.float32) if N else None,
         sheets=df["sheet"].astype(str).to_numpy() if N else None,
     )
+    keep_m = labels.keep_print_mask(df, {"p_not": p_not, "top_code": top_code}, s) if N else np.zeros(0, dtype=bool)
     if N:
-        # Enforce sheet-level one-owner-per-tip dedupe strictly AFTER on-sheet filter, NMS dedupe, and canon_for_series!
-        keep_m = labels.keep_print_mask(df, {"p_not": p_not, "top_code": top_code}, s)
+        # Assign sheet-wide arrows strictly to final kept, deduplicated `ZoneSpotter` code OBBs (exact tail-to-code invariant!)
         wx_all = df["x"].to_numpy(dtype=np.float64)
         wy_all = df["y"].to_numpy(dtype=np.float64)
+        bw_all = df["box_w_ft"].to_numpy(dtype=np.float64)
+        bh_all = df["box_h_ft"].to_numpy(dtype=np.float64)
+        ba_all = df["box_angle_deg"].to_numpy(dtype=np.float64)
         sh_all = df["sheet"].astype(str).to_numpy()
         for sh_u in pd.unique(sh_all):
+            arrs_s = sheet_arrows.get(str(sh_u), [])
+            if not arrs_s:
+                continue
             idx_s = np.flatnonzero(sh_all == sh_u)
-            arrow_tips_p[idx_s] = _dedupe_shared_arrow_tips(wx_all[idx_s], wy_all[idx_s], arrow_tips_p[idx_s], arrow_tips_ft[idx_s], keep=keep_m[idx_s])
-            arrow_tips_p[idx_s], arrow_tips_ft[idx_s] = _promote_active_arrow_tips(arrow_tips_p[idx_s], arrow_tips_ft[idx_s], labels.LEADER_PROB_MIN)
-            p_ldr[idx_s] = arrow_tips_p[idx_s, 0]
-            arrow_ft[idx_s] = arrow_tips_ft[idx_s, 0]
+            p_s, a_s, tf_s, tp_s = assign_arrows_to_codes(
+                arrs_s, wx_all[idx_s], wy_all[idx_s], bw_all[idx_s], bh_all[idx_s], ba_all[idx_s], cals, keep=keep_m[idx_s],
+            )
+            p_ldr[idx_s] = p_s
+            arrow_ft[idx_s] = a_s
+            arrow_tips_ft[idx_s] = tf_s
+            arrow_tips_p[idx_s] = tp_s
 
     by_sheet = {sh: int((df["sheet"] == sh).sum()) for sh in sheets}
     pr_dir = paths.zonereader_dir(s) / "prints"
@@ -641,7 +618,7 @@ def spot_series(
     )
     sc_summary = {
         "series": s, "prints": int(N), "era_vocab": len(era_code_vocabulary(s)),
-        "flagged_leaders": int(((p_ldr >= 0.5) & (p_not < labels.NON_CODE_CUTOFF)).sum()),
+        "flagged_leaders": int(((p_ldr >= labels.LEADER_PROB_MIN) & keep_m).sum()),
         "flagged_non_codes": int((p_not >= labels.NON_CODE_CUTOFF).sum()),
         "kept_codes": int((p_not < labels.NON_CODE_CUTOFF).sum()),
         "seconds": round(time.perf_counter() - t0, 1),

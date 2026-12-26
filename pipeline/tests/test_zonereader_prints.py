@@ -525,17 +525,11 @@ def test_glyphbank_harvests_clean_fold_isolated_glyphs_and_composes_strings():
     rng = np.random.default_rng(7)
     im = b_no0.render_line("530-S", target_h=28, style="height", rng=rng)
     assert im is not None and im.shape[0] >= 20 and im.shape[1] >= 40
-    # ArrowNet v5 warps pixel-aligned 7-ch 3.0 ft/px crops (`544 -> 256`, 4 dense 64x64 maps + per-tip verifier)
-    an = arrow.ArrowNet(in_ch=arrow.ARROW_IN_CH).eval()
-    raw7 = torch.zeros((2, arrow.ARROW_IN_CH, arrow.ARROW_RAW_SIZE, arrow.ARROW_RAW_SIZE))
-    z, o = torch.zeros(2), torch.ones(2)
-    xa, _ = arrow.warp_arrow_batch(raw7, z, o, z, z)
-    own_l, tips_uv, traced_src, tl, al, soff = an(xa)
-    assert xa.shape == (2, arrow.ARROW_IN_CH, arrow.ARROW_IN_SIZE, arrow.ARROW_IN_SIZE)
-    assert own_l.shape == (2, arrow.ARROW_MAX_TIPS) and tips_uv.shape == (2, arrow.ARROW_MAX_TIPS, 2)
-    assert traced_src.shape == (2, arrow.ARROW_MAX_TIPS, 2)
-    assert tl.shape == (2, arrow.ARROW_HM_SIZE, arrow.ARROW_HM_SIZE) and al.shape == tl.shape
-    assert soff.shape == (2, 2, arrow.ARROW_HM_SIZE, arrow.ARROW_HM_SIZE)
+    # ArrowNet v6 predicts 4 dense stride-4 maps `[tip_loc, tip_cls, src_dx, src_dy]` over 7-ch 3.0 ft/px tiles
+    an = arrow.ArrowNet(in_ch=arrow.ARROW_IN_CH, width=8).eval()
+    xa = torch.zeros((2, arrow.ARROW_IN_CH, arrow.ARROW_IN_SIZE, arrow.ARROW_IN_SIZE))
+    ya = an.forward_tta4(xa)
+    assert ya.shape == (2, 4, arrow.ARROW_HM_SIZE, arrow.ARROW_HM_SIZE)
 
 
 def test_spot_series_writes_exact_prints_and_scores_contract(tmp_path, monkeypatch):

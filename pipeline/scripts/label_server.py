@@ -131,7 +131,7 @@ def _render_audit_crop_png(cid: str, zoom: float) -> bytes | None:
 
 
 def _get_leader_case(queue: str, cid: str) -> dict | None:
-    if queue not in ("leaders", "arrow_bench"):
+    if queue not in ("leaders", "arrow_bench", "arrow_crops"):
         return None
     cf = QUEUE_DIR / f"cases_{queue}.json"
     if not cf.is_file():
@@ -162,8 +162,8 @@ def _render_leader_crop_png(queue: str, cid: str, zoom: float) -> bytes | None:
     c = _get_leader_case(queue, cid)
     if c is None:
         return None
-    crop_px = 512
-    fov_ft = float(c.get("fov_ft", 640.0)) * zoom
+    crop_px = 640 if queue == "arrow_crops" else 512
+    fov_ft = float(c.get("fov_ft", 960.0 if queue == "arrow_crops" else 640.0)) * zoom
     fpp = fov_ft / crop_px
     wx = float(c["wx"])
     wy = float(c["wy"])
@@ -218,6 +218,10 @@ SCHEMAS = {
         "arrow_benchmark.csv",
         ["id", "series", "sheet", "wx", "wy", "page_x", "page_y", "quarter", "print_idx",
          "code", "stratum", "status", "dx_ft", "dy_ft", "extra_tips", "at"],
+    ),
+    "arrow_crops": (
+        "arrow_crops.csv",
+        ["id", "series", "sheet", "wx", "wy", "fov_ft", "ocr_fold", "status", "arrows_json", "at"],
     ),
     "codes": (
         "code_crops.csv",
@@ -424,6 +428,7 @@ INDEX_HTML = r"""<!doctype html>
   <button class="tab" data-q="codes" onclick="switchQueue('codes')">3. Printed Codes <span id="cnt-codes"></span></button>
   <button class="tab" data-q="ocr_audit" onclick="switchQueue('ocr_audit')">4. OCR Audit & Boxes <span id="cnt-ocr_audit"></span></button>
   <button class="tab" data-q="arrow_bench" onclick="switchQueue('arrow_bench')">5. Arrow Benchmark <span id="cnt-arrow_bench"></span></button>
+  <button class="tab" data-q="arrow_crops" onclick="switchQueue('arrow_crops')">6. Exhaustive Arrows <span id="cnt-arrow_crops"></span></button>
   <div class="pill">Saved immediately to <b>pipeline/inputs/hand-labels-training/</b></div>
 </header>
 <main>
@@ -454,15 +459,21 @@ const AREA_CLASSES = [
 
 const STATE = {
   queue: "areas",
-  cases: { areas: [], leaders: [], codes: [], ocr_audit: [], arrow_bench: [] },
-  answers: { areas: {}, leaders: {}, codes: {}, ocr_audit: {}, arrow_bench: {} },
-  idx: { areas: 0, leaders: 0, codes: 0, ocr_audit: 0, arrow_bench: 0 },
+  cases: { areas: [], leaders: [], codes: [], ocr_audit: [], arrow_bench: [], arrow_crops: [] },
+  answers: { areas: {}, leaders: {}, codes: {}, ocr_audit: {}, arrow_bench: {}, arrow_crops: {} },
+  idx: { areas: 0, leaders: 0, codes: 0, ocr_audit: 0, arrow_bench: 0, arrow_crops: 0 },
   showOverlay: true,
   rotDeg: 0,
   leaderZoom: 1,
   leaderLastId: null,
   multiArrowMode: false,
   multiTips: [],
+  // Tab 6: Exhaustive Arrow Crops state
+  acLoadedId: null,
+  acZoom: 1,
+  acArrows: [],       // [{tx_ft, ty_ft, sx_ft, sy_ft}, ...]
+  acPendingTip: null, // {tx_ft, ty_ft} while waiting for source code tap
+  acDirty: false,
   // Tab 4: OCR Training Data Audit & Oriented Bounding-Box Editor state
   auditFilter: { view: "suspects", series: "all", source: "all", search: "" },
   auditBox: null,       // { cx, cy, w, h, angleDeg } in 512x512 crop pixel coordinates
@@ -510,7 +521,7 @@ async function init() {
   const data = await res.json();
   STATE.cases = data.cases;
   STATE.answers = data.answers;
-  for (const q of ["areas", "leaders", "codes", "ocr_audit", "arrow_bench"]) {
+  for (const q of ["areas", "leaders", "codes", "ocr_audit", "arrow_bench", "arrow_crops"]) {
     const first = (STATE.cases[q] || []).findIndex(c => !(STATE.answers[q] || {})[c.id]);
     STATE.idx[q] = first >= 0 ? first : 0;
   }
@@ -518,12 +529,13 @@ async function init() {
   const params = new URLSearchParams(window.location.search);
   const startTab = params.get("tab");
   const startId = params.get("id");
-  const q0 = (startTab && ["areas", "leaders", "codes", "ocr_audit", "arrow_bench"].includes(startTab)) ? startTab : STATE.queue;
+  const allTabs = ["areas", "leaders", "codes", "ocr_audit", "arrow_bench", "arrow_crops"];
+  const q0 = (startTab && allTabs.includes(startTab)) ? startTab : STATE.queue;
   if (startId) {
     const k = (STATE.cases[q0] || []).findIndex(c => c.id === startId);
     if (k >= 0) STATE.idx[q0] = k;
   }
-  if (startTab && ["areas", "leaders", "codes", "ocr_audit", "arrow_bench"].includes(startTab)) {
+  if (startTab && allTabs.includes(startTab)) {
     switchQueue(startTab);
   } else {
     render();
@@ -531,7 +543,7 @@ async function init() {
 }
 
 function updateHeaderCounts() {
-  for (const q of ["areas", "leaders", "codes", "ocr_audit", "arrow_bench"]) {
+  for (const q of ["areas", "leaders", "codes", "ocr_audit", "arrow_bench", "arrow_crops"]) {
     const done = Object.keys(STATE.answers[q] || {}).length;
     const tot = (STATE.cases[q] || []).length;
     const el = document.getElementById("cnt-" + q);
@@ -656,6 +668,7 @@ function render() {
 
   if (q === "areas") renderAreas(el, c, cur);
   else if (q === "leaders" || q === "arrow_bench") renderLeader(el, c, cur, q);
+  else if (q === "arrow_crops") renderArrowCrop(el, c, cur);
   else renderCode(el, c, cur);
 }
 
@@ -1403,6 +1416,220 @@ async function pickLeaderStatus(status) {
 }
 
 // =========================================================================
+// TAB 6: EXHAUSTIVE ARROW CROPS (2-tap Tip -> Source for EVERY arrow in box)
+// =========================================================================
+function _parseArrowCropSaved(cur) {
+  if (!cur || cur.status !== "ok" || !cur.arrows_json) return [];
+  try {
+    const arr = JSON.parse(cur.arrows_json);
+    if (!Array.isArray(arr)) return [];
+    return arr.filter(a => Number.isFinite(+a.tx_ft) && Number.isFinite(+a.ty_ft) && Number.isFinite(+a.sx_ft) && Number.isFinite(+a.sy_ft))
+      .map(a => ({ tx_ft: +a.tx_ft, ty_ft: +a.ty_ft, sx_ft: +a.sx_ft, sy_ft: +a.sy_ft }));
+  } catch (e) { return []; }
+}
+
+function setArrowCropZoom(z) {
+  STATE.acZoom = z;
+  render();
+}
+
+function toggleArrowCropZoom() {
+  STATE.acZoom = STATE.acZoom === 1 ? 1.6 : 1;
+  render();
+}
+
+function undoArrowCrop() {
+  if (STATE.acPendingTip) {
+    STATE.acPendingTip = null;
+  } else if (STATE.acArrows.length) {
+    STATE.acArrows.pop();
+    STATE.acDirty = true;
+  }
+  render();
+}
+
+function deleteArrowCropItem(idx) {
+  if (idx >= 0 && idx < STATE.acArrows.length) {
+    STATE.acArrows.splice(idx, 1);
+    STATE.acDirty = true;
+    render();
+  }
+}
+
+function clearArrowCrop() {
+  STATE.acPendingTip = null;
+  STATE.acArrows = [];
+  STATE.acDirty = true;
+  render();
+}
+
+function clickArrowCrop(ev) {
+  const c = (STATE.cases.arrow_crops || [])[STATE.idx.arrow_crops];
+  if (!c) return;
+  const baseFov = parseFloat(c.fov_ft || 960.0);
+  const labelBox = parseFloat(c.label_box_ft || 768.0);
+  const fov = baseFov * (STATE.acZoom || 1);
+  const imgEl = document.getElementById("ac-img") || document.getElementById("ac-box");
+  const rect = imgEl.getBoundingClientRect();
+  const x = Math.max(0, Math.min(640.0, ((ev.clientX - rect.left) / rect.width) * 640.0));
+  const y = Math.max(0, Math.min(640.0, ((ev.clientY - rect.top) / rect.height) * 640.0));
+  const dx = ((x - 320.0) / 640.0) * fov;
+  const dy = ((320.0 - y) / 640.0) * fov;
+  if (!STATE.acPendingTip) {
+    const halfB = 0.5 * labelBox;
+    if (Math.abs(dx) > halfB || Math.abs(dy) > halfB) {
+      flash("Tap TIP inside the dashed green box!");
+      return;
+    }
+    STATE.acPendingTip = { tx_ft: +dx.toFixed(1), ty_ft: +dy.toFixed(1) };
+    render();
+  } else {
+    STATE.acArrows.push({
+      tx_ft: STATE.acPendingTip.tx_ft,
+      ty_ft: STATE.acPendingTip.ty_ft,
+      sx_ft: +dx.toFixed(1),
+      sy_ft: +dy.toFixed(1),
+    });
+    STATE.acPendingTip = null;
+    STATE.acDirty = true;
+    render();
+  }
+}
+
+async function saveArrowCrop(status) {
+  const startIdx = STATE.idx.arrow_crops;
+  const c = (STATE.cases.arrow_crops || [])[startIdx];
+  if (!c) return;
+  if (status === "ok" && STATE.acPendingTip) {
+    flash("Finish tapping the owning CODE (or press Undo) first!");
+    return;
+  }
+  const arrows = status === "ok" ? STATE.acArrows : [];
+  const payload = {
+    id: c.id,
+    series: c.series,
+    sheet: c.sheet,
+    wx: c.wx,
+    wy: c.wy,
+    fov_ft: c.label_box_ft || 768.0,
+    ocr_fold: c.ocr_fold,
+    status,
+    arrows_json: JSON.stringify(arrows),
+  };
+  await saveRow("arrow_crops", payload, status === "ok" ? `Saved ${arrows.length} arrow${arrows.length === 1 ? "" : "s"}` : status.toUpperCase());
+  if (STATE.acLoadedId === c.id) {
+    if (status !== "ok") STATE.acArrows = [];
+    STATE.acDirty = false;
+    STATE.acPendingTip = null;
+  }
+  if (STATE.queue === "arrow_crops" && STATE.idx.arrow_crops === startIdx) {
+    advanceAfterSave();
+  }
+}
+
+function renderArrowCrop(el, c, cur) {
+  if (STATE.acLoadedId !== c.id) {
+    STATE.acLoadedId = c.id;
+    STATE.acZoom = 1;
+    STATE.acArrows = _parseArrowCropSaved(cur);
+    STATE.acPendingTip = null;
+    STATE.acDirty = false;
+  }
+  const baseFov = parseFloat(c.fov_ft || 960.0);
+  const labelBox = parseFloat(c.label_box_ft || 768.0);
+  const z = STATE.acZoom || 1;
+  const fov = baseFov * z;
+  const imgSrc = z === 1 ? `/img/${c.img}` : `/api/leader_crop/arrow_crops/${c.id}?zoom=${z}`;
+  const toPxX = ft => 320.0 + (ft / fov) * 640.0;
+  const toPxY = ft => 320.0 - (ft / fov) * 640.0;
+
+  // Dashed emerald frame marking exact 768x768 ft labeled tile
+  const bHalfPx = (0.5 * labelBox / fov) * 640.0;
+  const bx0 = 320.0 - bHalfPx, by0 = 320.0 - bHalfPx, bSize = 2.0 * bHalfPx;
+  let svgInner = `
+    <defs>
+      <marker id="ac-head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#ef4444"/>
+      </marker>
+    </defs>`;
+  if (STATE.showOverlay) {
+    svgInner += `
+      <rect x="${bx0.toFixed(1)}" y="${by0.toFixed(1)}" width="${bSize.toFixed(1)}" height="${bSize.toFixed(1)}"
+            fill="none" stroke="#22c55e" stroke-width="2.5" stroke-dasharray="10,6"/>
+      <text x="${(bx0 + 6).toFixed(1)}" y="${(by0 + 16).toFixed(1)}" fill="#16a34a" font-size="13" font-weight="bold"
+            style="paint-order:stroke;stroke:#ffffff;stroke-width:3px">LABEL ALL TIPS INSIDE GREEN BOX (${Math.round(labelBox)}ft)</text>`;
+  }
+  STATE.acArrows.forEach((a, idx) => {
+    const tx = toPxX(a.tx_ft), ty = toPxY(a.ty_ft);
+    const sx = toPxX(a.sx_ft), sy = toPxY(a.sy_ft);
+    svgInner += `
+      <line x1="${sx.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}"
+            stroke="#f97316" stroke-width="3.2" marker-end="url(#ac-head)"/>
+      <circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="6" fill="#3b82f6" stroke="#fff" stroke-width="1.5"/>
+      <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="6.5" fill="#ef4444" stroke="#fff" stroke-width="1.5"/>
+      <text x="${(tx + 9).toFixed(1)}" y="${(ty + 4).toFixed(1)}" fill="#dc2626" font-size="14" font-weight="bold"
+            style="paint-order:stroke;stroke:#fff;stroke-width:3px">${idx + 1}</text>`;
+  });
+  if (STATE.acPendingTip) {
+    const tx = toPxX(STATE.acPendingTip.tx_ft), ty = toPxY(STATE.acPendingTip.ty_ft);
+    svgInner += `
+      <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="10" fill="none" stroke="#ef4444" stroke-width="2.5" stroke-dasharray="4,3"/>
+      <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="5" fill="#ef4444"/>
+      <text x="${(tx + 12).toFixed(1)}" y="${(ty + 4).toFixed(1)}" fill="#ef4444" font-size="13" font-weight="bold"
+            style="paint-order:stroke;stroke:#fff;stroke-width:3px">TIP → tap CODE</text>`;
+  }
+
+  const nArr = STATE.acArrows.length;
+  const savedLabel = cur ? (cur.status === "ok" ? `SAVED (${_parseArrowCropSaved(cur).length} arrows)` : cur.status.toUpperCase()) : "unlabeled";
+  const stepBanner = STATE.acPendingTip
+    ? `<div style="padding:10px 12px;border-radius:8px;background:#7f1d1d;border:1px solid #ef4444;color:#fecaca;font-weight:700;margin-bottom:10px">Step 2 of 2: Now TAP the owning CODE label for this arrow! (Blue dot)</div>`
+    : `<div style="padding:10px 12px;border-radius:8px;background:#1e293b;border:1px solid #334155;color:#e2e8f0;margin-bottom:10px"><b>Tap 1:</b> Arrow <span style="color:#f87171;font-weight:700">TIP</span> (inside green box) &nbsp;→&nbsp; <b>Tap 2:</b> Owning <span style="color:#60a5fa;font-weight:700">CODE</span></div>`;
+  const arrowPills = STATE.acArrows.map((a, idx) => `
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:5px 8px;background:#1e2430;border:1px solid #334155;border-radius:6px;margin-bottom:5px;font-size:12px">
+      <span><b style="color:#f87171">#${idx + 1}</b> tip (${Math.round(a.tx_ft)}, ${Math.round(a.ty_ft)}) ← code (${Math.round(a.sx_ft)}, ${Math.round(a.sy_ft)})</span>
+      <button class="btn" style="padding:2px 8px;font-size:12px" onclick="deleteArrowCropItem(${idx})">×</button>
+    </div>`).join("");
+
+  const saveBtnText = nArr === 0
+    ? `✓ No Arrows — Save & Next (<kbd>Enter</kbd> / <kbd>N</kbd>)`
+    : `✓ Save ${nArr} Arrow${nArr === 1 ? "" : "s"} & Next (<kbd>Enter</kbd>)`;
+
+  el.innerHTML = `
+    <div class="stage">
+      <div class="canvas-box" id="ac-box" style="width:min(640px,100%);aspect-ratio:1/1;height:auto;cursor:crosshair" onclick="clickArrowCrop(event)">
+        <img id="ac-img" src="${imgSrc}" style="width:100%;height:100%;display:block">
+        <svg class="overlay" viewBox="0 0 640 640" style="width:100%;height:100%">${svgInner}</svg>
+      </div>
+      <div class="side">
+        <p class="meta-line">
+          <b>Series:</b> ${c.series} &nbsp;·&nbsp; <b>Fold:</b> f${c.ocr_fold} &nbsp;·&nbsp; <b>ID:</b> <span style="color:#94a3b8">${c.id}</span><br>
+          <b>Status:</b> <span style="color:${cur ? "#4ade80" : "#fbbf24"}">${savedLabel}</span>
+          ${STATE.acDirty ? ` &nbsp;·&nbsp; <span style="color:#fb923c;font-weight:700">● Unsaved edits</span>` : ""}
+        </p>
+        ${stepBanner}
+        <div style="display:flex;gap:6px;margin:0 0 10px;align-items:center;flex-wrap:wrap">
+          <span style="font-size:12px;color:#94a3b8"><kbd>Z</kbd> View:</span>
+          <button class="btn ${z === 1 ? "active-tool" : ""}" onclick="setArrowCropZoom(1)">1× (960ft)</button>
+          <button class="btn ${z > 1 ? "active-tool" : ""}" onclick="setArrowCropZoom(1.6)">1.6× Zoom Out (1536ft)</button>
+        </div>
+        <button class="btn ok" style="width:100%;padding:12px;font-size:15px;font-weight:700;margin-bottom:8px" onclick="saveArrowCrop('ok')">${saveBtnText}</button>
+        <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap">
+          <button class="btn" style="flex:1" onclick="undoArrowCrop()"><kbd>⌫</kbd> Undo</button>
+          <button class="btn" style="flex:1" onclick="clearArrowCrop()">Clear (${nArr})</button>
+          <button class="btn" style="flex:1" onclick="saveArrowCrop('skip')"><kbd>S</kbd> Skip</button>
+        </div>
+        ${nArr ? `<div style="margin-bottom:10px">${arrowPills}</div>` : ""}
+        <div class="status-banner" style="font-size:12px">
+          <b>Exhaustive rule:</b> Label <b>EVERY</b> leader arrow whose <b>tip</b> lands inside the dashed green box.
+          Ignore arrows whose tip is outside the green box (even if their code is inside).
+          For dual arrows from one code, tap <i>Tip 1 → Code</i>, then <i>Tip 2 → same Code</i>.
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// =========================================================================
 // TAB 3: PRINTED CODES
 // =========================================================================
 function renderCode(el, c, cur) {
@@ -2063,6 +2290,17 @@ document.addEventListener("keydown", ev => {
     else if (ev.key === "n" || ev.key === "N") { ev.preventDefault(); pickLeaderStatus("none"); }
     else if (ev.key === "x" || ev.key === "X") { ev.preventDefault(); pickLeaderStatus("not_a_code"); }
     else if (ev.key === "s" || ev.key === "S") { ev.preventDefault(); pickLeaderStatus("skip"); }
+  } else if (STATE.queue === "arrow_crops") {
+    if (ev.key === "Backspace") {
+      ev.preventDefault();
+      if (STATE.acPendingTip || STATE.acArrows.length) { undoArrowCrop(); return; }
+      goPrev(); return;
+    }
+    if (ev.key === "Escape" && STATE.acPendingTip) { ev.preventDefault(); STATE.acPendingTip = null; render(); return; }
+    if (ev.key === "z" || ev.key === "Z") { ev.preventDefault(); toggleArrowCropZoom(); }
+    else if (ev.key === "Enter") { ev.preventDefault(); saveArrowCrop("ok"); }
+    else if ((ev.key === "n" || ev.key === "N") && !STATE.acPendingTip && !STATE.acArrows.length) { ev.preventDefault(); saveArrowCrop("ok"); }
+    else if (ev.key === "s" || ev.key === "S") { ev.preventDefault(); saveArrowCrop("skip"); }
   } else if (STATE.queue === "codes") {
     if (ev.key === "Backspace") { ev.preventDefault(); goPrev(); return; }
     if (ev.key === "r" || ev.key === "R") { ev.preventDefault(); rotateCode(90); }
@@ -2133,10 +2371,10 @@ class Handler(BaseHTTPRequestHandler):
             cases = {}
             cf_areas = QUEUE_DIR / "cases_pattern_areas.json"
             cases["areas"] = json.loads(cf_areas.read_text()) if cf_areas.is_file() else []
-            for q in ("leaders", "codes", "ocr_audit", "arrow_bench"):
+            for q in ("leaders", "codes", "ocr_audit", "arrow_bench", "arrow_crops"):
                 cf = QUEUE_DIR / f"cases_{q}.json"
                 cases[q] = json.loads(cf.read_text()) if cf.is_file() else []
-            answers = {q: _load_answers(q) for q in ("areas", "leaders", "codes", "ocr_audit", "arrow_bench")}
+            answers = {q: _load_answers(q) for q in ("areas", "leaders", "codes", "ocr_audit", "arrow_bench", "arrow_crops")}
             self._json({"cases": cases, "answers": answers})
             return
         if p.startswith("/api/area_mask/"):
