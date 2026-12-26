@@ -140,18 +140,16 @@ def test_era_trie_and_marginalize_beam_scores_aliases_and_height_vocab():
     si_nv2, ci_nv2 = _lookup_spelling(z_trie, "NOE VALLEY NCD")
     assert ci_nv1 == ci_nv2
 
-    # Marginalize beam hypotheses: bounded `seq_llr <= 0.0`, alias-invariant `ll_tok <= 0.0`, and sharp OOV separation
+    # Marginalize Trie beam hypotheses: exact logsumexp over printed aliases!
     tok_rh1 = tuple(model.encode_text("RH-1"))
     tok_nv1 = tuple(model.encode_text("24TH-NOE VALLEY"))
     tok_nv2 = tuple(model.encode_text("NOE VALLEY NCD"))
-    tok_oov = tuple(model.encode_text("VALENCIA ST"))
     trie_h = [(-1.0, tok_nv1, si_nv1), (-1.0, tok_nv2, si_nv2), (-4.0, tok_rh1, si_rh1)]
-    free_h = [(-1.0, tok_nv1), (-1.0, tok_nv2)]
-    cs, ps, seq_llr, ll_tok, c_ll = infer.marginalize_and_score_beam(trie_h, free_h, z_trie, tau_seq=1.0, k=3)
-    assert seq_llr <= 1e-6 and seq_llr > -0.1
-    assert -10.0 <= ll_tok <= 0.0
+    cs, ps, ll_tok, seq_llr, c_ll = infer.marginalize_trie_beam(trie_h, z_trie, tau_seq=1.0, k=3, free_ll=-0.1)
+    assert -10.0 <= ll_tok <= 0.0 and -20.0 <= seq_llr <= 0.0
     assert abs(c_ll[ci_nv1] - (-1.0 + math.log(2.0))) < 1e-4  # exact logsumexp of two aliases!
     assert cs[0] == "24TH-NOE VALLEY" and ps[0] > 0.90
+    assert spotter_model.is_isotropic_box(75.0, 78.0) and not spotter_model.is_isotropic_box(220.0, 80.0)
 
     # Every `_STACKED_EXAMPLES` joined string (`HAYES GOUGH NCD`, `CR NC`, `200-400-S`, etc.) MUST be in EraTrie!
     h_trie = infer.build_era_trie("2000-digital-height")
@@ -176,22 +174,19 @@ def test_era_trie_and_marginalize_beam_scores_aliases_and_height_vocab():
                 break
         assert ok_any, f"Stacked example {joined!r} missing from EraTrie!"
 
-    # OOV street name wins unconstrained beam -> large negative `seq_llr`!
-    _, _, llr_oov, _, _ = infer.marginalize_and_score_beam([(-12.0, tok_rh1, si_rh1)], [(-0.2, tok_oov)], z_trie)
-    assert llr_oov < -10.0
-
     assert codes.canon_for_series("24TH-NOE NCD", "2000-digital-zoning") == "24TH-NOE VALLEY"
     assert codes.is_valid_code("128-K", "2000-digital-height")
 
 
-def test_zonespotter_v2_end_to_end_gradients_kv_cache_and_alignment():
-    """Verify core ZoneSpotter v2 invariants:
-      1. End-to-end `_spotter_train_step` yields finite, non-zero gradients in detector + 2D-Attn decoder + `up_head`.
-      2. Exact `0.00 px` alignment of `Conv2d(k=4, s=2, p=1)` and odd-dim `forward_dense`.
-      3. KV-cached `decode_step` matches full `decode_teacher` to `<1e-4` across multiple timesteps.
-      4. Per-box `w_reg` normalization gives giant and tiny boxes equal regression weight."""
+def test_zonespotter_v3_end_to_end_gradients_groupnorm_tta_and_kv_cache():
+    """Verify core ZoneSpotter v3 invariants:
+      1. Zero `BatchNorm2d` modules anywhere in `ZoneSpotter` (100% GroupNorm!).
+      2. End-to-end `_spotter_train_step` yields finite, non-zero gradients in detector + 2D-Attn decoder + `is_code_head`.
+      3. Exact `180°` `(cos 2θ, sin 2θ)` + `(dx, dy)` 4-way TTA equivariance (`forward_dense_tta4`).
+      4. KV-cached `decode_step` matches full `decode_teacher` to `<1e-4` & `decode_beam_trie` returns valid Trie hypotheses."""
     torch.manual_seed(0)
     net = spotter.ZoneSpotter(width=8).train()
+    assert not any(isinstance(m, torch.nn.BatchNorm2d) for m in net.modules())
     gen = synth._SynthSceneGen()
     rng = np.random.default_rng(7)
     tiles = [gen.sample_tile(rng) for _ in range(2)]
@@ -210,18 +205,19 @@ def test_zonespotter_v2_end_to_end_gradients_kv_cache_and_alignment():
             d = dict(pb); d["b"] = bi; pos_b.append(d)
         for nb in t["neg_boxes"][:3]:
             neg_b.append((bi, nb[0], nb[1], nb[2], nb[3], nb[4], nb[5]))
-    assert x.shape == (2, 3, spotter.PATCH_PX, spotter.PATCH_PX)
-    # Per-box `w_reg` sum equals the number of positive boxes in each tile!
+    # Include a real-style `not_a_code` RoI (`tokens=None`) to verify `is_code_head`-only negative path!
+    neg_b.append((0, 64.0, 64.0, 140.0, 60.0, 0.0, None))
+    assert x.shape == (2, spotter_model.SPOTTER_IN_CH, spotter.PATCH_PX, spotter.PATCH_PX)
     for bi, t in enumerate(tiles):
         assert abs(float(t["w_reg"].sum()) - len(t["pos_boxes"])) < 1e-4
 
-    # Zero-initialized ori_head has `(c2, s2) == (0, 0)` — step + auxiliary OOV strips must NOT produce NaNs!
-    aux_np, aux_toks = gen.sample_strip_batch(4, rng, oov_heavy=True)
+    aux_np, aux_toks, aux_ic = gen.sample_strip_batch(4, rng, oov_heavy=True)
+    assert aux_np.shape == (4, spotter_model.ROI_IN_CH, spotter.ROI_H, spotter_model.ROI_W)
     loss, stats = spotter_train._spotter_train_step(
         net, x, tb, ms, tc, ms, toff, tsize, tori, w_reg, pos_b, neg_b, rng,
-        label_smoothing=0.02, aux_strips=(torch.from_numpy(aux_np), aux_toks),
+        label_smoothing=0.02, aux_strips=(torch.from_numpy(aux_np), aux_toks, torch.from_numpy(aux_ic)),
     )
-    assert torch.isfinite(loss)
+    assert torch.isfinite(loss) and "code" in stats
     loss.backward()
     for name, p in net.named_parameters():
         if p.grad is not None:
@@ -229,21 +225,47 @@ def test_zonespotter_v2_end_to_end_gradients_kv_cache_and_alignment():
     assert float(net.geom_head[-1].weight.grad.abs().sum()) > 0.0
     assert float(net.ori_head[-1].weight.grad.abs().sum()) > 0.0
     assert float(net.out_proj.weight.grad.abs().sum()) > 0.0
-    assert float(net.up_head[-1].weight.grad.abs().sum()) > 0.0
+    assert float(net.is_code_head[-1].weight.grad.abs().sum()) > 0.0
 
-    # Odd spatial dimension check on `forward_dense` + `forward_dense_tta4` (exact equivariant TTA!)
+    # Exact 180-deg `(cos 2θ, sin 2θ)` + `(dx, dy)` 4-way TTA equivariance test
+    class _Ideal180Spotter(spotter.ZoneSpotter):
+        def forward_dense(self, x_in: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+            p = torch.nn.functional.avg_pool2d(x_in[:, 0:1], 2, 2)
+            gx = torch.nn.functional.pad(p[:, :, :, 2:] - p[:, :, :, :-2], (1, 1, 0, 0))
+            gy = torch.nn.functional.pad(p[:, :, 2:, :] - p[:, :, :-2, :], (0, 0, 1, 1))
+            nrm = torch.hypot(gx, gy).clamp_min(1e-6)
+            ux, uy = gx / nrm, gy / nrm
+            d = torch.zeros((x_in.shape[0], 8, p.shape[2], p.shape[3]), dtype=x_in.dtype, device=x_in.device)
+            d[:, 2:3] = ux
+            d[:, 3:4] = uy
+            d[:, 6:7] = ux * ux - uy * uy
+            d[:, 7:8] = 2.0 * ux * uy
+            return d, torch.zeros((x_in.shape[0], self.feat_ch, p.shape[2], p.shape[3]))
+
+    ideal_net = _Ideal180Spotter(width=8).eval()
+    yy_i, xx_i = torch.meshgrid(torch.linspace(-1, 1, 64), torch.linspace(-1, 1, 64), indexing="ij")
+    for deg_t in (0.0, 37.0, -90.0, 143.0, -37.0):
+        rad_t = math.radians(deg_t)
+        ramp_img = (xx_i * math.cos(rad_t) + yy_i * math.sin(rad_t)).view(1, 1, 64, 64).expand(1, spotter_model.SPOTTER_IN_CH, 64, 64).contiguous()
+        d_tta_i, _ = ideal_net.forward_dense_tta4(ramp_img)
+        assert abs(float(d_tta_i[0, 2, 16, 16]) - math.cos(rad_t)) < 1e-4
+        assert abs(float(d_tta_i[0, 3, 16, 16]) - math.sin(rad_t)) < 1e-4
+        assert abs(float(d_tta_i[0, 6, 16, 16]) - math.cos(2.0 * rad_t)) < 1e-4
+        assert abs(float(d_tta_i[0, 7, 16, 16]) - math.sin(2.0 * rad_t)) < 1e-4
+
+    # Odd spatial dimension check on `forward_dense` + `forward_dense_tta4`
     net.eval()
     with torch.no_grad():
         d_odd, u_odd = net.forward_dense(torch.zeros(1, 1, 65, 73))
         assert d_odd.shape == (1, 8, 33, 37) and u_odd.shape == (1, net.feat_ch, 33, 37)
-        d_tta, u_tta = net.forward_dense_tta4(torch.zeros(1, 3, 65, 73))
+        d_tta, u_tta = net.forward_dense_tta4(torch.zeros(1, spotter_model.SPOTTER_IN_CH, 65, 73))
         assert d_tta.shape == (1, 8, 33, 37) and u_tta.shape == (1, net.feat_ch, 33, 37)
 
         # KV-cached incremental `decode_step` MUST match full parallel `decode_teacher`!
-        rx = torch.randn(3, 3, spotter.ROI_H, spotter_model.ROI_W)
+        rx = torch.randn(3, spotter_model.ROI_IN_CH, spotter.ROI_H, spotter_model.ROI_W)
         ru = torch.randn(3, net.feat_ch, spotter.ROI_H // 2, spotter_model.ROI_W // 2)
-        mem, up_l = net.encode_rois(rx, ru)
-        assert mem.shape == (3, (spotter.ROI_H // 8) * (spotter_model.ROI_W // 4), net.dm) and up_l.shape == (3,)
+        mem, code_l = net.encode_rois(rx, ru)
+        assert mem.shape == (3, (spotter.ROI_H // 8) * (spotter_model.ROI_W // 4), net.dm) and code_l.shape == (3,)
         tgt_in = torch.tensor([
             [model.ATTN_BOS, 5, 12, 3, 18],
             [model.ATTN_BOS, 1, 2, 3, 4],
@@ -265,6 +287,11 @@ def test_zonespotter_v2_end_to_end_gradients_kv_cache_and_alignment():
         lp0 = torch.log_softmax(logits_full[0], dim=-1)
         expected_ll = float(lp0[0, 5] + lp0[1, 12] + lp0[2, 3] + lp0[3, model.ATTN_EOS])
         assert abs(float(ll_forced[0]) - expected_ll) < 1e-4
+
+        # Single Trie beam search returns valid finished hypotheses
+        trie_z = infer.build_era_trie("2000-digital-zoning")
+        tf = net.decode_beam_trie(mem[:2], trie_z, beam_trie=4)
+        assert len(tf) == 2 and all(len(h) >= 1 for h in tf)
 
 
 def test_extract_proposals_merges_split_cores_and_preserves_parallel_neighbors():
@@ -296,8 +323,8 @@ def test_extract_proposals_merges_split_cores_and_preserves_parallel_neighbors()
 
     # 1. Wide-kerned `RC   4` with TWO split cores voting for the SAME full 240x66 ft box -> MUST merge into 1!
     _paint(80.0, 50.0, 240.0, 66.0, 0.0, core_boxes=[(55.0, 50.0, 18.0, 10.0), (105.0, 50.0, 16.0, 10.0)])
-    # 2. Compact square `P` -> upright 0 deg, orient_conf == 0
-    _paint(210.0, 45.0, 42.0, 42.0, 0.0, is_sq=True)
+    # 2. Vertical rotated code at +37 deg (180-deg unimodal orientation preservation!)
+    _paint(210.0, 45.0, 42.0, 42.0, 37.0, is_sq=False)
     # 3. Two close parallel horizontal codes at y=110 and y=132 -> MUST stay separate (2 proposals)!
     _paint(160.0, 110.0, 180.0, 42.0, 0.0)
     _paint(160.0, 132.0, 180.0, 42.0, 0.0)
@@ -305,9 +332,9 @@ def test_extract_proposals_merges_split_cores_and_preserves_parallel_neighbors()
     props = spotter.extract_proposals(dense, dense_stride=1)
     assert len(props) == 4
     wide = min(props, key=lambda d: (d["cx_px"] - 80.0) ** 2 + (d["cy_px"] - 50.0) ** 2)
-    sq = min(props, key=lambda d: (d["cx_px"] - 210.0) ** 2 + (d["cy_px"] - 45.0) ** 2)
+    diag = min(props, key=lambda d: (d["cx_px"] - 210.0) ** 2 + (d["cy_px"] - 45.0) ** 2)
     assert abs(wide["cx_px"] - 80.0) < 1.5 and 230.0 <= wide["w_ft"] <= 250.0
-    assert sq["angle_deg"] == 0.0 and sq["orient_conf"] == 0.0
+    assert abs(diag["angle_deg"] - 37.0) < 1e-3 and diag["orient_conf"] > 0.99
 
     # Empty-box core blob ("box around nothing") MUST be rejected!
     d_empty = np.full((8, 64, 64), -6.0, dtype=np.float32)
@@ -328,37 +355,35 @@ def test_fit_nested_spotter_calibration_and_inference_pipeline():
         "angle_deg": -9.0, "orient_conf": 0.9, "box_logit": 2.1, "core_logit": 1.9,
         "det_logit": 2.0, "det_score": 0.88,
     }]
-    scored = spotter.recognize_proposals_on_features(net, calibration.DEFAULT_CALIBRATION, u_out, blank, props, "2000-digital-zoning", torch.device("cpu"), raw_3ft=blank)
+    scored = spotter.recognize_proposals_on_features(net, calibration.DEFAULT_CALIBRATION, u_out, blank, props, "2000-digital-zoning", torch.device("cpu"), text_3ft=blank)
     assert len(scored) == 1 and 0.0 <= scored[0]["p_not"] <= 1.0 and len(scored[0]["top3_code"]) == 3
 
-    # Nested OOF calibration fits strictly (prob_thr via inner LOO bal-Brier, w_box, w_core, w_llr, w_lltok, w_pseq, b_det)
+    # Nested OOF calibration fits strictly (prob_thr via inner LOO bal-Brier, w_det, w_code, w_llr, w_lltok, w_pseq, b_code, tau_seq, tau_ldr, b_ldr)
     rng = np.random.default_rng(7)
     oofs = []
     for _ in range(4):
         ll_list = [{0: -0.2, 1: -4.0, 2: -6.0} if i % 2 == 0 else {0: -4.0, 1: -0.2, 2: -6.0} for i in range(12)]
         ti_list = [0 if i % 2 == 0 else 1 for i in range(12)]
-        bz = np.concatenate([rng.normal(2.5, 0.8, 12), rng.normal(-1.5, 0.8, 12)])
-        cz = np.concatenate([rng.normal(2.2, 0.8, 12), rng.normal(-1.2, 0.8, 12)])
-        dl = np.concatenate([rng.normal(-0.3, 0.3, 12), rng.normal(-6.0, 1.5, 12)])
+        dz = np.concatenate([rng.normal(2.5, 0.8, 12), rng.normal(-1.5, 0.8, 12)])
+        cz = np.concatenate([rng.normal(2.2, 0.8, 12), rng.normal(-2.2, 0.8, 12)])
+        dl = np.concatenate([rng.normal(-0.05, 0.04, 12), rng.normal(-3.5, 0.8, 12)])
         dt = np.concatenate([rng.normal(-0.08, 0.04, 12), rng.normal(-1.5, 0.4, 12)])
         dcll = [(-0.2, -4.5, -7.0) for _ in range(12)] + [(-1.8, -2.0, -2.1) for _ in range(12)]
         dy = np.concatenate([np.ones(12), np.zeros(12)])
         # At thr=0.35: all pos survive & negs are clean; at thr=0.50: half pos missed!
-        td_35 = {"box_z": bz, "core_z": cz, "det_llr": dl, "det_lltok": dt, "det_canon_ll": dcll, "det_y": dy, "det_is_prop": np.ones(24, dtype=bool)}
+        td_35 = {"det_z": dz, "code_z": cz, "det_llr": dl, "det_lltok": dt, "det_canon_ll": dcll, "det_y": dy, "det_is_prop": np.ones(24, dtype=bool)}
         ip_50 = np.ones(24, dtype=bool); ip_50[:6] = False
-        td_50 = {"box_z": bz, "core_z": cz, "det_llr": dl, "det_lltok": dt, "det_canon_ll": dcll, "det_y": dy, "det_is_prop": ip_50}
+        td_50 = {"det_z": dz, "code_z": cz, "det_llr": dl, "det_lltok": dt, "det_canon_ll": dcll, "det_y": dy, "det_is_prop": ip_50}
         oofs.append({
             "thr_data": {0.35: td_35, 0.50: td_50},
             "seq_ll": ll_list, "seq_ti": ti_list,
-            "box_z": bz, "core_z": cz, "det_llr": dl, "det_lltok": dt, "det_canon_ll": dcll, "det_y": dy, "det_is_prop": np.ones(24, dtype=bool),
-            "up_z": np.concatenate([rng.normal(2.0, 0.8, 10), rng.normal(-2.0, 0.8, 10)]),
-            "up_y": np.concatenate([np.ones(10), np.zeros(10)]),
-            "ldr_z": np.concatenate([rng.normal(2.0, 0.8, 10), rng.normal(-2.0, 0.8, 10)]),
-            "ldr_y": np.concatenate([np.ones(10), np.zeros(10)]),
+            "det_z": dz, "code_z": cz, "det_llr": dl, "det_lltok": dt, "det_canon_ll": dcll, "det_y": dy, "det_is_prop": np.ones(24, dtype=bool),
+            "ldr_z": np.concatenate([rng.normal(1.2, 1.1, 20), rng.normal(-1.2, 1.1, 20)]),
+            "ldr_y": np.concatenate([np.ones(20), np.zeros(20)]),
         })
     cals, diag = calibration.fit_nested_spotter_calibration(oofs, pi_map_leader=0.057)
     assert len(cals) == 4
-    assert all("w_up" not in c and "w_lltok" in c and "w_pseq" in c and c["w_pseq"] >= 0.0 and c["prob_thr"] == 0.35 and 0.25 <= c["tau_seq"] <= 6.0 and c["b_ldr"] < 0.0 and 0.15 <= c["tau_ldr"] <= 7.0 for c in cals)
+    assert all("tau_up" not in c and c["w_det"] >= 0.0 and c["w_code"] >= 0.0 and c["w_llr"] >= 0.0 and c["w_lltok"] >= 0.0 and c["w_pseq"] >= 0.0 and c["prob_thr"] == 0.35 and 0.25 <= c["tau_seq"] <= 6.0 and c["b_ldr"] < 0.0 and 0.15 <= c["tau_ldr"] <= 7.0 for c in cals)
     # Realistic overlapping logits calibrate weighted mean predicted probability to pi_map
     z_ov = np.concatenate([rng.normal(1.2, 1.1, 100), rng.normal(-1.2, 1.1, 100)])
     y_ov = np.concatenate([np.ones(100), np.zeros(100)])
@@ -378,12 +403,12 @@ def test_fit_nested_spotter_calibration_and_inference_pipeline():
     assert int(tin_cor[0, 4]) == model.ATTN_PAD and (tin_cor[1, 1:] == model.ATTN_PAD).all()
     assert int(tin_cor[0, 1:4].min()) >= 1 and int(tin_cor[0, 1:4].max()) <= len(model.CHARS)
 
-    # `_dim_x_text_rois` MUST be non-in-place and only touch channel 0!
-    rx_orig = torch.ones(8, 3, 16, 32)
+    # `_dim_text_rois` MUST be non-in-place and only touch channel 1 (`text_all`)!
+    rx_orig = torch.ones(8, spotter_model.ROI_IN_CH, 16, 32)
     rx_clone = rx_orig.clone()
-    rx_dim = spotter_train._dim_x_text_rois(rx_orig, prob=1.0)
+    rx_dim = spotter_train._dim_text_rois(rx_orig, prob=1.0)
     assert torch.equal(rx_orig, rx_clone)
-    assert float(rx_dim[:, 0].max()) <= 0.20 + 1e-6 and torch.equal(rx_dim[:, 1:], rx_orig[:, 1:])
+    assert float(rx_dim[:, 1].max()) <= 0.20 + 1e-6 and torch.equal(rx_dim[:, 0], rx_orig[:, 0]) and torch.equal(rx_dim[:, 2:], rx_orig[:, 2:])
 
     # `EraTrie` maps `"24TH-MISSION NCD"` -> `"24TH MISSION"` cleanly
     trie_z = infer.build_era_trie("2000-digital-zoning")
@@ -391,7 +416,7 @@ def test_fit_nested_spotter_calibration_and_inference_pipeline():
     si_24m = [i for i, sp in enumerate(trie_z.spelling_tokens) if tuple(sp) == t_24m]
     assert len(si_24m) == 1 and trie_z.canon_codes[int(trie_z.spelling_canon_idx[si_24m[0]])] == "24TH MISSION"
 
-    # `_SpotterEMA` preserves int64 `num_batches_tracked` AND matches `d * shadow + (1 - d) * src`
+    # `_SpotterEMA` matches exact `d * shadow + (1 - d) * src` update over floating-point GroupNorm parameters
     ema_m = spotter_train._SpotterEMA(net, max_decay=0.9)
     first_w_key = next(k for k, v in net.state_dict().items() if v.is_floating_point() and v.numel() > 1)
     before_w = ema_m.shadow[first_w_key].clone()
@@ -407,7 +432,7 @@ def test_fit_nested_spotter_calibration_and_inference_pipeline():
 
     # Batched (`B=2`) eval path matches single-item (`B=1`) dense + RoI + teacher CE + greedy decode
     net.eval()
-    x2 = torch.randn(2, 3, 128, 128)
+    x2 = torch.randn(2, spotter_model.SPOTTER_IN_CH, 128, 128)
     with torch.no_grad():
         d2, u2 = net.forward_dense(x2)
         rx2, ru2 = spotter.roi_rotate_differentiable(
@@ -483,11 +508,11 @@ def test_obb_overlap_and_strict_non_overlapping_dedup():
 
 
 def test_glyphbank_harvests_clean_fold_isolated_glyphs_and_composes_strings():
-    crops = np.zeros((2, 8, model.RAW_SIZE, model.RAW_SIZE), dtype=np.uint8)
-    ctr = model.RAW_SIZE // 2
+    crops = np.zeros((2, spotter_model.SPOTTER_IN_CH, model.SPOTTER_RAW_SIZE, model.SPOTTER_RAW_SIZE), dtype=np.uint8)
+    ctr = model.SPOTTER_RAW_SIZE // 2
     for bi, txt in enumerate(("40-X", "350-S")):
-        cv2.putText(crops[bi, 2], txt, (ctr - 44, ctr + 12), cv2.FONT_HERSHEY_SIMPLEX, 1.0, 255, 3, cv2.LINE_AA)
-        crops[bi, 0] = crops[bi, 2]
+        cv2.putText(crops[bi, 1], txt, (ctr - 40, ctr + 12), cv2.FONT_HERSHEY_SIMPLEX, 0.9, 255, 3, cv2.LINE_AA)
+        crops[bi, 0] = crops[bi, 1]
     meta = pd.DataFrame([
         {"series": "2000-digital-height", "is_height": True, "is_code": 1, "ocr_fold": 0, "has_box": True, "stacked": False, "ctc_text": "40-X", "box_w_ft": 240.0, "box_h_ft": 95.0, "box_angle_deg": 0.0},
         {"series": "2000-digital-height", "is_height": True, "is_code": 1, "ocr_fold": 1, "has_box": True, "stacked": False, "ctc_text": "350-S", "box_w_ft": 260.0, "box_h_ft": 95.0, "box_angle_deg": 0.0},
@@ -588,8 +613,8 @@ def test_spot_series_writes_exact_prints_and_scores_contract(tmp_path, monkeypat
     monkeypatch.setattr(
         spotter,
         "recognize_proposals_on_features",
-        lambda net, cal, u1, txt, props, ser, dev, raw_3ft=None, trie=None: [
-            dict(p, top_code="RH-1", top_prob=0.92, top3_code=["RH-1", "RH-2", "RM-1"], top3_prob=[0.92, 0.05, 0.02], p_not=0.04, seq_llr=-0.01, ll_tok=-0.05)
+        lambda net, cal, u1, raw, props, ser, dev, text_3ft=None, trie=None: [
+            dict(p, top_code="RH-1", top_prob=0.92, top3_code=["RH-1", "RH-2", "RM-1"], top3_prob=[0.92, 0.05, 0.02], p_not=0.04)
             for p in props
         ],
     )
@@ -638,9 +663,10 @@ def test_build_human_dataset_marks_audited_flag_without_purging_legacy_rows(tmp_
         1.0,
     )
     ink = np.full((128, 128), 255, dtype=np.uint8)
-    layers = np.full((128, 128, 3), 255, dtype=np.uint8)
+    layers6 = np.full((128, 128, 6), 255, dtype=np.uint8)
     crop = np.ones((128, 128), dtype=bool)
-    monkeypatch.setattr(data_mod, "load_ink_stripped_and_transform", lambda s, sh, device=None: (ink, layers, crop, tr))
+    monkeypatch.setattr(data_mod, "load_ink_and_transform", lambda s, sh: (ink, crop, tr))
+    monkeypatch.setattr(inknet, "load_or_predict_ink_layers_6ch", lambda s, sh, iu, fpp, device=None: layers6)
 
     # One audited positive (`ok`), one audited negative (`not_a_code`), one unaudited legacy positive
     (in_dir / "hand-labels-training" / "code_crops.csv").write_text(
@@ -663,3 +689,93 @@ def test_build_human_dataset_marks_audited_flag_without_purging_legacy_rows(tmp_
     assert len(unaud_rows) == 1 and unaud_rows["code"].iloc[0] == "RH-2"
     r1 = meta[meta["audit_id"] == "aud_1"].iloc[0]
     assert abs(float(r1["orig_wx"]) - 6000050.0) < 1e-6 and abs(float(r1["wx"]) - 6000052.0) < 1e-6
+
+
+def test_extract_spotter_crop_3ch_and_v3_decoder_guards():
+    """Verify P2 invariants:
+      1. `extract_spotter_crop_3ch` preserves exact `[raw, max(code_text, other_text), zbd]` channel order.
+      2. `greedy_decode_mem` masks `ATTN_PAD`/`ATTN_BOS` and floors `free_ll >= log P(EOS|BOS)` against looping OOD.
+      3. `marginalize_trie_beam` handles empty beams, `free_ll=None`, and `-20.0` LLR clamp.
+      4. `recognize_proposals_on_features` uses `(angle, angle+180)` vs `FALLBACK_ANGLES_4` and breaks `<3.0` ties."""
+    from sfzmaps.transform import GCP, SheetTransform
+    from sfzmaps.zonereader.codenet import data as data_mod
+
+    tr = SheetTransform(
+        [
+            GCP(0.0, 0.0, 6000000.0, 2110000.0, "manual"),
+            GCP(100.0, 0.0, 6000300.0, 2110000.0, "manual"),
+            GCP(0.0, 100.0, 6000000.0, 2109700.0, "manual"),
+            GCP(100.0, 100.0, 6000300.0, 2109700.0, "manual"),
+        ],
+        1.0,
+    )
+    ink = np.full((128, 128), 100, dtype=np.uint8)
+    layers6 = np.zeros((128, 128, 6), dtype=np.uint8)
+    layers6[:, :, 0] = 60   # code_text
+    layers6[:, :, 1] = 180  # other_text -> max = 180
+    layers6[:, :, 2] = 220  # zbd
+    crop3 = data_mod.extract_spotter_crop_3ch(ink, layers6, tr, 6000150.0, 2109850.0, size=64)
+    assert crop3.shape == (3, 64, 64)
+    assert abs(float(crop3[0, 32, 32]) - 100.0) <= 1.0
+    assert abs(float(crop3[1, 32, 32]) - 180.0) <= 1.0
+    assert abs(float(crop3[2, 32, 32]) - 220.0) <= 1.0
+
+    # `marginalize_trie_beam` edge cases
+    z_trie = infer.build_era_trie("2000-digital-zoning")
+    cs_e, ps_e, llt_e, llr_e, cll_e = infer.marginalize_trie_beam([], z_trie, k=3, free_ll=-1.0)
+    assert cs_e == ["", "", ""] and ps_e == [0.0, 0.0, 0.0] and llt_e == -10.0 and llr_e == -20.0 and cll_e == {}
+    tok_p = tuple(model.encode_text("P"))
+    si_p = next(i for i, sp in enumerate(z_trie.spelling_tokens) if tuple(sp) == tok_p)
+    _, _, _, llr_none, _ = infer.marginalize_trie_beam([(-2.0, tok_p, si_p)], z_trie, free_ll=None)
+    _, _, _, llr_clamp, _ = infer.marginalize_trie_beam([(-30.0, tok_p, si_p)], z_trie, free_ll=-0.1)
+    assert llr_none == 0.0 and llr_clamp == -20.0
+
+    # `greedy_decode_mem` must mask PAD/BOS and bound `free_ll >= eos0_ll` even when forced into an infinite loop
+    class _LoopingSpotter(spotter_model.ZoneSpotter):
+        def decode_step(self, tok_t, step_idx, mem_kvs, self_kvs):
+            N = tok_t.shape[0]
+            lg = torch.full((N, self.vocab_size), -20.0)
+            lg[:, model.ATTN_PAD] = 2.5    # illegal PAD would win if unmasked!
+            lg[:, model.ATTN_BOS] = 2.4    # illegal BOS would win if unmasked!
+            lg[:, 1] = 2.0                 # valid char loops forever -> ll_tot << eos0_ll
+            lg[:, model.ATTN_EOS] = 0.0    # step-0 EOS has log_prob ~ -3.5 vs 6-step loop ~ -9.6
+            return lg, []
+
+    lnet = _LoopingSpotter(width=8).eval()
+    strs, lls = lnet.greedy_decode_mem(torch.zeros(1, 8, lnet.dm), max_steps=6)
+    assert len(strs[0]) == 6 and lls[0] > -4.0  # bounded by step-0 EOS, not -9.6 from looping!
+
+    # `recognize_proposals_on_features`: tie-break (<3.0) decodes top-2, wide gap (>=3.0) decodes top-1, `orient_conf<0.5` uses 4 cardinals
+    class _TieSpotter(spotter_model.ZoneSpotter):
+        def __init__(self, cz_seq: list[float]):
+            super().__init__(width=8)
+            self._cz_seq = cz_seq
+            self.n_decoded = 0
+
+        def encode_rois(self, roi_x, roi_u=None):
+            N = roi_x.shape[0]
+            cz = torch.tensor(self._cz_seq[:N], dtype=torch.float32)
+            return torch.arange(N, dtype=torch.float32).view(N, 1, 1).expand(N, 4, self.dm), cz
+
+        def decode_beam_trie(self, mem, trie, beam_trie=6, top_fin=12):
+            self.n_decoded += mem.shape[0]
+            return [[(-0.2 if float(mem[i, 0, 0]) == 1.0 else -5.0, tok_p, si_p)] for i in range(mem.shape[0])]
+
+        def greedy_decode_mem(self, mem, max_steps=model.MAX_DEC_STEPS):
+            return ["P"] * mem.shape[0], np.array([-0.2 for _ in range(mem.shape[0])], dtype=np.float64)
+
+    u_dummy = np.zeros((32, 32, 32), dtype=np.float32)
+    img_dummy = np.zeros((64, 64), dtype=np.uint8)
+    prop_ori = {"cx_px": 32.0, "cy_px": 32.0, "w_ft": 180.0, "h_ft": 70.0, "angle_deg": 10.0, "orient_conf": 0.9, "det_logit": 2.0}
+    t_tie = _TieSpotter([4.3, 4.0]).eval()
+    out_tie = spotter.recognize_proposals_on_features(t_tie, calibration.DEFAULT_CALIBRATION, u_dummy, img_dummy, [prop_ori], "2000-digital-zoning", torch.device("cpu"), text_3ft=img_dummy, trie=z_trie)
+    assert t_tie.n_decoded == 2 and abs(out_tie[0]["angle_deg"] - (-170.0)) < 1e-4  # runner-up (+190 -> -170) won via better seq_llr!
+
+    t_clear = _TieSpotter([6.0, 1.0]).eval()
+    out_clear = spotter.recognize_proposals_on_features(t_clear, calibration.DEFAULT_CALIBRATION, u_dummy, img_dummy, [prop_ori], "2000-digital-zoning", torch.device("cpu"), text_3ft=img_dummy, trie=z_trie)
+    assert t_clear.n_decoded == 1 and abs(out_clear[0]["angle_deg"] - 10.0) < 1e-4
+
+    prop_iso = dict(prop_ori, orient_conf=0.2)
+    t_iso = _TieSpotter([-2.0, 5.0, -3.0, -4.0]).eval()
+    out_iso = spotter.recognize_proposals_on_features(t_iso, calibration.DEFAULT_CALIBRATION, u_dummy, img_dummy, [prop_iso], "2000-digital-zoning", torch.device("cpu"), text_3ft=img_dummy, trie=z_trie)
+    assert t_iso.n_decoded == 1 and abs(out_iso[0]["angle_deg"] - 90.0) < 1e-4

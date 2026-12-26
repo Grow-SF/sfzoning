@@ -13,9 +13,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-RAW_SIZE = 256  # wide crop spans 256 * 5.0 = 1,280 ft (covers 1,170-ft NCDs without truncation!)
-CLOSE_FT_PER_PX = 2.5
-WIDE_FT_PER_PX = 5.0
+SPOTTER_RAW_SIZE = 448   # 448 * 3.0 = 1,344 ft single-scale 3.0 ft/px (covers 1,170-ft NCDs with 0.00% dual-scale seam!)
+SPOTTER_FT_PER_PX = 3.0
 
 CANDIDATE_FONTS = (
     # 1960-1975 classic serif zoning fonts (R-5, R-4, C-M, M-2, C-3)
@@ -90,31 +89,31 @@ def decode_tokens(tokens: list[int] | np.ndarray) -> str:
     return "".join(out).strip()
 
 
-class ResBlock(nn.Module):
-    def __init__(self, c_in: int, c_out: int, stride: int | tuple[int, int] = 1):
-        super().__init__()
-        self.conv1 = nn.Conv2d(c_in, c_out, 3, stride=stride, padding=1, bias=False)
-        self.bn1 = nn.BatchNorm2d(c_out)
-        self.conv2 = nn.Conv2d(c_out, c_out, 3, stride=1, padding=1, bias=False)
-        self.bn2 = nn.BatchNorm2d(c_out)
-        need_skip = (stride != 1 and stride != (1, 1)) or c_in != c_out
-        self.skip = (
-            nn.Sequential(nn.Conv2d(c_in, c_out, 1, stride=stride, bias=False), nn.BatchNorm2d(c_out))
-            if need_skip
-            else nn.Identity()
-        )
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        h = F.silu(self.bn1(self.conv1(x)), inplace=True)
-        h = self.bn2(self.conv2(h))
-        return F.silu(h + self.skip(x), inplace=True)
-
-
 def _gn_groups(ch: int) -> int:
     for g in (8, 4, 2, 1):
         if ch % g == 0:
             return g
     return 1
+
+
+class ResBlock(nn.Module):
+    def __init__(self, c_in: int, c_out: int, stride: int | tuple[int, int] = 1):
+        super().__init__()
+        self.conv1 = nn.Conv2d(c_in, c_out, 3, stride=stride, padding=1, bias=False)
+        self.gn1 = nn.GroupNorm(_gn_groups(c_out), c_out)
+        self.conv2 = nn.Conv2d(c_out, c_out, 3, stride=1, padding=1, bias=False)
+        self.gn2 = nn.GroupNorm(_gn_groups(c_out), c_out)
+        need_skip = (stride != 1 and stride != (1, 1)) or c_in != c_out
+        self.skip = (
+            nn.Sequential(nn.Conv2d(c_in, c_out, 1, stride=stride, bias=False), nn.GroupNorm(_gn_groups(c_out), c_out))
+            if need_skip
+            else nn.Identity()
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        h = F.silu(self.gn1(self.conv1(x)), inplace=True)
+        h = self.gn2(self.conv2(h))
+        return F.silu(h + self.skip(x), inplace=True)
 
 
 def obb_overlap(

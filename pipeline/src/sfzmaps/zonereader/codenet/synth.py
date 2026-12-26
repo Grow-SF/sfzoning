@@ -1,4 +1,5 @@
-"""Synthetic multi-era SF map scene & strip generator (`_SynthSceneGen`) for `ZoneSpotter v2`."""
+"""Synthetic multi-era SF map scene & strip generator (`_SynthSceneGen`) for `ZoneSpotter v3`
+(single-scale 3-ch `[raw, text_all, zbd]`, unimodal `180°` `(cos 2θ, sin 2θ)` + isotropic square boxes)."""
 from __future__ import annotations
 
 import math
@@ -27,10 +28,11 @@ from sfzmaps.zonereader.codenet.spotter_model import (
     OFFSET_SCALE_FT,
     PATCH_PX,
     ROI_H,
+    ROI_IN_CH,
     ROI_W,
-    _is_compact_square,
     _oriented_rect_poly,
     _roi_framing_scalar,
+    is_isotropic_box,
 )
 
 _LONG_NCD_STRIPS = (
@@ -69,10 +71,12 @@ _STACKED_EXAMPLES = (
 )
 
 
-def _synthesize_lines_and_inknet_dim(text_u8: np.ndarray, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
-    """Given clean `text_u8` (uint8 0..255), synthesize realistic crossing parcel/border lines in `raw_u8`
-    AND simulate `InkNet` crossing-dimming (`x0.0..0.45` on 30-55% of intersections) in `out_txt` so the
-    3-ch recognizer learns to trust `x_text` for clean ink while recovering crossed strokes from `x_raw`!"""
+def _synthesize_lines_and_inknet_3ch(
+    text_u8: np.ndarray,
+    rng: np.random.Generator,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Given clean `text_u8` (`code_text | other_text`, uint8 0..255), synthesize realistic crossing parcel/border
+    lines in `raw_u8`, simulate `InkNet` crossing-dimming (`x0.10..0.55`), and line-stub leakage in `out_txt`."""
     H, W = text_u8.shape
     lines = np.zeros((H, W), dtype=np.uint8)
     if rng.random() < 0.78:
@@ -80,27 +84,28 @@ def _synthesize_lines_and_inknet_dim(text_u8: np.ndarray, rng: np.random.Generat
         for _ in range(n_lines):
             thick = int(rng.choice([1, 2, 2, 3, 5]))
             mode = int(rng.integers(0, 3))
-            if mode == 0:  # horizontal or near-horizontal parcel line
+            if mode == 0:
                 y = int(rng.integers(2, max(3, H - 2)))
                 dy = int(rng.integers(-6, 7))
                 cv2.line(lines, (0, y), (W - 1, int(np.clip(y + dy, 0, H - 1))), 255, thick)
-            elif mode == 1:  # vertical or near-vertical parcel/block line
+            elif mode == 1:
                 x = int(rng.integers(2, max(3, W - 2)))
                 dx = int(rng.integers(-6, 7))
                 cv2.line(lines, (x, 0), (int(np.clip(x + dx, 0, W - 1)), H - 1), 255, thick)
-            else:  # diagonal line
+            else:
                 p1 = (int(rng.integers(0, W)), int(rng.integers(0, H)))
                 p2 = (int(rng.integers(0, W)), int(rng.integers(0, H)))
                 cv2.line(lines, p1, p2, 255, thick)
+
     raw_u8 = np.maximum(text_u8, lines)
     out_txt = text_u8.copy()
+
     if lines.any() and rng.random() < 0.55:
-        cross = (text_u8 > 20) & (lines > 120)
-        if cross.any():
-            keep_f = float(rng.uniform(0.10, 0.55))
-            out_txt[cross] = np.rint(out_txt[cross].astype(np.float32) * keep_f).astype(np.uint8)
-    # Simulate faint/partial InkNet line leakage stubs (`alpha=0.25..0.85`) in BOTH `x_text` and `x_raw`
-    # so the recognizer learns NOT to misread touching vertical parcel borders as leading `'1'` (`50-X -> 150-X`)!
+        keep_f = float(rng.uniform(0.10, 0.55))
+        cr = (out_txt > 20) & (lines > 120)
+        if cr.any():
+            out_txt[cr] = np.rint(out_txt[cr].astype(np.float32) * keep_f).astype(np.uint8)
+
     if lines.any() and rng.random() < 0.35:
         leak_f = float(rng.uniform(0.25, 0.85))
         stub_mask = np.zeros((H, W), dtype=np.uint8)
@@ -113,7 +118,7 @@ def _synthesize_lines_and_inknet_dim(text_u8: np.ndarray, rng: np.random.Generat
         leak_px = (lines > 120) & (stub_mask > 0)
         if leak_px.any():
             out_txt[leak_px] = np.maximum(out_txt[leak_px], np.rint(lines[leak_px].astype(np.float32) * leak_f).astype(np.uint8))
-    # Occasional 1-px scan ink-bleed / contrast erosion augmentation
+
     if rng.random() < 0.20:
         k2 = np.ones((2, 2), dtype=np.uint8)
         if rng.random() < 0.55:
@@ -121,7 +126,7 @@ def _synthesize_lines_and_inknet_dim(text_u8: np.ndarray, rng: np.random.Generat
             raw_u8 = cv2.dilate(raw_u8, k2, iterations=1)
         else:
             out_txt = cv2.erode(out_txt, k2, iterations=1)
-    return out_txt, raw_u8
+    return raw_u8, out_txt
 
 
 def _random_oov_string(rng: np.random.Generator) -> str:
@@ -142,7 +147,7 @@ def _random_oov_string(rng: np.random.Generator) -> str:
 
 
 class _SynthSceneGen:
-    """Generates 2-ch `[x_text, x_raw]` synthetic map scenes & 3-ch `[x_text, x_raw, mask]` warm-up strips
+    """Generates 3-ch `[raw, text_all, zbd]` synthetic map scenes & 3-ch `[raw, text_all, mask]` warm-up strips
     matched to the empirical size distribution of audited SF human boxes!"""
 
     def __init__(self, glyph_bank: glyphbank.GlyphBank | None = None):
@@ -267,9 +272,9 @@ class _SynthSceneGen:
         np.maximum(canvas, rot, out=canvas)
 
     def sample_tile(self, rng: np.random.Generator) -> dict:
-        """Generate one 3-ch `[x_text, x_raw, x_zbd]` synthetic scene `(3, PATCH_PX, PATCH_PX)` with exact per-box
-        normalized regression weights, tight `0.42w x 0.30h` cores, realistic background + between-code `x_zbd`
-        zoning borders (`x_zbd <= x_raw`), simulated `InkNet` text dimming, and OOV + empty distractors."""
+        """Generate one 3-ch `[raw, text_all, zbd]` synthetic scene `(3, PATCH_PX, PATCH_PX)` with unimodal `180°`
+        `(cos 2θ, sin 2θ)` (and `(0, 0)` on isotropic squares), per-box normalized regression weights, tight cores,
+        realistic background + between-code `zbd` borders, and OOV + empty distractors."""
         code_txt_img = np.zeros((PATCH_PX, PATCH_PX), dtype=np.uint8)
         code_raw_img = np.zeros((PATCH_PX, PATCH_PX), dtype=np.uint8)
         neg_img = np.zeros((PATCH_PX, PATCH_PX), dtype=np.uint8)
@@ -403,7 +408,7 @@ class _SynthSceneGen:
             if w_px > PATCH_PX - 16 or h_px > PATCH_PX - 16:
                 continue
 
-            ang = float(rng.choice([0.0, 0.0, 7.5, 90.0, 37.0, -37.0, 45.0, -45.0]) + rng.uniform(-6.0, 6.0))
+            ang = float(rng.choice([0.0, 0.0, 7.5, 90.0, -90.0, 37.0, -37.0, 45.0, -45.0, 180.0]) + rng.uniform(-6.0, 6.0))
             cw_deg = -ang
             rad = math.radians(cw_deg)
             hx = 0.5 * (abs(w_px * math.cos(rad)) + abs(h_px * math.sin(rad)))
@@ -519,7 +524,7 @@ class _SynthSceneGen:
             t_size[0, bm] = math.log(max(w_ft, 24.0) / BOX_W_REF_FT)
             t_size[1, bm] = math.log(max(h_ft, 24.0) / BOX_H_REF_FT)
 
-            is_sq = _is_compact_square(w_px, h_px, ctc_str)
+            is_sq = is_isotropic_box(w_px, h_px)
             if not is_sq:
                 t_ori[0, bm] = math.cos(2.0 * rad)
                 t_ori[1, bm] = math.sin(2.0 * rad)
@@ -547,62 +552,65 @@ class _SynthSceneGen:
             neg_img[m_in_full > 0] = 0
         # Prevent background `zbd_img` from accidentally slicing right through the interior of a wide NCD
         zbd_img[m_in_full > 0] = np.where(rng.random() < 0.25, zbd_img[m_in_full > 0], 0)
-        text_clean = np.maximum(code_txt_img, neg_img)
-        text_img, raw_img = _synthesize_lines_and_inknet_dim(text_clean, rng)
-        # Physical invariants: `x_raw` ALWAYS contains all undimmed code ink, thick `zbd` borders, & thin `raw_div_img`!
+        all_txt_img = np.maximum(code_txt_img, neg_img)
+        raw_img, txt_out = _synthesize_lines_and_inknet_3ch(all_txt_img, rng)
+        # Physical invariants: `raw_img` ALWAYS contains all undimmed code ink, thick `zbd` borders, & thin `raw_div_img`!
         raw_img = np.maximum(raw_img, code_raw_img)
         raw_img = np.maximum(raw_img, zbd_img)
         raw_img = np.maximum(raw_img, raw_div_img)
         if rng.random() < 0.30:
             sig_b = float(rng.uniform(0.3, 0.70))
-            text_img = cv2.GaussianBlur(text_img, (3, 3), sigmaX=sig_b)
             raw_img = cv2.GaussianBlur(raw_img, (3, 3), sigmaX=sig_b)
+            txt_out = cv2.GaussianBlur(txt_out, (3, 3), sigmaX=sig_b)
             zbd_img = cv2.GaussianBlur(zbd_img, (3, 3), sigmaX=sig_b)
-        x3 = np.stack([text_img, raw_img, zbd_img], axis=0).astype(np.float32) * (1.0 / 255.0)
+        x3 = np.stack([raw_img, txt_out, zbd_img], axis=0).astype(np.float32) * (1.0 / 255.0)
         return {
             "x": x3, "t_box": t_box, "t_core": t_core,
             "t_off": t_off, "t_size": t_size, "t_ori": t_ori, "w_reg": w_reg,
             "pos_boxes": pos_boxes, "neg_boxes": clean_negs,
         }
 
-    def sample_strip_batch(self, n: int, rng: np.random.Generator, oov_heavy: bool = False) -> tuple[np.ndarray, list[list[int]]]:
-        """Fast pure-CPU generator of `(n, 3, ROI_H=48, ROI_W=256)` `[x_text, x_raw, in_box_mask]` strips matching
-        `roi_rotate_differentiable`'s EXACT proportional framing, crossing-line `x_raw` + `InkNet` dimming,
-        neighboring clutter outside `in_box_mask`, OOV strings, stacked 2/3-line codes, and empty strips!
-        Set `oov_heavy=True` for fine-tuning anchor regularization (50% OOV + 20% empty + 30% confusable codes)."""
-        out = np.zeros((n, 3, ROI_H, ROI_W), dtype=np.float32)
+    def sample_strip_batch(self, n: int, rng: np.random.Generator, oov_heavy: bool = False) -> tuple[np.ndarray, list[list[int]], np.ndarray]:
+        """Fast pure-CPU generator of `(n, 3, ROI_H=64, ROI_W=256)` `[raw, text_all, in_box_mask]`
+        strips matching `roi_rotate_differentiable`'s EXACT proportional framing, returning
+        `(strips_3ch, toks_list, is_code_arr)` where `is_code_arr` is `1.0` for zoning/height codes and `0.0` for
+        OOV street/block/empty strips."""
+        out = np.zeros((n, ROI_IN_CH, ROI_H, ROI_W), dtype=np.float32)
         toks_list: list[list[int]] = []
+        is_code_arr = np.zeros(n, dtype=np.float32)
         xs_px = np.linspace(-0.5 * (ROI_W - 1), 0.5 * (ROI_W - 1), ROI_W, dtype=np.float32)
         ys_px = np.linspace(-0.5 * (ROI_H - 1), 0.5 * (ROI_H - 1), ROI_H, dtype=np.float32)
 
         for i in range(n):
             r_kind = rng.random()
-            # Truly empty / dashed-line-only strips (`tokens=[]` -> `[EOS]`!)
             emp_p = 0.20 if oov_heavy else 0.08
             if r_kind < emp_p:
-                blank_txt = np.zeros((ROI_H, ROI_W), dtype=np.uint8)
-                txt_im, raw_im = _synthesize_lines_and_inknet_dim(blank_txt, rng)
+                blank_u8 = np.zeros((ROI_H, ROI_W), dtype=np.uint8)
+                raw_im, txt_im = _synthesize_lines_and_inknet_3ch(blank_u8, rng)
                 if rng.random() < 0.45:
                     for _ in range(int(rng.integers(1, 4))):
                         p1 = (int(rng.integers(0, ROI_W)), int(rng.integers(0, ROI_H)))
                         p2 = (int(np.clip(p1[0] + rng.integers(-14, 15), 0, ROI_W - 1)), int(np.clip(p1[1] + rng.integers(-10, 11), 0, ROI_H - 1)))
                         cv2.line(txt_im, p1, p2, int(rng.integers(30, 110)), 1)
-                out[i, 0] = txt_im.astype(np.float32) * (1.0 / 255.0)
-                out[i, 1] = raw_im.astype(np.float32) * (1.0 / 255.0)
+                out[i, 0] = raw_im.astype(np.float32) * (1.0 / 255.0)
+                out[i, 1] = txt_im.astype(np.float32) * (1.0 / 255.0)
                 bw_p = float(rng.uniform(40.0, 180.0))
                 bh_p = float(rng.uniform(0.46 * ROI_H, 0.79 * ROI_H))
                 du = np.maximum(np.abs(xs_px)[None, :] - 0.5 * bw_p, 0.0)
                 dv = np.maximum(np.abs(ys_px)[:, None] - 0.5 * bh_p, 0.0)
                 out[i, 2] = np.clip(1.0 - np.hypot(du, dv) / 6.0, 0.0, 1.0)
                 toks_list.append([])
+                is_code_arr[i] = 0.0
                 continue
 
             letter_space = 0
             stacked = False
+            is_oov_item = False
             if oov_heavy:
                 if r_kind < 0.70:
                     code: str | tuple[str, ...] = _random_oov_string(rng)
                     cap_h = int(rng.integers(14, 28))
+                    is_oov_item = True
                 elif r_kind < 0.85:
                     code = str(rng.choice([
                         "RH-1", "RH-2", "RH-3", "RM-1", "RM-2", "RM-3", "RM-4",
@@ -616,9 +624,9 @@ class _SynthSceneGen:
                     cap_h = int(rng.integers(14, 26))
                     letter_space = int(rng.integers(2, 10)) if rng.random() < 0.45 else 0
             elif r_kind < 0.30:
-                # 22% diverse OOV strings (SF streets + block numbers + random character-diverse strings)
-                code: str | tuple[str, ...] = _random_oov_string(rng)
+                code = _random_oov_string(rng)
                 cap_h = int(rng.integers(14, 28))
+                is_oov_item = True
             elif r_kind < 0.44:
                 code = str(rng.choice([
                     "P", "P", "P", "OS", "OS", "OS", "C-M", "C-2", "C-3-O", "C-3-G",
@@ -627,7 +635,6 @@ class _SynthSceneGen:
                 ]))
                 cap_h = int(rng.integers(18, 34))
             elif r_kind < 0.58:
-                # 14% long multi-word printed NCDs (`12..22 chars`, aspect `8..14:1`) -> kills attention repetition loops!
                 code = _LONG_NCD_STRIPS[int(rng.integers(len(_LONG_NCD_STRIPS)))]
                 cap_h = int(rng.integers(14, 26))
                 letter_space = int(rng.integers(2, 10)) if rng.random() < 0.45 else 0
@@ -654,9 +661,9 @@ class _SynthSceneGen:
                 ctc_str = str(code)
             toks = encode_text(ctc_str)
             if not toks or len(toks) >= MAX_DEC_STEPS:
-                code = "40-X"; toks = encode_text(code); stacked = False; letter_space = 0
+                code = "40-X"; toks = encode_text(code); stacked = False; letter_space = 0; is_oov_item = False
 
-            raw_glyph = self._render_tight_glyph_patch(code, cap_h, rng, stacked=stacked, letter_space=letter_space, use_glyph_bank=True)
+            raw_glyph = self._render_tight_glyph_patch(code, cap_h, rng, stacked=stacked, letter_space=letter_space, use_glyph_bank=(not is_oov_item))
             gh, gw = raw_glyph.shape
             bw_ft = max(24.0, (float(gw) + 4.0) * DETECT_FT_PER_PX)
             bh_ft = max(24.0, (float(gh) + 4.0) * DETECT_FT_PER_PX)
@@ -665,19 +672,18 @@ class _SynthSceneGen:
             tw = max(4, min(ROI_W - 4, int(round(gw * DETECT_FT_PER_PX * su))))
             th = max(4, min(ROI_H - 4, int(round(gh * DETECT_FT_PER_PX * sv))))
             scaled = cv2.resize(raw_glyph, (tw, th), interpolation=cv2.INTER_LINEAR)
-            strip = np.zeros((ROI_H, ROI_W), dtype=np.uint8)
+            strip_main = np.zeros((ROI_H, ROI_W), dtype=np.uint8)
             x0 = (ROI_W - tw) // 2
             y0 = (ROI_H - th) // 2
-            strip[y0 : y0 + th, x0 : x0 + tw] = scaled
+            strip_main[y0 : y0 + th, x0 : x0 + tw] = scaled
 
-            # Realistic detector shift/scale/angle jitter (`+-10%` shift, `0.86..1.14` scale, `+-9 deg`)!
             ox_s, oy_s = ROI_W * 0.5, ROI_H * 0.5
             jx_px = float(rng.uniform(-0.10, 0.10) * tw)
             jy_px = float(rng.uniform(-0.08, 0.08) * th)
             M_s = cv2.getRotationMatrix2D((ox_s, oy_s), float(rng.uniform(-9.0, 9.0)), float(rng.uniform(0.86, 1.14)))
             M_s[0, 2] += jx_px
             M_s[1, 2] += jy_px
-            strip = cv2.warpAffine(strip, M_s, (ROI_W, ROI_H), flags=cv2.INTER_LINEAR, borderValue=0)
+            strip_main = cv2.warpAffine(strip_main, M_s, (ROI_W, ROI_H), flags=cv2.INTER_LINEAR, borderValue=0)
 
             # Add realistic neighboring block-number/street clutter OUTSIDE the box on 45% of strips!
             if rng.random() < 0.45:
@@ -689,16 +695,16 @@ class _SynthSceneGen:
                     side = int(rng.choice([-1, 1]))
                     cx_c = int(np.clip(x0 - cw_c - int(rng.integers(2, 10)) if side < 0 else x0 + tw + int(rng.integers(2, 10)), 0, ROI_W - cw_c))
                     cy_c = int(rng.integers(0, max(1, ROI_H - ch_c)))
-                    strip[cy_c : cy_c + ch_c, cx_c : cx_c + cw_c] = np.maximum(strip[cy_c : cy_c + ch_c, cx_c : cx_c + cw_c], cg_r)
+                    strip_main[cy_c : cy_c + ch_c, cx_c : cx_c + cw_c] = np.maximum(strip_main[cy_c : cy_c + ch_c, cx_c : cx_c + cw_c], cg_r)
 
-            txt_im, raw_im = _synthesize_lines_and_inknet_dim(strip, rng)
+            raw_im, txt_im = _synthesize_lines_and_inknet_3ch(strip_main, rng)
             if rng.random() < 0.30:
                 sb = float(rng.uniform(0.3, 0.7))
-                txt_im = cv2.GaussianBlur(txt_im, (3, 3), sigmaX=sb)
                 raw_im = cv2.GaussianBlur(raw_im, (3, 3), sigmaX=sb)
+                txt_im = cv2.GaussianBlur(txt_im, (3, 3), sigmaX=sb)
 
-            out[i, 0] = txt_im.astype(np.float32) * (1.0 / 255.0)
-            out[i, 1] = raw_im.astype(np.float32) * (1.0 / 255.0)
+            out[i, 0] = raw_im.astype(np.float32) * (1.0 / 255.0)
+            out[i, 1] = txt_im.astype(np.float32) * (1.0 / 255.0)
             if rng.random() < 0.10:
                 out[i, 2] = 0.5
             else:
@@ -708,4 +714,5 @@ class _SynthSceneGen:
                 dv = np.maximum(np.abs(ys_px)[:, None] - 0.5 * bh_p, 0.0)
                 out[i, 2] = np.clip(1.0 - np.hypot(du, dv) / max(taper * su, 1.0), 0.0, 1.0)
             toks_list.append(toks)
-        return out, toks_list
+            is_code_arr[i] = 0.0 if is_oov_item else 1.0
+        return out, toks_list, is_code_arr

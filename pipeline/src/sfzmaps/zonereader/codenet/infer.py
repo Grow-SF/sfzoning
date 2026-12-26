@@ -1,4 +1,4 @@
-"""Era vocabularies, compiled Trie for exact batched Seq2Seq beam decoding, bounded `seq_llr <= 0`,
+"""Era vocabularies, compiled Trie for exact batched Seq2Seq beam decoding,
 and physical OBB deduplication."""
 from __future__ import annotations
 
@@ -188,42 +188,31 @@ def build_era_trie(series: str, *, is_height: bool | None = None) -> EraTrie:
     )
 
 
-def marginalize_and_score_beam(
+def marginalize_trie_beam(
     trie_finished: list[tuple[float, tuple[int, ...], int]],
-    free_finished: list[tuple[float, tuple[int, ...]]],
     trie: EraTrie,
     tau_seq: float = 1.0,
     k: int = 3,
+    free_ll: float | None = None,
 ) -> tuple[list[str], list[float], float, float, dict[int, float]]:
-    """Compute exact canonical code posterior, bounded `seq_llr <= 0`, & alias-invariant `ll_tok <= 0`:
-      - `trie_finished`: list of `(log_prob, tok_tuple, spelling_idx)`
-      - `free_finished`: list of `(log_prob, tok_tuple)` (including `()` for empty `[EOS]`!)
-
-    1. Marginalizes duplicate printed spellings (`NORTH BEACH`, `NORTH BEACH NCD`, aliases) into
-       canonical codes via exact `logaddexp`.
-    2. Computes exact bounded `seq_llr = ll_V - ll_all <= 0` (relative in-vocab vs OOV preference).
-    3. Computes alias-invariant, Laplace-smoothed per-token log-likelihood `ll_tok = canon_ll[top] / (len_top + 2)`
-       (`in [-10.0, 0.0]`) so low-likelihood garbage blobs / dashed lines are rejected even when free beam is also poor!
-    Returns `(top_k_codes, top_k_probs, seq_llr, ll_tok, canon_ll_dict)`."""
+    """Marginalize Trie-constrained beam hypotheses `(log_prob, tok_tuple, spelling_idx)` into canonical code
+    posteriors (merging printed NCD aliases via exact `logaddexp`), alias-invariant per-token log-likelihood
+    `ll_tok = canon_ll[top] / (len_top + 2)` (`in [-10.0, 0.0]`), and free-greedy OOV gap
+    `seq_llr = clip(top_ll - free_ll, -20.0, 0.0)` (`0.0` when `free_ll is None`).
+    Returns `(top_k_codes, top_k_probs, ll_tok, seq_llr, canon_ll_dict)`."""
     if not trie_finished:
-        return [""] * k, [0.0] * k, -30.0, -10.0, {}
+        return [""] * k, [0.0] * k, -10.0, -20.0 if free_ll is not None else 0.0, {}
 
-    # 1. Deduplicate Trie spellings by token sequence (keeping max `lp` + matching `si`) & marginalize into canonical codes
-    union_map: dict[tuple[int, ...], float] = {}
     trie_map: dict[tuple[int, ...], tuple[float, int]] = {}
-    canon_ll: dict[int, float] = {}
-    canon_best_sp: dict[int, tuple[float, int]] = {}
     for lp, tseq, si in trie_finished:
         if not math.isfinite(lp):
             continue
         prev = trie_map.get(tseq)
         if prev is None or lp > prev[0]:
             trie_map[tseq] = (lp, si)
-        prev_u = union_map.get(tseq)
-        if prev_u is None or lp > prev_u:
-            union_map[tseq] = lp
 
-    # Aggregate deduplicated max-`lp` Trie sequences into canonical log-likelihoods
+    canon_ll: dict[int, float] = {}
+    canon_best_sp: dict[int, tuple[float, int]] = {}
     for tseq, (lp, si) in trie_map.items():
         ci = int(trie.spelling_canon_idx[si])
         cur = canon_ll.get(ci)
@@ -232,29 +221,15 @@ def marginalize_and_score_beam(
         if prev_b is None or lp > prev_b[0]:
             canon_best_sp[ci] = (lp, len(tseq))
 
-    for lp, tseq in free_finished:
-        if not math.isfinite(lp):
-            continue
-        prev_u = union_map.get(tseq)
-        if prev_u is None or lp > prev_u:
-            union_map[tseq] = lp
-
     if not canon_ll:
-        return [""] * k, [0.0] * k, -30.0, -10.0, {}
-
-    def _lse(vals: list[float]) -> float:
-        m = max(vals)
-        return float(m + math.log(max(sum(math.exp(max(-60.0, v - m)) for v in vals), 1e-12)))
-
-    ll_v = _lse([v[0] for v in trie_map.values()])
-    ll_all = _lse(list(union_map.values()))
-    seq_llr = float(np.clip(ll_v - ll_all, -30.0, 0.0))
+        return [""] * k, [0.0] * k, -10.0, -20.0 if free_ll is not None else 0.0, {}
 
     tau = max(float(tau_seq), 1e-3)
     items = sorted(canon_ll.items(), key=lambda kv: -kv[1])
     top_ci, top_ll = items[0]
     top_len = canon_best_sp[top_ci][1] if top_ci in canon_best_sp else 1
     ll_tok = float(np.clip(top_ll / float(max(top_len + 2, 2)), -10.0, 0.0))
+    seq_llr = float(np.clip(top_ll - float(free_ll), -20.0, 0.0)) if (free_ll is not None and math.isfinite(free_ll)) else 0.0
 
     scaled = np.array([v / tau for _, v in items], dtype=np.float64)
     scaled -= scaled.max()
@@ -266,7 +241,7 @@ def marginalize_and_score_beam(
     while len(out_c) < k:
         out_c.append("")
         out_p.append(0.0)
-    return out_c, out_p, seq_llr, ll_tok, canon_ll
+    return out_c, out_p, ll_tok, seq_llr, canon_ll
 
 
 def deduplicate_scores(

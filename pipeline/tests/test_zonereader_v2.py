@@ -31,14 +31,14 @@ def test_zonespotter_roi_rotate_differentiable_preserves_shape_and_backprops():
     from sfzmaps.zonereader.codenet import spotter_model
 
     feat = torch.randn(2, 32, 48, 48, requires_grad=True)
-    x_pair = torch.rand(2, 2, 96, 96)
+    x_pair = torch.rand(2, spotter_model.SPOTTER_IN_CH, 96, 96)
     cx = torch.tensor([48.0, 40.0], requires_grad=True)
     cy = torch.tensor([48.0, 52.0], requires_grad=True)
     w_ft = torch.tensor([180.0, 240.0], requires_grad=True)
     h_ft = torch.tensor([70.0, 80.0], requires_grad=True)
     ang = torch.tensor([0.2, -0.5], requires_grad=True)
     rx, ru = spotter_model.roi_rotate_differentiable(feat, x_pair, torch.tensor([0, 1]), cx, cy, w_ft, h_ft, ang)
-    assert rx.shape == (2, 3, spotter_model.ROI_H, spotter_model.ROI_W)
+    assert rx.shape == (2, spotter_model.ROI_IN_CH, spotter_model.ROI_H, spotter_model.ROI_W)
     assert ru.shape == (2, 32, spotter_model.ROI_H // 2, spotter_model.ROI_W // 2)
     (rx.pow(2).mean() + ru.pow(2).mean()).backward()
     for t in (feat, cx, cy, w_ft, h_ft, ang):
@@ -705,10 +705,22 @@ def test_arrownet_v5_geometry_pertip_voronoi_dedupe_and_guards(tmp_path, monkeyp
     )
     assert np.array_equal(l6_a, l6_b)
 
-    # 8. Checkpoint guards reject stale `arrow_arch` and stale `InkNet` version with actionable ValueErrors
+    # 8. Checkpoint guards reject stale `arch`, stale `arrow_arch`, and stale `InkNet` version with actionable ValueErrors
     sp = spotter.ZoneSpotter(width=8)
     for f in paths.OCR_FOLDS:
         torch.save({
+            "arch": "zonespotter_v2_3ch_aspp",
+            "roi_h": spotter.ROI_H,
+            "width": 8,
+            "vocab_size": ATTN_VOCAB_SIZE,
+            "spotter_state": sp.state_dict(),
+            "arrow_state": {},
+        }, tmp_path / f"codenet_{f}.pt")
+    with pytest.raises(ValueError, match="arch="):
+        spotter.load_spotter_models(model_dir=tmp_path, device=torch.device("cpu"))
+    for f in paths.OCR_FOLDS:
+        torch.save({
+            "arch": spotter.SPOTTER_ARCH,
             "roi_h": spotter.ROI_H,
             "width": 8,
             "vocab_size": ATTN_VOCAB_SIZE,
@@ -731,7 +743,7 @@ def test_zonespotter_synth_scene_includes_april2000_height_codes():
     for code in ("28-X", "65-J", "50-N", "80-130-F", "40-X/85-B", "110-MB", "350-S", "200-400-S"):
         assert code in gen.codes, code
     tile = gen.sample_tile(np.random.default_rng(7))
-    assert tile["x"].shape == (3, spotter_model.PATCH_PX, spotter_model.PATCH_PX)
+    assert tile["x"].shape == (spotter_model.SPOTTER_IN_CH, spotter_model.PATCH_PX, spotter_model.PATCH_PX)
     assert len(tile["pos_boxes"]) >= 1
 
 

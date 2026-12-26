@@ -22,7 +22,7 @@ from PIL import Image
 from sfzmaps import config
 from sfzmaps.find import device as find_device
 from sfzmaps.zonereader import grid, paths
-from sfzmaps.zonereader.codenet import data as data_mod, spotter as spotter_mod
+from sfzmaps.zonereader.codenet import data as data_mod, spotter as spotter_mod, spotter_train as spotter_train_mod
 
 QUEUE_DIR = config.DATA_DIR / "hand-label-queues"
 IMG_DIR = QUEUE_DIR / "ocr_audit"
@@ -79,18 +79,9 @@ def main() -> None:
     model_prob = np.zeros(N, dtype=np.float32)
     model_pnot = np.ones(N, dtype=np.float32)
     if all((paths.CODENET_MODEL_DIR / f"codenet_{f}.pt").is_file() for f in paths.OCR_FOLDS):
-        import torch.nn.functional as F
         dev = torch.device(find_device.default_device())
         models = spotter_mod.load_spotter_models(paths.CODENET_MODEL_DIR, dev)
         f_arr = sub_meta["ocr_fold"].to_numpy(dtype=np.int64)
-        half_ft = (spotter_mod.PATCH_PX - 1) * 0.5 * spotter_mod.DETECT_FT_PER_PX
-        xs_e = torch.linspace(-half_ft, half_ft, spotter_mod.PATCH_PX, device=dev)
-        ys_e = torch.linspace(half_ft, -half_ft, spotter_mod.PATCH_PX, device=dev)
-        gy_e, gx_e = torch.meshgrid(ys_e, xs_e, indexing="ij")
-        rh = (spotter_mod.RAW_SIZE - 1) * 0.5
-        cc_g, cr_g = (gx_e / spotter_mod.CLOSE_FT_PER_PX) / rh, -(gy_e / spotter_mod.CLOSE_FT_PER_PX) / rh
-        in_c_e = (cc_g.abs() <= 0.98) & (cr_g.abs() <= 0.98)
-        wc_g, wr_g = (gx_e / spotter_mod.WIDE_FT_PER_PX) / rh, -(gy_e / spotter_mod.WIDE_FT_PER_PX) / rh
         ctr = (spotter_mod.PATCH_PX - 1) * 0.5
         with torch.no_grad():
             for ser, sdf in sub_meta.groupby("series"):
@@ -102,26 +93,11 @@ def main() -> None:
                     sp_net, _, cal = models[fi]
                     for s_i in range(0, len(m_idx), 16):
                         sl = m_idx[s_i : s_i + 16]
-                        mm = len(sl)
-                        raw = torch.from_numpy(sub_crops[sl].astype(np.float32) * (1.0 / 255.0)).to(dev)
-                        gc = torch.stack([cc_g, cr_g], -1).unsqueeze(0).expand(mm, -1, -1, -1)
-                        gw = torch.stack([wc_g, wr_g], -1).unsqueeze(0).expand(mm, -1, -1, -1)
-                        sc = F.grid_sample(raw[:, 2:3] if raw.shape[1] >= 4 else raw[:, 0:1], gc, mode="bilinear", padding_mode="zeros", align_corners=True)
-                        sw = F.grid_sample(raw[:, 3:4] if raw.shape[1] >= 4 else raw[:, 1:2], gw, mode="bilinear", padding_mode="zeros", align_corners=True)
-                        xp = torch.where(in_c_e.view(1, 1, spotter_mod.PATCH_PX, spotter_mod.PATCH_PX), sc, sw)
-                        rc = F.grid_sample(raw[:, 0:1], gc, mode="bilinear", padding_mode="zeros", align_corners=True)
-                        rw = F.grid_sample(raw[:, 1:2], gw, mode="bilinear", padding_mode="zeros", align_corners=True)
-                        xr = torch.where(in_c_e.view(1, 1, spotter_mod.PATCH_PX, spotter_mod.PATCH_PX), rc, rw)
-                        if raw.shape[1] >= 6:
-                            zc = F.grid_sample(raw[:, 4:5], gc, mode="bilinear", padding_mode="zeros", align_corners=True)
-                            zw = F.grid_sample(raw[:, 5:6], gw, mode="bilinear", padding_mode="zeros", align_corners=True)
-                            xz = torch.where(in_c_e.view(1, 1, spotter_mod.PATCH_PX, spotter_mod.PATCH_PX), zc, zw)
-                        else:
-                            xz = torch.zeros_like(xp)
-                        dense_e, u1_e = sp_net.forward_dense_tta4(torch.cat([xp, xr, xz], dim=1))
+                        x3 = spotter_train_mod._eval_crop_3ch(sub_crops, sl.tolist(), spotter_mod.PATCH_PX, dev)
+                        dense_e, u1_e = sp_net.forward_dense_tta4(x3)
                         dense_np, u1_np = dense_e.cpu().numpy(), u1_e.cpu().numpy()
-                        txt_np = (xp[:, 0].cpu().numpy() * 255.0).astype(np.uint8)
-                        raw_np = (xr[:, 0].cpu().numpy() * 255.0).astype(np.uint8)
+                        raw_np = (x3[:, 0].cpu().numpy() * 255.0).astype(np.uint8)
+                        txt_np = (x3[:, 1].cpu().numpy() * 255.0).astype(np.uint8)
                         p_thr = float(cal.get("prob_thr", 0.35))
                         trie_cache: dict[tuple[str, bool], object] = {}
                         for bi, row_i in enumerate(sl):
@@ -136,7 +112,7 @@ def main() -> None:
                             if tk not in trie_cache:
                                 trie_cache[tk] = spotter_mod.build_era_trie(tk[0], is_height=tk[1])
                             res = spotter_mod.recognize_proposals_on_features(
-                                sp_net, cal, u1_np[bi], txt_np[bi], [bp], str(ser), dev, raw_3ft=raw_np[bi],
+                                sp_net, cal, u1_np[bi], raw_np[bi], [bp], str(ser), dev, text_3ft=txt_np[bi],
                                 trie=trie_cache[tk],
                             )[0]
                             model_code[row_i] = res["top_code"]

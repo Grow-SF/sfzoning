@@ -24,7 +24,7 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from sfzmaps.zonereader.codenet.model import CLOSE_FT_PER_PX, RAW_SIZE, WIDE_FT_PER_PX
+from sfzmaps.zonereader.codenet.model import SPOTTER_FT_PER_PX
 
 log = logging.getLogger(__name__)
 
@@ -52,16 +52,15 @@ def _style_for(series: str, is_height: bool) -> str:
 
 
 def _extract_upright_box_text(
-    crop8: np.ndarray,
+    crop3: np.ndarray,
     w_ft: float,
     h_ft: float,
     angle_deg: float,
 ) -> np.ndarray:
-    """Sample `InkNet`'s clean `text` channel inside the exact oriented box onto an upright strip of height `CANON_H`."""
-    use_close = max(w_ft, h_ft) <= 580.0 and crop8.shape[0] >= 4
-    ch_idx = 2 if use_close else (3 if crop8.shape[0] >= 4 else 0)
-    ft_per_px = CLOSE_FT_PER_PX if use_close else WIDE_FT_PER_PX
-    src = crop8[ch_idx].astype(np.float32)
+    """Sample `InkNet v5`'s clean `text_all` channel (`crop3[1]` at `3.0 ft/px`) inside the exact oriented box
+    onto an upright strip of height `CANON_H`."""
+    ch_idx = 1 if crop3.shape[0] >= 2 else 0
+    src = crop3[ch_idx].astype(np.float32)
 
     out_h = CANON_H
     out_w = int(np.clip(round(out_h * (w_ft / max(h_ft, 1.0))), 24, 340))
@@ -75,9 +74,9 @@ def _extract_upright_box_text(
     # Reading axis along (+cos a, +sin a) in image (col, row); down axis along (-sin a, +cos a)
     rad = math.radians(angle_deg)
     ca, sa = math.cos(rad), math.sin(rad)
-    ctr = (crop8.shape[-1] - 1) * 0.5
-    map_x = ctr + (uu * ca - vv * sa) / ft_per_px
-    map_y = ctr + (uu * sa + vv * ca) / ft_per_px
+    ctr = (crop3.shape[-1] - 1) * 0.5
+    map_x = ctr + (uu * ca - vv * sa) / SPOTTER_FT_PER_PX
+    map_y = ctr + (uu * sa + vv * ca) / SPOTTER_FT_PER_PX
     warped = cv2.remap(src, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
     return np.rint(np.clip(warped, 0.0, 255.0)).astype(np.uint8)
 

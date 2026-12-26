@@ -23,7 +23,33 @@ from sfzmaps import config
 from sfzmaps.find import pages
 from sfzmaps.transform import SheetTransform
 from sfzmaps.zonereader import benchmark, codes, grid, lots as lots_mod, page as page_mod, paths
-from sfzmaps.zonereader.codenet.data import extract_dual_crop, load_ink_and_transform
+from sfzmaps.zonereader.codenet.data import load_ink_and_transform
+
+
+def _extract_close_wide_crops(
+    ink_u8: np.ndarray,
+    tr: SheetTransform,
+    wx: float,
+    wy: float,
+    size: int = 184,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Extract north-up close (`2.5 ft/px`) and wide (`5.0 ft/px`) grayscale crops for human labeling."""
+    h, w = ink_u8.shape
+    dst3 = np.array([[0.0, 0.0], [size - 1.0, 0.0], [0.0, size - 1.0]], dtype=np.float32)
+    crops = []
+    for scale_ft in (2.5, 5.0):
+        half = (size * 0.5 - 0.5) * scale_ft
+        wpts = np.array([[wx - half, wy + half], [wx + half, wy + half], [wx - half, wy - half], [wx + half, wy - half]], dtype=np.float64)
+        ppts = np.asarray(tr.to_pixel(wpts), dtype=np.float64)
+        out = np.zeros((size, size), dtype=np.uint8)
+        if np.all(np.isfinite(ppts)):
+            x0, y0 = max(0, int(math.floor(float(ppts[:, 0].min()))) - 4), max(0, int(math.floor(float(ppts[:, 1].min()))) - 4)
+            x1, y1 = min(w, int(math.ceil(float(ppts[:, 0].max()))) + 5), min(h, int(math.ceil(float(ppts[:, 1].max()))) + 5)
+            if x1 > x0 and y1 > y0:
+                M = cv2.getAffineTransform((ppts[:3] - np.array([x0, y0], dtype=np.float64)).astype(np.float32), dst3)
+                out = cv2.warpAffine(ink_u8[y0:y1, x0:x1], M, (size, size), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        crops.append(out)
+    return crops[0], crops[1]
 
 OUT_DIR = config.DATA_DIR / "hand-label-queues"
 RNG = np.random.default_rng(20261218)
@@ -434,10 +460,10 @@ def build_codes_queue() -> list[dict]:
         for sh, srows in sorted(by_sheet.items()):
             ink_u8, _, tr = load_ink_and_transform(series, sh)
             for r in srows:
-                dual = extract_dual_crop(ink_u8, tr, r["wx"], r["wy"], size=184)
+                raw_close, raw_wide = _extract_close_wide_crops(ink_u8, tr, r["wx"], r["wy"], size=184)
                 # Render crisp upscaled white-paper close (280x280) and wide (280x280) crops
-                c_close = cv2.resize(255 - dual[0], (280, 280), interpolation=cv2.INTER_CUBIC)
-                c_wide = cv2.resize(255 - dual[1], (280, 280), interpolation=cv2.INTER_CUBIC)
+                c_close = cv2.resize(255 - raw_close, (280, 280), interpolation=cv2.INTER_CUBIC)
+                c_wide = cv2.resize(255 - raw_wide, (280, 280), interpolation=cv2.INTER_CUBIC)
                 case_id = f"cod_{cid:04d}"
                 cv2.imwrite(str(img_dir / f"{case_id}_close.png"), c_close)
                 cv2.imwrite(str(img_dir / f"{case_id}_wide.png"), c_wide)

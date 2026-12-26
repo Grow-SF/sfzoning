@@ -1,4 +1,4 @@
-"""Unified End-to-End Inference (`ZoneSpotter v2` + `ArrowNet v5`) over `InkNet v5` — ZERO LLM!
+"""Unified End-to-End Inference (`ZoneSpotter v3` + `ArrowNet v5`) over `InkNet v5` — ZERO LLM!
 
 Reads held-out 4-fold checkpoints from `data/zonereader/codenet/` and writes both
 `prints/prints.parquet` and `codenet/scores.npz` atomically in one pass (`spot_series`).
@@ -40,15 +40,15 @@ from sfzmaps.zonereader.codenet.infer import (
     build_era_trie,
     deduplicate_scores,
     era_code_vocabulary,
-    marginalize_and_score_beam,
+    marginalize_trie_beam,
 )
-from sfzmaps.zonereader.codenet.model import ATTN_VOCAB_SIZE, CLOSE_FT_PER_PX, RAW_SIZE, WIDE_FT_PER_PX, obb_overlap
+from sfzmaps.zonereader.codenet.model import ATTN_VOCAB_SIZE, obb_overlap
 from sfzmaps.zonereader.codenet.spotter_model import (
     DEFAULT_WIDTH,
     DENSE_FT_PER_PX,
     DENSE_STRIDE,
     DETECT_FT_PER_PX,
-    FALLBACK_ANGLES_16,
+    FALLBACK_ANGLES_4,
     HALO_FT,
     INFER_OVERLAP_PX,
     INFER_TILE_PX,
@@ -56,6 +56,8 @@ from sfzmaps.zonereader.codenet.spotter_model import (
     PATCH_PX,
     ROI_H,
     ROI_W,
+    SPOTTER_ARCH,
+    SPOTTER_IN_CH,
     ZoneSpotter,
     _box_touches_fold,
     _roi_framing_scalar,
@@ -113,6 +115,12 @@ def load_spotter_models(model_dir: Path | None = None, device: torch.device | No
     out: list[tuple[ZoneSpotter, ArrowNet, dict[str, float]]] = []
     for f in paths.OCR_FOLDS:
         ck = torch.load(d / f"codenet_{f}.pt", map_location="cpu", weights_only=False)
+        ck_arch = ck.get("arch")
+        if ck_arch != SPOTTER_ARCH:
+            raise ValueError(
+                f"Checkpoint {d / f'codenet_{f}.pt'} has arch={ck_arch!r}, expected {SPOTTER_ARCH!r}; "
+                "retrain with `sfzmaps zonereader codenet-train`"
+            )
         ck_roi_h = int(ck.get("roi_h", 48))
         if ck_roi_h != ROI_H:
             raise ValueError(f"Checkpoint {d / f'codenet_{f}.pt'} has roi_h={ck_roi_h}, expected ROI_H={ROI_H}; retrain with `sfzmaps zonereader codenet-train`")
@@ -138,30 +146,30 @@ def load_spotter_models(model_dir: Path | None = None, device: torch.device | No
 @torch.no_grad()
 def predict_dense_and_features(
     net: ZoneSpotter,
-    text_3ft: np.ndarray,
+    raw_3ft: np.ndarray,
     device: torch.device,
     tile: int = INFER_TILE_PX,
     overlap: int = INFER_OVERLAP_PX,
     batch_size: int = 8,
     active_mask: np.ndarray | None = None,
-    raw_3ft: np.ndarray | None = None,
+    text_3ft: np.ndarray | None = None,
     zbd_3ft: np.ndarray | None = None,
     tta4: bool = True,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Run tiled stride-2 `ZoneSpotter` (`forward_dense_tta4` by default) on 3-ch `[x_text, x_raw, x_zbd]`
-    at `3.0 ft/px`, padding odd dims cleanly across ALL 3 channels so the final row/col is never dropped!"""
-    H0, W0 = text_3ft.shape
-    raw_im = text_3ft if raw_3ft is None else raw_3ft
-    zbd_im = np.zeros_like(text_3ft) if zbd_3ft is None else zbd_3ft
+    """Run tiled stride-2 `ZoneSpotter v3` (`forward_dense_tta4` by default) on 3-ch `[raw, text_all, zbd]`
+    at `3.0 ft/px`, padding odd dims cleanly across all 3 channels so the final row/col is never dropped!"""
+    H0, W0 = raw_3ft.shape
+    text_im = raw_3ft if text_3ft is None else text_3ft
+    zbd_im = np.zeros_like(raw_3ft) if zbd_3ft is None else zbd_3ft
     pad_h = H0 % DENSE_STRIDE
     pad_w = W0 % DENSE_STRIDE
     if pad_h or pad_w:
-        text_3ft = np.pad(text_3ft, ((0, pad_h), (0, pad_w)), mode="constant", constant_values=0)
-        raw_im = np.pad(raw_im, ((0, pad_h), (0, pad_w)), mode="constant", constant_values=0)
+        raw_3ft = np.pad(raw_3ft, ((0, pad_h), (0, pad_w)), mode="constant", constant_values=0)
+        text_im = np.pad(text_im, ((0, pad_h), (0, pad_w)), mode="constant", constant_values=0)
         zbd_im = np.pad(zbd_im, ((0, pad_h), (0, pad_w)), mode="constant", constant_values=0)
         if active_mask is not None:
             active_mask = np.pad(active_mask, ((0, pad_h), (0, pad_w)), mode="constant", constant_values=False)
-    H, W = text_3ft.shape
+    H, W = raw_3ft.shape
     Hd, Wd = H // DENSE_STRIDE, W // DENSE_STRIDE
     tile_d = tile // DENSE_STRIDE
     ov_d = overlap // DENSE_STRIDE
@@ -189,18 +197,18 @@ def predict_dense_and_features(
         (y0, x0)
         for y0 in ys
         for x0 in xs
-        if (text_3ft[y0 : min(H, y0 + tile), x0 : min(W, x0 + tile)].max() > 0 or raw_im[y0 : min(H, y0 + tile), x0 : min(W, x0 + tile)].max() > 0)
+        if (raw_3ft[y0 : min(H, y0 + tile), x0 : min(W, x0 + tile)].max() > 0 or text_im[y0 : min(H, y0 + tile), x0 : min(W, x0 + tile)].max() > 0)
         and (active_mask is None or active_mask[y0 : min(H, y0 + tile), x0 : min(W, x0 + tile)].any())
     ]
 
     for s_i in range(0, len(active), batch_size):
         chunk = active[s_i : s_i + batch_size]
         B = len(chunk)
-        batch = np.zeros((B, 3, tile, tile), dtype=np.float32)
+        batch = np.zeros((B, SPOTTER_IN_CH, tile, tile), dtype=np.float32)
         for bi, (y0, x0) in enumerate(chunk):
             y1, x1 = min(H, y0 + tile), min(W, x0 + tile)
-            batch[bi, 0, : y1 - y0, : x1 - x0] = text_3ft[y0:y1, x0:x1].astype(np.float32) * (1.0 / 255.0)
-            batch[bi, 1, : y1 - y0, : x1 - x0] = raw_im[y0:y1, x0:x1].astype(np.float32) * (1.0 / 255.0)
+            batch[bi, 0, : y1 - y0, : x1 - x0] = raw_3ft[y0:y1, x0:x1].astype(np.float32) * (1.0 / 255.0)
+            batch[bi, 1, : y1 - y0, : x1 - x0] = text_im[y0:y1, x0:x1].astype(np.float32) * (1.0 / 255.0)
             batch[bi, 2, : y1 - y0, : x1 - x0] = zbd_im[y0:y1, x0:x1].astype(np.float32) * (1.0 / 255.0)
         xb = torch.from_numpy(batch).to(device)
         d_out, u_out = net.forward_dense_tta4(xb) if tta4 else net.forward_dense(xb)
@@ -230,37 +238,35 @@ def recognize_proposals_on_features(
     net: ZoneSpotter,
     cal: dict[str, float],
     u1_np: np.ndarray,
-    text_3ft: np.ndarray,
+    raw_3ft: np.ndarray,
     props: list[dict],
     series: str,
     device: torch.device,
-    raw_3ft: np.ndarray | None = None,
+    text_3ft: np.ndarray | None = None,
     trie: EraTrie | None = None,
 ) -> list[dict]:
-    """Run batched proportional 3-ch `RoIRotate` + `encode_rois` + KV-cached Trie/free beam search over `props`,
-    returning calibrated chain-rule code posteriors (`FALLBACK_ANGLES_16` gated by `encode_rois` `up_head`!)."""
+    """Run batched proportional 3-ch `RoIRotate` (`[raw, text_all, mask]`) + `encode_rois` (`is_code_head`
+    picks upright orientation from `(angle, angle+180°)` or `FALLBACK_ANGLES_4` when `orient_conf < 0.50`,
+    breaking ambiguous ties within 3.0 logits using Trie beam + free greedy `seq_llr`)!"""
     if not props:
         return []
     era_trie = trie if trie is not None else build_era_trie(series)
     tau_seq = max(float(cal.get("tau_seq", 1.0)), 1e-3)
-    w_box = float(cal.get("w_box", 0.6))
-    w_core = float(cal.get("w_core", 0.6))
-    w_llr = float(cal.get("w_llr", 0.3))
-    w_lltok = float(cal.get("w_lltok", 0.0))
-    w_pseq = float(cal.get("w_pseq", 0.0))
-    b_det = float(cal.get("b_det", 0.0))
-    tau_up = max(float(cal.get("tau_up", 1.0)), 1e-3)
+    w_det = float(cal.get("w_det", 0.5))
+    w_code = float(cal.get("w_code", 0.5))
+    w_llr = float(cal.get("w_llr", 0.5))
+    w_lltok = float(cal.get("w_lltok", 1.0))
+    w_pseq = float(cal.get("w_pseq", 1.0))
+    b_code = float(cal.get("b_code", 0.0))
 
-    raw_im = text_3ft if raw_3ft is None else raw_3ft
-    H, W = text_3ft.shape
+    text_im = raw_3ft if text_3ft is None else text_3ft
+    H, W = raw_3ft.shape
     Hd, Wd = u1_np.shape[1], u1_np.shape[2]
     N = len(props)
-    best_J = np.full(N, -1.0, dtype=np.float64)
     best_pc = np.zeros(N, dtype=np.float64)
-    best_llr = np.full(N, -30.0, dtype=np.float64)
-    best_lltok = np.full(N, -10.0, dtype=np.float64)
     best_cs: list[list[str]] = [[""] * 3 for _ in range(N)]
     best_ps: list[list[float]] = [[0.0] * 3 for _ in range(N)]
+    win_ang = np.array([float(p["angle_deg"]) for p in props], dtype=np.float64)
 
     xs_px_c = torch.linspace(-0.5 * (ROI_W - 1), 0.5 * (ROI_W - 1), ROI_W, dtype=torch.float32)
     ys_px_c = torch.linspace(-0.5 * (ROI_H - 1), 0.5 * (ROI_H - 1), ROI_H, dtype=torch.float32)
@@ -280,15 +286,15 @@ def recognize_proposals_on_features(
         th_px = max(1, (yd1 - yd0) * DENSE_STRIDE)
         u_loc = torch.from_numpy(np.ascontiguousarray(u1_np[:, yd0:yd1, xd0:xd1])).unsqueeze(0)
 
-        t_sub = text_3ft[y0:y1, x0:x1]
-        r_sub = raw_im[y0:y1, x0:x1]
-        if t_sub.shape != (th_px, tw_px):
+        r_sub = raw_3ft[y0:y1, x0:x1]
+        t_sub = text_im[y0:y1, x0:x1]
+        if r_sub.shape != (th_px, tw_px):
             pair_pad = np.zeros((2, th_px, tw_px), dtype=np.float32)
-            pair_pad[0, : t_sub.shape[0], : t_sub.shape[1]] = t_sub.astype(np.float32) * (1.0 / 255.0)
-            pair_pad[1, : r_sub.shape[0], : r_sub.shape[1]] = r_sub.astype(np.float32) * (1.0 / 255.0)
+            pair_pad[0, : r_sub.shape[0], : r_sub.shape[1]] = r_sub.astype(np.float32) * (1.0 / 255.0)
+            pair_pad[1, : t_sub.shape[0], : t_sub.shape[1]] = t_sub.astype(np.float32) * (1.0 / 255.0)
             tr_loc = torch.from_numpy(pair_pad).unsqueeze(0)
         else:
-            tr_loc = torch.from_numpy(np.stack([t_sub, r_sub], axis=0).astype(np.float32) * (1.0 / 255.0)).unsqueeze(0)
+            tr_loc = torch.from_numpy(np.stack([r_sub, t_sub], axis=0).astype(np.float32) * (1.0 / 255.0)).unsqueeze(0)
 
         u_ft = gx_px_c / su
         v_ft = gy_px_c / sv
@@ -307,89 +313,79 @@ def recognize_proposals_on_features(
         mask = (1.0 - torch.hypot(du, dv) / float(taper)).clamp(0.0, 1.0).view(1, 1, ROI_H, ROI_W)
         return torch.cat([ftr, mask], dim=1), fu
 
-    def _eval_candidates(cand_idx: list[int], cand_ang: list[float], gate_upright: bool = False) -> None:
-        """Encode first (`~3 ms/64`), prune non-upright / upper-bound-dominated candidates, then run
-        batched KV-cached Trie+free beam search ONLY on surviving candidates!"""
-        if not cand_idx:
+    def _run_group(group_idx: list[int], angs_fn) -> None:
+        if not group_idx:
             return
-        for s in range(0, len(cand_idx), 64):
-            chunk_i = cand_idx[s : s + 64]
-            chunk_a = cand_ang[s : s + 64]
-            pairs = [_crop_roi_cpu(props[i], a) for i, a in zip(chunk_i, chunk_a)]
+        k_ang = len(angs_fn(props[group_idx[0]]))
+        step_p = max(1, 64 // k_ang)
+        for s in range(0, len(group_idx), step_p):
+            sub_p = group_idx[s : s + step_p]
+            m_p = len(sub_p)
+            pairs = []
+            cand_angs = []
+            for pi in sub_p:
+                as_i = angs_fn(props[pi])
+                cand_angs.append(as_i)
+                for a in as_i:
+                    pairs.append(_crop_roi_cpu(props[pi], a))
             rx = torch.cat([p[0] for p in pairs], dim=0).to(device)
             ru = torch.cat([p[1] for p in pairs], dim=0).to(device)
-            mem, uz = net.encode_rois(rx, ru)
-            pu_np = _sigmoid(uz.cpu().numpy().astype(np.float64) / tau_up)
+            mem, cz = net.encode_rois(rx, ru)
+            cz_np = cz.view(m_p, k_ang).cpu().numpy().astype(np.float64)
 
-            keep_local: list[int] = []
-            for j, pi in enumerate(chunk_i):
-                pu_j = float(pu_np[j])
-                if gate_upright and best_J[pi] >= 0.0 and pu_j < 0.15:
-                    continue
-                bz_j = float(props[pi].get("box_logit", props[pi]["det_logit"]))
-                cz_j = float(props[pi].get("core_logit", props[pi]["det_logit"]))
-                # Exact upper bound (`seq_llr <= 0.0` always!)
-                pc_ub = float(_sigmoid(w_box * bz_j + w_core * cz_j + b_det))
-                if pu_j * pc_ub <= best_J[pi]:
-                    continue
-                keep_local.append(j)
-            if not keep_local:
-                continue
+            # Decode top-1 orientation by `code_z` + runner-up ONLY when within 3.0 logits (ambiguous ties!)
+            dec_flat: list[int] = []
+            dec_meta: list[tuple[int, int, float, float]] = []  # (j, pi, ang, cz)
+            for j, pi in enumerate(sub_p):
+                order = np.argsort(-cz_np[j])
+                k0 = int(order[0])
+                dec_flat.append(j * k_ang + k0)
+                dec_meta.append((j, pi, float(cand_angs[j][k0]), float(cz_np[j, k0])))
+                if k_ang >= 2:
+                    k1 = int(order[1])
+                    if (cz_np[j, k0] - cz_np[j, k1]) < 3.0:
+                        dec_flat.append(j * k_ang + k1)
+                        dec_meta.append((j, pi, float(cand_angs[j][k1]), float(cz_np[j, k1])))
 
-            sel_t = torch.tensor(keep_local, dtype=torch.long, device=device)
-            tf_b, ff_b = net.decode_beam_and_free(mem.index_select(0, sel_t), era_trie, beam_trie=6, beam_free=4)
-            for lk, j in enumerate(keep_local):
-                pi = chunk_i[j]
-                pu_j = float(pu_np[j])
-                cs, ps, llr_j, lltok_j, _ = marginalize_and_score_beam(tf_b[lk], ff_b[lk], era_trie, tau_seq=tau_seq, k=3)
-                bz_j = float(props[pi].get("box_logit", props[pi]["det_logit"]))
-                cz_j = float(props[pi].get("core_logit", props[pi]["det_logit"]))
-                lpseq_j = math.log(max(float(ps[0]), 1e-4))
-                pc_j = float(_sigmoid(w_box * bz_j + w_core * cz_j + w_llr * llr_j + w_lltok * lltok_j + w_pseq * lpseq_j + b_det))
-                J_val = pu_j * pc_j * ps[0]
-                if J_val > best_J[pi]:
-                    best_J[pi] = J_val
-                    best_pc[pi] = pc_j
-                    best_llr[pi] = llr_j
-                    best_lltok[pi] = lltok_j
+            mem_dec = mem.index_select(0, torch.tensor(dec_flat, dtype=torch.long, device=device))
+            tf_b = net.decode_beam_trie(mem_dec, era_trie, beam_trie=6)
+            _, free_lls = net.greedy_decode_mem(mem_dec)
+
+            best_j_score = np.full(m_p, -1e18, dtype=np.float64)
+            for idx_d, (j, pi, ang_d, cz_d) in enumerate(dec_meta):
+                cs, ps, lltok_d, llr_d, canon_ll_d = marginalize_trie_beam(tf_b[idx_d], era_trie, tau_seq=tau_seq, k=3, free_ll=float(free_lls[idx_d]))
+                lpseq_d = math.log(max(float(ps[0]), 1e-4))
+                pc_d = float(_sigmoid(w_det * float(props[pi]["det_logit"]) + w_code * cz_d + w_llr * llr_d + w_lltok * lltok_d + w_pseq * lpseq_d + b_code))
+                # Use uncalibrated `tau=1.0` top-1 probability in orientation selection to match OOF calibration exactly!
+                if canon_ll_d:
+                    v_raw = np.fromiter(canon_ll_d.values(), dtype=np.float64)
+                    m_raw = float(v_raw.max())
+                    p1_raw = 1.0 / max(float(np.exp(np.clip(v_raw - m_raw, -60.0, 0.0)).sum()), 1.0)
+                else:
+                    p1_raw = 0.0
+                joint_d = float(_sigmoid(cz_d)) * p1_raw * math.exp(max(-20.0, min(0.0, llr_d)))
+                if joint_d > best_j_score[j]:
+                    best_j_score[j] = joint_d
+                    win_ang[pi] = ang_d
+                    best_pc[pi] = pc_d
                     best_cs[pi] = cs
                     best_ps[pi] = ps
 
     ori_idx = [i for i, p in enumerate(props) if p["orient_conf"] >= 0.50]
     iso_idx = [i for i, p in enumerate(props) if p["orient_conf"] < 0.50]
-    if ori_idx:
-        _eval_candidates(ori_idx, [props[i]["angle_deg"] for i in ori_idx], gate_upright=False)
-        _eval_candidates(ori_idx, [props[i]["angle_deg"] + 180.0 for i in ori_idx], gate_upright=False)
-
-    # Also test `FALLBACK_ANGLES_16` on low-confidence, near-square (`w/h < 1.80` stacked `105-K`/`CRNC`/`P`),
-    # or strong-detector mis-oriented boxes (`pc_ub >= 0.35` eliminates dead noise proposals before `_crop_roi_cpu`!)
-    fb_idx = iso_idx + [
-        i for i in ori_idx
-        if (props[i]["orient_conf"] < 0.65)
-        or (props[i]["w_ft"] / max(props[i]["h_ft"], 1.0) < 1.80 and best_J[i] < 0.70)
-        or (
-            best_J[i] < 0.55
-            and props[i]["det_score"] >= 0.50
-            and float(_sigmoid(w_box * float(props[i].get("box_logit", props[i]["det_logit"])) + w_core * float(props[i].get("core_logit", props[i]["det_logit"])) + b_det)) >= 0.35
-        )
-    ]
-    if fb_idx:
-        # Unified `FALLBACK_ANGLES_16` (22.5-deg steps, covers SF's +-37 deg SOMA & +-9 deg grids!) gated by `up_head`
-        all_fi = [i for i in fb_idx for _ in FALLBACK_ANGLES_16]
-        all_fa = [deg for _ in fb_idx for deg in FALLBACK_ANGLES_16]
-        _eval_candidates(all_fi, all_fa, gate_upright=True)
+    _run_group(ori_idx, lambda p: (float(p["angle_deg"]), float(p["angle_deg"]) + 180.0))
+    _run_group(iso_idx, lambda _p: FALLBACK_ANGLES_4)
 
     out: list[dict] = []
     for i, p in enumerate(props):
         pc_i = float(best_pc[i])
         d = dict(p)
+        d["angle_deg"] = float(((win_ang[i] + 180.0) % 360.0) - 180.0)
         d["top_code"] = best_cs[i][0]
         d["top_prob"] = float(pc_i * best_ps[i][0])
         d["top3_code"] = best_cs[i]
         d["top3_prob"] = [float(pc_i * pr) for pr in best_ps[i]]
         d["p_not"] = float(1.0 - pc_i)
-        d["seq_llr"] = float(best_llr[i])
-        d["ll_tok"] = float(best_lltok[i])
         out.append(d)
     return out
 
@@ -399,7 +395,7 @@ def spot_series(
     model_dir: Path | None = None,
     device: str | None = None,
 ) -> dict:
-    """Run ONE unified end-to-end `ZoneSpotter v2` (+ `ArrowNet`) pass over `series`, writing BOTH
+    """Run ONE unified end-to-end `ZoneSpotter v3` (+ `ArrowNet v5`) pass over `series`, writing BOTH
     `prints/prints.parquet` AND `codenet/scores.npz` atomically!"""
     from sfzmaps.zonereader import prints as pr_mod
 
@@ -453,10 +449,10 @@ def spot_series(
             if W_3 < 32 or H_3 < 32:
                 continue
 
-            print(f"ZoneSpotter v2 [{s}] {sh} ({w_s}x{h_s}): unified 3-ch 2D-Attn + TTA-4x detection + reading...", flush=True)
+            print(f"ZoneSpotter v3 [{s}] {sh} ({w_s}x{h_s}): unified 3-ch GN + TTA-4x detection + reading...", flush=True)
             t_sh = time.perf_counter()
-            w_3ch = _warp_sheet_3ft(tr, np.stack([text_u8, ink_u8, zbd_u8], axis=-1), minx, maxy, W_3, H_3)
-            w_txt, w_raw, w_zbd = w_3ch[..., 0], w_3ch[..., 1], w_3ch[..., 2]
+            w_3ch = _warp_sheet_3ft(tr, np.stack([ink_u8, text_u8, zbd_u8], axis=-1), minx, maxy, W_3, H_3)
+            w_raw, w_text, w_zbd = w_3ch[..., 0], w_3ch[..., 1], w_3ch[..., 2]
 
             wx_v = minx + (np.arange(W_3, dtype=np.float64) + 0.5) * DETECT_FT_PER_PX
             wy_v = maxy - (np.arange(H_3, dtype=np.float64) + 0.5) * DETECT_FT_PER_PX
@@ -483,7 +479,7 @@ def spot_series(
                     continue
                 sp_net, _, cal = models[fi]
                 dense_f, u1_f = predict_dense_and_features(
-                    sp_net, w_txt, dev, active_mask=active_f, raw_3ft=w_raw, zbd_3ft=w_zbd, tta4=True,
+                    sp_net, w_raw, dev, active_mask=active_f, text_3ft=w_text, zbd_3ft=w_zbd, tta4=True,
                 )
                 props_f = extract_proposals(dense_f, prob_thr=float(cal.get("prob_thr", 0.35)))
                 if not props_f:
@@ -506,7 +502,7 @@ def spot_series(
                         cand_props.append(p); cand_is_canon.append(False)
                 if not cand_props:
                     continue
-                scored_f = recognize_proposals_on_features(sp_net, cal, u1_f, w_txt, cand_props, s, dev, raw_3ft=w_raw, trie=era_trie)
+                scored_f = recognize_proposals_on_features(sp_net, cal, u1_f, w_raw, cand_props, s, dev, text_3ft=w_text, trie=era_trie)
                 for rec, is_c in zip(scored_f, cand_is_canon):
                     if is_c:
                         canonical_spotted.append(rec)
@@ -623,7 +619,7 @@ def spot_series(
     part_pr = runs.fresh_folder(pr_dir)
     df.to_parquet(part_pr / "prints.parquet", index=False)
     pr_summary = {
-        "series": s, "detector": "zonespotter_v2_2dattn_3ch",
+        "series": s, "detector": SPOTTER_ARCH,
         "sheets": len(sheets), "prints": int(N),
         "in_street": int(df["street"].sum()),
         "kept_codes": int((p_not < labels.NON_CODE_CUTOFF).sum()),
@@ -652,5 +648,5 @@ def spot_series(
     }
     (part_sc / "summary.json").write_text(json.dumps(sc_summary, indent=1) + "\n")
     runs.replace_folder(part_sc, sc_dir)
-    print(f"ZoneSpotter v2 [{s}]: {sc_summary}", flush=True)
+    print(f"ZoneSpotter v3 [{s}]: {sc_summary}", flush=True)
     return sc_summary

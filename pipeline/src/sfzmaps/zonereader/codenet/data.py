@@ -1,5 +1,5 @@
-"""Canonical north-up two-scale crop extraction (`close=2.5 ft/px`, `wide=5.0 ft/px`) and 100% human-verified
-ground-truth dataset loader for `CodeReader` (CTC) and `ArrowNet`.
+"""Canonical north-up single-scale `3.0 ft/px` 3-ch crop extraction (`[raw, text_all, zbd]`)
+and 100% human-verified ground-truth dataset loader for `ZoneSpotter v3` and `ArrowNet`.
 
 ZERO LLM reads (`Terra`/`Sol`/`third`) are ever used for training labels!  All supervision comes strictly from
 committed human answers under `pipeline/inputs/`:
@@ -29,9 +29,8 @@ from sfzmaps.transform import SheetTransform
 from sfzmaps.zonereader import codes, grid, page as page_mod, paths, runs
 from sfzmaps.zonereader.codenet import inknet as inknet_mod
 from sfzmaps.zonereader.codenet.model import (
-    CLOSE_FT_PER_PX,
-    RAW_SIZE,
-    WIDE_FT_PER_PX,
+    SPOTTER_FT_PER_PX,
+    SPOTTER_RAW_SIZE,
     encode_text,
 )
 
@@ -43,58 +42,46 @@ CODECHECK_2000_DIR = config.INPUTS_DIR / "code-check-2000"
 
 sheet_ft_per_px = inknet_mod.sheet_ft_per_px
 load_ink_and_transform = inknet_mod.load_ink_and_transform
-load_ink_stripped_and_transform = inknet_mod.load_ink_stripped_and_transform
 
 
-def extract_dual_crop(
+def extract_spotter_crop_3ch(
     ink_u8: np.ndarray,
+    layers6_u8: np.ndarray,
     tr: SheetTransform,
     wx: float,
     wy: float,
-    size: int = RAW_SIZE,
-    stripped_u8: np.ndarray | None = None,
+    size: int = SPOTTER_RAW_SIZE,
+    ft_per_px: float = SPOTTER_FT_PER_PX,
 ) -> np.ndarray:
-    """Extract north-up dual-scale uint8 crop centered at `(wx, wy)`:
-      - `stripped_u8` is None: `(2, size, size)` `[raw_close, raw_wide]`
-      - `stripped_u8` is `(H, W)`: `(4, size, size)` `[raw_close, raw_wide, text_close, text_wide]`
-      - `stripped_u8` is `(H, W, 3)`: `(8, size, size)` `[raw_c, raw_w, text_c, text_w, border_c, border_w, block_c, block_w]`."""
+    """Single-warp north-up `3.0 ft/px` extraction of `(3, size, size)` uint8 `[raw, text_all, zbd]`
+    directly from sheet `ink_u8` and cached `InkNet v5` `layers6_u8` (`text_all = max(code_text, other_text)`,
+    `zbd = zoning_border`) with exact `align_corners=False` pixel centers (zero dual-scale seam artifacts)."""
+    S = int(size)
+    out = np.zeros((3, S, S), dtype=np.uint8)
     h, w = ink_u8.shape
-    extra_c = 0 if stripped_u8 is None else (int(stripped_u8.shape[2]) if stripped_u8.ndim == 3 else 1)
-    n_ch = 2 * (1 + extra_c)
-    out = np.zeros((n_ch, size, size), dtype=np.uint8)
-    dst_pts = np.array([[0.0, 0.0], [size - 1.0, 0.0], [0.0, size - 1.0]], dtype=np.float32)
-
-    for ch, scale_ft in enumerate((CLOSE_FT_PER_PX, WIDE_FT_PER_PX)):
-        half = (size - 1) * 0.5 * scale_ft
-        world_pts = np.array([
-            [wx - half, wy + half],
-            [wx + half, wy + half],
-            [wx - half, wy - half],
-            [wx + half, wy - half],
-        ], dtype=np.float64)
-        px_pts = np.asarray(tr.to_pixel(world_pts), dtype=np.float64)
-        if not np.all(np.isfinite(px_pts)):
-            continue
-        x0 = max(0, int(np.floor(px_pts[:, 0].min())) - 4)
-        y0 = max(0, int(np.floor(px_pts[:, 1].min())) - 4)
-        x1 = min(w, int(np.ceil(px_pts[:, 0].max())) + 5)
-        y1 = min(h, int(np.ceil(px_pts[:, 1].max())) + 5)
-        if x1 <= x0 or y1 <= y0:
-            continue
-        src_pts = (px_pts[:3] - np.array([x0, y0], dtype=np.float64)).astype(np.float32)
-        M = cv2.getAffineTransform(src_pts, dst_pts)
-        out[ch] = cv2.warpAffine(ink_u8[y0:y1, x0:x1], M, (size, size), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-        if stripped_u8 is not None:
-            if stripped_u8.ndim == 3:
-                warped_rgb = cv2.warpAffine(
-                    stripped_u8[y0:y1, x0:x1], M, (size, size), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0)
-                )
-                for k in range(extra_c):
-                    out[2 * (k + 1) + ch] = warped_rgb[..., k]
-            else:
-                out[ch + 2] = cv2.warpAffine(
-                    stripped_u8[y0:y1, x0:x1], M, (size, size), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0
-                )
+    half_c = (S * 0.5 - 0.5) * ft_per_px
+    wpts = np.array([
+        [wx - half_c, wy + half_c],
+        [wx + half_c, wy + half_c],
+        [wx - half_c, wy - half_c],
+        [wx + half_c, wy - half_c],
+    ], dtype=np.float64)
+    ppts = np.asarray(tr.to_pixel(wpts), dtype=np.float64)
+    if np.all(np.isfinite(ppts)):
+        x0 = max(0, int(math.floor(float(ppts[:, 0].min()))) - 4)
+        y0 = max(0, int(math.floor(float(ppts[:, 1].min()))) - 4)
+        x1 = min(w, int(math.ceil(float(ppts[:, 0].max()))) + 5)
+        y1 = min(h, int(math.ceil(float(ppts[:, 1].max()))) + 5)
+        if x1 > x0 and y1 > y0:
+            src3 = (ppts[:3] - np.array([x0, y0], dtype=np.float64)).astype(np.float32)
+            dst3 = np.array([[0.0, 0.0], [S - 1.0, 0.0], [0.0, S - 1.0]], dtype=np.float32)
+            M = cv2.getAffineTransform(src3, dst3)
+            out[0] = cv2.warpAffine(ink_u8[y0:y1, x0:x1], M, (S, S), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            l_sub = layers6_u8[y0:y1, x0:x1]
+            txt_sub = np.maximum(l_sub[..., 0], l_sub[..., 1])
+            zbd_sub = l_sub[..., 2]
+            out[1] = cv2.warpAffine(txt_sub, M, (S, S), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            out[2] = cv2.warpAffine(zbd_sub, M, (S, S), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     return out
 
 
@@ -106,7 +93,7 @@ def _sheet_name_2000(sid: str) -> str:
 def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, np.ndarray]:
     """Collect 100% human-labeled crops across all line zoning & height maps for CTC `CodeReader` and `ArrowNet`.
 
-    Returns `(meta, crops)` where `crops` is `(N, 2, RAW_SIZE, RAW_SIZE)` uint8 and `meta` has columns:
+    Returns `(meta, crops)` where `crops` is `(N, 3, SPOTTER_RAW_SIZE, SPOTTER_RAW_SIZE)` uint8 `[raw, text_all, zbd]` and `meta` has columns:
       `series, sheet, wx, wy, quarter, is_height, is_code (-1/0/1), code, rot_deg, has_leader (-1/0/1), dx_ft, dy_ft, source`.
     Deduplicates overlapping `(series, sheet, ~20 ft)` annotations across sources while merging code + arrow labels.
     """
@@ -121,7 +108,10 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
     def get_sheet(series: str, sheet: str):
         key = (series, sheet)
         if key not in sheet_cache:
-            sheet_cache[key] = load_ink_stripped_and_transform(series, sheet)
+            ink_u8, crop, tr = load_ink_and_transform(series, sheet)
+            fpp = sheet_ft_per_px(tr, ink_u8.shape)
+            layers6 = inknet_mod.load_or_predict_ink_layers_6ch(series, sheet, ink_u8, fpp)
+            sheet_cache[key] = (ink_u8, layers6, crop, tr)
         return sheet_cache[key]
 
     # Collect raw human annotations grouped by `(series, sheet)` so we can deduplicate nearby points cleanly.
@@ -540,12 +530,12 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
             log.info("Deduplicated %d overlapping duplicate boxes on same (series, sheet, code)", len(dedup_drop))
         log.info("Applied ocr_training_boxes.csv: %d ok, %d added, %d not_a_code, %d dropped", n_ok, n_added, n_neg, n_drop)
 
-    # Extract 4-channel dual-scale crops `[raw_close, raw_wide, strip_close, strip_wide]`
+    # Extract 3-channel single-scale `3.0 ft/px` crops `[raw, text_all, zbd]`
     records: list[dict] = []
     crops_list: list[np.ndarray] = []
     for it in merged:
-        ink_u8, stripped_u8, _, tr = get_sheet(it["series"], it["sheet"])
-        crop = extract_dual_crop(ink_u8, tr, it["wx"], it["wy"], size=RAW_SIZE, stripped_u8=stripped_u8)
+        ink_u8, layers6_u8, _, tr = get_sheet(it["series"], it["sheet"])
+        crop = extract_spotter_crop_3ch(ink_u8, layers6_u8, tr, it["wx"], it["wy"], size=SPOTTER_RAW_SIZE)
         if crop[0].max() < 15 and it["is_code"] != 0:
             continue
         q = int(grid.quarter_of(np.array([[it["wx"], it["wy"]]]))[0])
@@ -579,7 +569,7 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
         crops_list.append(crop)
 
     meta = pd.DataFrame(records)
-    crops = np.stack(crops_list, axis=0) if crops_list else np.empty((0, 8, RAW_SIZE, RAW_SIZE), dtype=np.uint8)
+    crops = np.stack(crops_list, axis=0) if crops_list else np.empty((0, 3, SPOTTER_RAW_SIZE, SPOTTER_RAW_SIZE), dtype=np.uint8)
     log.info("Built 100%% human CodeNet dataset: %d crops in %.1fs", len(meta), time.perf_counter() - t0)
     return meta, crops
 
@@ -603,8 +593,9 @@ def load_or_build_human_dataset(inputs_dir: Path | None = None, cache_dir: Path 
         in_root / "hand-labels-2000" / "label_fixes.csv",
     ]
     sig: dict[str, str | int | float] = {
-        "schema_version": 11,
-        "raw_size": RAW_SIZE,
+        "schema_version": 13,
+        "raw_size": SPOTTER_RAW_SIZE,
+        "ft_per_px": SPOTTER_FT_PER_PX,
         "ocr_kdtree_version": grid.OCR_KDTREE_VERSION,
         "inknet_version": inknet_mod.INKNET_VERSION,
     }
@@ -620,7 +611,7 @@ def load_or_build_human_dataset(inputs_dir: Path | None = None, cache_dir: Path 
     if sig_f.is_file() and meta_f.is_file() and crops_f.is_file():
         try:
             if json.loads(sig_f.read_text()) == sig:
-                return pd.read_parquet(meta_f), np.load(crops_f)
+                return pd.read_parquet(meta_f), np.load(crops_f, mmap_mode="r")
         except Exception:
             pass
     meta, crops = build_human_dataset(inputs_dir=in_root)
@@ -636,4 +627,4 @@ def load_or_build_human_dataset(inputs_dir: Path | None = None, cache_dir: Path 
     os.replace(meta_tmp, meta_f)
     os.replace(crops_tmp, crops_f)
     os.replace(sig_tmp, sig_f)
-    return meta, crops
+    return meta, np.load(crops_f, mmap_mode="r")

@@ -1,5 +1,6 @@
-"""`ZoneSpotter v2` training pipeline: synthetic pretraining (`pretrain_synth_spotter`), real-crop patch
-sampling, unified detector + 2D-Attention Seq2Seq training step, and 4-fold K-D tree `train_spotter()`."""
+"""`ZoneSpotter v3` training pipeline: 3-ch `[raw, text_all, zbd]` GroupNorm single-scale `3.0 ft/px`
+synthetic pretraining (`pretrain_synth_spotter`), real-crop patch sampling, unified detector + unimodal
+`180°` orientation + 2D-Attention Seq2Seq + `is_code_head` training step, and 4-fold K-D tree `train_spotter()`."""
 from __future__ import annotations
 
 import concurrent.futures
@@ -39,7 +40,7 @@ from sfzmaps.zonereader.codenet.calibration import (
 from sfzmaps.zonereader.codenet.infer import (
     EraTrie,
     build_era_trie,
-    marginalize_and_score_beam,
+    marginalize_trie_beam,
 )
 from sfzmaps.zonereader.codenet.model import (
     ATTN_BOS,
@@ -47,9 +48,8 @@ from sfzmaps.zonereader.codenet.model import (
     ATTN_PAD,
     ATTN_VOCAB_SIZE,
     CHARS,
-    CLOSE_FT_PER_PX,
     MAX_DEC_STEPS,
-    WIDE_FT_PER_PX,
+    SPOTTER_FT_PER_PX,
     decode_tokens,
     encode_text,
     obb_overlap,
@@ -62,15 +62,16 @@ from sfzmaps.zonereader.codenet.spotter_model import (
     DENSE_STRIDE,
     DETECT_FT_PER_PX,
     EVAL_WIDE_PATCH_PX,
-    FALLBACK_ANGLES_16,
+    FALLBACK_ANGLES_4,
     OFFSET_SCALE_FT,
     PATCH_PX,
     ROI_H,
+    SPOTTER_ARCH,
     ZoneSpotter,
     _box_touches_fold,
-    _is_compact_square,
     _oriented_rect_poly,
     extract_proposals,
+    is_isotropic_box,
     roi_rotate_differentiable,
 )
 from sfzmaps.zonereader.codenet.synth import _SynthSceneGen
@@ -80,7 +81,7 @@ log = logging.getLogger(__name__)
 DEFAULT_PRETRAIN_STEPS = 1200
 DEFAULT_STEPS = 1200
 DEFAULT_SEED = 42
-SPOTTER_SYNTH_VERSION = 12
+SPOTTER_SYNTH_VERSION = 15
 SYNTH_BASE_PATH = paths.ZONEREADER_DIR / "zonespotter_synth_base.pt"
 
 
@@ -99,11 +100,11 @@ def _sample_real_spotter_patches(
     sibling_boxes_by_idx: dict[int, list[tuple[float, float, float, float, float, str, list[int], float]]] | None = None,
     sample_weights: np.ndarray | None = None,
 ) -> dict:
-    """Warp `(B, 8, RAW_SIZE, RAW_SIZE)` dual crops onto 3-ch `(B, 3, PATCH_PX, PATCH_PX)` `[x_text, x_raw, x_zbd]` at
-    `3.0 ft/px` with random 360-deg rotation, scale, and shift. Masks out-of-bounds crop corners from `m_box`/`m_core`,
-    supports per-sample weights, and projects sibling training boxes."""
+    """Warp `(B, 3, 448, 448)` single-scale `3.0 ft/px` crops onto 3-ch `(B, 3, PATCH_PX, PATCH_PX)`
+    `[raw, text_all, zbd]` with random 360-deg rotation, scale, and shift. Masks out-of-bounds
+    crop corners from `m_box`/`m_core`, supports per-sample weights, and projects sibling training boxes."""
     B = len(indices)
-    raw = torch.from_numpy(crops[indices].astype(np.float32) * (1.0 / 255.0)).to(device)
+    raw = torch.from_numpy(np.asarray(crops[indices], dtype=np.float32) * (1.0 / 255.0)).to(device)
     bw = box_w_ft[indices].astype(np.float32)
     bh = box_h_ft[indices].astype(np.float32)
     ba = box_angle_deg[indices].astype(np.float32)
@@ -150,35 +151,16 @@ def _sample_real_spotter_patches(
     px_ft = rx * ct + ry * st
     py_ft = -rx * st + ry * ct
 
-    raw_half_px = (raw.shape[-1] - 1) * 0.5
-    c_col = (px_ft / CLOSE_FT_PER_PX) / raw_half_px
-    c_row = -(py_ft / CLOSE_FT_PER_PX) / raw_half_px
-    in_c = (c_col.abs() <= 0.98) & (c_row.abs() <= 0.98)
-    grid_c = torch.stack([c_col, c_row], dim=-1)
-    w_col = (px_ft / WIDE_FT_PER_PX) / raw_half_px
-    w_row = -(py_ft / WIDE_FT_PER_PX) / raw_half_px
-    in_w = (w_col.abs() <= 0.98) & (w_row.abs() <= 0.98)
-    grid_w = torch.stack([w_col, w_row], dim=-1)
+    raw_half_ft = raw.shape[-1] * 0.5 * SPOTTER_FT_PER_PX
+    s_col = px_ft / raw_half_ft
+    s_row = -py_ft / raw_half_ft
+    in_w = (s_col.abs() <= 0.98) & (s_row.abs() <= 0.98)
+    grid_s = torch.stack([s_col, s_row], dim=-1)
     # Valid dense-grid mask (never supervise out-of-bounds zero-padded crop corners as negative background!)
     in_w_d = (F.avg_pool2d(in_w.float().unsqueeze(1), DENSE_STRIDE, DENSE_STRIDE).squeeze(1) > 0.95).cpu().numpy()
 
-    s_raw_c = F.grid_sample(raw[:, 0:1], grid_c, mode="bilinear", padding_mode="zeros", align_corners=True)
-    s_raw_w = F.grid_sample(raw[:, 1:2], grid_w, mode="bilinear", padding_mode="zeros", align_corners=True)
-    x_raw = torch.where(in_c.unsqueeze(1), s_raw_c, s_raw_w)
-    if raw.shape[1] >= 4:
-        s_txt_c = F.grid_sample(raw[:, 2:3], grid_c, mode="bilinear", padding_mode="zeros", align_corners=True)
-        s_txt_w = F.grid_sample(raw[:, 3:4], grid_w, mode="bilinear", padding_mode="zeros", align_corners=True)
-        x_txt = torch.where(in_c.unsqueeze(1), s_txt_c, s_txt_w)
-    else:
-        x_txt = x_raw
-    if raw.shape[1] >= 6:
-        s_zbd_c = F.grid_sample(raw[:, 4:5], grid_c, mode="bilinear", padding_mode="zeros", align_corners=True)
-        s_zbd_w = F.grid_sample(raw[:, 5:6], grid_w, mode="bilinear", padding_mode="zeros", align_corners=True)
-        x_zbd = torch.where(in_c.unsqueeze(1), s_zbd_c, s_zbd_w)
-    else:
-        x_zbd = torch.zeros_like(x_txt)
-    x = torch.cat([x_txt, x_raw, x_zbd], dim=1)  # (B, 3, PATCH_PX, PATCH_PX)
-    x_text_np = x_txt[:, 0].detach().cpu().numpy()
+    x = F.grid_sample(raw, grid_s, mode="bilinear", padding_mode="zeros", align_corners=False)
+    x_text_np = x[:, 1].detach().cpu().numpy()
 
     t_box = np.zeros((B, DENSE_PATCH_PX, DENSE_PATCH_PX), dtype=np.float32)
     m_box = np.zeros((B, DENSE_PATCH_PX, DENSE_PATCH_PX), dtype=np.float32)
@@ -194,7 +176,7 @@ def _sample_real_spotter_patches(
     yy_full = (yy_d + 0.5) * float(DENSE_STRIDE) - 0.5
 
     pos_boxed_rois: list[dict] = []
-    neg_rois: list[tuple[int, float, float, float, float, float, list[int]]] = []
+    neg_rois: list[tuple[int, float, float, float, float, float, list[int] | None]] = []
 
     for b in range(B):
         gi = int(indices[b])
@@ -222,9 +204,14 @@ def _sample_real_spotter_patches(
                     neg_m |= np.isin(cc_l, hits) & valid_d
             m_box[b, neg_m] = 1.0
             m_core[b, neg_m] = 1.0
-            # Keep `< 0.30` guard strictly for recognizer `[EOS]` empty-box targets (never force `[EOS]` on real text!)
-            if neg_m.any() and float(x_txt_d[neg_m].max()) < 0.30:
-                neg_rois.append((b, cx, cy, float(rng.uniform(90.0, 260.0)), float(rng.uniform(50.0, 110.0)), float(rng.uniform(-180.0, 180.0)), []))
+            # Supervise ALL real `not_a_code` crops on `is_code_head` (`y=0`), and only force Seq2Seq `[EOS]` when empty!
+            is_empty_neg = bool(neg_m.any() and float(x_txt_d[neg_m].max()) < 0.30)
+            neg_rois.append((
+                b, cx, cy,
+                float(rng.uniform(90.0, 260.0)), float(rng.uniform(50.0, 110.0)),
+                float(rng.uniform(-180.0, 180.0)),
+                [] if is_empty_neg else None,
+            ))
             continue
 
         # Build list of boxes inside this patch (centered primary box + any training-fold siblings)
@@ -301,7 +288,7 @@ def _sample_real_spotter_patches(
             t_off[b, 1, in_full] = (bcy - yy_full[in_full]) * (DETECT_FT_PER_PX / OFFSET_SCALE_FT)
             t_size[b, 0, in_full] = math.log(max(w_ft_s, 24.0) / BOX_W_REF_FT)
             t_size[b, 1, in_full] = math.log(max(h_ft_s, 24.0) / BOX_H_REF_FT)
-            is_sq = _is_compact_square(w_px, h_px, c_str)
+            is_sq = is_isotropic_box(w_px, h_px)
             if not is_sq:
                 t_ori[b, 0, in_full] = math.cos(2.0 * th_rad)
                 t_ori[b, 1, in_full] = math.sin(2.0 * th_rad)
@@ -365,20 +352,20 @@ def _masked_bce_dice_ohem(logits: torch.Tensor, tgt: torch.Tensor, mask: torch.T
     return loss_bce + 0.65 * loss_dice + 0.35 * loss_ohem
 
 
-def _augment_pair_patch(x: torch.Tensor) -> torch.Tensor:
-    """Apply photometric `(gamma, gain, noise)` to `[x_text, x_raw]` and clean gain + 10% dropout (zero floor noise!)
-    to `x_zbd` so `InkNet`'s hard-masked `0.0` background on white paper is preserved!"""
+def _augment_spotter_3ch(x: torch.Tensor) -> torch.Tensor:
+    """Apply photometric `(gamma, gain, noise)` to `[raw, text_all]` and clean gain + 10% dropout
+    (zero floor noise!) to `zbd`."""
     B, C = x.shape[0], x.shape[1]
     dev = x.device
     gamma = torch.empty((B, 1, 1, 1), device=dev).uniform_(0.75, 1.35)
     gain = torch.empty((B, 1, 1, 1), device=dev).uniform_(0.85, 1.15)
-    tr = (x[:, :2].clamp(1e-4, 1.0).pow(gamma) * gain + torch.randn_like(x[:, :2]) * 0.02).clamp(0.0, 1.0)
-    if C <= 2:
-        return tr
+    pair = (x[:, : min(C, 2)].clamp(1e-4, 1.0).pow(gamma) * gain + torch.randn_like(x[:, : min(C, 2)]) * 0.02).clamp(0.0, 1.0)
+    if C < 3:
+        return pair
     z_gain = torch.empty((B, 1, 1, 1), device=dev).uniform_(0.75, 1.20)
     z_keep = (torch.rand((B, 1, 1, 1), device=dev) > 0.10).float()
     zbd = (x[:, 2:3] * z_gain * z_keep).clamp(0.0, 1.0)
-    return torch.cat([tr, zbd], dim=1)
+    return torch.cat([pair, zbd], dim=1)
 
 
 def _corrupt_tgt_in(tin: torch.Tensor, prob: float = 0.12) -> torch.Tensor:
@@ -396,9 +383,9 @@ def _corrupt_tgt_in(tin: torch.Tensor, prob: float = 0.12) -> torch.Tensor:
     return torch.where(drop, rand_toks, tin)
 
 
-def _dim_x_text_rois(rx: torch.Tensor, prob: float = 0.12) -> torch.Tensor:
-    """Non-in-place heavy `x_text` dimming (`x uniform(0.0, 0.20)`) on `prob` of RoIs while leaving `x_raw`
-    untouched, so the recognizer reads effortlessly from `x_raw` whenever `InkNet` erases faint/crossed ink."""
+def _dim_text_rois(rx: torch.Tensor, prob: float = 0.12) -> torch.Tensor:
+    """Non-in-place heavy `text_all` (`ch 1`) dimming (`x uniform(0.0, 0.20)`) on `prob` of 3-ch
+    `[raw, text_all, mask]` RoIs while leaving `raw` and `mask` untouched."""
     if prob <= 0.0 or rx.shape[0] == 0 or rx.shape[1] < 2:
         return rx
     N = rx.shape[0]
@@ -407,7 +394,7 @@ def _dim_x_text_rois(rx: torch.Tensor, prob: float = 0.12) -> torch.Tensor:
         return rx
     dim_f = torch.empty((N, 1, 1, 1), device=rx.device, dtype=rx.dtype).uniform_(0.0, 0.20)
     sc = torch.where(dim_m, dim_f, torch.ones_like(dim_f))
-    return torch.cat([rx[:, 0:1] * sc, rx[:, 1:]], dim=1)
+    return torch.cat([rx[:, 0:1], rx[:, 1:2] * sc, rx[:, 2:]], dim=1)
 
 
 def _pack_seq2seq_targets(toks_list: list[list[int]], device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
@@ -443,19 +430,20 @@ def _spotter_train_step(
     t_ori: torch.Tensor,
     w_reg: torch.Tensor,
     pos_boxed: list[dict],
-    neg_boxes: list[tuple[int, float, float, float, float, float, list[int]]],
+    neg_boxes: list[tuple[int, float, float, float, float, float, list[int] | None]],
     rng: np.random.Generator,
     label_smoothing: float = 0.0,
     need_stats: bool = True,
-    aux_strips: tuple[torch.Tensor, list[list[int]]] | None = None,
+    aux_strips: tuple[torch.Tensor, list[list[int]], torch.Tensor] | None = None,
 ) -> tuple[torch.Tensor, dict[str, float]]:
-    """One unified end-to-end forward + loss step on 3-ch `[x_text, x_raw, x_zbd]`:
+    """One unified end-to-end forward + loss step on 3-ch `[raw, text_all, zbd]`:
       1. Dense OBB segmentation (`box`, `core`) with hard-negative OHEM.
-      2. **Per-box area-normalized** (`w_reg`) SmoothL1 on `(dx, dy, log_w, log_h)` + MSE on `(c2, s2)` +
-         `180°-continuous` predicted-corner L1 loss (ZERO giant-NCD weighting bias, ZERO width bloat!).
+      2. **Per-box area-normalized** (`w_reg`) SmoothL1 on `(dx, dy, log_w, log_h)` + MSE on `180°` `(cos 2θ, sin 2θ)` +
+         `180°-continuous` predicted-corner L1 loss (isotropic squares anchored at GT angle).
       3. 2D Cross-Attention Seq2Seq cross-entropy on jittered GT boxes + detached-box predicted RoIs + OOV + empty
-         + optional single-pass partial-`roi_u` auxiliary OOV/empty/confusable anchor strips!
-      4. Balanced 2D mask-weighted `up_head` loss (`0°` vs `180°/90°/270°/45°`)."""
+         + optional auxiliary OOV/empty/confusable anchor strips.
+      4. Balanced 2D mask-weighted `is_code_head` BCE separating upright codes (`1`) from real `not_a_code`,
+         synthetic street/block/blank negatives, and mis-oriented (`180°/90°/270°/45°`) crops (`0`)."""
     dev = x.device
     dense, u1 = net.forward_dense(x)
 
@@ -468,7 +456,7 @@ def _spotter_train_step(
     loss_size = (F.smooth_l1_loss(dense[:, 4:6], t_size, reduction="none", beta=0.08) * w_reg.unsqueeze(1)).sum() / denom_w
     loss_ori = (F.mse_loss(dense[:, 6:8], t_ori, reduction="none") * w_reg.unsqueeze(1)).sum() / denom_w
 
-    # Vectorized 180°-continuous predicted-corner L1 loss (ZERO per-box loops or GPU-CPU syncs!)
+    # Vectorized 180°-continuous predicted-corner L1 loss
     loss_corner = torch.tensor(0.0, device=dev)
     pred_b_t: torch.Tensor | None = None
     pred_cx_t: torch.Tensor | None = None
@@ -489,7 +477,7 @@ def _spotter_train_step(
         gt_w = np.empty(M, dtype=np.float32)
         gt_h = np.empty(M, dtype=np.float32)
         gt_rad_np = np.empty(M, dtype=np.float32)
-        is_sq_np = np.empty(M, dtype=bool)
+        is_sq_np = np.zeros(M, dtype=bool)
         wt_np = np.empty(M, dtype=np.float32)
         for mi, pb in enumerate(pos_boxed):
             ys_a = pb["core_ys"]
@@ -517,7 +505,6 @@ def _spotter_train_step(
         scale_px = OFFSET_SCALE_FT / DETECT_FT_PER_PX
         xs_full = (xs_fl.float() + 0.5) * float(DENSE_STRIDE) - 0.5
         ys_full = (ys_fl.float() + 0.5) * float(DENSE_STRIDE) - 0.5
-        # Single batched gather: `(K, 6)` -> `(cx_pix, cy_pix, lw, lh, c2, s2)`
         d_sel = dense[b_fl, 2:8, ys_fl, xs_fl]  # (K, 6)
         pix_feat = torch.stack([
             xs_full + d_sel[:, 0] * scale_px,
@@ -526,7 +513,7 @@ def _spotter_train_step(
             d_sel[:, 3],
             d_sel[:, 4],
             d_sel[:, 5],
-        ], dim=1)  # (K, 6)
+        ], dim=1)
         sums = torch.zeros((M, 6), dtype=pix_feat.dtype, device=dev)
         sums.index_add_(0, gid_fl, pix_feat)
         means = sums / cnt_t.unsqueeze(1)
@@ -574,7 +561,6 @@ def _spotter_train_step(
         c_err = (F.smooth_l1_loss(px_c, gx_c, reduction="none", beta=0.05) + F.smooth_l1_loss(py_c, gy_c, reduction="none", beta=0.05)).mean(dim=1)
         loss_corner = (wt_t * 0.5 * c_err).mean()
 
-        # Select up to 8 detached predicted-box RoIs purely on GPU (ZERO `.item()` syncs!)
         if M > 8:
             sel_idx = rng.choice(M, size=8, replace=False)
             sel_t = torch.from_numpy(sel_idx.astype(np.int64)).to(dev)
@@ -608,7 +594,7 @@ def _spotter_train_step(
         all_b.append(b_i); all_cx.append(cx_v); all_cy.append(cy_v)
         all_w.append(w_v); all_h.append(h_v); all_ang.append(ang_r); all_mdrop.append(md)
 
-    # 1. Jittered-GT positive RoIs (realistic `+-10%` detector shift jitter!)
+    # 1. Jittered-GT positive RoIs (`y_code = 1`)
     for pb in pos_boxed:
         w_px = pb["w_ft"] / DETECT_FT_PER_PX
         h_px = pb["h_ft"] / DETECT_FT_PER_PX
@@ -625,28 +611,33 @@ def _spotter_train_step(
     n_gt_pos = len(seq_toks)
     n_pred_pos = len(pred_toks_sel)
     seq_toks.extend(pred_toks_sel)
-    n_pos_up = len(seq_toks)
+    n_pos_code = len(seq_toks)
 
-    # 3. OOV printed text (`"3742"`, `"FREMONT ST"`) + truly empty (`[]` -> `[EOS]`) negatives
-    oov_negs = [nb for nb in neg_boxes if len(nb) >= 7 and nb[6]]
-    blank_negs = [nb for nb in neg_boxes if len(nb) < 7 or not nb[6]]
+    # 2. OOV printed text + truly empty (`[]`) negatives (supervised on BOTH Seq2Seq and `is_code_head` `y=0`)
+    oov_negs = [nb for nb in neg_boxes if len(nb) >= 7 and isinstance(nb[6], list) and len(nb[6]) > 0]
+    blank_negs = [nb for nb in neg_boxes if len(nb) >= 7 and isinstance(nb[6], list) and len(nb[6]) == 0]
+    real_noncode_negs = [nb for nb in neg_boxes if len(nb) >= 7 and nb[6] is None]
     if len(oov_negs) > 6:
         oov_negs = [oov_negs[int(i)] for i in rng.choice(len(oov_negs), size=6, replace=False)]
     if len(blank_negs) > 3:
         blank_negs = [blank_negs[int(i)] for i in rng.choice(len(blank_negs), size=3, replace=False)]
     for nb in oov_negs:
         _add(nb[0], nb[1], nb[2], nb[3], nb[4], math.radians(nb[5]), False)
-        seq_toks.append(nb[6])
+        seq_toks.append(nb[6])  # type: ignore[arg-type]
     for nb in blank_negs:
         _add(nb[0], nb[1], nb[2], nb[3], nb[4], math.radians(nb[5]), False)
         seq_toks.append([])
     n_seq_tot = len(seq_toks)
 
-    # 4. Matched 180-deg + 90/270/45-deg rotated positive RoIs strictly for `up_head`
-    rot_src = pos_boxed if len(pos_boxed) <= 8 else [pos_boxed[int(i)] for i in rng.choice(len(pos_boxed), size=8, replace=False)]
+    # 3. Real audited `not_a_code` RoIs (supervised strictly on `is_code_head` `y=0`, never Seq2Seq `[EOS]`)
+    for nb in real_noncode_negs:
+        _add(nb[0], nb[1], nb[2], nb[3], nb[4], math.radians(nb[5]), False)
+
+    # 4. Mis-oriented (`180°/90°/270°/45°`) positive RoIs strictly for `is_code_head` (`y=0`)
+    rot_src = pos_boxed if len(pos_boxed) <= 6 else [pos_boxed[int(i)] for i in rng.choice(len(pos_boxed), size=6, replace=False)]
     n_rot = len(rot_src)
     if n_rot > 0:
-        r_offs = rng.choice([180.0, 180.0, 180.0, 180.0, 90.0, 270.0, 45.0, 135.0, 225.0, 315.0], size=n_rot)
+        r_offs = rng.choice([180.0, 180.0, 180.0, 90.0, 270.0, 45.0, 135.0, 225.0, 315.0], size=n_rot)
         for pb, ro in zip(rot_src, r_offs):
             w_px = pb["w_ft"] / DETECT_FT_PER_PX
             h_px = pb["h_ft"] / DETECT_FT_PER_PX
@@ -662,7 +653,7 @@ def _spotter_train_step(
 
     loss_seq = torch.tensor(0.0, device=dev)
     loss_seq_aux = torch.tensor(0.0, device=dev)
-    loss_up = torch.tensor(0.0, device=dev)
+    loss_code = torch.tensor(0.0, device=dev)
     has_aux = aux_strips is not None and len(aux_strips[1]) > 0
     if all_b or n_pred_pos > 0 or has_aux:
         if all_b or n_pred_pos > 0:
@@ -690,16 +681,16 @@ def _spotter_train_step(
             if has_aux and aux_strips is not None:
                 rx_cat = torch.cat([roi_x, aux_strips[0]], dim=0)
                 if net.training:
-                    rx_cat = _dim_x_text_rois(rx_cat, prob=0.12)
-                mem, up_logit = net.encode_rois(rx_cat, roi_u)
+                    rx_cat = _dim_text_rois(rx_cat, prob=0.12)
+                mem, code_logit = net.encode_rois(rx_cat, roi_u)
             else:
-                rx_in = _dim_x_text_rois(roi_x, prob=0.12) if net.training else roi_x
-                mem, up_logit = net.encode_rois(rx_in, roi_u)
+                rx_in = _dim_text_rois(roi_x, prob=0.12) if net.training else roi_x
+                mem, code_logit = net.encode_rois(rx_in, roi_u)
         else:
             n_scene = 0
             assert aux_strips is not None
-            rx_a = _dim_x_text_rois(aux_strips[0], prob=0.12) if net.training else aux_strips[0]
-            mem, up_logit = net.encode_rois(rx_a, None)
+            rx_a = _dim_text_rois(aux_strips[0], prob=0.12) if net.training else aux_strips[0]
+            mem, code_logit = net.encode_rois(rx_a, None)
 
         if n_seq_tot > 0:
             tin, tout = _pack_seq2seq_targets(seq_toks, dev)
@@ -723,23 +714,34 @@ def _spotter_train_step(
                 ignore_index=ATTN_PAD,
                 label_smoothing=float(label_smoothing),
             )
-        if n_rot > 0 and n_pos_up > 0:
-            up_logits_sel = torch.cat([up_logit[:n_pos_up], up_logit[n_seq_tot : n_seq_tot + n_rot]], dim=0)
-            y_up = torch.cat([torch.ones(n_pos_up, device=dev), torch.zeros(n_rot, device=dev)], dim=0)
-            pw_up = torch.tensor(float(n_rot) / max(float(n_pos_up), 1.0), dtype=torch.float32, device=dev)
-            loss_up = F.binary_cross_entropy_with_logits(up_logits_sel, y_up, pos_weight=pw_up)
+
+        # Balanced BCE for `is_code_head` over ALL scene RoIs + auxiliary strips!
+        y_parts: list[torch.Tensor] = []
+        if n_scene > 0:
+            y_sc = torch.zeros(n_scene, device=dev)
+            y_sc[:n_pos_code] = 1.0
+            y_parts.append(y_sc)
+        if has_aux and aux_strips is not None:
+            y_parts.append(aux_strips[2])
+        if y_parts:
+            y_code = torch.cat(y_parts, dim=0)
+            n_p = float((y_code > 0.5).sum().item())
+            n_n = float((y_code <= 0.5).sum().item())
+            if n_p > 0.0 and n_n > 0.0:
+                pw_c = torch.tensor(n_n / n_p, dtype=torch.float32, device=dev)
+                loss_code = F.binary_cross_entropy_with_logits(code_logit, y_code, pos_weight=pw_c)
 
     total = (
         loss_box + loss_core
         + 2.50 * loss_off + 3.00 * loss_size + 3.50 * loss_ori + 2.50 * loss_corner
-        + 2.50 * loss_seq + 0.75 * loss_seq_aux + 0.80 * loss_up
+        + 2.50 * loss_seq + 0.75 * loss_seq_aux + 1.00 * loss_code
     )
     stats = (
         {
             "box": float(loss_box.item()), "core": float(loss_core.item()),
             "off": float(loss_off.item()), "size": float(loss_size.item()),
             "ori": float(loss_ori.item()), "corner": float(loss_corner.item()),
-            "seq": float(loss_seq.item()),
+            "seq": float(loss_seq.item()), "code": float(loss_code.item()),
         }
         if need_stats
         else {}
@@ -754,7 +756,7 @@ def pretrain_synth_spotter(
     save_path: Path | None = SYNTH_BASE_PATH,
     cache_path: Path | None = None,
 ) -> dict[str, torch.Tensor]:
-    """Pre-train ONE shared `ZoneSpotter v2` base strictly on pure PIL/OpenCV synthetic scenes (ZERO real pixels!)
+    """Pre-train ONE shared `ZoneSpotter v3` base strictly on pure PIL/OpenCV synthetic scenes (ZERO real pixels!)
     using validation-monitored `ReduceLROnPlateau` + best-checkpoint early stopping."""
     if steps <= 0:
         return {k: v.cpu() for k, v in ZoneSpotter(width=DEFAULT_WIDTH).state_dict().items()}
@@ -762,7 +764,7 @@ def pretrain_synth_spotter(
         if cand is not None and cand.is_file():
             ck = torch.load(cand, map_location="cpu", weights_only=False)
             if (
-                ck.get("arch") == "zonespotter_v2_3ch_aspp"
+                ck.get("arch") == SPOTTER_ARCH
                 and ck.get("patch_px") == PATCH_PX
                 and ck.get("roi_h") == ROI_H
                 and ck.get("vocab_size") == ATTN_VOCAB_SIZE
@@ -770,7 +772,7 @@ def pretrain_synth_spotter(
                 and ck.get("synth_version") == SPOTTER_SYNTH_VERSION
                 and ck.get("steps", 0) >= min(steps, 400)
             ):
-                print(f"Loaded cached synthetic ZoneSpotter v2 base ({cand}, acc={ck.get('synth_acc')})", flush=True)
+                print(f"Loaded cached synthetic ZoneSpotter v3 base ({cand}, acc={ck.get('synth_acc')})", flush=True)
                 if save_path is not None and cand != save_path:
                     save_path.parent.mkdir(parents=True, exist_ok=True)
                     tmp = save_path.with_name(f".{save_path.name}.{os.getpid()}.tmp")
@@ -783,8 +785,8 @@ def pretrain_synth_spotter(
     synth = _SynthSceneGen(glyph_bank=None)
     net = ZoneSpotter(width=DEFAULT_WIDTH).to(device)
 
-    # --- Phase 1: Fast 2D-Attention Recognizer Warm-up (`roi_u=None`, validation-monitored early stopping!) ---
-    rec_prefixes = ("rec_stem_x", "rec_l1", "rec_l2", "mem_proj", "tok_emb", "pos_dec", "dec_layers", "dec_norm", "out_proj", "up_head")
+    # --- Phase 1: Fast 2D-Attention Recognizer + `is_code_head` Warm-up (`roi_u=None`, early stopping!) ---
+    rec_prefixes = ("rec_stem_x", "rec_l1", "rec_l2", "mem_proj", "tok_emb", "pos_dec", "dec_layers", "dec_norm", "out_proj", "is_code_head")
     rec_params = [p for n, p in net.named_parameters() if any(n.startswith(pfx) for pfx in rec_prefixes)]
     max_warm = 4500 if steps >= 300 else max(300, steps)
     lr_w_base = 1.8e-3
@@ -792,7 +794,7 @@ def pretrain_synth_spotter(
 
     # Fixed 192-strip held-out synthetic validation suite (covers single, stacked, OOV, & empty!)
     val_rng = np.random.default_rng(seed + 99991)
-    val_s_np, val_toks = synth.sample_strip_batch(192, val_rng)
+    val_s_np, val_toks, _ = synth.sample_strip_batch(192, val_rng)
     val_s_t = torch.from_numpy(val_s_np).to(device)
     val_strs = [decode_tokens(t) for t in val_toks]
 
@@ -806,37 +808,34 @@ def pretrain_synth_spotter(
         fut = pool.submit(synth.sample_strip_batch, 48, np.random.default_rng(seed + 7777))
         ema_w = 0.0
         for ws in range(max_warm):
-            # 200-step linear warmup -> plateau-driven decay
             lr_step = lr_w_cur * min(1.0, float(ws + 1) / 200.0)
             for pg in opt_w.param_groups:
                 pg["lr"] = lr_step
-            strips_np, toks_w = fut.result()
+            strips_np, toks_w, is_code_w = fut.result()
             if ws + 1 < max_warm:
                 fut = pool.submit(synth.sample_strip_batch, 48, np.random.default_rng(seed + 7778 + ws))
             x3 = torch.from_numpy(strips_np).to(device)
             gamma = torch.empty((48, 1, 1, 1), device=device).uniform_(0.75, 1.35)
             x3[:, :2] = (x3[:, :2].clamp(1e-4, 1.0).pow(gamma) + torch.randn_like(x3[:, :2]) * 0.02).clamp(0.0, 1.0)
 
-            x3 = _dim_x_text_rois(x3, prob=0.12)
+            x3 = _dim_text_rois(x3, prob=0.12)
+            # Concatenate 180-deg flipped copies as negative `is_code` examples!
             rois_cat = torch.cat([x3, torch.flip(x3[:24], dims=(2, 3))], dim=0)
-            mem_w, up_w = net.encode_rois(rois_cat, None)
+            mem_w, code_w = net.encode_rois(rois_cat, None)
             tin_w, tout_w = _pack_seq2seq_targets(toks_w, device)
             tin_w = _corrupt_tgt_in(tin_w, prob=0.12)
             logits_w = net.decode_teacher(mem_w[:48], tin_w)
             l_seq = F.cross_entropy(logits_w.reshape(-1, net.vocab_size), tout_w.reshape(-1), ignore_index=ATTN_PAD, label_smoothing=0.01)
-            # Only supervise `up_head` on non-empty strips!
-            non_emp = torch.tensor([len(t) > 0 for t in toks_w], dtype=torch.bool, device=device)
-            up_pos = up_w[:48][non_emp]
-            up_neg = up_w[48:][non_emp[:24]]
-            if len(up_pos) and len(up_neg):
-                l_up = F.binary_cross_entropy_with_logits(
-                    torch.cat([up_pos, up_neg]),
-                    torch.cat([torch.ones(len(up_pos), device=device), torch.zeros(len(up_neg), device=device)]),
-                    pos_weight=torch.tensor(float(len(up_neg)) / float(len(up_pos)), device=device),
+            y_code_w = torch.cat([torch.from_numpy(is_code_w).to(device), torch.zeros(24, device=device)], dim=0)
+            n_pw = float((y_code_w > 0.5).sum().item())
+            n_nw = float((y_code_w <= 0.5).sum().item())
+            if n_pw > 0.0 and n_nw > 0.0:
+                l_code = F.binary_cross_entropy_with_logits(
+                    code_w, y_code_w, pos_weight=torch.tensor(n_nw / n_pw, device=device),
                 )
             else:
-                l_up = torch.tensor(0.0, device=device)
-            loss_w = l_seq + 0.50 * l_up
+                l_code = torch.tensor(0.0, device=device)
+            loss_w = l_seq + 0.50 * l_code
             opt_w.zero_grad(set_to_none=True)
             loss_w.backward()
             torch.nn.utils.clip_grad_norm_(rec_params, 2.0)
@@ -856,7 +855,7 @@ def pretrain_synth_spotter(
                 hits_v = sum(p == g for p, g in zip(preds_v, val_strs))
                 acc_v = hits_v / 192.0
                 print(
-                    f"Spotter v2 recognizer warm-up {ws+1}/{max_warm}: seq_ce={ema_w:.3f} "
+                    f"Spotter v3 recognizer warm-up {ws+1}/{max_warm}: seq_ce={ema_w:.3f} "
                     f"val_exact={hits_v}/192 ({100*acc_v:.1f}%) lr={lr_w_cur:.1e} [{time.perf_counter()-t_w0:.1f}s]",
                     flush=True,
                 )
@@ -913,7 +912,7 @@ def pretrain_synth_spotter(
             tiles = fut_tiles.result()
             if step + 1 < steps:
                 fut_tiles = pool.submit(_gen_scene_batch, seed + 20001 + step)
-            x = _augment_pair_patch(torch.from_numpy(np.stack([t["x"] for t in tiles])).to(device))
+            x = _augment_spotter_3ch(torch.from_numpy(np.stack([t["x"] for t in tiles])).to(device))
             tb = torch.from_numpy(np.stack([t["t_box"] for t in tiles])).to(device)
             tc = torch.from_numpy(np.stack([t["t_core"] for t in tiles])).to(device)
             ms = torch.ones_like(tb)
@@ -980,9 +979,9 @@ def pretrain_synth_spotter(
                 miou = float(np.mean(ious_s)) if ious_s else 0.0
                 comp = miou + acc_last
                 print(
-                    f"Spotter v2 synth pretrain {step+1}/{steps}: "
+                    f"Spotter v3 synth pretrain {step+1}/{steps}: "
                     f"box={ema['box']:.3f} core={ema['core']:.3f} off={ema['off']:.3f} size={ema['size']:.3f} "
-                    f"corner={ema['corner']:.3f} seq={ema['seq']:.3f} | synth_iou={miou:.3f} synth_acc={hits}/{tot} ({100*acc_last:.1f}%)",
+                    f"corner={ema['corner']:.3f} seq={ema['seq']:.3f} code={ema['code']:.3f} | synth_iou={miou:.3f} synth_acc={hits}/{tot} ({100*acc_last:.1f}%)",
                     flush=True,
                 )
                 if comp > best_p2 + 0.005:
@@ -1005,7 +1004,7 @@ def pretrain_synth_spotter(
         save_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = save_path.with_name(f".{save_path.name}.{os.getpid()}.tmp")
         torch.save({
-            "arch": "zonespotter_v2_3ch_aspp",
+            "arch": SPOTTER_ARCH,
             "patch_px": PATCH_PX,
             "roi_h": ROI_H,
             "state_dict": state,
@@ -1024,44 +1023,19 @@ def pretrain_synth_spotter(
 # ---------------------------------------------------------------------------
 
 
-def _build_eval_grids(patch_px: int, raw_size: int, device: torch.device) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    half_ft = (patch_px - 1) * 0.5 * DETECT_FT_PER_PX
-    xs = torch.linspace(-half_ft, half_ft, patch_px, device=device)
-    ys = torch.linspace(half_ft, -half_ft, patch_px, device=device)
-    gy, gx = torch.meshgrid(ys, xs, indexing="ij")
-    rh = (raw_size - 1) * 0.5
-    cc_g, cr_g = (gx / CLOSE_FT_PER_PX) / rh, -(gy / CLOSE_FT_PER_PX) / rh
-    in_c = (cc_g.abs() <= 0.98) & (cr_g.abs() <= 0.98)
-    gc = torch.stack([cc_g, cr_g], dim=-1).unsqueeze(0)
-    gw = torch.stack([(gx / WIDE_FT_PER_PX) / rh, -(gy / WIDE_FT_PER_PX) / rh], dim=-1).unsqueeze(0)
-    return gc, gw, in_c.view(1, 1, patch_px, patch_px)
-
-
-def _warp_eval_pair(raw: torch.Tensor, gc: torch.Tensor, gw: torch.Tensor, in_c: torch.Tensor) -> torch.Tensor:
-    B = raw.shape[0]
-    gc_b = gc.expand(B, -1, -1, -1)
-    gw_b = gw.expand(B, -1, -1, -1)
-    r_c = F.grid_sample(raw[:, 0:1], gc_b, mode="bilinear", padding_mode="zeros", align_corners=True)
-    r_w = F.grid_sample(raw[:, 1:2], gw_b, mode="bilinear", padding_mode="zeros", align_corners=True)
-    x_raw = torch.where(in_c, r_c, r_w)
-    if raw.shape[1] >= 4:
-        t_c = F.grid_sample(raw[:, 2:3], gc_b, mode="bilinear", padding_mode="zeros", align_corners=True)
-        t_w = F.grid_sample(raw[:, 3:4], gw_b, mode="bilinear", padding_mode="zeros", align_corners=True)
-        x_txt = torch.where(in_c, t_c, t_w)
-    else:
-        x_txt = x_raw
-    if raw.shape[1] >= 6:
-        z_c = F.grid_sample(raw[:, 4:5], gc_b, mode="bilinear", padding_mode="zeros", align_corners=True)
-        z_w = F.grid_sample(raw[:, 5:6], gw_b, mode="bilinear", padding_mode="zeros", align_corners=True)
-        x_zbd = torch.where(in_c, z_c, z_w)
-    else:
-        x_zbd = torch.zeros_like(x_txt)
-    return torch.cat([x_txt, x_raw, x_zbd], dim=1)
+def _eval_crop_3ch(crops_u8: np.ndarray, indices: list[int], patch_px: int, device: torch.device) -> torch.Tensor:
+    """Exact center slice of single-scale `3.0 ft/px` `(B, 3, 448, 448)` uint8 crops to `(B, 3, patch_px, patch_px)`
+    float32 `[0, 1]` — zero resampling, zero dual-scale seam!"""
+    raw = np.asarray(crops_u8[indices], dtype=np.float32) * (1.0 / 255.0)
+    S = raw.shape[-1]
+    if patch_px < S:
+        off = (S - patch_px) // 2
+        raw = raw[:, :, off : off + patch_px, off : off + patch_px]
+    return torch.from_numpy(np.ascontiguousarray(raw)).to(device)
 
 
 class _SpotterEMA:
-    """BN-safe Exponential Moving Average of `ZoneSpotter` float parameters & float buffers (never casts int64
-    `num_batches_tracked`, warms up decay `min(max_decay, (1 + step) / (10 + step))` to flush synth base!)."""
+    """Exponential Moving Average of `ZoneSpotter v3` GroupNorm parameters (zero BN stats!)."""
 
     def __init__(self, net: ZoneSpotter, max_decay: float = 0.995):
         self.max_decay = float(max_decay)
@@ -1086,39 +1060,6 @@ class _SpotterEMA:
         return {k: v.detach().cpu().clone() for k, v in self.shadow.items()}
 
 
-@torch.no_grad()
-def _refresh_spotter_bn(
-    net: ZoneSpotter,
-    sample_fn,
-    n_batches: int = 24,
-) -> None:
-    """Recompute exact `BatchNorm2d` running stats on `net` across BOTH `forward_dense` AND `encode_rois`."""
-    for m in net.modules():
-        if isinstance(m, nn.BatchNorm2d):
-            m.reset_running_stats()
-            m.momentum = None  # exact cumulative moving average over the `n_batches` refresh passes
-    net.train()
-    for _ in range(n_batches):
-        x_cat, pos_b = sample_fn()
-        _, u1 = net.forward_dense(x_cat)
-        if pos_b:
-            dev = x_cat.device
-            rx, ru = roi_rotate_differentiable(
-                u1, x_cat,
-                torch.tensor([pb["b"] for pb in pos_b], dtype=torch.long, device=dev),
-                torch.tensor([pb["cx_px"] for pb in pos_b], dtype=torch.float32, device=dev),
-                torch.tensor([pb["cy_px"] for pb in pos_b], dtype=torch.float32, device=dev),
-                torch.tensor([pb["w_ft"] for pb in pos_b], dtype=torch.float32, device=dev),
-                torch.tensor([pb["h_ft"] for pb in pos_b], dtype=torch.float32, device=dev),
-                torch.tensor([math.radians(pb["cw_deg"]) for pb in pos_b], dtype=torch.float32, device=dev),
-            )
-            net.encode_rois(rx, ru)
-    for m in net.modules():
-        if isinstance(m, nn.BatchNorm2d):
-            m.momentum = 0.1
-    net.eval()
-
-
 def train_spotter(
     out_dir: Path | None = None,
     inputs_dir: Path | None = None,
@@ -1129,7 +1070,7 @@ def train_spotter(
     seed: int = DEFAULT_SEED,
     keep_existing_arrow: bool = False,
 ) -> dict:
-    """Train all 4 strictly held-out Spatial K-D Tree unified `ZoneSpotter v2` (+ `ArrowNet v5`) models
+    """Train all 4 strictly held-out Spatial K-D Tree unified `ZoneSpotter v3` (+ `ArrowNet v5`) models
     strictly on human-audited boxes (`ocr_training_boxes.csv`), with inner-validation early stopping and
     nested OOF calibration."""
     dev = torch.device(device or find_device.default_device())
@@ -1205,8 +1146,6 @@ def train_spotter(
             else None
         )
 
-        gc_std, gw_std, inc_std = _build_eval_grids(PATCH_PX, crops.shape[-1], dev)
-        gc_wide, gw_wide, inc_wide = _build_eval_grids(EVAL_WIDE_PATCH_PX, crops.shape[-1], dev)
         thr_grid = (0.18, 0.22, 0.26, 0.30, 0.35, 0.40, 0.45)
 
         def _dom_w(pool_idx: np.ndarray) -> np.ndarray:
@@ -1259,50 +1198,40 @@ def train_spotter(
             r_h: float,
             r_a: float,
             r_oc: float,
-            r_det_score: float = 0.0,
-        ) -> tuple[float, str, str, float, float, dict[int, float], torch.Tensor]:
-            """Run IDENTICAL angle-search + `up_head`-gated `FALLBACK_ANGLES_16` on OOF positives and negatives.
-            Returns `(J, top_code, greedy_str, llr, ll_tok, canon_ll, best_mem1)`."""
-            def _eval_angs(angs: tuple[float, ...], gate_up: bool) -> tuple[float, str, str, float, float, dict[int, float], torch.Tensor] | None:
-                na = len(angs)
-                rx_t, ru_t = roi_rotate_differentiable(
-                    u1_e, xp, torch.zeros(na, dtype=torch.long, device=dev),
-                    torch.full((na,), r_cx, device=dev), torch.full((na,), r_cy, device=dev),
-                    torch.full((na,), r_w, device=dev), torch.full((na,), r_h, device=dev),
-                    torch.tensor([math.radians(d) for d in angs], device=dev),
-                )
-                mem_t, uzt = net_r.encode_rois(rx_t, ru_t)
-                pu_t = _sigmoid(uzt.cpu().numpy().astype(np.float64))
-                if gate_up and na > 2:
-                    cand_j = [j for j in range(na) if pu_t[j] >= 0.15]
-                    if not cand_j:
-                        cand_j = list(np.argsort(pu_t)[-2:])
-                else:
-                    cand_j = list(range(na))
-                sel_t = torch.tensor(cand_j, dtype=torch.long, device=dev)
-                mem_sel = mem_t.index_select(0, sel_t)
-                tf_t, ff_t = net_r.decode_beam_and_free(mem_sel, trie, beam_trie=6, beam_free=4)
-                g_sel, _ = net_r.greedy_decode_mem(mem_sel)
-                best_r = None
-                for local_k, j in enumerate(cand_j):
-                    cs, ps, llr_v, lltok_v, canon_ll = marginalize_and_score_beam(tf_t[local_k], ff_t[local_k], trie, tau_seq=1.0, k=1)
-                    J = float(pu_t[j]) * ps[0] * math.exp(max(-20.0, min(0.0, llr_v)))
-                    if best_r is None or J > best_r[0]:
-                        best_r = (J, cs[0], g_sel[local_k], llr_v, lltok_v, canon_ll, mem_sel[local_k : local_k + 1])
-                return best_r
-
-            best_r = _eval_angs((r_a, r_a + 180.0), gate_up=False) if r_oc >= 0.50 else None
-            need_fb = (
-                (r_oc < 0.65)
-                or (r_w / max(r_h, 1.0) < 1.80 and (best_r is None or best_r[0] < 0.70))
-                or (r_det_score >= 0.50 and (best_r is None or best_r[0] < 0.55))
+        ) -> tuple[str, str, float, float, float, dict[int, float], torch.Tensor]:
+            """Identical angle rule to `spotter.py`: encode `(r_a, r_a+180°)` (or `FALLBACK_ANGLES_4` when
+            `r_oc < 0.50`), decode top-1 by `code_z` (+ runner-up if within 3.0 logits) with Trie beam + free
+            greedy `seq_llr`, and pick `argmax(sigmoid(code_z) * p_seq * exp(seq_llr))`!
+            Returns `(top_code, greedy_str, code_z, seq_llr, ll_tok, canon_ll, best_mem1)`."""
+            angs = (r_a, r_a + 180.0) if r_oc >= 0.50 else FALLBACK_ANGLES_4
+            na = len(angs)
+            rx_t, ru_t = roi_rotate_differentiable(
+                u1_e, xp, torch.zeros(na, dtype=torch.long, device=dev),
+                torch.full((na,), r_cx, device=dev), torch.full((na,), r_cy, device=dev),
+                torch.full((na,), r_w, device=dev), torch.full((na,), r_h, device=dev),
+                torch.tensor([math.radians(d) for d in angs], device=dev),
             )
-            if need_fb:
-                fb_r = _eval_angs(FALLBACK_ANGLES_16, gate_up=True)
-                if fb_r is not None and (best_r is None or fb_r[0] > best_r[0]):
-                    best_r = fb_r
-            assert best_r is not None
-            return best_r
+            mem_t, czt = net_r.encode_rois(rx_t, ru_t)
+            cz_np = czt.cpu().numpy().astype(np.float64)
+            order = np.argsort(-cz_np)
+            cand_ks = [int(order[0])]
+            if na >= 2 and (cz_np[int(order[0])] - cz_np[int(order[1])]) < 3.0:
+                cand_ks.append(int(order[1]))
+            sel_t = torch.tensor(cand_ks, dtype=torch.long, device=dev)
+            mem_sel = mem_t.index_select(0, sel_t)
+            tf_t = net_r.decode_beam_trie(mem_sel, trie, beam_trie=6)
+            g_sel, g_lls = net_r.greedy_decode_mem(mem_sel)
+            best_j = -1e18
+            best_out = None
+            for loc_i, orig_k in enumerate(cand_ks):
+                cz_v = float(cz_np[orig_k])
+                cs, ps, lltok_v, llr_v, canon_ll = marginalize_trie_beam(tf_t[loc_i], trie, tau_seq=1.0, k=1, free_ll=float(g_lls[loc_i]))
+                joint = float(_sigmoid(cz_v)) * float(ps[0]) * math.exp(max(-20.0, min(0.0, llr_v)))
+                if joint > best_j:
+                    best_j = joint
+                    best_out = (cs[0], g_sel[loc_i], cz_v, llr_v, lltok_v, canon_ll, mem_sel[loc_i : loc_i + 1])
+            assert best_out is not None
+            return best_out
 
         def _train_one_stage(
             stage_tag: str,
@@ -1345,17 +1274,6 @@ def train_spotter(
                 ) if nr else None
                 return real_d, syn_list, nr
 
-            def _bn_refresh_sample() -> tuple[torch.Tensor, list[dict]]:
-                syn_b = [synth.sample_tile(rng_s) for _ in range(2)]
-                real_d, _, nr = _make_batch(rng_s, syn_b)
-                xs_syn = torch.from_numpy(np.stack([t["x"] for t in syn_b])).to(dev)
-                x_c = torch.cat([real_d["x"], xs_syn], dim=0) if real_d is not None else xs_syn
-                pbs = list(real_d["pos_boxed_rois"]) if real_d is not None else []
-                for k_s, t in enumerate(syn_b):
-                    for pb in t["pos_boxes"]:
-                        d = dict(pb); d["b"] = nr + k_s; pbs.append(d)
-                return x_c, pbs
-
             net_s.train()
             ema_loss: dict[str, float] = {}
             best_iv_score = -1e9
@@ -1376,16 +1294,15 @@ def train_spotter(
                     for pg in opt_s.param_groups:
                         pg["lr"] = lr_step
 
-                    def _gen_syn_and_aux(ss: int, n_s: int) -> tuple[list[dict], tuple[np.ndarray, list[list[int]]]]:
-                        # Thread-safe sequential generation inside ONE worker (PIL FreeTypeFont cache is not thread-safe!)
+                    def _gen_syn_and_aux(ss: int, n_s: int) -> tuple[list[dict], tuple[np.ndarray, list[list[int]], np.ndarray]]:
                         tiles_loc = [synth.sample_tile(np.random.default_rng(ss + k)) for k in range(n_s)]
                         aux_loc = synth.sample_strip_batch(8, np.random.default_rng(ss + 99), oov_heavy=True)
                         return tiles_loc, aux_loc
 
                     if fut_syn is None:
-                        syn_tiles, (aux_np, aux_toks) = _gen_syn_and_aux(stage_seed + 49993, ns_target)
+                        syn_tiles, (aux_np, aux_toks, aux_ic) = _gen_syn_and_aux(stage_seed + 49993, ns_target)
                     else:
-                        syn_tiles, (aux_np, aux_toks) = fut_syn.result()
+                        syn_tiles, (aux_np, aux_toks, aux_ic) = fut_syn.result()
                     if step + 1 < stage_steps:
                         nxt_sd = stage_seed + 50000 + step * 7
                         fut_syn = pool.submit(_gen_syn_and_aux, nxt_sd, ns_target)
@@ -1393,6 +1310,7 @@ def train_spotter(
                     aux_t = torch.from_numpy(aux_np).to(dev)
                     g_aux = torch.empty((aux_t.shape[0], 1, 1, 1), device=dev).uniform_(0.78, 1.30)
                     aux_t[:, :2] = (aux_t[:, :2].clamp(1e-4, 1.0).pow(g_aux) + torch.randn_like(aux_t[:, :2]) * 0.02).clamp(0.0, 1.0)
+                    aux_ic_t = torch.from_numpy(aux_ic).to(dev)
 
                     real_d, _, nr = _make_batch(rng_s, syn_tiles)
                     xs_syn = torch.from_numpy(np.stack([t["x"] for t in syn_tiles])).to(dev)
@@ -1405,7 +1323,7 @@ def train_spotter(
                     wreg_syn = torch.from_numpy(np.stack([t["w_reg"] for t in syn_tiles])).to(dev)
 
                     if real_d is not None:
-                        x_cat = _augment_pair_patch(torch.cat([real_d["x"], xs_syn], dim=0))
+                        x_cat = _augment_spotter_3ch(torch.cat([real_d["x"], xs_syn], dim=0))
                         tb_cat = torch.cat([real_d["t_box"], tb_syn], 0)
                         mb_cat = torch.cat([real_d["m_box"], ms_syn], 0)
                         tc_cat = torch.cat([real_d["t_core"], tc_syn], 0)
@@ -1417,7 +1335,7 @@ def train_spotter(
                         pos_b = list(real_d["pos_boxed_rois"])
                         neg_b = list(real_d["neg_rois"])
                     else:
-                        x_cat = _augment_pair_patch(xs_syn)
+                        x_cat = _augment_spotter_3ch(xs_syn)
                         tb_cat, mb_cat, tc_cat, mc_cat = tb_syn, ms_syn, tc_syn, ms_syn
                         toff_cat, tsize_cat, tori_cat, wreg_cat = toff_syn, tsize_syn, tori_syn, wreg_syn
                         pos_b, neg_b = [], []
@@ -1435,7 +1353,7 @@ def train_spotter(
                     loss, st = _spotter_train_step(
                         net_s, x_cat, tb_cat, mb_cat, tc_cat, mc_cat, toff_cat, tsize_cat, tori_cat, wreg_cat,
                         pos_b, neg_b, rng_s, label_smoothing=0.02, need_stats=log_now,
-                        aux_strips=(aux_t, aux_toks),
+                        aux_strips=(aux_t, aux_toks, aux_ic_t),
                     )
                     opt_s.zero_grad(set_to_none=True)
                     loss.backward()
@@ -1461,16 +1379,13 @@ def train_spotter(
                                         continue
                                     ppx = EVAL_WIDE_PATCH_PX if use_w else PATCH_PX
                                     ctr_i = (ppx - 1) * 0.5
-                                    grids_g = (gc_wide, gw_wide, inc_wide) if use_w else (gc_std, gw_std, inc_std)
                                     for s_i in range(0, len(grp_idx), 16):
                                         sl = grp_idx[s_i : s_i + 16]
                                         bsz = len(sl)
-                                        raw_b = torch.from_numpy(crops[sl].astype(np.float32) * (1.0 / 255.0)).to(dev)
-                                        xp_b = _warp_eval_pair(raw_b, *grids_g)
+                                        xp_b = _eval_crop_3ch(crops, sl, ppx, dev)
                                         d_b, u1_b = eval_net.forward_dense(xp_b)
                                         d_np = d_b.cpu().numpy()
 
-                                        # Batched GT-box CE across all `bsz` items in ONE `encode_rois` + `decode_teacher` call!
                                         gt_b = torch.arange(bsz, dtype=torch.long, device=dev)
                                         rx_g, ru_g = roi_rotate_differentiable(
                                             u1_b, xp_b, gt_b,
@@ -1488,8 +1403,8 @@ def train_spotter(
                                         ce_per = ((ce_tok * tok_m).sum(dim=1) / tok_m.sum(dim=1).clamp_min(1.0)).cpu().numpy()
                                         iv_ces.extend(ce_per.tolist())
 
-                                        # Collect matched proposals for batched greedy decode!
-                                        pr_b, pr_cx, pr_cy, pr_w, pr_h, pr_a, pr_gi = [], [], [], [], [], [], []
+                                        # Orientation-matched greedy decode on matched proposals (same 2-way/4-way rule as OOF/inference)
+                                        pr_b, pr_cx, pr_cy, pr_w, pr_h, pr_a, pr_gi, pr_spans = [], [], [], [], [], [], [], []
                                         matched_pos = []
                                         for bi, gi in enumerate(sl):
                                             props_i = extract_proposals(d_np[bi], prob_thr=0.30)
@@ -1503,10 +1418,13 @@ def train_spotter(
                                             if best_p is not None:
                                                 matched_pos.append(len(iv_hits))
                                                 iv_hits.append(0.0)
-                                                for d_off in (0.0, 180.0):
+                                                angs_iv = (best_p["angle_deg"], best_p["angle_deg"] + 180.0) if best_p["orient_conf"] >= 0.50 else FALLBACK_ANGLES_4
+                                                s_off = len(pr_b)
+                                                for a_iv in angs_iv:
                                                     pr_b.append(bi); pr_cx.append(best_p["cx_px"]); pr_cy.append(best_p["cy_px"])
                                                     pr_w.append(best_p["w_ft"]); pr_h.append(best_p["h_ft"])
-                                                    pr_a.append(math.radians(best_p["angle_deg"] + d_off))
+                                                    pr_a.append(math.radians(a_iv))
+                                                pr_spans.append((s_off, len(pr_b)))
                                                 pr_gi.append(gi)
                                             else:
                                                 iv_hits.append(0.0)
@@ -1520,11 +1438,9 @@ def train_spotter(
                                                 torch.tensor(pr_h, dtype=torch.float32, device=dev),
                                                 torch.tensor(pr_a, dtype=torch.float32, device=dev),
                                             )
-                                            mem_p, uz_p = eval_net.encode_rois(rx_p, ru_p)
-                                            n_m = len(pr_gi)
-                                            uz_pair = uz_p.view(n_m, 2)
-                                            best_ori = uz_pair.argmax(dim=1)
-                                            sel_m = torch.arange(n_m, device=dev) * 2 + best_ori
+                                            mem_p, cz_p = eval_net.encode_rois(rx_p, ru_p)
+                                            cz_iv_np = cz_p.cpu().numpy()
+                                            sel_m = torch.tensor([s_off + int(np.argmax(cz_iv_np[s_off:e_off])) for s_off, e_off in pr_spans], dtype=torch.long, device=dev)
                                             gp_list, _ = eval_net.greedy_decode_mem(mem_p.index_select(0, sel_m))
                                             for k_m, (hit_pos, gi) in enumerate(zip(matched_pos, pr_gi)):
                                                 iv_hits[hit_pos] = 1.0 if gp_list[k_m] == ctc_arr[gi] else 0.0
@@ -1546,7 +1462,7 @@ def train_spotter(
                         print(
                             f"  [{stage_tag}] step {step+1}/{stage_steps}: "
                             f"box={ema_loss['box']:.3f} core={ema_loss['core']:.3f} off={ema_loss['off']:.3f} "
-                            f"size={ema_loss['size']:.3f} corner={ema_loss['corner']:.3f} seq={ema_loss['seq']:.3f}{iv_msg}",
+                            f"size={ema_loss['size']:.3f} corner={ema_loss['corner']:.3f} seq={ema_loss['seq']:.3f} code={ema_loss['code']:.3f}{iv_msg}",
                             flush=True,
                         )
                         if stop_early:
@@ -1556,8 +1472,6 @@ def train_spotter(
                 net_s.load_state_dict(best_iv_state)
             else:
                 net_s.load_state_dict(ema_w.shadow)
-            if stage_steps >= 50:
-                _refresh_spotter_bn(net_s, _bn_refresh_sample, n_batches=24)
             net_s.eval()
             return net_s, ema_loss
 
@@ -1613,10 +1527,10 @@ def train_spotter(
             arrow.eval()
             oof: dict = {
                 "seq_ll": [], "seq_ti": [],
-                "box_z": [], "core_z": [], "det_llr": [], "det_lltok": [], "det_canon_ll": [], "det_y": [], "det_is_prop": [],
-                "up_z": [], "up_y": [], "ldr_z": [], "ldr_y": [],
+                "det_z": [], "code_z": [], "det_llr": [], "det_lltok": [], "det_canon_ll": [], "det_y": [], "det_is_prop": [],
+                "ldr_z": [], "ldr_y": [],
                 "thr_data": {
-                    thr: {"box_z": [], "core_z": [], "det_llr": [], "det_lltok": [], "det_canon_ll": [], "det_y": [], "det_is_prop": []}
+                    thr: {"det_z": [], "code_z": [], "det_llr": [], "det_lltok": [], "det_canon_ll": [], "det_y": [], "det_is_prop": []}
                     for thr in thr_grid
                 },
             }
@@ -1635,11 +1549,9 @@ def train_spotter(
                     ppx = EVAL_WIDE_PATCH_PX if use_w else PATCH_PX
                     dppx = ppx // DENSE_STRIDE
                     ctr = (ppx - 1) * 0.5
-                    grids_v = (gc_wide, gw_wide, inc_wide) if use_w else (gc_std, gw_std, inc_std)
                     for s_i in range(0, len(grp_val), 8):
                         sl_v = grp_val[s_i : s_i + 8]
-                        raw_v = torch.from_numpy(crops[sl_v].astype(np.float32) * (1.0 / 255.0)).to(dev)
-                        xp_v = _warp_eval_pair(raw_v, *grids_v)
+                        xp_v = _eval_crop_3ch(crops, sl_v, ppx, dev)
                         dense_v, u1_v = net.forward_dense_tta4(xp_v)
                         dense_v_np = dense_v.cpu().numpy()
                         for bi_v, gi in enumerate(sl_v):
@@ -1649,7 +1561,6 @@ def train_spotter(
                             dense_np = dense_v_np[bi_v]
                             trie = _get_trie(series_arr[gi], bool(is_height[gi]))
 
-                            # Exact per-threshold proposal extraction + deduplicated recognizer cache (`iou >= 0.85`)
                             rec_cache: list[tuple[dict, tuple]] = []
 
                             def _cached_read(p_cand: dict) -> tuple:
@@ -1663,14 +1574,12 @@ def train_spotter(
                                 res_r = _read_prop_unified(
                                     net, u1_e, xp, trie,
                                     p_cand["cx_px"], p_cand["cy_px"], p_cand["w_ft"], p_cand["h_ft"], p_cand["angle_deg"], p_cand["orient_conf"],
-                                    r_det_score=p_cand["det_score"],
                                 )
                                 rec_cache.append((p_cand, res_r))
                                 return res_r
 
                             c0, c1 = dppx // 2 - 4, dppx // 2 + 4
-                            fb_bz = float(dense_np[0, c0:c1, c0:c1].mean())
-                            fb_cz = float(dense_np[1, c0:c1, c0:c1].max())
+                            fb_dz = 0.5 * float(dense_np[0, c0:c1, c0:c1].mean()) + 0.5 * float(dense_np[1, c0:c1, c0:c1].max())
                             fb_read_cache: list[tuple | None] = [None]
 
                             def _fallback_read() -> tuple:
@@ -1690,14 +1599,14 @@ def train_spotter(
                                     c_props = [p for p in pt if math.hypot(p["cx_px"] - ctr, p["cy_px"] - ctr) * DETECT_FT_PER_PX <= 60.0]
                                     if c_props:
                                         bp_t = max(c_props, key=lambda d: d["det_logit"])
-                                        _, _, _, llr_t, lltok_t, cll_t, _ = _cached_read(bp_t)
-                                        td["box_z"].append(bp_t["box_logit"]); td["core_z"].append(bp_t["core_logit"])
+                                        _, _, cz_t, llr_t, lltok_t, cll_t, _ = _cached_read(bp_t)
+                                        td["det_z"].append(bp_t["det_logit"]); td["code_z"].append(cz_t)
                                         td["det_llr"].append(llr_t); td["det_lltok"].append(lltok_t)
                                         td["det_canon_ll"].append(tuple(sorted(cll_t.values(), reverse=True)))
                                         td["det_y"].append(0.0); td["det_is_prop"].append(True)
                                     else:
-                                        _, _, _, llr_t, lltok_t, cll_t, _ = _fallback_read()
-                                        td["box_z"].append(fb_bz); td["core_z"].append(fb_cz)
+                                        _, _, cz_t, llr_t, lltok_t, cll_t, _ = _fallback_read()
+                                        td["det_z"].append(fb_dz); td["code_z"].append(cz_t)
                                         td["det_llr"].append(llr_t); td["det_lltok"].append(lltok_t)
                                         td["det_canon_ll"].append(tuple(sorted(cll_t.values(), reverse=True)))
                                         td["det_y"].append(0.0); td["det_is_prop"].append(False)
@@ -1717,23 +1626,23 @@ def train_spotter(
                                         if c_props:
                                             bp_t = min(c_props, key=lambda d: math.hypot(d["cx_px"] - ctr, d["cy_px"] - ctr))
                                     if bp_t is not None:
-                                        _, _, _, llr_t, lltok_t, cll_t, _ = _cached_read(bp_t)
-                                        td["box_z"].append(bp_t["box_logit"]); td["core_z"].append(bp_t["core_logit"])
+                                        _, _, cz_t, llr_t, lltok_t, cll_t, _ = _cached_read(bp_t)
+                                        td["det_z"].append(bp_t["det_logit"]); td["code_z"].append(cz_t)
                                         td["det_llr"].append(llr_t); td["det_lltok"].append(lltok_t)
                                         td["det_canon_ll"].append(tuple(sorted(cll_t.values(), reverse=True)))
                                         td["det_y"].append(1.0); td["det_is_prop"].append(True)
                                     else:
-                                        _, _, _, llr_t, lltok_t, cll_t, _ = _fallback_read()
-                                        td["box_z"].append(fb_bz); td["core_z"].append(fb_cz)
+                                        _, _, cz_t, llr_t, lltok_t, cll_t, _ = _fallback_read()
+                                        td["det_z"].append(fb_dz); td["code_z"].append(cz_t)
                                         td["det_llr"].append(llr_t); td["det_lltok"].append(lltok_t)
                                         td["det_canon_ll"].append(tuple(sorted(cll_t.values(), reverse=True)))
                                         td["det_y"].append(1.0); td["det_is_prop"].append(False)
 
-                            # Reference metrics & `tau_seq`/`tau_up` at nominal `prob_thr = 0.30`
+                            # Reference metrics & `tau_seq` at nominal `prob_thr = 0.30`
                             props = props_by_thr[0.30]
                             if is_code[gi] == 0:
                                 td30 = oof["thr_data"][0.30]
-                                oof["box_z"].append(td30["box_z"][-1]); oof["core_z"].append(td30["core_z"][-1])
+                                oof["det_z"].append(td30["det_z"][-1]); oof["code_z"].append(td30["code_z"][-1])
                                 oof["det_llr"].append(td30["det_llr"][-1]); oof["det_lltok"].append(td30["det_lltok"][-1])
                                 oof["det_canon_ll"].append(td30["det_canon_ll"][-1])
                                 oof["det_y"].append(0.0); oof["det_is_prop"].append(td30["det_is_prop"][-1])
@@ -1754,21 +1663,19 @@ def train_spotter(
                                         w_bias.append(best_p["w_ft"] - gw_f)
                                         h_bias.append(best_p["h_ft"] - gh_f)
                                         c_errs.append(math.hypot(best_p["cx_px"] - ctr, best_p["cy_px"] - ctr) * DETECT_FT_PER_PX)
-                                        if not _is_compact_square(gw_f / 3.0, gh_f / 3.0, gt):
+                                        if not is_isotropic_box(gw_f, gh_f):
                                             a_errs.append(abs(((best_p["angle_deg"] - ga_f + 90.0) % 180.0) - 90.0))
 
                                     rx_gt, ru_gt = roi_rotate_differentiable(
-                                        u1_e, xp, torch.zeros(3, dtype=torch.long, device=dev),
-                                        torch.full((3,), ctr, device=dev), torch.full((3,), ctr, device=dev),
-                                        torch.full((3,), gw_f, device=dev), torch.full((3,), gh_f, device=dev),
-                                        torch.tensor([math.radians(ga_f), math.radians(ga_f + 180.0), math.radians(ga_f + 90.0)], device=dev),
+                                        u1_e, xp, torch.zeros(1, dtype=torch.long, device=dev),
+                                        torch.full((1,), ctr, device=dev), torch.full((1,), ctr, device=dev),
+                                        torch.full((1,), gw_f, device=dev), torch.full((1,), gh_f, device=dev),
+                                        torch.tensor([math.radians(ga_f)], device=dev),
                                     )
-                                    mem_gt, uz_gt = net.encode_rois(rx_gt, ru_gt)
-                                    oof["up_z"].extend([float(uz_gt[0]), float(uz_gt[1]), float(uz_gt[2])])
-                                    oof["up_y"].extend([1.0, 0.0, 0.0])
-                                    tf_gt, ff_gt = net.decode_beam_and_free(mem_gt[:1], trie, beam_trie=6, beam_free=4)
-                                    cs_gt, _, _, _, _ = marginalize_and_score_beam(tf_gt[0], ff_gt[0], trie)
-                                    g_gt, _ = net.greedy_decode_mem(mem_gt[:1])
+                                    mem_gt, _ = net.encode_rois(rx_gt, ru_gt)
+                                    tf_gt = net.decode_beam_trie(mem_gt, trie, beam_trie=6)
+                                    cs_gt, _, _, _, _ = marginalize_trie_beam(tf_gt[0], trie)
+                                    g_gt, _ = net.greedy_decode_mem(mem_gt)
                                     gt_box_hits_v.append(1.0 if cs_gt[0] == gt else 0.0)
                                     gt_box_hits_g.append(1.0 if g_gt[0] == ctc_arr[gi] else 0.0)
                                 else:
@@ -1777,13 +1684,13 @@ def train_spotter(
                                         best_p = min(c_props, key=lambda d: math.hypot(d["cx_px"] - ctr, d["cy_px"] - ctr))
 
                                 if best_p is not None:
-                                    _, pred_v, pred_g, llr_v, lltok_v, canon_ll, best_mem1 = _cached_read(best_p)
-                                    bz, cz, is_pr = best_p["box_logit"], best_p["core_logit"], True
+                                    pred_v, pred_g, cz_v, llr_v, lltok_v, canon_ll, best_mem1 = _cached_read(best_p)
+                                    dz_v, is_pr = best_p["det_logit"], True
                                 else:
-                                    _, pred_v, pred_g, llr_v, lltok_v, canon_ll, best_mem1 = _fallback_read()
-                                    bz, cz, is_pr = fb_bz, fb_cz, False
+                                    pred_v, pred_g, cz_v, llr_v, lltok_v, canon_ll, best_mem1 = _fallback_read()
+                                    dz_v, is_pr = fb_dz, False
 
-                                oof["box_z"].append(bz); oof["core_z"].append(cz)
+                                oof["det_z"].append(dz_v); oof["code_z"].append(cz_v)
                                 oof["det_llr"].append(llr_v); oof["det_lltok"].append(lltok_v)
                                 oof["det_canon_ll"].append(tuple(sorted(canon_ll.values(), reverse=True)))
                                 oof["det_y"].append(1.0); oof["det_is_prop"].append(is_pr)
@@ -1814,12 +1721,12 @@ def train_spotter(
                     oof["ldr_z"].extend(fz_a[:, 0].tolist())
                     oof["ldr_y"].extend(has_leader[l_idx].astype(float).tolist())
 
-            for k in ("box_z", "core_z", "det_llr", "det_lltok", "det_y", "up_z", "up_y", "ldr_z", "ldr_y"):
+            for k in ("det_z", "code_z", "det_llr", "det_lltok", "det_y", "ldr_z", "ldr_y"):
                 oof[k] = np.asarray(oof[k], dtype=np.float64)
             oof["det_is_prop"] = np.asarray(oof["det_is_prop"], dtype=bool)
             for thr in thr_grid:
                 td = oof["thr_data"][thr]
-                for k in ("box_z", "core_z", "det_llr", "det_lltok", "det_y"):
+                for k in ("det_z", "code_z", "det_llr", "det_lltok", "det_y"):
                     td[k] = np.asarray(td[k], dtype=np.float64)
                 td["det_is_prop"] = np.asarray(td["det_is_prop"], dtype=bool)
 
@@ -1828,6 +1735,7 @@ def train_spotter(
                 "loss_box": round(ema.get("box", 0.0), 4),
                 "loss_corner": round(ema.get("corner", 0.0), 4),
                 "loss_seq": round(ema.get("seq", 0.0), 4),
+                "loss_code": round(ema.get("code", 0.0), 4),
                 "box_n": int(len(ious)),
                 "box_mean_iou": round(float(np.mean(ious)), 4) if ious else None,
                 "box_iou50": round(float(np.mean([v >= 0.50 for v in ious])), 4) if ious else None,
@@ -1846,7 +1754,7 @@ def train_spotter(
                 "seconds": round(time.perf_counter() - t0, 1),
             }
             ckpts.append({
-                "arch": "zonespotter_v2_3ch_aspp",
+                "arch": SPOTTER_ARCH,
                 "spotter_state": {k: v.cpu() for k, v in net.state_dict().items()},
                 "arrow_state": {k: v.cpu() for k, v in arrow.state_dict().items()},
                 "width": DEFAULT_WIDTH,
@@ -1862,7 +1770,7 @@ def train_spotter(
             })
             oof_list.append(oof)
             summary[fname] = m_dict
-            print(f"ZoneSpotter v2 [{fname}]: {m_dict}", flush=True)
+            print(f"ZoneSpotter v3 [{fname}]: {m_dict}", flush=True)
 
     unb = meta["source"].isin(["human_leaders", "human_leaders_none"]) & (is_code != 0)
     pi_map_ldr = float((meta.loc[unb, "has_leader"] == 1).mean()) if int(unb.sum()) >= 20 else 0.0571
@@ -1871,11 +1779,11 @@ def train_spotter(
         ckpts[fi]["calibration"] = cals[fi]
         summary[fname]["calibration"] = cals[fi]
         torch.save(ckpts[fi], part / f"codenet_{fname}.pt")
-    print(f"ZoneSpotter v2 Nested OOF calibration: {cal_diag}", flush=True)
+    print(f"ZoneSpotter v3 Nested OOF calibration: {cal_diag}", flush=True)
 
     out_summary = {
         "source": "human_audited_boxes_plus_real_glyphbank_and_synth_scenes",
-        "arch": f"zonespotter_v2_2dattn_3ch_w{DEFAULT_WIDTH}_kdtree16",
+        "arch": SPOTTER_ARCH,
         "kdtree_version": grid.OCR_KDTREE_VERSION,
         "kdtree_leaves": len(grid.OCR_KDTREE_LEAVES),
         "samples": int(len(meta)),

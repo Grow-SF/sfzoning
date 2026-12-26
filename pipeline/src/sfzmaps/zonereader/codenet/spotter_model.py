@@ -1,5 +1,7 @@
-"""`ZoneSpotter v2` architecture: 3-channel dense oriented-box detector (`3.0 ft/px -> stride-2 6.0 ft/px`),
-proportional differentiable `RoIRotate`, 2D Cross-Attention Seq2Seq recognizer, and proposal extraction."""
+"""`ZoneSpotter v3` architecture: single-scale 3-channel `[raw, text_all, zbd]` GroupNorm dense oriented-box
+detector (`3.0 ft/px -> stride-2 6.0 ft/px`, unimodal `180°` `(cos 2θ, sin 2θ)` with isotropic square boxes),
+proportional differentiable 3-ch `RoIRotate`, 2D Cross-Attention Seq2Seq recognizer with learned `is_code_head`,
+and KV-cached Trie beam + free greedy decoder."""
 from __future__ import annotations
 
 import math
@@ -20,6 +22,7 @@ from sfzmaps.zonereader.codenet.model import (
     ATTN_VOCAB_SIZE,
     MAX_DEC_STEPS,
     ResBlock,
+    _gn_groups,
     decode_tokens,
     obb_overlap,
 )
@@ -38,12 +41,22 @@ BOX_H_REF_FT = 95.0                                 # empirical geometric median
 HALO_FT = 650.0                                     # > 0.5 * max NCD width (1,170 ft)
 MAX_PARCEL_DIST_FT = 120.0
 
+SPOTTER_IN_CH = 3                                   # [raw, text_all, zbd]
+ROI_IN_CH = 3                                       # [raw, text_all, in_box_mask]
+SPOTTER_ARCH = "zonespotter_v3_3ch_gn"
+
 ROI_H = 64
 ROI_W = 256
 
 DEFAULT_WIDTH = 24
 
-FALLBACK_ANGLES_16 = tuple(22.5 * i for i in range(16))
+FALLBACK_ANGLES_4 = (0.0, 90.0, 180.0, 270.0)
+
+
+def is_isotropic_box(w: float, h: float) -> bool:
+    """Pure geometric isotropy check: near-square boxes (`ar < 1.35`) have no strong `180°` long axis,
+    so `ori_head` targets `(0, 0)` and `FALLBACK_ANGLES_4` handles them cleanly under 4-way TTA."""
+    return max(float(w), float(h)) / max(min(float(w), float(h)), 1.0) < 1.35
 
 
 def _oriented_rect_poly(cx: float, cy: float, w_px: float, h_px: float, cw_deg: float) -> np.ndarray:
@@ -52,16 +65,6 @@ def _oriented_rect_poly(cx: float, cy: float, w_px: float, h_px: float, cw_deg: 
     hw, hh = 0.5 * w_px, 0.5 * h_px
     pts = [[cx + su * ca - sv * sa, cy + su * sa + sv * ca] for su, sv in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh))]
     return np.rint(np.array(pts, dtype=np.float32)).astype(np.int32)
-
-
-def _is_compact_square(w_px: float, h_px: float, code_str: str = "") -> bool:
-    ar = w_px / max(h_px, 1.0)
-    c = code_str.strip().upper()
-    if c in ("P", "OS", "C", "S"):
-        return True
-    if c and len(c) > 2:
-        return False
-    return ar < 1.35 and max(w_px, h_px) < 42.0
 
 
 def _box_touches_fold(wx: float, wy: float, bw: float, bh: float, ba: float, fold: int) -> bool:
@@ -107,7 +110,7 @@ def _2d_sincos_pos_emb(H: int, W: int, dim: int, device: torch.device, dtype: to
 
 
 # ---------------------------------------------------------------------------
-# Proportional 3-Channel Differentiable RoIRotate + ZoneSpotter v2 Model
+# Proportional 3-Channel Differentiable RoIRotate + ZoneSpotter v3 Model
 # ---------------------------------------------------------------------------
 
 
@@ -116,10 +119,10 @@ class _ConvBlock(nn.Module):
         super().__init__()
         self.net = nn.Sequential(
             nn.Conv2d(c_in, c_out, 3, padding=1, bias=False),
-            nn.BatchNorm2d(c_out),
+            nn.GroupNorm(_gn_groups(c_out), c_out),
             nn.SiLU(inplace=True),
             nn.Conv2d(c_out, c_out, 3, padding=1, bias=False),
-            nn.BatchNorm2d(c_out),
+            nn.GroupNorm(_gn_groups(c_out), c_out),
             nn.SiLU(inplace=True),
         )
 
@@ -140,9 +143,8 @@ def roi_rotate_differentiable(
     neutral_mask: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Proportional 3-channel Differentiable Rotated RoI-Align (`F.grid_sample`) returning:
-      - `roi_x`: `(N_roi, 3, ROI_H=48, ROI_W=256)` (`[x_text, x_raw, smooth_in_box_mask]`) at full `3.0 ft/px`
-        (if `x_img` has only 1 channel, `x_raw` duplicates `x_text`).
-      - `roi_u`: `(N_roi, C_f, ROI_H//2=24, ROI_W//2=128)` sampled from stride-2 `feat_map` at its native `6.0 ft/px`!
+      - `roi_x`: `(N_roi, 3, ROI_H=64, ROI_W=256)` (`[raw, text_all, smooth_in_box_mask]`) at `3.0 ft/px`
+      - `roi_u`: `(N_roi, C_f, ROI_H//2=32, ROI_W//2=128)` sampled from stride-2 `feat_map` at its native `6.0 ft/px`!
 
     Uses proportional context padding (`0.18*w`, `0.24*h`) and exact `align_corners=False` + `2x2` grid midpoints."""
     N = len(batch_idx)
@@ -152,11 +154,14 @@ def roi_rotate_differentiable(
     H, W = x_img.shape[2], x_img.shape[3]
     if N == 0:
         return (
-            torch.empty((0, 3, ROI_H, ROI_W), device=device, dtype=dtype),
+            torch.empty((0, ROI_IN_CH, ROI_H, ROI_W), device=device, dtype=dtype),
             torch.empty((0, C_f, ROI_H // 2, ROI_W // 2), device=device, dtype=dtype),
         )
 
-    x_pair = x_img[:, :2] if x_img.shape[1] >= 2 else x_img[:, :1].expand(-1, 2, -1, -1)
+    if x_img.shape[1] >= 2:
+        x_pair = x_img[:, :2]
+    else:
+        x_pair = x_img[:, :1].expand(-1, 2, -1, -1)
 
     bw = w_ft.clamp(min=24.0, max=1600.0)
     bh = h_ft.clamp(min=24.0, max=600.0)
@@ -318,11 +323,11 @@ class _ASPPBottleneck(nn.Module):
         super().__init__()
         mid = max(out_ch // 2, 32)
         self.proj_in = _ConvBlock(in_ch, out_ch)
-        self.b0 = nn.Sequential(nn.Conv2d(out_ch, mid, 1, bias=False), nn.BatchNorm2d(mid), nn.SiLU(inplace=True))
-        self.b1 = nn.Sequential(nn.Conv2d(out_ch, mid, 3, padding=1, dilation=1, bias=False), nn.BatchNorm2d(mid), nn.SiLU(inplace=True))
-        self.b2 = nn.Sequential(nn.Conv2d(out_ch, mid, 3, padding=2, dilation=2, bias=False), nn.BatchNorm2d(mid), nn.SiLU(inplace=True))
-        self.b3 = nn.Sequential(nn.Conv2d(out_ch, mid, 3, padding=3, dilation=3, bias=False), nn.BatchNorm2d(mid), nn.SiLU(inplace=True))
-        self.fuse = nn.Sequential(nn.Conv2d(mid * 4, out_ch, 1, bias=False), nn.BatchNorm2d(out_ch), nn.SiLU(inplace=True))
+        self.b0 = nn.Sequential(nn.Conv2d(out_ch, mid, 1, bias=False), nn.GroupNorm(_gn_groups(mid), mid), nn.SiLU(inplace=True))
+        self.b1 = nn.Sequential(nn.Conv2d(out_ch, mid, 3, padding=1, dilation=1, bias=False), nn.GroupNorm(_gn_groups(mid), mid), nn.SiLU(inplace=True))
+        self.b2 = nn.Sequential(nn.Conv2d(out_ch, mid, 3, padding=2, dilation=2, bias=False), nn.GroupNorm(_gn_groups(mid), mid), nn.SiLU(inplace=True))
+        self.b3 = nn.Sequential(nn.Conv2d(out_ch, mid, 3, padding=3, dilation=3, bias=False), nn.GroupNorm(_gn_groups(mid), mid), nn.SiLU(inplace=True))
+        self.fuse = nn.Sequential(nn.Conv2d(mid * 4, out_ch, 1, bias=False), nn.GroupNorm(_gn_groups(out_ch), out_ch), nn.SiLU(inplace=True))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         h = self.proj_in(x)
@@ -331,11 +336,12 @@ class _ASPPBottleneck(nn.Module):
 
 
 class ZoneSpotter(nn.Module):
-    """Unified End-to-End 2D-Attention Rotated Text Spotter (`ZoneSpotter v2`):
-      - `forward_dense(x_text)` -> `(dense [B, 8, ceil(H/2), ceil(W/2)], u1 [B, 32, ceil(H/2), ceil(W/2)])`
-      - `encode_rois(roi_x [N, 3, 48, 256], roi_u [N, 32, 24, 128] | None)` -> `(mem [N, 384, 256], up_logit [N])`
+    """Unified End-to-End GroupNorm 3-ch 2D-Attention Rotated Text Spotter (`ZoneSpotter v3`):
+      - `forward_dense(x3)` -> `(dense [B, 8, ceil(H/2), ceil(W/2)], u1 [B, 32, ceil(H/2), ceil(W/2)])`
+        where channels `6:8` predict unimodal `180°` `(cos 2θ, sin 2θ)` (and `(0, 0)` on isotropic squares).
+      - `encode_rois(roi_x [N, 3, 64, 256], roi_u [N, 32, 32, 128] | None)` -> `(mem [N, 512, 256], is_code_logit [N])`
       - `decode_teacher(mem, tgt_in)` -> `logits [N, L, ATTN_VOCAB_SIZE]`
-      - `precompute_mem_kv(mem)` / `decode_step(tok_t, step_idx, mem_kv, self_kvs)` for fast KV-cached beam search!"""
+      - `decode_beam_trie(mem, trie)` + `greedy_decode_mem(mem)` -> KV-cached Trie beam + free greedy!"""
 
     def __init__(self, width: int = DEFAULT_WIDTH, vocab_size: int = ATTN_VOCAB_SIZE):
         super().__init__()
@@ -345,10 +351,10 @@ class ZoneSpotter(nn.Module):
         self.dm = 256
         self.vocab_size = int(vocab_size)
 
-        # Exact-centered stride-2 stem (`k=4, s=2, p=1` -> output k aligns to exact input 2k + 0.5!) on 3-ch `[x_text, x_raw, x_zbd]`
+        # Exact-centered stride-2 stem (`k=4, s=2, p=1` -> output k aligns to exact input 2k + 0.5!) on 3-ch `[raw, text_all, zbd]`
         self.stem = nn.Sequential(
-            nn.Conv2d(3, w, 4, stride=DENSE_STRIDE, padding=1, bias=False),
-            nn.BatchNorm2d(w),
+            nn.Conv2d(SPOTTER_IN_CH, w, 4, stride=DENSE_STRIDE, padding=1, bias=False),
+            nn.GroupNorm(_gn_groups(w), w),
             nn.SiLU(inplace=True),
         )
         self.e1 = _ConvBlock(w, w)
@@ -364,20 +370,20 @@ class ZoneSpotter(nn.Module):
 
         self.seg_head = nn.Sequential(
             nn.Conv2d(self.feat_ch, self.feat_ch, 3, padding=1, bias=False),
-            nn.BatchNorm2d(self.feat_ch),
+            nn.GroupNorm(_gn_groups(self.feat_ch), self.feat_ch),
             nn.SiLU(inplace=True),
             nn.Conv2d(self.feat_ch, 2, 1),
         )
         ctx_ch = self.feat_ch + w * 2
         self.geom_head = nn.Sequential(
             nn.Conv2d(ctx_ch, w * 2, 3, padding=1, bias=False),
-            nn.BatchNorm2d(w * 2),
+            nn.GroupNorm(_gn_groups(w * 2), w * 2),
             nn.SiLU(inplace=True),
             nn.Conv2d(w * 2, 4, 1),
         )
         self.ori_head = nn.Sequential(
             nn.Conv2d(ctx_ch, w * 2, 3, padding=1, bias=False),
-            nn.BatchNorm2d(w * 2),
+            nn.GroupNorm(_gn_groups(w * 2), w * 2),
             nn.SiLU(inplace=True),
             nn.Conv2d(w * 2, 2, 1),
         )
@@ -386,21 +392,20 @@ class ZoneSpotter(nn.Module):
         nn.init.zeros_(self.geom_head[-1].bias)
         nn.init.zeros_(self.ori_head[-1].bias)
 
-        # 2D Recognizer Encoder: exact-centered `k=4, s=2, p=1` on 3-ch `[x_text, x_raw, mask]` + native `1x1` on `u1`
+        # 2D Recognizer Encoder: exact-centered `k=4, s=2, p=1` on 3-ch `[raw, text_all, mask]` + native `1x1` on `u1`
         self.rec_stem_x = nn.Sequential(
-            nn.Conv2d(3, 48, 4, stride=2, padding=1, bias=False),              # (48, 24, 128)
-            nn.BatchNorm2d(48),
+            nn.Conv2d(ROI_IN_CH, 48, 4, stride=2, padding=1, bias=False),      # (48, 32, 128)
+            nn.GroupNorm(_gn_groups(48), 48),
             nn.SiLU(inplace=True),
         )
         self.rec_stem_u = nn.Sequential(
-            nn.Conv2d(self.feat_ch, 16, 1, bias=False),                        # (16, 24, 128)
-            nn.BatchNorm2d(16),
+            nn.Conv2d(self.feat_ch, 16, 1, bias=False),                        # (16, 32, 128)
+            nn.GroupNorm(_gn_groups(16), 16),
             nn.SiLU(inplace=True),
         )
-        # Gentle `0.1` gamma init: avoids Phase-1->Phase-2 shock while keeping `u1` gradients alive from step 0!
         nn.init.constant_(self.rec_stem_u[1].weight, 0.10)
-        self.rec_l1 = nn.Sequential(ResBlock(64, 96, 2), ResBlock(96, 96, 1))          # (96, 12, 64)
-        self.rec_l2 = nn.Sequential(ResBlock(96, 160, (2, 1)), ResBlock(160, 160, 1))  # (160, 6, 64) -> 384 2D tokens!
+        self.rec_l1 = nn.Sequential(ResBlock(64, 96, 2), ResBlock(96, 96, 1))          # (96, 16, 64)
+        self.rec_l2 = nn.Sequential(ResBlock(96, 160, (2, 1)), ResBlock(160, 160, 1))  # (160, 8, 64) -> 512 2D tokens!
         self.mem_proj = nn.Sequential(nn.Linear(160, self.dm), nn.LayerNorm(self.dm))
 
         # 2-Layer KV-cached Causal Cross-Attention Seq2Seq Decoder
@@ -412,8 +417,9 @@ class ZoneSpotter(nn.Module):
         self.dec_norm = nn.LayerNorm(self.dm)
         self.out_proj = nn.Linear(self.dm, self.vocab_size)
 
-        # 2D Mask-Weighted Upright Head: top/bot halves + left/mid/right thirds of 2D memory + CNN f_roi
-        self.up_head = nn.Sequential(
+        # Learned 2D Mask-Weighted `is_code_head`: separates upright zoning/height codes from street names,
+        # block numbers, overlays, empty boxes, and mis-oriented boxes directly on pooled 2D memory!
+        self.is_code_head = nn.Sequential(
             nn.Dropout(0.20),
             nn.Linear(self.dm * 5 + 160, 160),
             nn.SiLU(inplace=True),
@@ -425,9 +431,9 @@ class ZoneSpotter(nn.Module):
         if C == 1:
             x = torch.cat([x, x, torch.zeros_like(x)], dim=1)
         elif C == 2:
-            x = torch.cat([x[:, :2], torch.zeros_like(x[:, :1])], dim=1)
-        elif C > 3:
-            x = x[:, :3]
+            x = torch.cat([x, torch.zeros_like(x[:, :1])], dim=1)
+        elif C > SPOTTER_IN_CH:
+            x = x[:, :SPOTTER_IN_CH]
         H, W = x.shape[2], x.shape[3]
         if (H % DENSE_STRIDE) != 0 or (W % DENSE_STRIDE) != 0:
             x = F.pad(x, (0, W % DENSE_STRIDE, 0, H % DENSE_STRIDE))
@@ -452,7 +458,7 @@ class ZoneSpotter(nn.Module):
     def forward_dense_tta4(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Exact 4x 90-degree equivariant dense TTA (`0, 90, 180, 270 deg`):
           - Pads odd `(H, W)` to even BEFORE rotating (`0.00 px` shift under `Conv2d(k=4, s=2, p=1)`!).
-          - Un-rotates and averages the equivariant 8-ch `dense` output `(seg, dx, dy, log_w, log_h, c2, s2)`.
+          - Un-rotates and averages the equivariant 8-ch `dense` output `(seg, dx, dy, log_w, log_h, cos 2θ, sin 2θ)`.
           - Returns `u1` strictly from `k=0` (NEVER averages oriented CNN feature channels across rotations!)."""
         H, W = x.shape[2], x.shape[3]
         if (H % DENSE_STRIDE) != 0 or (W % DENSE_STRIDE) != 0:
@@ -498,10 +504,8 @@ class ZoneSpotter(nn.Module):
         return d_sum * 0.25, u0
 
     def encode_rois(self, roi_x: torch.Tensor, roi_u: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
-        """Encode `(N, 3, 48, 256)` + optional `(N_u, 32, 24, 128)` (`N_u <= N`) -> `(mem [N, 384, 256], up_logit [N])`.
-        Supports partial `roi_u` so scene RoIs and auxiliary pure-strip RoIs share ONE `BatchNorm2d` forward pass
-        without feeding zero-padded tensors into `rec_stem_u`!"""
-        s_x = self.rec_stem_x(roi_x)  # (N, 48, 24, 128)
+        """Encode `(N, 3, 64, 256)` + optional `(N_u, 32, 32, 128)` (`N_u <= N`) -> `(mem [N, 512, 256], is_code_logit [N])`."""
+        s_x = self.rec_stem_x(roi_x)  # (N, 48, 32, 128)
         if roi_u is None or roi_u.shape[0] == 0:
             s_u = s_x.new_zeros(s_x.shape[0], 16, s_x.shape[2], s_x.shape[3])
         elif roi_u.shape[0] == s_x.shape[0]:
@@ -509,16 +513,16 @@ class ZoneSpotter(nn.Module):
         else:
             s_u_part = self.rec_stem_u(roi_u)
             s_u = torch.cat([s_u_part, s_x.new_zeros(s_x.shape[0] - roi_u.shape[0], 16, s_x.shape[2], s_x.shape[3])], dim=0)
-        f = self.rec_l2(self.rec_l1(torch.cat([s_x, s_u], dim=1)))  # (N, 160, 6, 64)
+        f = self.rec_l2(self.rec_l1(torch.cat([s_x, s_u], dim=1)))  # (N, 160, 8, 64)
         N, C, Hf, Wf = f.shape
         mem_raw = self.mem_proj(f.flatten(2).transpose(1, 2))  # (N, Hf*Wf, dm)
         mem = mem_raw + _2d_sincos_pos_emb(Hf, Wf, self.dm, roi_x.device, mem_raw.dtype)
 
-        # 2D mask-weighted pooling for `up_head` (captures BOTH top/bottom glyph flip AND left/right order!)
+        # 2D mask-weighted pooling for `is_code_head` (captures upright orientation + full code vs non-code identity!)
         m = F.avg_pool2d(roi_x[:, -1:], kernel_size=(roi_x.shape[2] // Hf, roi_x.shape[3] // Wf), stride=(roi_x.shape[2] // Hf, roi_x.shape[3] // Wf))
         f_roi = (f * m).sum(dim=(2, 3)) / m.sum(dim=(2, 3)).clamp_min(1e-3)
         mem_2d = mem_raw.view(N, Hf, Wf, self.dm)
-        m_2d = m.squeeze(1).unsqueeze(-1)  # (N, 6, 64, 1)
+        m_2d = m.squeeze(1).unsqueeze(-1)  # (N, 8, 64, 1)
 
         def _mpool(ys_sl: slice, xs_sl: slice) -> torch.Tensor:
             w_sub = m_2d[:, ys_sl, xs_sl, :]
@@ -526,7 +530,7 @@ class ZoneSpotter(nn.Module):
 
         h_mid = Hf // 2
         w1, w2 = Wf // 3, (2 * Wf) // 3
-        up_feat = torch.cat([
+        code_feat = torch.cat([
             _mpool(slice(0, h_mid), slice(None)),
             _mpool(slice(h_mid, Hf), slice(None)),
             _mpool(slice(None), slice(0, w1)),
@@ -534,8 +538,8 @@ class ZoneSpotter(nn.Module):
             _mpool(slice(None), slice(w2, Wf)),
             f_roi,
         ], dim=1)
-        up_logit = self.up_head(up_feat).squeeze(-1)
-        return mem, up_logit
+        is_code_logit = self.is_code_head(code_feat).squeeze(-1)
+        return mem, is_code_logit
 
     def decode_teacher(self, mem: torch.Tensor, tgt_in: torch.Tensor) -> torch.Tensor:
         """Parallel causal teacher-forced decoding `(N, L) -> (N, L, vocab_size)`."""
@@ -566,7 +570,9 @@ class ZoneSpotter(nn.Module):
 
     @torch.no_grad()
     def greedy_decode_mem(self, mem: torch.Tensor, max_steps: int = MAX_DEC_STEPS) -> tuple[list[str], np.ndarray]:
-        """Fast KV-cached batched greedy decode over encoded memory `(N, 384, 256)`."""
+        """Fast KV-cached batched greedy decode over encoded memory `(N, 512, 256)`.
+        Masks `ATTN_PAD` and `ATTN_BOS` and bounds `free_ll >= log P(EOS | BOS)` so looping garbage cannot
+        produce artificially low `free_ll` (which would falsely clip `seq_llr` to `0.0`)."""
         N = mem.shape[0]
         dev = mem.device
         if N == 0:
@@ -576,11 +582,17 @@ class ZoneSpotter(nn.Module):
         tok = torch.full((N,), ATTN_BOS, dtype=torch.long, device=dev)
         done = torch.zeros(N, dtype=torch.bool, device=dev)
         ll_tot = torch.zeros(N, dtype=torch.float32, device=dev)
+        eos0_ll = torch.full((N,), -1e9, dtype=torch.float32, device=dev)
         toks_out: list[np.ndarray] = []
         for step in range(max_steps):
             logits, self_kvs = self.decode_step(tok, step, mem_kvs, self_kvs)
             lp = F.log_softmax(logits, dim=-1)
-            val, nxt = lp.max(dim=-1)
+            if step == 0:
+                eos0_ll = lp[:, ATTN_EOS]
+            lp_v = lp.clone()
+            lp_v[:, ATTN_PAD] = -1e9
+            lp_v[:, ATTN_BOS] = -1e9
+            val, nxt = lp_v.max(dim=-1)
             ll_tot = ll_tot + torch.where(done, torch.zeros_like(val), val)
             done = done | (nxt == ATTN_EOS)
             toks_out.append(nxt.cpu().numpy())
@@ -588,7 +600,8 @@ class ZoneSpotter(nn.Module):
             if done.all():
                 break
         arr = np.stack(toks_out, axis=1) if toks_out else np.empty((N, 0), dtype=np.int64)
-        return [decode_tokens(row) for row in arr], ll_tot.cpu().numpy().astype(np.float64)
+        best_ll = torch.maximum(ll_tot, eos0_ll).cpu().numpy().astype(np.float64)
+        return [decode_tokens(row) for row in arr], best_ll
 
     @torch.no_grad()
     def score_forced_mem(self, mem_1: torch.Tensor, token_lists: list[list[int]]) -> list[float]:
@@ -615,45 +628,38 @@ class ZoneSpotter(nn.Module):
         return (gathered * mask.float()).sum(dim=1).cpu().tolist()
 
     @torch.no_grad()
-    def decode_beam_and_free(
+    def decode_beam_trie(
         self,
         mem: torch.Tensor,
         trie: EraTrie,
         beam_trie: int = 6,
-        beam_free: int = 4,
         top_fin: int = 12,
-    ) -> tuple[list[list[tuple[float, tuple[int, ...], int]]], list[list[tuple[float, tuple[int, ...]]]]]:
-        """Fully batched KV-cached dual beam search over `mem (N, 384, 256)`:
-          1. Trie-constrained beam (`beam_trie=6`) with a separate `top_fin=12` finished buffer so completed
-             short prefixes (`R-1`, `C-3`, `HAIGHT`) NEVER evict unfinished longer extensions (`R-1-D`, `HAIGHT NCD`)!
-          2. Unconstrained beam (`beam_free=4`, allowing immediate `""` = `EOS`) for exact bounded `seq_llr <= 0`!
-        Returns `(trie_finished_per_item, free_finished_per_item)`."""
+    ) -> list[list[tuple[float, tuple[int, ...], int]]]:
+        """Single batched KV-cached Trie-constrained beam search over `mem (N, 512, 256)` with a separate
+        `top_fin=12` finished buffer so completed short prefixes (`R-1`, `C-3`, `HAIGHT`) NEVER evict unfinished
+        longer extensions (`R-1-D`, `HAIGHT NCD`). Returns `trie_finished_per_item`."""
         N = mem.shape[0]
         dev = mem.device
         if N == 0:
-            return [], []
+            return []
 
         base_mem_kvs = self.precompute_mem_kv(mem)
         trans = trie.transitions
         v_toks = trie.valid_toks
+        Bt = beam_trie
 
-        def _expand_mem_kv(B: int) -> list[tuple[torch.Tensor, torch.Tensor]]:
-            out = []
-            for k, v in base_mem_kvs:
-                # (N, H, S, hd) -> (N*B, H, S, hd)
-                out.append((
-                    k.unsqueeze(1).expand(N, B, -1, -1, -1).reshape(N * B, k.shape[1], k.shape[2], k.shape[3]),
-                    v.unsqueeze(1).expand(N, B, -1, -1, -1).reshape(N * B, v.shape[1], v.shape[2], v.shape[3]),
-                ))
-            return out
+        mem_kvs_t = [
+            (
+                k.unsqueeze(1).expand(N, Bt, -1, -1, -1).reshape(N * Bt, k.shape[1], k.shape[2], k.shape[3]),
+                v.unsqueeze(1).expand(N, Bt, -1, -1, -1).reshape(N * Bt, v.shape[1], v.shape[2], v.shape[3]),
+            )
+            for k, v in base_mem_kvs
+        ]
 
         def _gather_self_kv(self_kvs: list[tuple[torch.Tensor, torch.Tensor]], flat_idx: np.ndarray) -> list[tuple[torch.Tensor, torch.Tensor]]:
             idx_t = torch.from_numpy(flat_idx).to(device=dev, dtype=torch.long)
             return [(k.index_select(0, idx_t), v.index_select(0, idx_t)) for k, v in self_kvs]
 
-        # --- Pass 1: Trie-constrained beam (`beam_trie`, separate top-12 finished buffer) ---
-        Bt = beam_trie
-        mem_kvs_t = _expand_mem_kv(Bt)
         self_kvs_t = None
         tok_t = torch.full((N * Bt,), ATTN_BOS, dtype=torch.long, device=dev)
         act_scores = np.full((N, Bt), -1e9, dtype=np.float64)
@@ -676,7 +682,7 @@ class ZoneSpotter(nn.Module):
             gather_flat = np.zeros((N, Bt), dtype=np.int64)
 
             for i in range(N):
-                cands_act: list[tuple[float, int, int, int]] = []  # (score, nxt_node, prev_b, tok)
+                cands_act: list[tuple[float, int, int, int]] = []
                 for b in range(Bt):
                     nd = int(act_nodes[i, b])
                     if nd < 0:
@@ -715,82 +721,7 @@ class ZoneSpotter(nn.Module):
         for i in range(N):
             trie_fin[i].sort(key=lambda x: -x[0])
             trie_fin[i] = trie_fin[i][:top_fin]
-
-        # --- Pass 2: Unconstrained beam (`beam_free`, allowing immediate `""` = EOS!) ---
-        Bf = beam_free
-        mem_kvs_f = _expand_mem_kv(Bf)
-        self_kvs_f = None
-        tok_f = torch.full((N * Bf,), ATTN_BOS, dtype=torch.long, device=dev)
-        f_scores = np.full((N, Bf), -1e9, dtype=np.float64)
-        f_scores[:, 0] = 0.0
-        f_active = np.zeros((N, Bf), dtype=bool)
-        f_active[:, 0] = True
-        f_seqs: list[list[tuple[int, ...]]] = [[() for _ in range(Bf)] for _ in range(N)]
-        free_fin: list[list[tuple[float, tuple[int, ...]]]] = [[] for _ in range(N)]
-        k_top = Bf + 2
-
-        for step in range(MAX_DEC_STEPS):
-            if not np.any(f_active):
-                break
-            logits, self_kvs_f = self.decode_step(tok_f, step, mem_kvs_f, self_kvs_f)
-            lp = F.log_softmax(logits, dim=-1)
-            # Mask PAD and BOS so unconstrained beam only emits valid printable chars + EOS
-            lp[:, ATTN_PAD] = -1e9
-            lp[:, ATTN_BOS] = -1e9
-            top_v, top_i = lp.topk(k_top, dim=-1)
-            tv_np = top_v.view(N, Bf, k_top).cpu().numpy()
-            ti_np = top_i.view(N, Bf, k_top).cpu().numpy()
-            eos_lp_np = lp[:, ATTN_EOS].view(N, Bf).cpu().numpy()
-
-            nxt_scores = np.full((N, Bf), -1e9, dtype=np.float64)
-            nxt_active = np.zeros((N, Bf), dtype=bool)
-            nxt_seqs: list[list[tuple[int, ...]]] = [[() for _ in range(Bf)] for _ in range(N)]
-            nxt_toks = np.full((N, Bf), ATTN_PAD, dtype=np.int64)
-            gather_flat = np.zeros((N, Bf), dtype=np.int64)
-
-            for i in range(N):
-                # Always include empty-string `""` (immediate EOS at step 0) in free_fin for clean empty-box LLR!
-                if step == 0:
-                    free_fin[i].append((float(eos_lp_np[i, 0]), ()))
-                cands_f: list[tuple[float, int, int]] = []
-                for b in range(Bf):
-                    if not f_active[i, b]:
-                        continue
-                    sc_b = float(f_scores[i, b])
-                    for ki in range(k_top):
-                        tk = int(ti_np[i, b, ki])
-                        n_sc = sc_b + float(tv_np[i, b, ki])
-                        if tk == ATTN_EOS:
-                            free_fin[i].append((n_sc, f_seqs[i][b]))
-                        else:
-                            cands_f.append((n_sc, b, tk))
-                cands_f.sort(key=lambda x: -x[0])
-                # Stop expanding any hypothesis already worse than the 4th finished hypothesis
-                fin_cutoff = sorted((x[0] for x in free_fin[i]), reverse=True)[Bf - 1] if len(free_fin[i]) >= Bf else -1e9
-                n_kept = 0
-                for n_sc, pb, tk in cands_f:
-                    if n_kept >= Bf or n_sc < fin_cutoff - 1.0:
-                        break
-                    nxt_scores[i, n_kept] = n_sc
-                    nxt_active[i, n_kept] = True
-                    nxt_seqs[i][n_kept] = f_seqs[i][pb] + (tk,)
-                    nxt_toks[i, n_kept] = tk
-                    gather_flat[i, n_kept] = i * Bf + pb
-                    n_kept += 1
-                for nb_i in range(n_kept, Bf):
-                    gather_flat[i, nb_i] = i * Bf
-
-            f_scores = nxt_scores
-            f_active = nxt_active
-            f_seqs = nxt_seqs
-            if np.any(f_active):
-                self_kvs_f = _gather_self_kv(self_kvs_f, gather_flat.reshape(-1))
-                tok_f = torch.from_numpy(nxt_toks.reshape(-1)).to(device=dev, dtype=torch.long)
-
-        for i in range(N):
-            free_fin[i].sort(key=lambda x: -x[0])
-            free_fin[i] = free_fin[i][: Bf * 2]
-        return trie_fin, free_fin
+        return trie_fin
 
 
 # ---------------------------------------------------------------------------
@@ -805,8 +736,8 @@ def extract_proposals(
     dense_stride: int = DENSE_STRIDE,
 ) -> list[dict]:
     """Extract oriented box proposals (in full-res `3.0 ft/px` `(cx_px, cy_px)` coordinates) from stride-2
-    dense 8-ch `ZoneSpotter` predictions (`6.0 ft/px`), storing separate `box_logit` and `core_logit`
-    for nested-OOF 4-parameter logistic calibration."""
+    dense 8-ch `ZoneSpotter` predictions (`6.0 ft/px`), storing `det_logit = 0.5*(box_logit + core_logit)`
+    for nested-OOF calibration."""
     H, W = dense_8ch.shape[1], dense_8ch.shape[2]
     if H == 0 or W == 0:
         return []
