@@ -1,9 +1,8 @@
-"""Printed zoning/height label readings and leader-arrow placements directly from `CodeNet` (`CodeReader` + `ArrowNet`).
+"""Printed zoning/height label readings and leader-arrow placements from `ZoneSpotter` and `ArrowNet`.
 
-Replaces the legacy `trust`, `streetside`, `lotsize`, `strokes`, `placement`, `transfer`, and `labels_stage` modules:
   - Code identity and non-code rejection come from `codenet/scores.npz` (`top_code`, `top_prob`, `p_not`).
-  - Leader-arrow target placement (`options`) comes directly from `ArrowNet` (`p_leader`, `arrow_ft`) mapped onto
-    the parcel raster (`lots_.grown`).
+  - Leader-arrow target placement (`options`) comes from `ArrowNet` (`p_leader`, `arrow_ft`, `arrow_tips_ft`,
+    `arrow_tips_p`) mapped onto the parcel raster (`lots_.grown`).
   - Street-printed non-leader labels speak for both the nearest lot (`lab_lot`) and the opposite lot across the
     street (within `FAR_SIDE_MAX_FT = 75 ft`), split 50/50 in `assemble.py`.
 """
@@ -17,7 +16,7 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 
-from sfzmaps.zonereader import codes, grid, lots as lots_mod, paths, runs
+from sfzmaps.zonereader import grid, lots as lots_mod, paths, runs
 from sfzmaps.zonereader.codes import canon_for_series, is_overlay, is_valid_code
 
 # Exact Bayes decision boundaries (0.5) on OOF-calibrated posteriors (`P_cal(code | x)` and `P_cal(leader | x)`).
@@ -65,7 +64,7 @@ def keep_print_mask(df: pd.DataFrame, sc: dict[str, np.ndarray], series: str | N
 class Readings:
     lot: np.ndarray        # lot index a reading speaks for
     code: np.ndarray       # index into names
-    trust: np.ndarray      # CodeReader probability in (0, 1)
+    trust: np.ndarray      # ZoneSpotter probability in (0, 1)
     label: np.ndarray      # prints.parquet row index
     far: np.ndarray        # True for a street label's opposite-side copy
     names: list[str]       # canonical code names

@@ -19,7 +19,6 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from sfzmaps import config
 from sfzmaps.zonereader import codes, grid, paths
 
 HARD_OVERRIDE_COST = 500.0

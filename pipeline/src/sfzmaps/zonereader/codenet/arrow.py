@@ -1,23 +1,19 @@
-"""Unconditioned, sheet-wide `3.0 ft/px` GroupNorm U-Net `ArrowNet v6` (`sheet_arrownet_v6_7ch_gn`):
-  - 100% REAL training data (`arrow_crops.csv` exhaustive real-map crops + masked-disk legacy positive arrows) —
-    ZERO synthetic arrow painter, ZERO center-conditioning, ZERO `tip_verifier` MLP, ZERO PU label noise!
-  - Purely translation-equivariant GroupNorm U-Net with stride-32 dilated bottleneck (`RF > 900 ft`) over
+"""Unconditioned, sheet-wide `3.0 ft/px` GroupNorm U-Net `ArrowNet` (`sheet_arrownet_v6_7ch_gn`):
+  - Trained on real-map crops (`arrow_crops.csv` exhaustive crops + masked-disk legacy positive arrows).
+  - Translation-equivariant GroupNorm U-Net with stride-32 dilated bottleneck (`RF > 900 ft`) over
     7 era-invariant pixel-aligned channels `[raw, code_txt, other_txt, zbd, blk, arr_shaft, arr_tip]`.
   - 4 dense stride-4 (`12 ft/px`) outputs `[tip_loc, tip_cls, src_dx, src_dy]`:
       * `tip_loc`: CenterNet focal loss for sharp ~13 ft tip localization + 3x3 union logit `z_union`.
-      * `tip_cls`: click-jitter-immune `r <= 18 ft` disk focal BCE (`18..36 ft` ignore ring) regularizing
-        shared decoder features cleanly across ±12 ft click jitter.
+      * `tip_cls`: click-jitter-tolerant `r <= 18 ft` disk focal BCE (`18..36 ft` ignore ring).
       * `(src_dx, src_dy)`: offset from tip back along the shaft to its owning zoning code box.
   - Physical tail-termination assignment (`assign_arrows_to_codes`): every detected arrow is assigned to its
-    single nearest kept `ZoneSpotter` code OBB ONLY when the shaft terminates at a real code (`d_obb <= 40 ft`),
-    guaranteeing one-owner-per-tip and automatic dual/triple leader support with zero dedupe heuristics."""
+    nearest kept `ZoneSpotter` code box when the shaft terminates at a real code (`d_obb <= 40 ft`),
+    ensuring one owner per tip and supporting single, dual, and triple leader arrows."""
 from __future__ import annotations
 
 import csv
 import json
 import math
-import os
-import time
 from pathlib import Path
 
 import cv2
@@ -27,16 +23,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from sfzmaps import config, gpu
-from sfzmaps.find import device as find_device
-from sfzmaps.zonereader import grid, labels, paths
+from sfzmaps import config
+from sfzmaps.zonereader import grid, paths
 from sfzmaps.zonereader.codenet import data as data_mod, inknet as inknet_mod
-from sfzmaps.zonereader.codenet.calibration import (
-    DEFAULT_CALIBRATION,
-    _conditional_arrow_prior,
-    _fit_binary_platt,
-    _sigmoid,
-)
+from sfzmaps.zonereader.codenet.calibration import DEFAULT_CALIBRATION, _sigmoid
 from sfzmaps.zonereader.codenet.model import _gn_groups
 
 ARROW_RAW_SIZE = 544       # 544 * 3.0 = 1,632 ft -> 0.00% corner clipping at 256px + rot + scl=0.86 + ±100 ft shift
@@ -75,7 +65,7 @@ class _ResBlockGN(nn.Module):
 
 
 class ArrowNet(nn.Module):
-    """Unconditioned, translation-equivariant sheet-wide `ArrowNet v6` (`3.0 ft/px`, stride-4 output).
+    """Unconditioned, translation-equivariant sheet-wide `ArrowNet` (`3.0 ft/px`, stride-4 output).
 
     Takes 7 era-invariant pixel-aligned channels `[raw, code_txt, other_txt, zbd, blk, arr_shaft, arr_tip]`
     and predicts 4 dense stride-4 maps `[tip_loc, tip_cls, src_dx, src_dy]` where `(src_dx, src_dy)` is
@@ -216,7 +206,7 @@ def extract_arrow_crop_7ch(
     ft_per_px: float = ARROW_FT_PER_PX,
 ) -> np.ndarray:
     """Single-warp `3.0 ft/px` extraction of `(7, out_size, out_size)` uint8 ArrowNet crop directly from sheet
-    `ink_u8` and cached `InkNet v5` `layers6_u8`, with exact `align_corners=False` pixel centers."""
+    `ink_u8` and cached `InkNet` `layers6_u8`, with exact `align_corners=False` pixel centers."""
     S = int(out_size)
     out = np.zeros((ARROW_IN_CH, S, S), dtype=np.uint8)
     h, w = ink_u8.shape
@@ -310,7 +300,7 @@ def predict_sheet_arrows(
     code_xy: np.ndarray | None = None,
     code_pad_ft: float = 500.0,
 ) -> list[dict]:
-    """Run held-out K-D tree fold-routed 4-way TTA sheet-wide `ArrowNet v6` ONCE over a north-up `3.0 ft/px`
+    """Run held-out K-D tree fold-routed 4-way TTA sheet-wide `ArrowNet` once over a north-up `3.0 ft/px`
     7-channel sheet tensor `w7_u8 (H, W, 7)` and return decoded candidate leader arrows.
     When `code_xy` `(M, 2)` is supplied, tiles more than `code_pad_ft` outside every kept code are skipped."""
     H0, W0 = w7_u8.shape[:2]
@@ -489,7 +479,7 @@ def load_arrow_training_items(
     meta: pd.DataFrame | None = None,
     dev: torch.device,
 ) -> tuple[list[dict], list[dict], float]:
-    """Load 100% REAL training items for `ArrowNet v6` (strictly excluding `arrow_benchmark.csv`!):
+    """Load real-map training items for `ArrowNet` (excluding `arrow_benchmark.csv`):
       - `ex_items`: exhaustive real-map crops from `inputs/hand-labels-training/arrow_crops.csv` (`status == 'ok'`).
       - `leg_pos`: legacy real positive arrows (`has_leader == 1`) with finite `(dx_ft, dy_ft)` outside benchmark.
       - `pi_map`: empirical unbiased map leader prevalence from `human_leaders` / `human_leaders_none`."""
@@ -497,7 +487,7 @@ def load_arrow_training_items(
     train_dir = in_root / "hand-labels-training"
     crops_csv = train_dir / "arrow_crops.csv"
     if not crops_csv.is_file():
-        raise FileNotFoundError(f"missing {crops_csv}: exhaustive arrow crops are required for ArrowNet v6 training")
+        raise FileNotFoundError(f"missing {crops_csv}: exhaustive arrow crops are required for ArrowNet training")
 
     sheet_cache: dict[tuple[str, str], tuple[np.ndarray, np.ndarray, object]] = {}
 
@@ -724,8 +714,8 @@ def _train_one_arrow_fold(
     steps: int = DEFAULT_ARROW_STEPS,
     rng: np.random.Generator,
 ) -> None:
-    """Train one unconditioned `ArrowNet v6` fold on 100% REAL crops (`6 ex_pos + 6 ex_neg + 4 leg_pos`,
-    zero synthetic arrows, zero PU noise) with overlapped CPU prefetching and CosineAnnealingLR + EMA."""
+    """Train one unconditioned `ArrowNet` fold on real crops (`6 ex_pos + 6 ex_neg + 4 leg_pos`)
+    with overlapped CPU prefetching and CosineAnnealingLR + EMA."""
     import queue
     import threading
 
@@ -825,9 +815,8 @@ def eval_oof_arrow_fold(
     val_ex: list[dict],
     dev: torch.device,
 ) -> tuple[np.ndarray, np.ndarray, list[float], list[float], dict[str, int]]:
-    """Evaluate one held-out `ArrowNet v6` fold on its held-out exhaustive crops for exact conditional
-    candidate-peak Bayes Platt calibration (strictly on assigned candidate peaks at production `loc_thr=-4.0`,
-    eliminating `-10.0` non-peak outlier distortion while tracking exact `gt_total/gt_matched/neg_codes/neg_cand`)."""
+    """Evaluate one held-out `ArrowNet` fold on its held-out exhaustive crops for conditional
+    candidate-peak Bayes Platt calibration (on assigned candidate peaks at production `loc_thr=-4.0`)."""
     arrow.eval()
     zs: list[float] = []
     ys: list[float] = []
@@ -892,217 +881,3 @@ def eval_oof_arrow_fold(
                 ys.append(0.0)
                 counts["neg_cand"] += 1
     return np.asarray(zs, dtype=np.float64), np.asarray(ys, dtype=np.float64), tip_errs, src_errs, counts
-
-
-def retrain_arrownet(
-    model_dir: Path | None = None,
-    inputs_dir: Path | None = None,
-    device: str | None = None,
-    arrow_steps: int = DEFAULT_ARROW_STEPS,
-    seed: int = DEFAULT_SEED,
-) -> dict:
-    """Fast standalone retrain of all 4 held-out unconditioned `ArrowNet v6` folds on 100% real data
-    with nested OOF Bayes-prior Platt `(tau_ldr, b_ldr)` calibration, updating `codenet_f0..f3.pt`."""
-    t0 = time.perf_counter()
-    dev = torch.device(device or find_device.default_device())
-    mdir = Path(model_dir or paths.CODENET_MODEL_DIR)
-
-    ckpts = []
-    for fname in paths.OCR_FOLDS:
-        cp = mdir / f"codenet_{fname}.pt"
-        if not cp.is_file():
-            raise FileNotFoundError(f"missing {cp}: train ZoneSpotter first")
-        ckpts.append(torch.load(cp, map_location="cpu", weights_only=False))
-
-    oof_z, oof_y, oof_cnt, vec_errs, src_errs = [], [], [], [], []
-    with gpu.gpu_turn(exclusive=True, device=dev):
-        ex_items, leg_pos, pi_map = load_arrow_training_items(inputs_dir=inputs_dir, dev=dev)
-        for fi, fname in enumerate(paths.OCR_FOLDS):
-            rng = np.random.default_rng(seed + fi * 131 + 77)
-            torch.manual_seed(seed + fi * 131 + 77)
-            arrow = ArrowNet(in_ch=ARROW_IN_CH, width=ARROW_WIDTH).to(dev)
-            _train_one_arrow_fold(arrow, ex_items, leg_pos, fi, dev=dev, steps=arrow_steps, rng=rng)
-            val_ex = [it for it in ex_items if int(it["fold"]) == fi]
-            fz, fy, te, se, fcnt = eval_oof_arrow_fold(arrow, val_ex, dev)
-            oof_z.append(fz)
-            oof_y.append(fy)
-            oof_cnt.append(fcnt)
-            vec_errs.extend(te)
-            src_errs.extend(se)
-            ckpts[fi]["arrow_state"] = {k: v.cpu() for k, v in arrow.state_dict().items()}
-            ckpts[fi]["arrow_in_ch"] = ARROW_IN_CH
-            ckpts[fi]["arrow_width"] = ARROW_WIDTH
-            ckpts[fi]["arrow_arch"] = ARROW_ARCH
-
-    all_p, all_y, all_z = [], [], []
-    total_gt_oof = sum(c["gt_total"] for c in oof_cnt)
-    for fi, fname in enumerate(paths.OCR_FOLDS):
-        others = [j for j in range(len(paths.OCR_FOLDS)) if j != fi]
-        oz = np.concatenate([oof_z[j] for j in others])
-        oy = np.concatenate([oof_y[j] for j in others])
-        pi_cand = _conditional_arrow_prior(
-            pi_map,
-            sum(oof_cnt[j]["gt_matched"] for j in others),
-            sum(oof_cnt[j]["gt_total"] for j in others),
-            sum(oof_cnt[j]["neg_cand"] for j in others),
-            sum(oof_cnt[j]["neg_codes"] for j in others),
-        )
-        tau_ldr, b_ldr = _fit_binary_platt(oz, oy, pi_map=pi_cand)
-        cal = dict(ckpts[fi].get("calibration", DEFAULT_CALIBRATION))
-        cal["tau_ldr"] = round(tau_ldr, 4)
-        cal["b_ldr"] = round(b_ldr, 4)
-        ckpts[fi]["calibration"] = cal
-        tmp = mdir / f".codenet_{fname}.{os.getpid()}.tmp.pt"
-        torch.save(ckpts[fi], tmp)
-        os.replace(tmp, mdir / f"codenet_{fname}.pt")
-        all_p.append(_sigmoid(oof_z[fi] / max(tau_ldr, 1e-3) + b_ldr))
-        all_y.append(oof_y[fi])
-        all_z.append(oof_z[fi])
-
-    lp, ly, lz = np.concatenate(all_p), np.concatenate(all_y), np.concatenate(all_z)
-    tp = int(((lp >= 0.5) & (ly == 1)).sum())
-    fp = int(((lp >= 0.5) & (ly == 0)).sum())
-    fn = max(0, total_gt_oof - tp)
-    has_both = bool((ly == 1).any() and (ly == 0).any())
-    auroc = (
-        float((lz[ly == 1][:, None] > lz[ly == 0][None, :]).mean() + 0.5 * (lz[ly == 1][:, None] == lz[ly == 0][None, :]).mean())
-        if has_both
-        else None
-    )
-    best_f1 = max(
-        (2.0 * int(((lp >= thr) & (ly == 1)).sum()) / max(2 * int(((lp >= thr) & (ly == 1)).sum()) + int(((lp >= thr) & (ly == 0)).sum()) + int(((lp < thr) & (ly == 1)).sum()), 1))
-        for thr in np.unique(lp)
-    ) if has_both else None
-    ve = np.asarray(vec_errs, dtype=np.float64)
-    se = np.asarray(src_errs, dtype=np.float64)
-    metrics = {
-        "arrow_arch": ARROW_ARCH,
-        "arrow_steps": arrow_steps,
-        "exhaustive_crops": len(ex_items),
-        "legacy_pos_arrows": len(leg_pos),
-        "pi_map_leader": round(pi_map, 4),
-        "leader_oof_auroc": round(auroc, 4) if auroc is not None else None,
-        "leader_best_f1": round(best_f1, 4) if best_f1 is not None else None,
-        "leader_cal_f1_at_0.5": round(2.0 * tp / max(2 * tp + fp + fn, 1), 4),
-        "leader_cal_precision": round(tp / max(tp + fp, 1), 4),
-        "leader_cal_recall": round(tp / max(tp + fn, 1), 4),
-        "leader_tp": tp,
-        "leader_fp": fp,
-        "leader_fn": fn,
-        "vec_n": int(len(ve)),
-        "vec_mae_ft": round(float(ve.mean()), 1) if len(ve) else None,
-        "vec_p50_ft": round(float(np.median(ve)), 1) if len(ve) else None,
-        "vec_within_50ft": round(float((ve <= 50.0).mean()), 4) if len(ve) else None,
-        "src_p50_ft": round(float(np.median(se)), 1) if len(se) else None,
-        "seconds": round(time.perf_counter() - t0, 1),
-    }
-    tr_p = mdir / "training.json"
-    if tr_p.is_file():
-        tr_j = json.loads(tr_p.read_text())
-        tr_j["arrow_arch"] = ARROW_ARCH
-        tr_j["arrow_steps"] = arrow_steps
-        cal_o = tr_j.setdefault("calibration_oof", {})
-        cal_o.update({k: metrics[k] for k in ("pi_map_leader", "leader_oof_auroc", "leader_best_f1", "leader_cal_f1_at_0.5", "leader_cal_precision", "leader_cal_recall")})
-        cal_o.pop("pi_train_leader", None)
-        cal_o["arrow_vec_mae_ft"] = metrics["vec_mae_ft"]
-        cal_o["arrow_vec_p50_ft"] = metrics["vec_p50_ft"]
-        cal_o["arrow_vec_within_50ft"] = metrics["vec_within_50ft"]
-        cal_o["arrow_src_p50_ft"] = metrics["src_p50_ft"]
-        for fi, fname in enumerate(paths.OCR_FOLDS):
-            if fname in tr_j.get("folds", {}):
-                tr_j["folds"][fname]["calibration"] = ckpts[fi]["calibration"]
-        tmp_tr = mdir / f".training.{os.getpid()}.tmp.json"
-        tmp_tr.write_text(json.dumps(tr_j, indent=1) + "\n")
-        os.replace(tmp_tr, tr_p)
-    print(f"ArrowNet v6 standalone retrain OOF: {metrics}", flush=True)
-    return metrics
-
-
-def rescore_arrows(
-    series: str | None = None,
-    model_dir: Path | None = None,
-    device: str | None = None,
-) -> dict:
-    """Re-run ONLY sheet-wide `ArrowNet v6` 4-way TTA + strict OBB tail-termination assignment on existing
-    `prints/prints.parquet` + `codenet/scores.npz` for `series`."""
-    t0 = time.perf_counter()
-    ser = series or paths.SERIES
-    dev = torch.device(device or find_device.default_device())
-    src = labels.assemble_source(ser)
-    df, sc = labels._load_prints_and_scores(src)
-    n = len(df)
-    if n == 0:
-        return {"series": ser, "kept": 0, "flagged_leaders": 0, "seconds": 0.0}
-
-    from sfzmaps.zonereader.codenet.spotter import _warp_sheet_3ft, load_spotter_models
-
-    models = load_spotter_models(model_dir=model_dir, device=dev)
-    arrow_models = [m[1] for m in models]
-    cals = [m[2] for m in models]
-    keep = labels.keep_print_mask(df, sc, ser)
-    p_ldr = np.zeros(n, dtype=np.float32)
-    aft = np.zeros((n, 2), dtype=np.float32)
-    tips_ft = np.full((n, ARROW_MAX_TIPS, 2), np.nan, dtype=np.float32)
-    tips_p = np.zeros((n, ARROW_MAX_TIPS), dtype=np.float32)
-    xs_all = df["x"].to_numpy(dtype=np.float64)
-    ys_all = df["y"].to_numpy(dtype=np.float64)
-    bw_all = df["box_w_ft"].to_numpy(dtype=np.float64) if "box_w_ft" in df.columns else np.full(n, 80.0, dtype=np.float64)
-    bh_all = df["box_h_ft"].to_numpy(dtype=np.float64) if "box_h_ft" in df.columns else np.full(n, 45.0, dtype=np.float64)
-    ba_all = df["box_angle_deg"].to_numpy(dtype=np.float64) if "box_angle_deg" in df.columns else np.zeros(n, dtype=np.float64)
-    sh_all = df["sheet"].astype(str).to_numpy()
-
-    with gpu.gpu_turn(exclusive=True, device=dev), torch.no_grad():
-        for sh in pd.unique(sh_all):
-            idxs = np.flatnonzero(sh_all == sh)
-            if not keep[idxs].any():
-                continue
-            ink_u8, crop_mask, tr = inknet_mod.load_ink_and_transform(ser, str(sh))
-            fpp = inknet_mod.sheet_ft_per_px(tr, ink_u8.shape)
-            layers6 = inknet_mod.load_or_predict_ink_layers_6ch(ser, str(sh), ink_u8, fpp, device=str(dev))
-            ys_c, xs_c = np.nonzero(crop_mask)
-            if not len(xs_c):
-                continue
-            bx0, bx1, by0, by1 = float(xs_c.min()), float(xs_c.max()), float(ys_c.min()), float(ys_c.max())
-            wc = np.asarray(tr.to_world(np.array([
-                [bx0, by0], [bx1, by0], [bx0, by1], [bx1, by1],
-                [0.5 * (bx0 + bx1), by0], [0.5 * (bx0 + bx1), by1],
-                [bx0, 0.5 * (by0 + by1)], [bx1, 0.5 * (by0 + by1)],
-            ], dtype=np.float64)), dtype=np.float64)
-            wc = wc[np.all(np.isfinite(wc), axis=1)]
-            if not len(wc):
-                continue
-            minx, maxx = float(wc[:, 0].min()) - 60.0, float(wc[:, 0].max()) + 60.0
-            miny, maxy = float(wc[:, 1].min()) - 60.0, float(wc[:, 1].max()) + 60.0
-            W_3 = int(math.ceil((maxx - minx) / ARROW_FT_PER_PX))
-            H_3 = int(math.ceil((maxy - miny) / ARROW_FT_PER_PX))
-            if W_3 < 32 or H_3 < 32:
-                continue
-            w7 = _warp_sheet_3ft(tr, np.concatenate([ink_u8[..., None], layers6], axis=-1), minx, maxy, W_3, H_3)
-            k_sh = keep[idxs]
-            kept_xy = np.column_stack([xs_all[idxs][k_sh], ys_all[idxs][k_sh]])
-            arrs = predict_sheet_arrows(arrow_models, w7, minx, maxy, dev, code_xy=kept_xy)
-            p_s, a_s, tf_s, tp_s = assign_arrows_to_codes(
-                arrs, xs_all[idxs], ys_all[idxs], bw_all[idxs], bh_all[idxs], ba_all[idxs], cals, keep=keep[idxs],
-            )
-            p_ldr[idxs] = p_s
-            aft[idxs] = a_s
-            tips_ft[idxs] = tf_s
-            tips_p[idxs] = tp_s
-
-    sc["p_leader"] = p_ldr
-    sc["arrow_ft"] = aft
-    sc["arrow_tips_ft"] = tips_ft
-    sc["arrow_tips_p"] = tips_p
-    sf = src.labels_dir / "scores.npz"
-    tmp = sf.with_name(f".scores.{os.getpid()}.tmp.npz")
-    np.savez_compressed(tmp, **sc)
-    os.replace(tmp, sf)
-    flagged = int(((p_ldr >= labels.LEADER_PROB_MIN) & keep).sum())
-    sum_p = src.labels_dir / "summary.json"
-    if sum_p.is_file():
-        sum_j = json.loads(sum_p.read_text())
-        sum_j["flagged_leaders"] = flagged
-        tmp_s = sum_p.with_name(f".summary.{os.getpid()}.tmp.json")
-        tmp_s.write_text(json.dumps(sum_j, indent=1) + "\n")
-        os.replace(tmp_s, sum_p)
-    return {"series": ser, "kept": int(keep.sum()), "flagged_leaders": flagged, "seconds": round(time.perf_counter() - t0, 1)}

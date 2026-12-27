@@ -1,4 +1,4 @@
-"""Nested out-of-fold calibration for `ZoneSpotter v3` (sequence temperature `tau_seq`, proposal threshold
+"""Nested out-of-fold calibration for `ZoneSpotter` (sequence temperature `tau_seq`, proposal threshold
 `prob_thr`, convex code calibrator `(w_det, w_code, w_llr, w_lltok, w_pseq, b_code)` using Trie beam +
 free greedy `seq_llr`) and `ArrowNet` (Bayes prior-weighted Platt scaling `(tau_ldr, b_ldr)`)."""
 from __future__ import annotations

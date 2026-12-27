@@ -10,6 +10,7 @@ The labeling server (`pipeline/scripts/label_server.py`) saves human answers dir
 from __future__ import annotations
 
 import json
+import math
 import time
 from pathlib import Path
 
@@ -22,7 +23,7 @@ import shapely
 from sfzmaps import config
 from sfzmaps.find import pages
 from sfzmaps.transform import SheetTransform
-from sfzmaps.zonereader import benchmark, codes, grid, lots as lots_mod, page as page_mod, paths
+from sfzmaps.zonereader import benchmark, grid, lots as lots_mod, page as page_mod, paths
 from sfzmaps.zonereader.codenet.data import load_ink_and_transform
 
 

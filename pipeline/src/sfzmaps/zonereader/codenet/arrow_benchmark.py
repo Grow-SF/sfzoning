@@ -302,7 +302,7 @@ def benchmark_human_arrows(
 
     - `rescore=False` (default): matches each labeled row to its nearest kept print (`<= 30 ft` on same sheet)
       in the series' saved `codenet/scores.npz`.
-    - `rescore=True`: runs live held-out sheet-wide 4-way TTA `ArrowNet v6` + strict OBB tail assignment on each
+    - `rescore=True`: runs live held-out sheet-wide 4-way TTA `ArrowNet` + strict OBB tail assignment on each
       benchmark sheet against its kept `ZoneSpotter` prints.
     """
     path = Path(csv_path or DEFAULT_BENCHMARK_CSV)

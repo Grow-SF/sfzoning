@@ -3,12 +3,12 @@
     (held-out `PatternNet` posteriors + tightly gated temporal consistency + boundary-aware MRF + reviews).
   - Line zoning & height maps (`1960`..`2000-digital-zoning`, `1980-1990-height`..`2000-digital-height`):
     **flood-free average-linkage wall-bounded region assembly** (`assemble_quarter_regions`):
-      1. Aggregate calibrated `CodeNet` (`CodeReader` + `ArrowNet`) label votes per parcel.
+      1. Aggregate calibrated `ZoneSpotter` + `ArrowNet` label votes per parcel.
       2. Pre-merge guaranteed interior parcel pairs (`odds <= DEFAULT_PREMERGE_ODDS`) without merging conflicting
          confident anchors.
-      3. Average-linkage priority-queue merging: merge two adjacent regions ONLY while the average `BoundaryNet`
-         wall log-odds across their ENTIRE shared border is `< DEFAULT_MERGE_CUTOFF` (sealing narrow wall cracks
-         that otherwise let global graph cuts flood!) and respecting conflicting confident district codes.
+      3. Average-linkage priority-queue merging: merge two adjacent regions while the average `WallMapNet`
+         wall log-odds across their shared border is `< DEFAULT_MERGE_CUTOFF` (sealing narrow wall cracks
+         that would otherwise let global graph cuts flood) and respecting conflicting confident district codes.
       4. Assign each bounded district strictly from its own internal + leader-pointed label votes.  Bounded
          districts with no supporting prints are marked `UNKNOWN` (and ranked at the top of `review_queue.{json,html}`)
          rather than silently flooded by a neighbor.
@@ -28,8 +28,8 @@ from scipy.sparse.csgraph import connected_components
 
 from sfzmaps import threads
 from sfzmaps.zonereader import energy as E, lots as lots_mod, paths, reviews, runs, temporal
-from sfzmaps.zonereader.city import UNREAD_ODDS, city, load_run, run_file, save_run, wall_odds
-from sfzmaps.zonereader.codes import canon_for_series, table_vocabulary
+from sfzmaps.zonereader.city import UNREAD_ODDS, city, run_file, wall_odds
+from sfzmaps.zonereader.codes import table_vocabulary
 from sfzmaps.zonereader.labels import arrow_options, readings
 
 _LOG = logging.getLogger(__name__)
@@ -82,7 +82,7 @@ def _collect_lot_votes_with_multi(
     rd,
     options: dict | None = None,
 ) -> tuple[dict[int, np.ndarray], dict[int, np.ndarray], dict[int, list[tuple[int, float, np.ndarray]]]]:
-    """Aggregate OOF-calibrated `ZoneSpotter v2` + `ArrowNet` label votes onto parcels without double-counting
+    """Aggregate out-of-fold calibrated `ZoneSpotter` + `ArrowNet` label votes onto parcels without double-counting
     street-printed or multi-arrow labels inside any single merged district.
 
     Returns `(votes_by_lot, peak_by_lot, multi_by_lot)` where `multi_by_lot[lot]` lists `(label, pi, v)` for

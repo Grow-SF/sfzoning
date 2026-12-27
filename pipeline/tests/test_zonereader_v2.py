@@ -94,7 +94,8 @@ def test_split_multi_zone_parcels_splits_large_multi_zone_lot_and_keeps_small_lo
     small = shapely.box(grid.X0 + 14 * px, grid.Y1 - 14 * px, grid.X0 + 19 * px, grid.Y1 - 4 * px)
     gdf = gpd.GeoDataFrame({"blklot": ["3643001", "3643002"]}, geometry=[big, small], crs="EPSG:2227")
 
-    out = pinfer.split_multi_zone_parcels(gdf, np.array(["2R", "2R"]), "1929")
+    from sfzmaps.zonereader.pattern import split as psplit
+    out = psplit.split_multi_zone_parcels(gdf, np.array(["2R", "2R"]), "1929")
     big_rows = out[out["blklot"] == "3643001"]
     assert set(big_rows["code"].tolist()) == {"C", "2R"}
     assert abs(float(big_rows.geometry.area.sum()) - float(big.area)) < 1.0

@@ -1,8 +1,7 @@
 """Canonical north-up single-scale `3.0 ft/px` 3-ch crop extraction (`[raw, text_all, zbd]`)
-and 100% human-verified ground-truth dataset loader for `ZoneSpotter v3` and `ArrowNet`.
+and human-verified ground-truth dataset loader for `ZoneSpotter` and `ArrowNet`.
 
-ZERO LLM reads (`Terra`/`Sol`/`third`) are ever used for training labels!  All supervision comes strictly from
-committed human answers under `pipeline/inputs/`:
+All training supervision comes strictly from committed human answers under `pipeline/inputs/`:
   1. `inputs/hand-labels-training/code_crops.csv`         (multi-era early zoning + height codes + not_a_code)
   2. `inputs/hand-labels-training/leader_arrows.csv`      (multi-era leader arrows + none + not_a_code)
   3. `inputs/code-check-2000/codecheck_answers.json`      (2000 verified zoning codes + nolabel)
@@ -26,7 +25,7 @@ import pandas as pd
 
 from sfzmaps import config
 from sfzmaps.transform import SheetTransform
-from sfzmaps.zonereader import codes, grid, page as page_mod, paths, runs
+from sfzmaps.zonereader import codes, grid, paths
 from sfzmaps.zonereader.codenet import inknet as inknet_mod
 from sfzmaps.zonereader.codenet.model import (
     SPOTTER_FT_PER_PX,
@@ -54,8 +53,8 @@ def extract_spotter_crop_3ch(
     ft_per_px: float = SPOTTER_FT_PER_PX,
 ) -> np.ndarray:
     """Single-warp north-up `3.0 ft/px` extraction of `(3, size, size)` uint8 `[raw, text_all, zbd]`
-    directly from sheet `ink_u8` and cached `InkNet v5` `layers6_u8` (`text_all = max(code_text, other_text)`,
-    `zbd = zoning_border`) with exact `align_corners=False` pixel centers (zero dual-scale seam artifacts)."""
+    directly from sheet `ink_u8` and cached `InkNet` `layers6_u8` (`text_all = max(code_text, other_text)`,
+    `zbd = zoning_border`) with exact `align_corners=False` pixel centers."""
     S = int(size)
     out = np.zeros((3, S, S), dtype=np.uint8)
     h, w = ink_u8.shape
@@ -91,7 +90,7 @@ def _sheet_name_2000(sid: str) -> str:
 
 
 def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, np.ndarray]:
-    """Collect 100% human-labeled crops across all line zoning & height maps for CTC `CodeReader` and `ArrowNet`.
+    """Collect human-labeled crops across all line zoning & height maps for `ZoneSpotter` and `ArrowNet`.
 
     Returns `(meta, crops)` where `crops` is `(N, 3, SPOTTER_RAW_SIZE, SPOTTER_RAW_SIZE)` uint8 `[raw, text_all, zbd]` and `meta` has columns:
       `series, sheet, wx, wy, quarter, is_height, is_code (-1/0/1), code, rot_deg, has_leader (-1/0/1), dx_ft, dy_ft, source`.
@@ -135,7 +134,7 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
                 })
             else:
                 code = codes.canon_for_series(str(r.get("code", "")), series)
-                # Drop index-sheet tags (`5H`, `7H`) and non-code overlays (`S.U.D.`) from CodeReader positives.
+                # Drop index-sheet tags (`5H`, `7H`) and non-code overlays (`S.U.D.`) from ZoneSpotter positives.
                 if code and not codes.is_overlay(code) and code not in ("5H", "7H", "40'") and encode_text(code):
                     is_h_item = is_h or bool(codes._HEIGHT_CODE.fullmatch(code))
                     raw_items.append({

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -12,7 +11,7 @@ import numpy as np
 from sfzmaps import config
 from sfzmaps.find import pages
 from sfzmaps.transform import SheetTransform
-from sfzmaps.zonereader import grid, lots as lots_mod, paths
+from sfzmaps.zonereader import grid, paths
 from sfzmaps.zonereader.pattern.model import CLASS_IDX, TARGET_FT_PER_PX
 
 STEP = 8

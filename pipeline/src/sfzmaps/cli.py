@@ -1101,10 +1101,10 @@ def zonereader_benchmark_arrows(
 @zonereader_app.command("inknet-train")
 def zonereader_inknet_train(
     device: str = _DEVICE_OPTION,
-    steps: int = typer.Option(2400, "--steps", min=1, help="Synthetic training steps for InkNet v5."),
+    steps: int = typer.Option(2400, "--steps", min=1, help="Synthetic training steps for InkNet."),
     width: int = typer.Option(24, "--width", min=8, help="Base U-Net channel width."),
 ) -> None:
-    """Train the synthetic 6-channel ASPP pixel separator `InkNet v5` ([code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]): data/zonereader/inknet/."""
+    """Train the synthetic 6-channel ASPP pixel separator `InkNet` ([code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]): data/zonereader/inknet/."""
     import logging
 
     from sfzmaps.zonereader.codenet import inknet as inknet_mod
@@ -1275,8 +1275,8 @@ def zonereader_benchmark(
 def zonereader_publish(
     series: str = typer.Option("2000-digital-zoning", "--series",
                                help="The zoning series to publish from its solve (1921 ... 2000-digital-zoning)."),
-    root: Path = typer.Option(None, "--root", help="The series' zone-reader outputs (solve/runs/final.npz, "
-                              "solve/report.json, lots/table.parquet, lots/lots.npz); default data/zonereader/<series>."),
+    root: Path = typer.Option(None, "--root", help="The series' zone-reader outputs (assemble/runs/final.npz, "
+                              "assemble/report.json, lots/table.parquet, lots/lots.npz); default data/zonereader/<series>."),
     page: Path = typer.Option(None, "--page", help="Then write the page of differences against the site's map into "
                               "this folder (index.html, crops/)."),
     published: str = typer.Option("shared", "--published", help="With --page: the map to compare against: 'shared' "

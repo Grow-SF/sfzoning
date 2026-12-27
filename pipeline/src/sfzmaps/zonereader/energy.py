@@ -6,8 +6,6 @@
 
 label_cost comes only from printed labels, each charged once (label_costs), plus a tiny tie-break."""
 import numpy as np
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import dijkstra
 
 
 def wall_terms(a, b, odds, same_weight):
@@ -29,7 +27,7 @@ def label_costs(n_lots, n_codes, rd, options=None, weight=1.0):
     A label's readings give P(code): the top reading is right with its calibrated chance q; the rest goes to the
     other readings by their trusts and evenly to every code, so no code is ever impossible.  At each lot l the label
     may stand for (chance pi_l), U[l] gets -weight log(pi_l P + (1 - pi_l) / K).
-    options: label -> [(lot, chance, is_stay)] from the placement model; without options (or for a far-side copy, or
+    options: label -> [(lot, chance, is_stay)] from `labels.arrow_options`; without options (or for a far-side copy, or
     when the options were made for another lot) a label stands for its own lot with chance 1."""
     K = n_codes
     U = np.zeros((n_lots, K))
@@ -63,15 +61,3 @@ def label_costs(n_lots, n_codes, rd, options=None, weight=1.0):
             U[lot] -= weight * np.log(pi * P + (1 - pi) / K)
             terms += 1
     return U, len(by_label), terms
-
-
-def path_costs(n_lots, n_codes, a, b, odds, rd, cap=50.0):
-    """per code: the cheapest path from any of its readings' lots, each border crossed costing -log(chance of no
-    line) = log(1 + e^odds); capped"""
-    with np.errstate(over="ignore"):
-        cost = np.minimum(np.log1p(np.exp(odds)), 1e5) + 1e-12
-    G = coo_matrix((np.r_[cost, cost], (np.r_[a, b], np.r_[b, a])), shape=(n_lots, n_lots)).tocsr()
-    C = np.full((n_lots, n_codes), cap)
-    for c in np.unique(rd.code):
-        C[:, c] = np.minimum(dijkstra(G, directed=False, indices=np.unique(rd.lot[rd.code == c]), min_only=True), cap)
-    return C

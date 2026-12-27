@@ -206,7 +206,7 @@ def test_zonespotter_v3_end_to_end_gradients_groupnorm_tta_and_kv_cache():
             neg_b.append((bi, nb[0], nb[1], nb[2], nb[3], nb[4], nb[5]))
     # Include a real-style `not_a_code` RoI (`tokens=None`) to verify `is_code_head`-only negative path!
     neg_b.append((0, 64.0, 64.0, 140.0, 60.0, 0.0, None))
-    assert x.shape == (2, spotter_model.SPOTTER_IN_CH, spotter.PATCH_PX, spotter.PATCH_PX)
+    assert x.shape == (2, spotter_model.SPOTTER_IN_CH, spotter_model.PATCH_PX, spotter_model.PATCH_PX)
     for bi, t in enumerate(tiles):
         assert abs(float(t["w_reg"].sum()) - len(t["pos_boxes"])) < 1e-4
 
@@ -462,7 +462,7 @@ def test_fit_nested_spotter_calibration_and_inference_pipeline():
     x2 = torch.randn(2, spotter_model.SPOTTER_IN_CH, 128, 128)
     with torch.no_grad():
         d2, u2 = net.forward_dense(x2)
-        rx2, ru2 = spotter.roi_rotate_differentiable(
+        rx2, ru2 = spotter_model.roi_rotate_differentiable(
             u2, x2,
             torch.tensor([0, 1], dtype=torch.long),
             torch.tensor([64.0, 60.0]), torch.tensor([64.0, 68.0]),
@@ -473,7 +473,7 @@ def test_fit_nested_spotter_calibration_and_inference_pipeline():
         g2, _ = net.greedy_decode_mem(m2)
         for bi in range(2):
             d1_s, u1_s = net.forward_dense(x2[bi : bi + 1])
-            rx1, ru1 = spotter.roi_rotate_differentiable(
+            rx1, ru1 = spotter_model.roi_rotate_differentiable(
                 u1_s, x2[bi : bi + 1],
                 torch.tensor([0], dtype=torch.long),
                 torch.tensor([64.0 if bi == 0 else 60.0]), torch.tensor([64.0 if bi == 0 else 68.0]),

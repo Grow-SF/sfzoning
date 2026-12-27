@@ -13,7 +13,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-SPOTTER_RAW_SIZE = 448   # 448 * 3.0 = 1,344 ft single-scale 3.0 ft/px (covers 1,170-ft NCDs with 0.00% dual-scale seam!)
+SPOTTER_RAW_SIZE = 448   # 448 * 3.0 = 1,344 ft single-scale 3.0 ft/px (covers wide NCD labels)
 SPOTTER_FT_PER_PX = 3.0
 
 CANDIDATE_FONTS = (

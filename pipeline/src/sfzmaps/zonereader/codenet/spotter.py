@@ -1,4 +1,4 @@
-"""Unified End-to-End Inference (`ZoneSpotter v3` + `ArrowNet v6`) over `InkNet v5` — ZERO LLM!
+"""End-to-end inference (`ZoneSpotter` + `ArrowNet`) over `InkNet` layers.
 
 Reads held-out 4-fold checkpoints from `data/zonereader/codenet/` and writes both
 `prints/prints.parquet` and `codenet/scores.npz` atomically in one pass (`spot_series`).
@@ -50,7 +50,6 @@ from sfzmaps.zonereader.codenet.spotter_model import (
     INFER_OVERLAP_PX,
     INFER_TILE_PX,
     MAX_PARCEL_DIST_FT,
-    PATCH_PX,
     ROI_H,
     ROI_W,
     SPOTTER_ARCH,
@@ -59,7 +58,6 @@ from sfzmaps.zonereader.codenet.spotter_model import (
     _box_touches_fold,
     _roi_framing_scalar,
     extract_proposals,
-    roi_rotate_differentiable,
     smooth_swap_wh,
 )
 
@@ -129,7 +127,7 @@ def load_spotter_models(model_dir: Path | None = None, device: torch.device | No
         if ck_arrow_arch != ARROW_ARCH:
             raise ValueError(
                 f"Checkpoint {d / f'codenet_{f}.pt'} has arrow_arch={ck_arrow_arch!r}, expected {ARROW_ARCH!r}; "
-                "retrain ArrowNet with `arrow.retrain_arrownet()` or `sfzmaps zonereader codenet-train`"
+                "retrain with `sfzmaps zonereader codenet-train`"
             )
         an = ArrowNet(in_ch=int(ck.get("arrow_in_ch", ARROW_IN_CH)), width=int(ck.get("arrow_width", ARROW_WIDTH))).to(dev)
         an.load_state_dict(ck["arrow_state"])
@@ -154,7 +152,7 @@ def predict_dense_and_features(
     zbd_3ft: np.ndarray | None = None,
     tta4: bool = True,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Run tiled stride-2 `ZoneSpotter v3` (`forward_dense_tta4` by default) on 3-ch `[raw, text_all, zbd]`
+    """Run tiled stride-2 `ZoneSpotter` (`forward_dense_tta4` by default) on 3-ch `[raw, text_all, zbd]`
     at `3.0 ft/px`, padding odd dims cleanly across all 3 channels so the final row/col is never dropped!"""
     H0, W0 = raw_3ft.shape
     text_im = raw_3ft if text_3ft is None else text_3ft
@@ -378,8 +376,8 @@ def spot_series(
     model_dir: Path | None = None,
     device: str | None = None,
 ) -> dict:
-    """Run ONE unified end-to-end `ZoneSpotter v3` (+ sheet-wide `ArrowNet v6`) pass over `series`, writing BOTH
-    `prints/prints.parquet` AND `codenet/scores.npz` atomically!"""
+    """Run one end-to-end `ZoneSpotter` + sheet-wide `ArrowNet` pass over `series`, writing
+    `prints/prints.parquet` and `codenet/scores.npz` atomically."""
     from sfzmaps.zonereader import prints as pr_mod
 
     t0 = time.perf_counter()
@@ -403,7 +401,7 @@ def spot_series(
     rows_sc: list[dict] = []
     sheet_arrows: dict[str, list[dict]] = {}
 
-    print(f"ZoneSpotter v3 [{s}] on {dev}: {len(sheets)} sheets", flush=True)
+    print(f"ZoneSpotter [{s}] on {dev}: {len(sheets)} sheets", flush=True)
     with gpu.gpu_turn(exclusive=True, device=dev):
         models = load_spotter_models(model_dir, dev)
         arrow_models = [m[1] for m in models]
@@ -434,7 +432,7 @@ def spot_series(
             if W_3 < 32 or H_3 < 32:
                 continue
 
-            print(f"ZoneSpotter v3 [{s}] {sh} ({w_s}x{h_s}): unified 3-ch GN + TTA-4x detection + sheet-wide ArrowNet v6...", flush=True)
+            print(f"ZoneSpotter [{s}] {sh} ({w_s}x{h_s}): TTA-4x detection + sheet-wide ArrowNet...", flush=True)
             t_sh = time.perf_counter()
             w7 = _warp_sheet_3ft(tr, np.concatenate([ink_u8[..., None], layers6_u8], axis=-1), minx, maxy, W_3, H_3)
             w_raw = w7[..., 0]
@@ -501,7 +499,7 @@ def spot_series(
                 if not any(obb_overlap(st["wx"], st["wy"], st["w_ft"], st["h_ft"], st["angle_deg"], cp["wx"], cp["wy"], cp["w_ft"], cp["h_ft"], cp["angle_deg"])[1] >= 0.25 for cp in canonical_spotted):
                     sheet_spotted.append(st)
 
-            # Sheet-wide `ArrowNet v6` 4-way TTA ONCE per sheet (assigned to final deduplicated kept code OBBs below!)
+            # Sheet-wide ArrowNet 4-way TTA once per sheet (assigned to deduplicated kept code boxes below)
             n_sh = len(sheet_spotted)
             kept_local = [i for i, d in enumerate(sheet_spotted) if d["p_not"] < labels.NON_CODE_CUTOFF]
             if kept_local:
@@ -613,5 +611,5 @@ def spot_series(
     }
     (part_sc / "summary.json").write_text(json.dumps(sc_summary, indent=1) + "\n")
     runs.replace_folder(part_sc, sc_dir)
-    print(f"ZoneSpotter v3 [{s}]: {sc_summary}", flush=True)
+    print(f"ZoneSpotter [{s}]: {sc_summary}", flush=True)
     return sc_summary

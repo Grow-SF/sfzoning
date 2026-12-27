@@ -12,7 +12,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -21,8 +20,8 @@ from PIL import Image
 
 from sfzmaps import config
 from sfzmaps.find import device as find_device
-from sfzmaps.zonereader import grid, paths
-from sfzmaps.zonereader.codenet import data as data_mod, spotter as spotter_mod, spotter_train as spotter_train_mod
+from sfzmaps.zonereader import paths
+from sfzmaps.zonereader.codenet import data as data_mod, spotter as spotter_mod, spotter_model, spotter_train as spotter_train_mod
 
 QUEUE_DIR = config.DATA_DIR / "hand-label-queues"
 IMG_DIR = QUEUE_DIR / "ocr_audit"
@@ -82,7 +81,7 @@ def main() -> None:
         dev = torch.device(find_device.default_device())
         models = spotter_mod.load_spotter_models(paths.CODENET_MODEL_DIR, dev)
         f_arr = sub_meta["ocr_fold"].to_numpy(dtype=np.int64)
-        ctr = (spotter_mod.PATCH_PX - 1) * 0.5
+        ctr = (spotter_model.PATCH_PX - 1) * 0.5
         with torch.no_grad():
             for ser, sdf in sub_meta.groupby("series"):
                 s_idx = sdf.index.to_numpy(dtype=np.int64)
@@ -93,7 +92,7 @@ def main() -> None:
                     sp_net, _, cal = models[fi]
                     for s_i in range(0, len(m_idx), 16):
                         sl = m_idx[s_i : s_i + 16]
-                        x3 = spotter_train_mod._eval_crop_3ch(sub_crops, sl.tolist(), spotter_mod.PATCH_PX, dev)
+                        x3 = spotter_train_mod._eval_crop_3ch(sub_crops, sl.tolist(), spotter_model.PATCH_PX, dev)
                         dense_e, u1_e = sp_net.forward_dense_tta4(x3)
                         dense_np, u1_np = dense_e.cpu().numpy(), u1_e.cpu().numpy()
                         raw_np = (x3[:, 0].cpu().numpy() * 255.0).astype(np.uint8)

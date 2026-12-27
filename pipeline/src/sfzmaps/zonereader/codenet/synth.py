@@ -1,4 +1,4 @@
-"""Synthetic multi-era SF map scene & strip generator (`_SynthSceneGen`) for `ZoneSpotter v4`
+"""Synthetic multi-era SF map scene & strip generator (`_SynthSceneGen`) for `ZoneSpotter`
 (single-scale 3-ch `[raw, text_all, zbd]`, dense `180°` axis `(cos 2θ, sin 2θ)` + continuous `360°` RoIs)."""
 from __future__ import annotations
 

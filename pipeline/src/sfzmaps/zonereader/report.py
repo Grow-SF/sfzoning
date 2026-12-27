@@ -1,6 +1,6 @@
 """The solve's report: pure ground-truth measures on April 2000 (data errors left out and every lot),
 wrong lots by quarter, largest incidents, holes by cause, held-out wall log loss, placement summary,
-and `ZoneSpotter v2` trust calibration.
+and `ZoneSpotter` trust calibration.
 
 Writes `report.json` and `report.md` into the run's folder (`runs.assemble_dir`). Nothing in them is a
 wall-clock timestamp: the same run gives identical bytes."""
@@ -70,7 +70,7 @@ def six_measures(codes: np.ndarray, exclude: np.ndarray) -> dict:
 
 
 def top_reading_calibration() -> dict:
-    """Calibration of `ZoneSpotter v2`'s stated top-reading probabilities against April 2000 parcel ground truth."""
+    """Calibration of `ZoneSpotter`'s stated top-reading probabilities against April 2000 parcel ground truth."""
     C = city()
     vocabulary = table_vocabulary(C.lots)
     trust, right = [], []
@@ -250,7 +250,7 @@ def markdown(report: dict) -> str:
         "",
         "## Label trust calibration",
         "",
-        f"Held-out `ZoneSpotter v2` top readings ({cal['labels']:,} labels, {cal['right']:,} right): "
+        f"Held-out `ZoneSpotter` top readings ({cal['labels']:,} labels, {cal['right']:,} right): "
         f"stated log loss {ll_st}; refitted logit = {cal['refit'][0]:.3f} + {cal['refit'][1]:.3f} logit(p), "
         f"log loss {ll_rf}.",
         "",

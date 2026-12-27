@@ -1,7 +1,5 @@
-"""Train the 4 held-out multi-era 6-class `PatternNet` models across 1921, 1929, 1935, and 1948 strictly on
+"""Train the 4 held-out multi-era 6-class `PatternNet` models across 1921, 1929, 1935, and 1948 on
 human-verified dense area masks (`pipeline/inputs/hand-labels-training/pattern_areas/`).
-
-ZERO LLM reads, ZERO noisy old `parcels.fgb` labels, ZERO heuristic polygon rules.
 
 Writes atomically into `paths.PATTERN_MODEL_DIR` (`data/zonereader/pattern/`):
   pattern_{nw,ne,sw,se}.pt
@@ -449,7 +447,7 @@ def train_pattern(
                 "val_tiles": [tiles[i].tid for i in val_indices],
                 "val_metrics": val_metrics,
             }, part / f"pattern_{qname}.pt")
-            borrowed = [tiles[i].tid for i in range(len(tiles)) if train_ok[i] and tiles[i].quarter == qi]
+            borrowed = [tiles[i].tid for i in range(len(tiles)) if train_ok[i] and tiles[i].quarter == held_q]
             summary[qname] = {
                 "train_tiles": int(train_ok.sum()),
                 "strict_holdout": len(borrowed) == 0,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The fresh-clone check for the 2000 solver's build stages (README, "The 2000 solver").
+# The fresh-clone check for the zone reader's build stages (README, "The zone reader").
 #
 #   pipeline/scripts/fresh_clone_check.sh [--clone DIR] [--ref PIPELINE_DIR] [--dry-run] [STAGE...]
 #
@@ -8,18 +8,16 @@
 # bring it, then every STAGE in order, and compares each stage's outputs with the checkout in --ref (default: the
 # pipeline/ this script lives in). Each stage is held to its own epsilon (scripts/compare_outputs.py):
 #   byte-identical     the warp (deterministic on the GPU), zonereader-{page,lots,codenet-score,walls,assemble}-2000-digital-zoning
-#                      (an .npz by its arrays, a .parquet by its table)
-#   zonereader-boundary, zonereader-inknet, zonereader-codenet   *.pt present and non-empty (weights not byte-compared)
+#                      (an .npz by its arrays, a .parquet by its table; wall-clock `seconds` ignored in summary.json)
+#   zonereader-boundary, zonereader-inknet, zonereader-codenet   *.pt and training.json present and non-empty
 # Default STAGEs: zonereader-page-2000-digital-zoning zonereader-lots-2000-digital-zoning zonereader-boundary zonereader-inknet zonereader-codenet zonereader-codenet-score-2000-digital-zoning zonereader-walls-2000-digital-zoning zonereader-assemble-2000-digital-zoning.
-# zonereader-boundary, zonereader-codenet, zonereader-codenet-score-*, and zonereader-walls-* use the GPU: run when it is free.
+# zonereader-boundary, zonereader-inknet, zonereader-codenet, zonereader-codenet-score-*, and zonereader-walls-* use the GPU: run when it is free.
 # After each stage is compared (or fails), its outputs in the clone are replaced by --ref's
 # (`compare_outputs.py --use-reference`), so every later stage runs on the same inputs as --ref's own run of it did:
 # a stage is held to its own epsilon, never to the epsilons of the stages above it as well.
 #
-# The stages run as `uv run --frozen sfzmaps stage NAME`, not `sfzmaps build --force NAME`: the build plans every
-# stale upstream stage as well, and a fresh clone's dvc.lock has no record of the text/labels/walls/solve stages until
-# the owner has run `sfzmaps ship`, so building one stage would run every stage above it as well. Exit status is 1 if
-# any stage differs, 2 for a usage or setup problem.
+# The stages run as `uv run --frozen sfzmaps stage NAME`, not `sfzmaps build --force NAME`, so each stage runs in
+# isolation without re-planning upstream stages. Exit status is 1 if any stage differs, 2 for a usage or setup problem.
 set -u -o pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

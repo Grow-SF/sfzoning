@@ -1,6 +1,7 @@
-"""`ZoneSpotter v3` training pipeline: 3-ch `[raw, text_all, zbd]` GroupNorm single-scale `3.0 ft/px`
-synthetic pretraining (`pretrain_synth_spotter`), real-crop patch sampling, unified detector + unimodal
-`180°` orientation + 2D-Attention Seq2Seq + `is_code_head` training step, and 4-fold K-D tree `train_spotter()`."""
+"""`ZoneSpotter` training pipeline: 3-ch `[raw, text_all, zbd]` GroupNorm single-scale `3.0 ft/px`
+synthetic pretraining (`pretrain_synth_spotter`), real-crop patch sampling, unified detector + `180°`
+axis + `360°` RoI orientation + 2D-Attention Seq2Seq + `is_code_head` training step, and 4-fold K-D tree
+`train_spotter()`."""
 from __future__ import annotations
 
 import concurrent.futures
@@ -15,7 +16,6 @@ import cv2
 import numpy as np
 import pandas as pd
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 
 from sfzmaps import gpu
@@ -34,7 +34,6 @@ from sfzmaps.zonereader.codenet.arrow import (
 )
 from sfzmaps.zonereader.codenet.calibration import (
     DEFAULT_CALIBRATION,
-    _sigmoid,
     fit_nested_spotter_calibration,
 )
 from sfzmaps.zonereader.codenet.infer import (
@@ -65,8 +64,6 @@ from sfzmaps.zonereader.codenet.spotter_model import (
     OFFSET_SCALE_FT,
     PATCH_PX,
     ROI_H,
-    ROI_ORI_BINS,
-    ROI_ORI_BIN_W,
     SPOTTER_ARCH,
     ZoneSpotter,
     _box_touches_fold,
@@ -818,8 +815,8 @@ def pretrain_synth_spotter(
     save_path: Path | None = SYNTH_BASE_PATH,
     cache_path: Path | None = None,
 ) -> dict[str, torch.Tensor]:
-    """Pre-train ONE shared `ZoneSpotter v3` base strictly on pure PIL/OpenCV synthetic scenes (ZERO real pixels!)
-    using validation-monitored `ReduceLROnPlateau` + best-checkpoint early stopping."""
+    """Pre-train one shared `ZoneSpotter` base on synthetic map scenes (no real scan pixels)
+    using validation-monitored LR decay and best-checkpoint early stopping."""
     if steps <= 0:
         return {k: v.cpu() for k, v in ZoneSpotter(width=DEFAULT_WIDTH).state_dict().items()}
     for cand in (save_path, cache_path):
@@ -834,7 +831,7 @@ def pretrain_synth_spotter(
                 and ck.get("synth_version") == SPOTTER_SYNTH_VERSION
                 and ck.get("steps", 0) >= min(steps, 400)
             ):
-                print(f"Loaded cached synthetic ZoneSpotter v3 base ({cand}, acc={ck.get('synth_acc')})", flush=True)
+                print(f"Loaded cached synthetic ZoneSpotter base ({cand}, acc={ck.get('synth_acc')})", flush=True)
                 if save_path is not None and cand != save_path:
                     save_path.parent.mkdir(parents=True, exist_ok=True)
                     tmp = save_path.with_name(f".{save_path.name}.{os.getpid()}.tmp")
@@ -924,7 +921,7 @@ def pretrain_synth_spotter(
                 hits_v = sum(p == g for p, g in zip(preds_v, val_strs))
                 acc_v = hits_v / 192.0
                 print(
-                    f"Spotter v4 recognizer warm-up {ws+1}/{max_warm}: seq_ce={ema_w:.3f} "
+                    f"ZoneSpotter recognizer warm-up {ws+1}/{max_warm}: seq_ce={ema_w:.3f} "
                     f"val_exact={hits_v}/192 ({100*acc_v:.1f}%) lr={lr_step:.1e} [{time.perf_counter()-t_w0:.1f}s]",
                     flush=True,
                 )
@@ -1047,7 +1044,7 @@ def pretrain_synth_spotter(
                 miou = float(np.mean(ious_s)) if ious_s else 0.0
                 comp = miou + acc_last
                 print(
-                    f"Spotter v3 synth pretrain {step+1}/{steps}: "
+                    f"ZoneSpotter synth pretrain {step+1}/{steps}: "
                     f"box={ema['box']:.3f} core={ema['core']:.3f} off={ema['off']:.3f} size={ema['size']:.3f} "
                     f"corner={ema['corner']:.3f} seq={ema['seq']:.3f} code={ema['code']:.3f} | synth_iou={miou:.3f} synth_acc={hits}/{tot} ({100*acc_last:.1f}%)",
                     flush=True,
@@ -1103,7 +1100,7 @@ def _eval_crop_3ch(crops_u8: np.ndarray, indices: list[int], patch_px: int, devi
 
 
 class _SpotterEMA:
-    """Exponential Moving Average of `ZoneSpotter v3` GroupNorm parameters (zero BN stats!)."""
+    """Exponential Moving Average of `ZoneSpotter` GroupNorm parameters."""
 
     def __init__(self, net: ZoneSpotter, max_decay: float = 0.995):
         self.max_decay = float(max_decay)
@@ -1138,8 +1135,8 @@ def train_spotter(
     seed: int = DEFAULT_SEED,
     keep_existing_arrow: bool = False,
 ) -> dict:
-    """Train all 4 strictly held-out Spatial K-D Tree unified `ZoneSpotter v3` (+ sheet-wide `ArrowNet v6`) models
-    strictly on human-audited boxes (`ocr_training_boxes.csv`) and exhaustive real arrow crops (`arrow_crops.csv`),
+    """Train all 4 held-out spatial K-D tree `ZoneSpotter` (+ sheet-wide `ArrowNet`) models
+    on human-audited boxes (`ocr_training_boxes.csv`) and exhaustive real arrow crops (`arrow_crops.csv`),
     with inner-validation early stopping and nested OOF calibration."""
     dev = torch.device(device or find_device.default_device())
     meta, crops = data_mod.load_or_build_human_dataset(inputs_dir=inputs_dir)
@@ -1568,7 +1565,7 @@ def train_spotter(
             sib_map_s1 = _build_sib_map(tr_pos_boxed, wx_arr, wy_arr, bw_arr, bh_arr, ba_arr, encoded, wt_aud)
             net, ema = _train_one_stage(fname, steps, seed + fi * 131, tr_pos_boxed, tr_neg, inner_val_idx, sib_map_s1)
 
-            # Train (or reuse) unconditioned sheet-wide 7-ch ArrowNet v6 on 100% REAL crops (`arrow_crops.csv` + legacy pos)
+            # Train (or reuse) unconditioned sheet-wide 7-ch ArrowNet on real crops (`arrow_crops.csv` + legacy pos)
             arrow = ArrowNet(in_ch=arrow_in_ch, width=ARROW_WIDTH).to(dev)
             if fname in existing_arrows:
                 arrow.load_state_dict(existing_arrows[fname])
@@ -1769,7 +1766,7 @@ def train_spotter(
                                 if has_b:
                                     boxed_hits_v.append(hit_v); boxed_hits_g.append(hit_g)
 
-                # ArrowNet v6 OOF candidate-peak `z_union` on strictly held-out exhaustive crops!
+                # ArrowNet OOF candidate-peak `z_union` on held-out exhaustive crops
                 val_ex_f = [it for it in ex_arrow_items if int(it["fold"]) == fi]
                 fz_a, fy_a, _, _, fcnt_a = eval_oof_arrow_fold(arrow, val_ex_f, dev)
                 oof["ldr_z"].extend(fz_a.tolist())
@@ -1829,14 +1826,14 @@ def train_spotter(
             })
             oof_list.append(oof)
             summary[fname] = m_dict
-            print(f"ZoneSpotter v3 [{fname}]: {m_dict}", flush=True)
+            print(f"ZoneSpotter [{fname}]: {m_dict}", flush=True)
 
     cals, cal_diag = fit_nested_spotter_calibration(oof_list, pi_map_leader=pi_map_ldr)
     for fi, fname in enumerate(paths.OCR_FOLDS):
         ckpts[fi]["calibration"] = cals[fi]
         summary[fname]["calibration"] = cals[fi]
         torch.save(ckpts[fi], part / f"codenet_{fname}.pt")
-    print(f"ZoneSpotter v3 Nested OOF calibration: {cal_diag}", flush=True)
+    print(f"ZoneSpotter Nested OOF calibration: {cal_diag}", flush=True)
 
     out_summary = {
         "source": "human_audited_boxes_plus_real_glyphbank_and_synth_scenes",

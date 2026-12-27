@@ -3499,7 +3499,6 @@ stages:
       - src/sfzmaps/zonereader/codenet/infer.py
       - src/sfzmaps/zonereader/codenet/inknet.py
       - src/sfzmaps/zonereader/codenet/model.py
-      - src/sfzmaps/zonereader/codenet/spotter.py
       - src/sfzmaps/zonereader/codenet/spotter_model.py
       - src/sfzmaps/zonereader/codenet/spotter_train.py
       - src/sfzmaps/zonereader/codenet/synth.py
@@ -3509,7 +3508,6 @@ stages:
       - src/sfzmaps/zonereader/lots.py
       - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
-      - src/sfzmaps/zonereader/prints.py
       - src/sfzmaps/zonereader/runs.py
       - src/sfzmaps/zonereader/table.py
       - pyproject.toml
@@ -3586,15 +3584,12 @@ stages:
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
-      - src/sfzmaps/zonereader/lots.py
-      - src/sfzmaps/zonereader/page.py
       - src/sfzmaps/zonereader/paths.py
       - src/sfzmaps/zonereader/pattern/__init__.py
       - src/sfzmaps/zonereader/pattern/data.py
       - src/sfzmaps/zonereader/pattern/model.py
       - src/sfzmaps/zonereader/pattern/train.py
       - src/sfzmaps/zonereader/runs.py
-      - src/sfzmaps/zonereader/table.py
       - pyproject.toml
       - uv.lock
       - inputs/hand-labels-training/pattern_areas
@@ -3737,7 +3732,6 @@ stages:
       - src/sfzmaps/zonereader/pattern/data.py
       - src/sfzmaps/zonereader/pattern/infer.py
       - src/sfzmaps/zonereader/pattern/model.py
-      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/qpbo.py
       - src/sfzmaps/zonereader/report.py
       - src/sfzmaps/zonereader/reviews.py
@@ -3915,7 +3909,6 @@ stages:
       - src/sfzmaps/zonereader/pattern/data.py
       - src/sfzmaps/zonereader/pattern/infer.py
       - src/sfzmaps/zonereader/pattern/model.py
-      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/qpbo.py
       - src/sfzmaps/zonereader/report.py
       - src/sfzmaps/zonereader/reviews.py
@@ -4093,7 +4086,6 @@ stages:
       - src/sfzmaps/zonereader/pattern/data.py
       - src/sfzmaps/zonereader/pattern/infer.py
       - src/sfzmaps/zonereader/pattern/model.py
-      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/qpbo.py
       - src/sfzmaps/zonereader/report.py
       - src/sfzmaps/zonereader/reviews.py
@@ -4271,7 +4263,6 @@ stages:
       - src/sfzmaps/zonereader/pattern/data.py
       - src/sfzmaps/zonereader/pattern/infer.py
       - src/sfzmaps/zonereader/pattern/model.py
-      - src/sfzmaps/zonereader/pattern/split.py
       - src/sfzmaps/zonereader/qpbo.py
       - src/sfzmaps/zonereader/report.py
       - src/sfzmaps/zonereader/reviews.py

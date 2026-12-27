@@ -1,8 +1,8 @@
 """A zoning map's published codes from its series' solver solve (the `zonereader-publish*` stages, `sfzmaps zonereader publish
 --series S`).
 
-A series' solve sits under its root, in the 2000 solver's layout (`Solve`): its code for each of its lots
-(<root>/solve/runs/final.npz, in the row order of <root>/lots/table.parquet), its report (<root>/solve/report.json) and
+A series' solve sits under its root (`Solve`): its code for each of its lots
+(<root>/assemble/runs/final.npz, in the row order of <root>/lots/table.parquet), its report (<root>/assemble/report.json) and
 its lots' facts (<root>/lots/lots.npz).  Every series' default root is data/zonereader/<series> (`default_root`), or
 any folder given with `--root`.  The map is published on DataSF's lots of
 the series' year (`read.load_parcels`), the lots its district read covers (districts_raw.parquet).  Each of those lots
@@ -98,7 +98,7 @@ class Solve:
 
 def solve_of(series: str = SERIES, root: Path | str | None = None) -> Solve:
     """A series' solve: under `root` if given (or set by `rooted`), else `default_root(series)`
-    (`data/zonereader/<series>/{solve,lots}`).  Pattern series (`1921`..`1948`) fall back to the shared
+    (`data/zonereader/<series>/{assemble,lots}`).  Pattern series (`1921`..`1948`) fall back to the shared
     2000 parcel raster when they have no per-series `lots/` directory."""
     root = root if root is not None else _ROOTS.get(series)
     r = Path(root) if root is not None else default_root(series)

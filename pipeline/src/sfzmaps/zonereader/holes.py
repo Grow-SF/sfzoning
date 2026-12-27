@@ -14,7 +14,7 @@ Causes, in this order:
 Data errors: a sliver, one-lot-over or on-the-line hole whose wrong lot is at least half inked.  The printed line is
 drawn over the parcel and the table puts the parcel on the other side; nothing a reader can do about it.  They are
 listed for publishing and left out of the scores (data-errors-2000-digital.csv and data_errors.npz in the run's
-folder, `runs.solve_dir`)."""
+folder, `runs.assemble_dir`)."""
 import csv
 from collections import Counter
 from pathlib import Path

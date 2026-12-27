@@ -51,6 +51,9 @@ def test_stage_dirs_match_build_stages():
     for name, folder in co.STAGE_DIRS.items():
         assert name in stages, f"{name} missing from build.stages()"
         assert folder in stages[name].writes, f"{name}: {folder!r} not in {stages[name].writes}"
+    for name, extras in co.EXTRA_STAGE_DIRS.items():
+        for folder in extras:
+            assert folder in stages[name].writes, f"{name}: {folder!r} not in {stages[name].writes}"
 
 
 def test_equal_content_npz_with_different_bytes_is_identical(tmp_path):
@@ -134,3 +137,31 @@ def test_after_a_stage_is_compared_the_references_outputs_replace_the_clones(tmp
     assert co.compare_stage(stage, tmp_path / "new", tmp_path / "ref").status == "identical"
     assert co.main(["--use-reference", "zonereader-page-2000-digital-zoning",
                     str(tmp_path / "new"), str(tmp_path / "ref")]) == 2
+
+
+def test_model_stage_training_json_and_codenet_score_extra_prints_dir(tmp_path):
+    r_tr = _both(tmp_path / "m", "zonereader-codenet", "training.json", _json({"a": 1}), _json({"a": 2}))
+    assert r_tr.status == "within epsilon" and r_tr.within == 1
+    r_bad = _both(tmp_path / "m2", "zonereader-codenet", "training.json", _json({}), _json({"a": 2}))
+    assert r_bad.status == "differs"
+
+    stage = "zonereader-codenet-score-2000-digital-zoning"
+    root = tmp_path / "cs"
+    df = pd.DataFrame({"x": [1.0, 2.0]})
+    for side, secs in (("new", 12.3), ("ref", 99.9)):
+        cdir = root / side / co.STAGE_DIRS[stage]
+        pdir = root / side / co.EXTRA_STAGE_DIRS[stage][0]
+        cdir.mkdir(parents=True)
+        pdir.mkdir(parents=True)
+        np.savez(cdir / "scores.npz", p_not=np.array([0.1, 0.2]))
+        (cdir / "summary.json").write_text(json.dumps({"prints": 2, "seconds": secs}))
+        df.to_parquet(pdir / "prints.parquet")
+        (pdir / "summary.json").write_text(json.dumps({"prints": 2, "seconds": secs}))
+    r_ok = co.compare_stage(stage, root / "new", root / "ref")
+    assert r_ok.status == "within epsilon" and r_ok.within == 2 and r_ok.identical == 2
+
+    # Different non-seconds key in prints/summary.json is caught and repaired by --use-reference
+    (root / "new" / co.EXTRA_STAGE_DIRS[stage][0] / "summary.json").write_text(json.dumps({"prints": 3, "seconds": 12.3}))
+    assert co.compare_stage(stage, root / "new", root / "ref").status == "differs"
+    assert co.main(["--use-reference", stage, str(root / "new"), str(root / "ref")]) == 0
+    assert co.compare_stage(stage, root / "new", root / "ref").status == "identical"

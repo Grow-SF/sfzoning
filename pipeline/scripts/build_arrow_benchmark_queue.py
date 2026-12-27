@@ -1,7 +1,7 @@
 """Build the blind, zero-leakage Real-Map Arrow Benchmark labeling queue for Tab 5 (`Arrow Benchmark`)
 of `scripts/label_server.py`.
 
-Writes crisp 512x512 north-up crops (768x768 ft, ±384 ft = exact ArrowNet v4 FOV) to
+Writes crisp 512x512 north-up crops (768x768 ft, ±384 ft = exact ArrowNet FOV) to
 `pipeline/data/hand-label-queues/arrow_bench/` and manifest `cases_arrow_bench.json` (git-ignored).
 Human answers save atomically to `pipeline/inputs/hand-labels-training/arrow_benchmark.csv` (git-tracked),
 which `codenet/data.py` NEVER trains on so it stays a 100% untouched real-map benchmark.

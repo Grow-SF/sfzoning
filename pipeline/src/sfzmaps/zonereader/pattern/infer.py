@@ -14,14 +14,13 @@ import torch
 
 from sfzmaps import config, gpu
 from sfzmaps.find import device as find_device, pages
-from sfzmaps.zonereader import grid, lots as lots_mod, paths, reviews, runs, search, temporal
+from sfzmaps.zonereader import lots as lots_mod, paths, reviews, runs, search, temporal
 from sfzmaps.zonereader.pattern import data as pdata
 from sfzmaps.zonereader.pattern.model import CLASSES, N_CLASSES, PatternNet, read_pattern_page
-from sfzmaps.zonereader.pattern.split import split_multi_zone_parcels  # noqa: F401
 
 
 def _lots_series(series: str) -> str:
-    """Return `series` if its `lots/` directory exists, else `paths.DEFAULT_SERIES` (identical DataSF parcel grid)."""
+    """Return `series` if its `lots/` directory exists, else `paths.SERIES_2000` (identical DataSF parcel grid)."""
     if (paths.zonereader_dir(series) / "lots" / "lots.npz").is_file():
         return series
     return paths.SERIES_2000
@@ -195,7 +194,7 @@ def solve_boundary_aware_mrf(
 def solve_pattern_series(series: str | None = None, out_dir: Path | None = None) -> dict:
     """Solve one pattern map (`1921`..`1948`) using its cached posteriors, tightly gated adjacent-era posteriors,
     boundary-aware MRF, and any committed review overrides.  Writes `runs/final.npz`, `report.json`, and
-    `review_queue.{json,html}` atomically into `data/zonereader/<series>/solve/`."""
+    `review_queue.{json,html}` atomically into `data/zonereader/<series>/assemble/`."""
     s = series or paths.SERIES
     root = paths.zonereader_dir(s)
     pz = np.load(root / "pattern" / "posteriors.npz")

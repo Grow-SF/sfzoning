@@ -8,16 +8,14 @@ the 48 tiles span all four geographic quarters (`NW`, `NE`, `SW`, `SE`) and all 
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
-import cv2
 import geopandas as gpd
 import numpy as np
 from PIL import Image
 
 from sfzmaps import config
 from sfzmaps.find import pages
-from sfzmaps.zonereader import grid, lots as lots_mod, paths
+from sfzmaps.zonereader import lots as lots_mod, paths
 from sfzmaps.zonereader.pattern import data as pdata
 from sfzmaps.zonereader.pattern.model import CLASSES, TARGET_FT_PER_PX
 

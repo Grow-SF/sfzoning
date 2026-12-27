@@ -1,7 +1,7 @@
-"""`ZoneSpotter v4` architecture: single-scale 3-channel `[raw, text_all, zbd]` GroupNorm dense oriented-box
-detector (`3.0 ft/px -> stride-2 6.0 ft/px`, pure `180°` box axis `(cos 2θ, sin 2θ)`), proportional
+"""`ZoneSpotter` architecture: single-scale 3-channel `[raw, text_all, zbd]` GroupNorm dense oriented-box
+detector (`3.0 ft/px -> stride-2 6.0 ft/px`, `180°` box axis `(cos 2θ, sin 2θ)`), proportional
 differentiable 3-ch `RoIRotate`, unified full-res `3.0 ft/px` RoI encoder with learned continuous `360°`
-`roi_ori_head` (`K=36` circular bins + sub-bin residual, zero hardcoded angle rules), `is_code_head`,
+`roi_ori_head` (`K=36` circular bins + sub-bin residual), `is_code_head`,
 2D Cross-Attention Seq2Seq recognizer, and KV-cached Trie beam + free greedy decoder."""
 from __future__ import annotations
 
@@ -131,7 +131,7 @@ def _2d_sincos_pos_emb(H: int, W: int, dim: int, device: torch.device, dtype: to
 
 
 # ---------------------------------------------------------------------------
-# Proportional 3-Channel Differentiable RoIRotate + ZoneSpotter v3 Model
+# Proportional 3-Channel Differentiable RoIRotate + ZoneSpotter Model
 # ---------------------------------------------------------------------------
 
 
@@ -358,14 +358,14 @@ class _ASPPBottleneck(nn.Module):
 
 
 class ZoneSpotter(nn.Module):
-    """Unified End-to-End GroupNorm 3-ch 2D-Attention Rotated Text Spotter (`ZoneSpotter v4`):
+    """Unified GroupNorm 3-ch 2D-Attention rotated text spotter (`ZoneSpotter`):
       - `forward_dense(x3)` -> `(dense [B, 8, ceil(H/2), ceil(W/2)], u1 [B, 32, ceil(H/2), ceil(W/2)])`
-        where channels `6:8` predict pure `180°` box axis `(cos 2θ, sin 2θ)`.
+        where channels `6:8` predict the `180°` box axis `(cos 2θ, sin 2θ)`.
       - `predict_roi_delta_deg(roi_x, roi_u)` -> learned continuous `360°` residual `Δθ ∈ (-180°, 180°]`
-        from shared full-res `3.0 ft/px` RoI features (`roi_ori_head`, zero hardcoded angle rules).
+        from shared full-res `3.0 ft/px` RoI features (`roi_ori_head`).
       - `encode_rois(roi_x, roi_u)` -> `(mem [N, 512, 256], is_code_logit [N])`
       - `decode_teacher(mem, tgt_in)` -> `logits [N, L, ATTN_VOCAB_SIZE]`
-      - `decode_beam_trie(mem, trie)` + `greedy_decode_mem(mem)` -> KV-cached Trie beam + free greedy!"""
+      - `decode_beam_trie(mem, trie)` + `greedy_decode_mem(mem)` -> KV-cached Trie beam + free greedy."""
 
     def __init__(self, width: int = DEFAULT_WIDTH, vocab_size: int = ATTN_VOCAB_SIZE):
         super().__init__()

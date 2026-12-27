@@ -1,1 +1,1 @@
-"""Native-resolution zoning-boundary CNN (`BoundaryNet`) for line maps."""
+"""Dense `WallMapNet` zoning-boundary CNN for historic line maps."""

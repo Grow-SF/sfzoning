@@ -33,7 +33,7 @@ HOLE_FT = 100.0
 
 def scoring_labels() -> list[tuple[int, str]]:
     """(lot under the text, top reading's code) of each label the score counts, in order: the labels of the fixed
-    scoring set (`labels.scoring_source`: today's saved-reads chain), by the quarter of the lot under them, whichever
+    scoring set (`labels.scoring_source`: `prints.parquet` + `codenet/scores.npz`), by the quarter of the lot under them, whichever
     labels the solve itself reads.  The one place the score's labels are chosen: `Table`, `differences.per_block`,
     and the calibration all take them from here."""
     C = city()
@@ -62,7 +62,7 @@ def check_block_split(split, blocks, codes, exclude, measured, name="run"):
 
 
 def data_errors_file(folder):
-    """a run's data-error list, in its folder (`runs.solve_dir`)"""
+    """a run's data-error list, in its folder (`runs.assemble_dir`)"""
     return Path(folder) / "data_errors.npz"
 
 

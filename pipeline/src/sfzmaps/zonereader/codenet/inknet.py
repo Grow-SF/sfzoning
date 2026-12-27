@@ -1,21 +1,18 @@
-"""InkNet v5: 4-level dilated-ASPP 2D U-Net pixel separator for historic SF line maps (`3.0 ft/px`).
+"""InkNet: 4-level dilated-ASPP 2D U-Net pixel separator for historic SF line maps (`3.0 ft/px`).
 
-Replaces morphological straight-line stripping (`run_lines`) with a lightweight neural model trained on
-100% synthetic SF-style map tiles (zero real scan pixels -> strictly held-out across every geographic fold
-and every map era).
+Trained strictly on synthetic SF-style map tiles so it is held out across every geographic fold and map era.
 
-Predicts 6 independent, non-mutually-exclusive pixel probabilities strictly over scan ink pixels:
+Predicts 6 independent, non-mutually-exclusive pixel probabilities over scan ink pixels:
   ch0: `code_text`     — zoning & height codes (including slanted hand-lettered CAD/plotter glyphs)
-  ch1: `other_text`    — block numbers & street names (both thin historic and bold corridor lettering)
+  ch1: `other_text`    — block numbers & street names (thin historic and bold corridor lettering)
   ch2: `zoning_border` — thick district walls, including short mid-block stair-step lot jogs
   ch3: `block_line`    — thin street/block outlines, alleys, corners, and dashed lot/waterfront lines
   ch4: `arrow_shaft`   — leader arrow shafts crossing thick walls into enclosed pockets
-  ch5: `arrow_tip`     — leader arrow tips (`●` dot, `▶` filled triangle, `>` open V)
+  ch5: `arrow_tip`     — leader arrow tips (dot, filled triangle, open V)
 
 Downstream 3-channel helpers (`predict_ink_layers`, `load_or_predict_ink_layers`) expose
 `[max(code_text, other_text), zoning_border, block_line]` for `ZoneSpotter` and `WallMapNet`, while
-`predict_ink_layers_6ch` and `load_or_predict_ink_layers_6ch` expose all 6
-channels directly to unified per-tip `ArrowNet v5`.
+`predict_ink_layers_6ch` and `load_or_predict_ink_layers_6ch` expose all 6 channels to `ArrowNet`.
 
 Writes atomically into `paths.INKNET_MODEL_DIR` (`data/zonereader/inknet/`):
   inknet.pt
@@ -736,7 +733,7 @@ def predict_ink_layers_6ch(
     overlap: int = 64,
     batch_size: int = 8,
 ) -> np.ndarray:
-    """Run 6-channel continuous-ink `InkNet v5` over a full sheet (`ink_u8` uint8, `0..255`), automatically scaling
+    """Run 6-channel continuous-ink `InkNet` over a full sheet (`ink_u8` uint8, `0..255`), automatically scaling
     to `3.0 ft/px` with zero binarization threshold cliff and returning `(H, W, 6)` uint8
     `[code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]` masked to `ink_u8 > INKNET_PAPER_CUTOFF`."""
     H0, W0 = ink_u8.shape
@@ -828,7 +825,7 @@ def predict_ink_layers(
     overlap: int = 64,
     batch_size: int = 8,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Run `InkNet v5` and return the 3 consolidated layers `(all_text_u8, border_u8, block_u8)` at `ink_u8.shape`."""
+    """Run `InkNet` and return the 3 consolidated layers `(all_text_u8, border_u8, block_u8)` at `ink_u8.shape`."""
     l6 = predict_ink_layers_6ch(net, ink_u8, ft_per_px=ft_per_px, device=device, tile=tile, overlap=overlap, batch_size=batch_size)
     return np.maximum(l6[..., 0], l6[..., 1]), l6[..., 2], l6[..., 3]
 
@@ -856,7 +853,7 @@ def load_or_predict_ink_layers_6ch(
     device: torch.device | str | None = None,
 ) -> np.ndarray:
     """Return cached `(H, W, 6)` uint8 `[code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]`
-    predicted by `InkNet v5` for `(series, sheet)` (packed as two lossless RGB PNGs keyed by `inknet.pt` hash)."""
+    predicted by `InkNet` for `(series, sheet)` (packed as two lossless RGB PNGs keyed by `inknet.pt` hash)."""
     tag = _inknet_cache_tag(model_dir)
     cdir = paths.ZONEREADER_ROOT / "_inknet_cache" / tag / series
     p1 = cdir / f"{sheet}_layers.png"
@@ -886,7 +883,7 @@ def load_or_predict_ink_layers(
     model_dir: Path | None = None,
     device: torch.device | str | None = None,
 ) -> np.ndarray:
-    """Return cached `(H, W, 3)` uint8 `[all_text, zoning_border, block_line]` from the 6-channel `InkNet v5` cache."""
+    """Return cached `(H, W, 3)` uint8 `[all_text, zoning_border, block_line]` from the 6-channel `InkNet` cache."""
     l6 = load_or_predict_ink_layers_6ch(series, sheet, ink_u8, ft_per_px, model_dir=model_dir, device=device)
     return np.stack([np.maximum(l6[..., 0], l6[..., 1]), l6[..., 2], l6[..., 3]], axis=-1)
 
@@ -1001,7 +998,7 @@ def train_inknet(
             lv = float(loss.item())
             ema_loss = lv if step == 0 else (0.95 * ema_loss + 0.05 * lv)
             if (step + 1) % 400 == 0 or step == 0 or step + 1 == steps:
-                print(f"InkNet v5 step {step+1}/{steps}: ema_loss={ema_loss:.4f} ({time.time()-t0:.1f}s)", flush=True)
+                print(f"InkNet step {step+1}/{steps}: ema_loss={ema_loss:.4f} ({time.time()-t0:.1f}s)", flush=True)
 
         # Held-out synthetic validation across 64 fresh tiles
         net.eval()

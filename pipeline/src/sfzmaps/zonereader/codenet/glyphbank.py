@@ -1,5 +1,5 @@
-"""Real SF map glyph bank harvested directly from human-audited oriented bounding boxes + `InkNet`'s
-line-stripped text channel — strictly isolated by 16x16 checkerboard `ocr_fold` (ZERO fold leakage, ZERO LLM!).
+"""Real SF map glyph bank harvested from human-audited oriented bounding boxes + `InkNet`'s
+line-stripped text channel, isolated by the 16-leaf spatial K-D tree `ocr_fold` to prevent fold leakage.
 
 Self-verifying extraction:
   1. De-rotate each single-line audited box (`status == 'ok'`, `not stacked`, `-65 <= angle_deg <= 65` so
@@ -57,7 +57,7 @@ def _extract_upright_box_text(
     h_ft: float,
     angle_deg: float,
 ) -> np.ndarray:
-    """Sample `InkNet v5`'s clean `text_all` channel (`crop3[1]` at `3.0 ft/px`) inside the exact oriented box
+    """Sample `InkNet`'s clean `text_all` channel (`crop3[1]` at `3.0 ft/px`) inside the exact oriented box
     onto an upright strip of height `CANON_H`."""
     ch_idx = 1 if crop3.shape[0] >= 2 else 0
     src = crop3[ch_idx].astype(np.float32)
