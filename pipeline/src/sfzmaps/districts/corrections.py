@@ -58,10 +58,21 @@ def fetch(issue: int) -> dict:
     return json.loads(out)
 
 
-def _norm(code: str) -> str:
-    from sfzmaps.districts.labels import normalise
+def _norm(code: str, year: int = 2000) -> str:
+    from sfzmaps.districts.rules import normalise_code
 
-    return normalise(code or "")
+    s = str(code or "").strip()
+    if not s:
+        return ""
+    return normalise_code(s, year) or s.upper()
+
+
+CASES_CSV = config.INPUTS_DIR / "district_cases.csv"
+
+
+def parcel_centroids(parcels) -> pd.DataFrame:
+    c = parcels.geometry.centroid
+    return pd.DataFrame({"blklot": parcels["blklot"].astype(str), "x": c.x.to_numpy(), "y": c.y.to_numpy()})
 
 
 def check(rows: list[dict], parcels: pd.DataFrame) -> Checked:
@@ -72,8 +83,9 @@ def check(rows: list[dict], parcels: pd.DataFrame) -> Checked:
     out = Checked()
     for i, r in enumerate(rows, 1):
         s, b = str(r.get("series") or ""), str(r.get("blklot") or "").strip()
-        code = _norm(str(r.get("proposed") or ""))
         info = SERIES.get(s)
+        year = info.year if info is not None else 2000
+        code = _norm(str(r.get("proposed") or ""), year)
         if info is None or s == "today":
             out.problems.append(f"row {i}: series {s!r} isn't a historic map")
         elif b not in known:
@@ -83,7 +95,7 @@ def check(rows: list[dict], parcels: pd.DataFrame) -> Checked:
         elif category_for(code, info.year) == "unknown":
             out.problems.append(f"row {i}: {code} isn't a district code the {s} map uses")
         else:
-            out.ok.append({"series": s, "blklot": b, "shown": _norm(str(r.get("shown") or "")),
+            out.ok.append({"series": s, "blklot": b, "shown": _norm(str(r.get("shown") or ""), info.year),
                            "proposed": code, "note": str(r.get("note") or "").strip()})
     return out
 
@@ -127,8 +139,6 @@ def write_overrides(rows: list[dict], issue: int) -> dict[str, int]:
 def write_cases(rows: list[dict], issue: int, cent: pd.DataFrame) -> int:
     """One review case per (series, code shown, code proposed): the bbox round those lots.
     Rows the reader left unread (no code shown) give no case: a case needs a wrong code."""
-    from sfzmaps.districts.check import CASES_CSV
-
     df = pd.DataFrame([r for r in rows if r["shown"] and r["shown"] != r["proposed"]])
     if df.empty:
         return 0
@@ -150,13 +160,11 @@ def write_cases(rows: list[dict], issue: int, cent: pd.DataFrame) -> int:
 
 
 def crops(rows: list[dict], dest: Path, parcels) -> list[Path]:
-    """A scan crop per corrected lot, the lot outlined in red, on the sheet the reader read it
-    from (or any sheet covering it): what a person checks before --apply."""
+    """A scan crop per corrected lot, the lot outlined in red, on a warped sheet covering it:
+    what a person checks before --apply."""
     import cv2
     import numpy as np
 
-    from sfzmaps.districts import check as chk
-    from sfzmaps.districts import sampling
     from sfzmaps.transform import SheetTransform
 
     dest.mkdir(parents=True, exist_ok=True)
@@ -164,31 +172,35 @@ def crops(rows: list[dict], dest: Path, parcels) -> list[Path]:
     out = []
     for r in rows:
         s, b = r["series"], r["blklot"]
-        raw = chk.loader(chk.WORK)(s)
-        sheet = None
-        if raw is not None:
-            hit = raw[raw.blklot == b]
-            sheet = hit.source_sheet.iloc[0] if len(hit) and isinstance(hit.source_sheet.iloc[0], str) else None
-        if sheet is None:
-            got = sampling.assign_sheets(parcels[parcels.blklot == b], s)
-            sheet = got.iloc[0] if len(got) and isinstance(got.iloc[0], str) else None
-        d = config.WORK_DIR / s / str(sheet) if sheet else None
-        if d is None or not (d / "page.png").exists():
-            continue
-        t = SheetTransform.from_json(json.loads((d / "transform.json").read_text()))
         g = geom.get(b)
         if g is None:
             continue
         g = g.geoms[0] if hasattr(g, "geoms") else g
-        px = t.to_pixel(np.asarray(g.exterior.coords)[:, :2])
-        img = cv2.imread(str(d / "page.png"), cv2.IMREAD_GRAYSCALE)
-        cx, cy = px.mean(axis=0)
-        x0, y0 = int(max(0, cx - 300)), int(max(0, cy - 300))
-        crop = cv2.cvtColor(img[y0:y0 + 600, x0:x0 + 600], cv2.COLOR_GRAY2BGR)
-        cv2.polylines(crop, [np.round(px - (x0, y0)).astype(np.int32)], True, (0, 0, 255), 2)
-        cv2.putText(crop, f"{s} {b}: {r['shown'] or 'none'} -> {r['proposed']}", (8, 22),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
-        p = dest / f"{s}_{b}.png"
-        cv2.imwrite(str(p), crop)
-        out.append(p)
+        warp_root = config.DATA_DIR / "warp" / s
+        if not warp_root.is_dir():
+            continue
+        c_xy = np.array([[g.centroid.x, g.centroid.y]], dtype=np.float64)
+        for sh_dir in sorted(warp_root.iterdir()):
+            tj = sh_dir / "transform.json"
+            pg = config.WORK_DIR / s / sh_dir.name / "page.png"
+            if not (tj.is_file() and pg.is_file()):
+                continue
+            t = SheetTransform.from_json(json.loads(tj.read_text()), folder=sh_dir)
+            img = cv2.imread(str(pg), cv2.IMREAD_GRAYSCALE)
+            if img is None:
+                continue
+            cpx = t.to_pixel(c_xy)[0]
+            if not (np.all(np.isfinite(cpx)) and 0 <= cpx[0] < img.shape[1] and 0 <= cpx[1] < img.shape[0]):
+                continue
+            px = t.to_pixel(np.asarray(g.exterior.coords)[:, :2])
+            cx, cy = px.mean(axis=0)
+            x0, y0 = int(max(0, cx - 300)), int(max(0, cy - 300))
+            crop = cv2.cvtColor(img[y0:y0 + 600, x0:x0 + 600], cv2.COLOR_GRAY2BGR)
+            cv2.polylines(crop, [np.round(px - (x0, y0)).astype(np.int32)], True, (0, 0, 255), 2)
+            cv2.putText(crop, f"{s} {b}: {r['shown'] or 'none'} -> {r['proposed']}", (8, 22),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+            p = dest / f"{s}_{b}.png"
+            cv2.imwrite(str(p), crop)
+            out.append(p)
+            break
     return out

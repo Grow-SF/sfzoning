@@ -41,8 +41,8 @@ TEMPORAL_CHAINS: tuple[tuple[str, ...], ...] = (
     HEIGHT_SERIES,
 )
 
-# Series published via `districts/solved.py` in dvc.yaml.
-PUBLISHED_SERIES = (SERIES_2000, "1980-1990-zoning", "1990-1996-zoning", "1996-2000-zoning")
+# All 18 series built by `sfzmaps build` in dvc.yaml (4 pattern + 10 line zoning + 4 line height).
+PUBLISHED_SERIES = ALL_SERIES
 
 
 def is_2000() -> bool:

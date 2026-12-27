@@ -113,11 +113,12 @@ def crop_name(crop: handlabels.Crop) -> str:
     return f"{crop.set}/{crop.series}/{crop.path.stem}"
 
 
-def crop_labelled(crop: handlabels.Crop) -> Labelled:
+def crop_labelled(crop: handlabels.Crop, *, require_placement: bool = True) -> Labelled:
     """A hand crop's labels as a `Labelled` (see the module): the crop grown by `model.REACH` px where the page
     allows (`grown`).  For a `train` crop, the px on reserved ground are left without a label, and one line is logged
     naming the crop and the share of its px left out; a `choose` or `test` crop is the reserved ground and is never
-    masked."""
+    masked.  When `require_placement=False` (fresh-clone bootstrap before `warp-*` exists), skips `ft_per_px` lookup
+    and masks held-out crops on the same sheet in page pixels."""
     sid = (crop.series, crop.sheet)
     page = pages.load_scan(sid)
     lab = handlabels.make_labels(handlabels.crop_scan(page, crop), crop)
@@ -129,7 +130,7 @@ def crop_labelled(crop: handlabels.Crop) -> Labelled:
     edge[inner] = lab.edge
     left_out = 0.0
     if crop.set not in handlabels.HELD_OUT:
-        held = handlabels.reserved(sid, page.shape, model.REACH)[gy0:gy1, gx0:gx1]
+        held = handlabels.reserved(sid, page.shape, model.REACH, allow_unplaced=not require_placement)[gy0:gy1, gx0:gx1]
         left_out = float(held[inner].mean())
         for a in (street, edge):
             a[held] = NONE
@@ -137,7 +138,7 @@ def crop_labelled(crop: handlabels.Crop) -> Labelled:
             log.info("%s: %.3f of its px lie on reserved ground and are left without a label", crop_name(crop),
                      left_out)
     street_w = (street != NONE).astype(np.float32)
-    scale = lotlabels.ft_per_px(lotlabels.placement(sid), crop.box)
+    scale = lotlabels.ft_per_px(lotlabels.placement(sid), crop.box) if require_placement else math.nan
     return Labelled(crop_name(crop), pages.source(crop.series).era, np.ascontiguousarray(page[gy0:gy1, gx0:gx1]),
                     street, street_w, edge, None, left_out, crop.set, ft_per_px=scale)
 

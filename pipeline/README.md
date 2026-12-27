@@ -18,20 +18,12 @@ locked in `pixi.lock`; see [Toolchain](#toolchain). Install [pixi](https://pixi.
 pixi install           # the pinned tools, into .pixi/ inside the repository (no admin rights)
 pixi shell             # a shell with them first on PATH (or prefix commands with `pixi run`)
 cd pipeline
-uv sync
+uv sync --frozen
 uv run sfzmaps doctor  # every tool should say "pixi"
+uv run sfzmaps build   # fetch raw scans, train all models, warp, read & publish every year
 ```
 
-Page classification and label reading use the OpenAI API. Put the key in
-`pipeline/.env` (git-ignored; `chmod 600`):
-
-```
-OPENAI_API_KEY=...
-```
-
-The code loads it itself. Every answer is cached on disk under
-`data/cache/llm/`, so a rerun over the same pages makes no API calls. District pattern
-answers are also cached per tile, so re-placing a sheet re-reads only the tiles that changed.
+No API keys, secrets, or external build caches are required — every model trains and runs locally.
 
 ## Commands, in order
 
@@ -44,22 +36,12 @@ All commands run from `pipeline/` as `uv run sfzmaps <command>`.
 | `fetch [--only FOLDER]` | Mirror the Drive tree into `data/raw/`. |
 | `refdata [--force]` | Download DataSF parcels and street centerlines; build blocks, corners and intersections in `data/ref/`. Also the park outlines: DataSF's Recreation and Parks Properties and the National Park Service's land tracts in the city. |
 | `parks [--out CSV] [--maps]` | The park lots `data/ref/` shows (at least half the lot inside a Rec and Park property, or an NPS tract the NPS owns outright that today's zoning calls P), with the NPS conveyance year: the candidates for `inputs/parks.csv`. |
-| `run --year S` / `run --all` | Run every page of a series: classify, read labels, rough fit, extract linework, refine, classify real change, score, warp; then stitch, tile, write the manifest and review page. Fresh stages are skipped; human reviews are kept (`--force-auto` ignores them, `--force` reruns everything). `--sheet ID` and `--until STAGE` make a partial run that does not republish the series. |
+| `run --year S` / `run --all` | Render raw scans for a series into `data/work/<S>/<sheet>/page.png`. |
 | `tiles --year S [--with-paper]` | Rebuild the stitched VRT, PMTiles, manifest and review page for one series from `data/warp/<S>/` (`--with-paper` also builds `<S>-paper.pmtiles`, stage `publish-<S>`). |
 | `review --year S` | Serve `data/out/` on 127.0.0.1 and open the series review page. Makes the page's districts layer (`out/<S>/districts/<S>-districts.pmtiles`) first if the series' districts changed; builds don't make it, since the site reads the shared archive. |
-| `downloads [--series S ...]` | Write the public GIS downloads into `data/downloads/` (git-ignored) and its `index.json`: per edition, lot and district zips (GeoJSON, GeoPackage, Shapefile), the citywide Cloud Optimized GeoTIFF, and the per-sheet list. An item whose sources are unchanged is not rewritten, so its date stays. $0, no API calls; not a DVC stage; needs the pixi GDAL. |
-| `bundle` | Write the processed files into `data/share/` as zips plus `PROCESSED.json`, for copying by hand into the Drive folder `old-planning-maps/processed/`. |
-| `pull` | This commit's cache from the Blob store: its answer packs and the data its `dvc.lock` names. See [Shipping the cache](#shipping-the-cache). |
-| `ship [--dry-run]` | When a branch is ready to merge: upload what its commit needs that `main` hasn't shipped, and commit the records. |
+| `downloads [--series S ...]` | Write the public GIS downloads into `data/downloads/` (git-ignored) and its `index.json`: per edition, lot and district zips (GeoJSON, GeoPackage, Shapefile), the citywide Cloud Optimized GeoTIFF, and the per-sheet list. An item whose sources are unchanged is not rewritten, so its date stays. Not a DVC stage; needs the pixi GDAL. |
 | `release [--dry-run] [--no-pr]` | After a merge, from an up-to-date `main`: check, run `downloads`, publish tiles and downloads to the Blob store, and open a PR with the updated manifests. See [Releasing](#releasing). |
-| `answers [--check\|--baseline]` | Which artifacts know the answers they were made from; record the rest. |
-| `pull-drive` | The older way: the processed zips from the public Drive `processed/` folder, extracted into `data/`. |
-| `estimate --year S` / `--all` | Estimate API calls, tokens and USD for the uncached pages (no API calls). It is an estimate: image tokens use OpenAI's patch formula, prompt text is a flat `config.EST_TEXT_TOKENS_PER_CALL` (~350) per call, and output is a flat `EST_OUT_TOKENS` per call. |
-| `calibrate --year S --sheet ID` | Find the smallest label-reading scale that keeps 95% of full-resolution recall. |
-| `districts --check [--against DIR...]` | The $0 accuracy check of the district reads: see [Checking the district reads](#checking-the-district-reads). |
-
-`push` also exists: it bundles and uploads with rclone, if you have set rclone up.
-It's optional; `bundle` plus a manual copy does the same job.
+| `zonereader ...` | Train and run the local ML zone reader (`inknet-train`, `boundary`, `codenet-train`, `pattern-train`, `page`, `lots`, `codenet-score`, `walls`, `pattern-infer`, `assemble`, `publish`). |
 
 ## Inputs
 
@@ -71,13 +53,11 @@ holds only what the pipeline can rebuild. Per series, `inputs/<series>/`:
   runs from it. These are the sheets placed by matching another edition (`crossref`) or by
   hand-guided seeding; without the seed, a `--force` run would refit them from scratch. Delete
   a seed to let the pipeline place that sheet on its own again.
-- `pages/<sheet>.json`: fields that override the machine `page.json`, e.g. `{"kind": "text"}`
-  for a page the classifier took for a map.
+- `pages/<sheet>.json`: hand-made page overrides.
 - `overrides.csv`: zoning corrections (`blklot,block,code`); the research behind them is in
   `docs/research/zoning-overrides/`.
 
-and `inputs/label_scale.json`, the calibrated label-reading scale per series, and
-`inputs/parks.csv` (`name,blklot,since,source`): park lots, each `public` in every series whose
+and `inputs/parks.csv` (`name,blklot,since,source`): park lots, each `public` in every series whose
 year is `since` (the year it became a park) or later, whatever its map zones it. Its lots come
 from `sfzmaps parks`; a park without a documented year stays out. `inputs/park_maps.csv`
 (`name,blklot,series`) is generated by `sfzmaps parks --maps` from the published maps: the first
@@ -101,56 +81,27 @@ holds the content hash of every input and output of every stage, so a checkout c
 whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, or
 `uv tool run --from dvc==3.67.1 dvc status`).
 
-- **Stages** (`sfzmaps build --list`): one per edition (`edition-1948`: run, paper,
-  districts), one per 1980–2000 period (`period-1980-1990`: its zoning, height and
-  special-use series, heights read before zoning), `today`, and `shared`, the merged
-  archive the site reads. `pipeline/dvc.yaml` is generated from `sfzmaps.build`
-  (`sfzmaps build --write-dvc-yaml`); a test keeps them equal.
-- **The placement's stages.** Every series is placed by `sfzmaps.place.join` + coupled crossing-TPS warp
-  (`sfzmaps place series <series>`, stage `warp-<series>`), into `data/warp/<series>/` and `data/stitch/<series>/`.
-  Each sheet is warped at its own native scan resolution on CPU (no GPU and no cross-series resolution coupling).
-  Before it: `frame` cuts every series' pages with the frame cutter's model (`sfzmaps frame --predict-only --series S ...`,
-  into `data/frame/<series>/`). Each page's frame is the rectangle holding the most log odds of "inside the frame" in
-  the network's output: every tilt on the network's own grid, then finer to page px, where the four sides and corners
-  are refined with the learned frame-ink curve (`frame_ink`) blended with the network's patch probability so frame-border
-  ink is cut while blank map paper stays kept. Duplicate scans (`inputs/<series>/duplicate_scans.csv`) are left out;
-  `streets-<series>` reads each sheet with the street finder and finds its street crossings (`sfzmaps place streets
-  <series>`, into `data/find/runs/all-pieces/sheets/<series>/` and `data/streets/<series>/`); `place-reference`
-  builds `data/placeref/today.npz` from `data/ref/streets.parquet` (`sfzmaps place reference`). `frame` and `streets-*`
-  take the GPU alone, and `warp-*` uses all CPU cores for parallel `gdalwarp`, so a build runs each of them with no
-  other stage beside it. After `warp-<series>` (and `zonereader-publish*` for solved series), `publish-<series>`
-  publishes the series' ink and paper tiles, manifest and review page from `data/warp/<series>/` (`sfzmaps tiles --year
-  <series> --with-paper`, into `data/out/<series>/`; it never re-warps a sheet). Each edition or period stage keeps
-  `data/work/<series>` (the old sheets that the district readers still read) and runs `sfzmaps run --no-publish` and
-  `sfzmaps districts --no-review-page`. By hand, `sfzmaps run --year <series>` (without `--no-publish`) refuses any
-  known series, naming its `publish-<series>` stage.
-- **Recorded models.** `frame-model` (`data/frame/model/`, `data/frame/reducer.npz`) and `find-model`
-  (`data/find/runs/all-pieces/model.pt`) are frozen: a build never refits them, it only reads them. To change one,
-  refit it deliberately (`sfzmaps frame`, or `sfzmaps find train --run all-pieces`), then record it with `sfzmaps
-  build --force frame-model find-model`, which only checks that the files are there. A page added anywhere, or new
-  frame labels, make the model stale: `frame` then refuses, naming that refit. The frame model also holds the learned
-  chances and corner-box bounds; a model without the current ones is stale, so `frame` refuses until `sfzmaps frame`
-  refits them (the heads are kept when they are current).
-- **Stale** means a stage's code (`src/sfzmaps`, except the editor), its inputs
-  (`inputs/<series>`), the scans, the reference data or its own outputs changed. Inside a
-  stage, the pipeline's own checks decide what is recomputed: sheets whose placement is
-  current are skipped, and a layer is re-stitched and re-tiled only when its sheets, their
-  warped rasters (by content), the stitch or tiling code, or the tiling settings changed (the
-  fingerprint of each build is kept beside the layer as `<name>.inputs.json`). Districts work
-  the same way: a series is read again only when its sheet files, its hand-made inputs, the
-  parcels, the research table or the code the read runs changed (`districts_raw.parquet.inputs.json`),
-  and republished only when its read, heights, overrides, rules or the joining code changed
-  (`stats.json.inputs.json`); `districts --force` reads and publishes anyway. So most code
-  changes rebuild in minutes. The dry run shows which stages would run.
+- **Stages** (`sfzmaps build --list`): one unified non-frozen DAG covering every year from
+  scratch — `fetch`, `refdata`, `render-<S>` (22 series), `frame-model`, `frame`, `find-model`,
+  `place-reference`, `streets-<S>`, `warp-<S>`, `zonereader-*` (training `InkNet`, `WallMapNet`,
+  `ZoneSpotter`+`ArrowNet`, `PatternNet` and reading/assembling all 18 zoning & height series),
+  `zonereader-publish-<S>` (all 14 zoning series), `today`, `publish-<S>` (all 22 series), and
+  `shared` (the merged archive the site reads). `pipeline/dvc.yaml` is generated from
+  `sfzmaps.build` (`sfzmaps build --write-dvc-yaml`); a test keeps them equal.
+- **Placement and warping.** Every series is placed by `sfzmaps.place.join` + coupled
+  crossing-TPS warp (`sfzmaps place series <series>`, stage `warp-<series>`), into
+  `data/warp/<series>/` and `data/stitch/<series>/`. Before it: `frame-model` trains the frame
+  cutter on `inputs/frame-labels` (`sfzmaps frame --train-only`), `frame` cuts every series' pages,
+  `find-model` trains the street-and-block finder on `inputs/find-labels/train` (`sfzmaps find train
+  --run all-pieces --no-resize --no-trace`), `streets-<series>` extracts street crossings, and
+  `place-reference` builds `data/placeref/today.npz`. GPU and all-core stages (`alone=True`) run
+  exclusively one at a time.
 - **Downstream only when it changed.** A stage that is not stale itself but comes after one that
   is waits for that one to run and be recorded, then is asked again (`dvc status STAGE`): when
   what its upstream stages wrote is unchanged where it reads, it doesn't run ("up to date after
   its upstreams"). Stale stages, and stages named with `--force`, always run.
-- **Never spends money.** Stages run with `SFZMAPS_MAX_USD=0`: cached answers are free, and a
-  read that would call the API fails the stage instead. Run that read yourself
-  (`SFZMAPS_MAX_USD=5 uv run sfzmaps run --year S`, or `districts --series S`), then build again.
-- **Fails loudly.** A stage fails when a command fails, when any of its sheets is in error
-  (`score.json` reason `error: ...`, also on a retry), or when `paper` skips a series. A failed stage isn't recorded and the stages after it don't run.
+- **Fails loudly.** A stage fails immediately on any non-zero exit; a failed stage isn't recorded
+  and downstream stages are skipped.
 - **Records what it was built from.** `build` refuses to start with uncommitted changes in
   `src/`, `inputs/`, `dvc.yaml` or the lock files, and stops recording if they change while it
   runs. One build at a time per data folder (`data/.build.lock`). Logs: `data/build-logs/`.
@@ -167,20 +118,9 @@ the pipeline rewrites files in place. Stitch intermediates and the editor's cach
 branches and worktrees still use.
 
 **Worktrees.** In a new git worktree, run `pipeline/scripts/worktree-data.sh <main checkout>`.
-It links `data/raw`, `data/ref` and `data/cache` to the main checkout and checks out `data/work`
-and `data/out` exactly as that worktree's `dvc.lock` records them, from the shared cache. Never
-link `work/` or `out/` between checkouts.
-
-**Sharing** is [Shipping the cache](#shipping-the-cache): each commit's data and answers on the
-Blob store.
-
-## Shipping the cache (retired)
-
-We no longer ship DVC build caches (`sfzmaps ship`) or gate PRs on `Cache shipped`: all active
-placement, warp, zone-reader, and tiling stages run locally at `$0` via `uv run sfzmaps build`, and
-only final site tiles and `/data` downloads are uploaded to Vercel Blob on release. Historical
-paid vision-answer packs remain in `pipeline/cache-packs/` and can still be restored with
-`uv run sfzmaps pull`.
+It links `data/raw` and `data/ref` to the main checkout and checks out `data/work` and `data/out`
+as that worktree's `dvc.lock` records them, from the shared DVC cache. Never link `work/` or
+`out/` between checkouts.
 
 ## Releasing
 
@@ -217,37 +157,23 @@ the code (`--system-tools` overrides it, loudly). Shortcuts from the repository 
 `sfzmaps doctor` lists each tool's version and where it comes from, and the GDAL and GEOS
 versions the Python wheels bundle (rasterio, pyogrio, shapely; pinned by `uv.lock`, separately
 from the GDAL tools). `--renders N` re-renders N PDF pages per series into a temporary folder
-and compares them with the `page_sha256` their `page.json` recorded.
+and compares them byte-for-byte with the rendered `page.png` files under `data/work/`.
 
 **Before changing any version in `pixi.toml`** (or running `pixi update`), run
-`pixi run doctor-renders`. Page renders feed the vision-answer cache keys, so a poppler (or
-font or image library) that renders different bytes makes labels and classification re-read,
-and bill, every page that changed. With the current lock, 63 sampled pages (3 per series)
-rendered byte for byte as the existing ones, which were made with Homebrew's poppler 26.10.0.
+`pixi run doctor-renders` to verify PDF renders stay deterministic.
 
-## Recreate without re-running
+## Build from a fresh clone
 
 ```sh
-uv run sfzmaps fetch && uv run sfzmaps pull && uv run sfzmaps build
+pixi install && pixi shell
+cd pipeline && uv sync --frozen
+uv run sfzmaps build
 ```
 
-`fetch` mirrors the scans from Drive; `pull` brings this commit's processed data, reference data
-and the answers it was made from ([Shipping the cache](#shipping-the-cache)); the hand-made
-inputs are already in git. `build` then finds nothing to do. Re-reading costs **zero API spend
-only if your renders are byte-identical** to the ones that filled the cache (the pixi toolchain
-makes them so; `pixi run doctor-renders` checks). `page.png` is not shared; `run`
-re-renders it from the raw scan, and the cache keys hash the image pixels.
-`page.json` and `labels.json` store the `page_sha256` of the `page.png` they came
-from. If your fresh render has the same hash, classification and labels count as
-current and nothing is re-read. A different poppler (PDF render) or OpenCV version
-can change the bytes. Then the labels are re-read and **billed**. Run
-`uv run sfzmaps estimate --all` after `fetch` and `pull`, before `run`: it shows how
-many calls would miss the cache. Either way, `run` re-warps and re-tiles locally
-where outputs are missing.
-
-Hand-made inputs (reviews, seeds, page corrections, zoning overrides, the label scale) are in
-git under `inputs/` (see [Inputs](#inputs)), so `pull` never touches them; it skips any an older
-bundle still carries.
+`sfzmaps build` runs every stage in order from raw public downloads (`fetch` and `refdata`)
+through page rendering, model training, coupled warping, zone reading across all 18 zoning and
+height series, and publishing tiles and district archives — with zero secrets, API keys, or
+external caches.
 
 ## The pass rule
 
@@ -435,22 +361,21 @@ the first runs are written up in `docs/research/street-and-block-finder-first-ch
 
 Everything is under `pipeline/data/` (git-ignored; set `SFZMAPS_DATA_DIR` to move it):
 
-- `raw/`: the Drive mirror.
-- `ref/`: the reference data, the `refdata` stage's output (DVC-tracked and shipped like any
-  output): DataSF parcels, streets, today's zoning, Rec and Park properties
-  (`rec_park_properties.parquet`), and NPS land tracts (`nps_tracts.parquet`).
-- `cache/llm/`: cached API answers.
-- `work/<series>/<sheet>/`: per-sheet rendered pages (`page.png`, `page.json`) and
-  historical work outputs. Machine output only: everything a person decides is in `inputs/`.
+- `raw/`: the Drive mirror (`fetch`).
+- `ref/`: the DataSF & NPS reference data (`refdata`): parcels, streets, today's zoning, Rec and
+  Park properties (`rec_park_properties.parquet`), and NPS land tracts (`nps_tracts.parquet`).
+- `work/<series>/<sheet>/`: per-sheet rendered pages (`page.png`). Machine output only: everything
+  a person decides is in `inputs/`.
 - `warp/<series>/<sheet>/`: coupled crossing-TPS placements and warped GeoTIFFs (see
   [Coupled sheet placement and warp](#coupled-sheet-placement-and-warp-sfzmaps-place-series)).
-- `out/<series>/`: `<series>.pmtiles`, `<series>-paper.pmtiles`, `manifest.json` (per-sheet status,
-  `needs_review` reasons, scores, limits, bounds), `review.html`.
+- `zonereader/`: trained zone-reader models (`inknet/`, `boundary/`, `codenet/`, `pattern/`) and
+  per-series pages, lots, scored codes, walls, and assembled district solves.
+- `out/<series>/`: `<series>.pmtiles`, `<series>-paper.pmtiles`, `manifest.json`, `review.html`,
+  and `districts/` (for zoning series).
+- `out/shared/`: merged citywide explorer archive across all eras.
 - `out/ref/blocks.pmtiles`: today's blocks for the review pages.
-- `out/run-<timestamp>.log`: tracebacks for any sheet that errored.
 - `tmp/`: scratch while tiling (outside `out/`, which DVC versions); safe to delete when no
   build is running.
-- `share/`: the `bundle` output.
 
 ## Checking the district reads
 

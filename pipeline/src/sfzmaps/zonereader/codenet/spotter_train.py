@@ -81,7 +81,7 @@ DEFAULT_PRETRAIN_STEPS = 900
 DEFAULT_STEPS = 1000
 DEFAULT_SEED = 42
 SPOTTER_SYNTH_VERSION = 20
-SYNTH_BASE_PATH = paths.ZONEREADER_DIR / "zonespotter_synth_base.pt"
+SYNTH_BASE_PATH = paths.CODENET_MODEL_DIR / "zonespotter_synth_base.pt"
 
 
 def _roi_ori_loss(ori_logits: torch.Tensor, ori_res: torch.Tensor, target_delta_deg: torch.Tensor) -> torch.Tensor:

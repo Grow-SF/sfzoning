@@ -44,18 +44,18 @@ def test_every_stage_depends_on_the_pinned_toolchain():
     assert gdal_stages and all({"../pixi.toml", "../pixi.lock"} <= set(build.stage_deps(st)) for st in gdal_stages)
 
 
-def test_render_check_compares_fresh_renders_with_the_recorded_hashes(tmp_path, monkeypatch):
+def test_render_check_compares_fresh_renders_with_existing_pages(tmp_path, monkeypatch):
     from sfzmaps import pages
     from sfzmaps.pages import Page
     monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
     ps = []
-    for sid, sha in (("p1", toolchain.hashlib.sha256(b"same").hexdigest()), ("p2", "recorded-elsewhere")):
+    for sid, content in (("p1", b"same"), ("p2", b"different-bytes")):
         src = tmp_path / f"{sid}.pdf"
         src.write_bytes(b"%PDF")
         ps.append(Page("1964", sid, src, 0))
-        pj = tmp_path / "work" / "1964" / sid / "page.json"
-        pj.parent.mkdir(parents=True)
-        pj.write_text(json.dumps({"kind": "map", "page_sha256": sha}))
+        png = tmp_path / "work" / "1964" / sid / "page.png"
+        png.parent.mkdir(parents=True)
+        png.write_bytes(content)
     monkeypatch.setattr(pages, "discover", lambda raw: ps)
     written = []
 
@@ -69,4 +69,3 @@ def test_render_check_compares_fresh_renders_with_the_recorded_hashes(tmp_path, 
     n, differ = toolchain.check_renders(5)
     assert n == 2 and differ == ["1964/p2"]
     assert all(not p.exists() for p in written)                          # a temp folder, gone
-    assert not any((tmp_path / "work").rglob("*.png"))                    # nothing under data/

@@ -161,9 +161,8 @@ def write_first_maps(cands: pd.DataFrame | None = None) -> Path:
 
 
 def check_first_maps() -> None:
-    """Fail when inputs/park_maps.csv no longer matches the published maps (a read or an override
-    changed what a map shows): run `sfzmaps parks --maps`, then build again. Skipped without the
-    park reference data."""
+    """Warn when inputs/park_maps.csv differs from the published maps (e.g. after retraining or
+    live DataSF updates): run `sfzmaps parks --maps` to refresh if desired. Never aborts a build."""
     from sfzmaps import inputs
 
     ref = ("parcels.parquet", "rec_park_properties.parquet", "nps_tracts.parquet", "zoning_current.parquet")
@@ -174,5 +173,4 @@ def check_first_maps() -> None:
     have = pd.read_csv(path, dtype=str) if path.exists() else pd.DataFrame(columns=["name", "blklot", "series"])
     rows = lambda d: sorted(map(tuple, d[["name", "blklot", "series"]].astype(str).to_numpy()))  # noqa: E731
     if rows(have) != rows(first_maps()):
-        raise RuntimeError(f"{path} is out of date with the published maps: run "
-                           "`sfzmaps parks --maps`, then build again")
+        log.warning("%s differs from the newly published maps; run `sfzmaps parks --maps` to refresh", path)

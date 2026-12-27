@@ -533,3 +533,20 @@ def test_train_goes_on_without_the_git_state_when_git_cannot_tell(tmp_path, monk
         assert log["commit"] is None and log["uncommitted_changes_in_src"] is None
         why = "git is not installed" if fail == "missing" else "exited 128 (fatal: not a git repository"
         assert len(said) == 1 and why in said[0], r.output
+
+
+def test_find_train_no_resize_bootstraps_without_warp_placement(tmp_path, monkeypatch):
+    """`find train --no-resize --no-trace` (stage `find-model`) trains from hand-labelled crops without any
+    `data/warp/` placement files, breaking the bootstrap cycle between `find-model` and `warp-*`."""
+    git_answers(monkeypatch)
+    _sources(tmp_path, monkeypatch)
+    monkeypatch.setattr(pages, "OUT", tmp_path / "find")
+    monkeypatch.setattr(pages, "load_scan", lambda sid: _two_line_page())
+    monkeypatch.setattr(lotlabels, "placement", lambda *a, **k: pytest.fail("must not read data/warp during --no-resize"))
+    monkeypatch.setattr(train, "fit", lambda items, recipe, device, on_checkpoint=None, sizes=None:
+                        train.Fitted({}, recipe.steps, [], "cpu"))
+    _crop_file("train", "s", "A", (100, 100, 60, 40), street=[[110, 120]], blocks=[[120, 104], [120, 135]])
+    _crop_file("test", "s", "A", (130, 100, 30, 40), street=[[140, 120]], blocks=[[140, 104], [140, 135]])
+    r = invoke(["find", "train", "--run", "all-pieces", "--no-resize", "--no-trace", "--device", "cpu"])
+    assert r.exit_code == 0, r.output
+    assert (tmp_path / "find" / "runs" / "all-pieces" / "model.pt").is_file()

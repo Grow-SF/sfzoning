@@ -1,15 +1,4 @@
-"""Test-wide guards: no test may reach the vision API, or use the Mac's GPU while a text detector has it.
-
-* per-region reads (regionread.ENABLED) are off unless a test switches them on;
-* config.INPUTS_DIR points into the test's tmp_path (never the repo's pipeline/inputs/);
-* constructing llm.OpenAIClient raises, so a missing FakeClient fails loudly instead of
-  calling the network (or reading pipeline/.env).  Tests of the client itself opt out with
-  ``@pytest.mark.real_openai_client`` (they build it with __new__ or a fake SDK);
-* where there is a GPU (`mps`), each test process holds a shared turn on it (`sfzmaps.gpu`) for the whole session,
-  taken without waiting.  When a detector's exclusive turn has it, the session never uses it (tests that need the GPU,
-  marked ``mps``, are skipped).  Either way the tests can't give a detector training beside them wrong numbers (two
-  processes on `mps` at once do), and never wait for one.
-"""
+"""Test-wide guards: isolate `config.INPUTS_DIR` and coordinate Mac MPS GPU turns."""
 import os
 
 # Parallel workers (pytest-xdist) each get one maths thread; otherwise every worker's
@@ -22,19 +11,10 @@ if os.environ.get("PYTEST_XDIST_WORKER"):
 
 import pytest
 
-from sfzmaps import config, gpu, llm
-from sfzmaps.districts import regionread
-
-
-class _NoClient:
-    def __init__(self, *a, **k):
-        raise RuntimeError("tests must not construct llm.OpenAIClient (pass a FakeClient, or mark "
-                           "the test real_openai_client)")
+from sfzmaps import config, gpu
 
 
 def pytest_configure(config):
-    config.addinivalue_line("markers", "real_openai_client: keep the real llm.OpenAIClient class "
-                                       "(the test wires a fake SDK itself)")
     config.addinivalue_line("markers", "mps: the test computes on the Mac's GPU (skipped while a detector has it)")
 
 
@@ -65,17 +45,5 @@ def _no_gpu_while_a_detector_has_it(request, _gpu_turn_for_the_session):
 
 
 @pytest.fixture(autouse=True)
-def _no_vision_api(request, monkeypatch, tmp_path):
-    # hand-made inputs: never the repo's real ones (sfzmaps.inputs reads config.INPUTS_DIR)
+def _isolate_inputs(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "INPUTS_DIR", tmp_path / "inputs")
-    monkeypatch.setattr(regionread, "ENABLED", False)
-    monkeypatch.setattr(llm, "CACHE_ONLY", False)
-    monkeypatch.delenv("SFZMAPS_MAX_USD", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    if request.node.get_closest_marker("real_openai_client") is None:
-        monkeypatch.setattr(llm, "OpenAIClient", _NoClient)
-    llm.reset_stop()
-    regionread.Stats.reset()
-    yield
-    llm.reset_stop()
-

@@ -5,8 +5,7 @@ A series' solve sits under its root (`Solve`): its code for each of its lots
 (<root>/assemble/runs/final.npz, in the row order of <root>/lots/table.parquet), its report (<root>/assemble/report.json) and
 its lots' facts (<root>/lots/lots.npz).  Every series' default root is data/zonereader/<series> (`default_root`), or
 any folder given with `--root`.  The map is published on DataSF's lots of
-the series' year (`read.load_parcels`), the lots its district read covers (districts_raw.parquet).  Each of those lots
-takes:
+the series' year (`read.load_parcels`).  Each of those lots takes:
 
   - the code of the solve's lots covering the largest share of its area, their overlaps summed per code.  The solve's
     lots are taken row by row, never looked up by blklot: the 45 rows of the 2000 table whose blklot another row also
@@ -42,14 +41,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from sfzmaps.districts.series import SERIES as SERIES_INFO
 from sfzmaps.zonereader import paths, runs
 from sfzmaps.zonereader.codes import NAMED_NCDS, canon
 
 SERIES = "2000-digital-zoning"     # the first series published from a solve, and `zonereader publish`'s default
-# The zoning series published from a solve.  Each has a publish stage (`stage_name`) and its edition or period stage
-# hands its zoning publish over to it (build.stages).  Add a series once its solver's stages write its root
-# (`default_root`), then `sfzmaps build --write-dvc-yaml`; the build's tests check the wiring.
-SOLVED = frozenset({SERIES, "1996-2000-zoning", "1990-1996-zoning", "1980-1990-zoning"})
+# Every zoning series is published from its zone-reader solve (`zonereader-publish-<series>`).
+SOLVED = frozenset(s for s, info in SERIES_INFO.items() if info.role == "use")
 # what a publish stage writes in out/<series>/districts/: assemble.PUBLISHED and the publish's fingerprint
 PUBLISHED = ("parcels.fgb", "districts.fgb", "stats.json", "stats.json.inputs.json", "unknown_codes.json")
 # how a stats.json provenance names a series' solver ("the 2000 solver's run final"); otherwise the series' name
@@ -350,6 +348,23 @@ def split_multi_zone(g, series: str, year: int):
     split_gdf["category"] = [category_for(c, year) for c in split_gdf["code"].astype(str)]
     parts = [g[keep_as_is][["code", "category", "geometry"]], split_gdf[["code", "category", "geometry"]]]
     return gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs=g.crs)
+
+
+def solved_height_frame(parcels, height_series: str) -> pd.DataFrame:
+    """Map assembled height codes from `zonereader/<height_series>/assemble/runs/final.npz` onto `parcels`."""
+    import geopandas as gpd
+
+    s = solve_of(height_series)
+    table = gpd.read_parquet(s.table_file())
+    codes = solved_codes(height_series)
+    if len(codes) != len(table):
+        raise ValueError(f"{s.run_file()} codes {len(codes):,} lots and {s.table_file()} has {len(table):,}")
+    blklots = parcels["blklot"].astype(str).drop_duplicates().reset_index(drop=True)
+    geom = parcels.drop_duplicates("blklot").set_index("blklot").geometry
+    lots = geom.reindex(blklots).to_numpy()
+    code, _ = majority_codes(lots, table.geometry.to_numpy(), codes)
+    out_codes = [c if (c and c != "UNKNOWN") else None for c in code]
+    return pd.DataFrame({"blklot": blklots, "height_code": pd.Series(out_codes, dtype=object)})
 
 
 def publish(series: str = SERIES, *, force: bool = False, root: Path | str | None = None) -> Path:

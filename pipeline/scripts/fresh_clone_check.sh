@@ -4,9 +4,9 @@
 #   pipeline/scripts/fresh_clone_check.sh [--clone DIR] [--ref PIPELINE_DIR] [--dry-run] [STAGE...]
 #
 # Clones this branch from origin into DIR (default pipeline/data/fresh-clone, git-ignored; it must not exist or be
-# empty), installs the pinned tools, pulls what is shipped, builds the warp of 2000-digital-zoning if the pull did not
-# bring it, then every STAGE in order, and compares each stage's outputs with the checkout in --ref (default: the
-# pipeline/ this script lives in). Each stage is held to its own epsilon (scripts/compare_outputs.py):
+# empty), installs the pinned tools, builds every STAGE from scratch (or runs `sfzmaps build` for the full pipeline),
+# and compares each stage's outputs with the checkout in --ref (default: the pipeline/ this script lives in). Each stage
+# is held to its own epsilon (scripts/compare_outputs.py):
 #   byte-identical     the warp (deterministic on the GPU), zonereader-{page,lots,codenet-score,walls,assemble}-2000-digital-zoning
 #                      (an .npz by its arrays, a .parquet by its table; wall-clock `seconds` ignored in summary.json)
 #   zonereader-boundary, zonereader-inknet, zonereader-codenet   *.pt and training.json present and non-empty
@@ -53,7 +53,7 @@ echo "fresh-clone check: branch $BRANCH ($HEAD_SHA)"
 echo "  origin   $URL"
 echo "  clone    $CLONE"
 echo "  compare  $REF"
-echo "  stages   warp-2000-digital-zoning (only if the pull does not bring it) ${STAGES[*]}"
+echo "  stages   warp-2000-digital-zoning ${STAGES[*]}"
 echo "  note     after each stage is compared, its outputs in the clone are replaced by $REF's: every later stage runs on the reference's inputs"
 [ "$DRY" = 1 ] && { echo "(dry run: nothing cloned or built)"; exit 0; }
 
@@ -77,24 +77,19 @@ git clone --quiet --branch "$BRANCH" "$URL" "$CLONE" || exit 2
 [ "$(git -C "$CLONE" rev-parse HEAD)" = "$HEAD_SHA" ] || { echo "the clone is not at $HEAD_SHA" >&2; exit 2; }
 
 # pixi's tools first on the path, as `sfzmaps build` requires (AGENTS.md)
-# Every command in the clone runs with SFZMAPS_DATA_DIR, SFZMAPS_INPUTS_DIR, SFZMAPS_ENV_FILE, OPENAI_API_KEY and
-# SFZMAPS_MAX_USD unset, so config.py falls back to the clone's own pipeline/data and pipeline/inputs (an exported
-# SFZMAPS_DATA_DIR would otherwise make the clone write into this checkout's data and compare it with itself), and a
-# stage can neither find the key nor spend.
-px() { (cd "$CLONE/pipeline" && env -u SFZMAPS_DATA_DIR -u SFZMAPS_INPUTS_DIR -u SFZMAPS_ENV_FILE -u OPENAI_API_KEY \
-        -u SFZMAPS_MAX_USD pixi run --manifest-path "$CLONE/pixi.toml" "$@"); }
+# Every command in the clone runs with SFZMAPS_DATA_DIR, SFZMAPS_INPUTS_DIR and SFZMAPS_ENV_FILE unset,
+# so config.py falls back to the clone's own pipeline/data and pipeline/inputs (an exported SFZMAPS_DATA_DIR
+# would otherwise make the clone write into this checkout's data and compare it with itself).
+px() { (cd "$CLONE/pipeline" && env -u SFZMAPS_DATA_DIR -u SFZMAPS_INPUTS_DIR -u SFZMAPS_ENV_FILE \
+        pixi run --manifest-path "$CLONE/pixi.toml" "$@"); }
 step() { echo; echo "== $*"; }
 
 step "pixi install"; (cd "$CLONE" && pixi install) || exit 2
 step "uv sync --frozen"; px uv sync --frozen || exit 2
-step "sfzmaps pull (what is not shipped yet is built below)"; PULL_NOTE=""
-px uv run --frozen sfzmaps pull || PULL_NOTE="sfzmaps pull FAILED (see above): the stages were built from whatever the clone had"
+step "sfzmaps build (prerequisite placement stages for 2000-digital-zoning)"
+px uv run --frozen sfzmaps build warp-2000-digital-zoning || exit 2
 
 run_stage() { step "stage $1"; px uv run --frozen sfzmaps stage "$1"; }
-
-if [ ! -d "$CLONE/pipeline/data/warp/2000-digital-zoning" ] || [ -z "$(ls -A "$CLONE/pipeline/data/warp/2000-digital-zoning" 2>/dev/null)" ]; then
-  has warp-2000-digital-zoning || STAGES=(warp-2000-digital-zoning "${STAGES[@]}")
-fi
 
 compare() { (cd "$REF" && PYTHONDONTWRITEBYTECODE=1 uv run --frozen python -I scripts/compare_outputs.py "$@"); }
 
@@ -120,7 +115,6 @@ done
 
 echo; echo "== summary"
 echo "(each stage ran on the reference's outputs of the stages before it, copied in after each comparison)"
-[ -z "$PULL_NOTE" ] || echo "$PULL_NOTE"
 [ -z "$STOPPED" ] || echo "$STOPPED"
 printf '%-28s %s\n' STAGE RESULT
 for r in "${RESULTS[@]}"; do

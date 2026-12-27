@@ -418,9 +418,8 @@ def streets_series(series: str, root: Path = config.DATA_DIR, device: str | None
     model_path = run_folder / "model.pt"
     refused = [why for why in (wholesheet.check((series, s)) for s in sheets) if why]
     if not model_path.is_file():
-        refused.append(f"{model_path}: no model (the finder's recorded run): pull the shipped data (`sfzmaps pull`), "
-                       f"or train it (`sfzmaps find train --run {RUN}`), then record it (`sfzmaps build --force "
-                       "find-model`)")
+        refused.append(f"{model_path}: no model (the finder's trained run): run `sfzmaps build find-model` "
+                       f"or `sfzmaps find train --run {RUN} --no-resize --no-trace`")
     if refused:
         raise ValueError("\n".join(refused) + "\nnothing read")
     model_sha = sha256(model_path)

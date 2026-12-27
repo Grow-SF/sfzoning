@@ -59,7 +59,7 @@ def test_publish_reads_data_warp_and_writes_declared_outputs(tmp_tree, monkeypat
     from typer.testing import CliRunner
 
     from sfzmaps import cli
-    from sfzmaps.districts import assemble, read
+    from sfzmaps.districts import assemble
 
     monkeypatch.setattr(config, "REF_DIR", tmp_tree / "ref")          # no parcels: the review page draws no blocks
     monkeypatch.setattr(config, "INPUTS_DIR", tmp_tree / "inputs")    # no reviews: every sheet's status its score's
@@ -71,8 +71,7 @@ def test_publish_reads_data_warp_and_writes_declared_outputs(tmp_tree, monkeypat
         return tiles.TileReport(5, {11: 5})
 
     monkeypatch.setattr(tiles, "make_pmtiles", make_pmtiles)
-    for module, name in ((assemble, "run_series"), (read, "read_raw"), (read, "readings")):  # no district read
-        monkeypatch.setattr(module, name, lambda *a, **k: pytest.fail("read the districts"))
+    monkeypatch.setattr(assemble, "run_series", lambda *a, **k: pytest.fail("read the districts"))
     work = tmp_tree / "work" / "1921"
     (work / "a" / "changes.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": [
         {"type": "Feature", "properties": {"kind": "moved", "dist_ft": 12.34},
@@ -85,7 +84,7 @@ def test_publish_reads_data_warp_and_writes_declared_outputs(tmp_tree, monkeypat
                       "1921-paper.pmtiles": ["out/1921/cut-paper/_backing.tif", "warp/1921/a/warped_paper.tif",
                                              "warp/1921/b/warped_paper.tif", "out/1921/cut-paper/a.tif",
                                              "out/1921/cut-paper/b.tif"]}
-    for f in build.stage_outs(build.publish_tiles_stage("1921", {"1921": "edition-1921"})):
+    for f in build.stage_outs(build.publish_tiles_stage("1921")):
         assert (tmp_tree / f.removeprefix("data/")).is_file(), f
     assert {s: _sha(work / s / "warped_paper.tif") for s in ("a", "b", "dup")} == old_paper
     changes = json.loads((tmp_tree / "out" / "1921" / "changes.wgs84.geojson").read_text())["features"]
@@ -150,7 +149,7 @@ def test_publish_writes_extra_stitched_layers_without_mixing_sheets(tmp_path, mo
     assert listed["1972.pmtiles"] == ["warp/1972/z1/warped.tif"]
     assert listed["1972-height.pmtiles"] == ["warp/1972/h1/warped.tif"]
     assert listed["1972-su.pmtiles"] == ["warp/1972/su1/warped.tif"]
-    for f in build.stage_outs(build.publish_tiles_stage("1972", {"1972": "edition-1972"})):
+    for f in build.stage_outs(build.publish_tiles_stage("1972")):
         assert (data / f.removeprefix("data/")).is_file(), f
 
     listed.clear()

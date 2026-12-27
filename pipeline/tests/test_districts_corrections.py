@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from sfzmaps import config
-from sfzmaps.districts import assemble, check, corrections as corr
+from sfzmaps.districts import assemble, corrections as corr
 
 BODY = """Corrections suggested on sfzoning.com: what the old map prints for these lots.
 
@@ -64,7 +64,7 @@ def test_apply_writes_overrides_with_a_note_the_lot_card_shows(tmp_path, monkeyp
 def test_apply_adds_a_review_case_per_code_change(tmp_path, monkeypatch):
     cases = tmp_path / "district_cases.csv"
     cases.write_text("id,series,x0,y0,x1,y1,wrong,right,kind,note\nold,1980,0,0,1,1,R-1,R-2,seam,\n")
-    monkeypatch.setattr(check, "CASES_CSV", cases)
+    monkeypatch.setattr(corr, "CASES_CSV", cases)
     cent = pd.DataFrame({"blklot": ["a", "b", "c"], "x": [100.0, 200.0, 900.0], "y": [100.0, 150.0, 900.0]})
     rows = [{"series": "1980", "blklot": "a", "shown": "RH-1", "proposed": "P", "note": ""},
             {"series": "1980", "blklot": "b", "shown": "RH-1", "proposed": "P", "note": ""},

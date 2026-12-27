@@ -43,7 +43,7 @@ class DriveHTMLError(ValueError):
     not shared publicly) instead of the file."""
 
 
-_HTML_PREFIXES = (b"<!doctype", b"<html")
+_HTML_PREFIXES = (b"<!doctype html", b"<html")
 
 
 def _is_html_bytes(head: bytes) -> bool:
