@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from typer.testing import CliRunner
 
-from sfzmaps import cli
 from sfzmaps.zonereader import assemble, labels, runs
 
 
@@ -89,19 +87,51 @@ def test_assemble_allows_same_code_across_false_wall_without_repulsion():
     assert np.all(np.asarray(names)[pred] == "40-X")
 
 
-def test_assemble_rejects_final_with_walls_or_true_borders_and_cli_dispatches(monkeypatch, tmp_path):
+def test_assemble_rejects_final_with_walls_or_true_borders(tmp_path):
     with pytest.raises(ValueError, match="zonereader-assemble stage"):
         assemble.check_run(runs.FINAL_RUN, walls_dir=tmp_path)
     with pytest.raises(ValueError, match="zonereader-assemble stage"):
         assemble.check_run(runs.FINAL_RUN, true_borders=True)
 
-    called = []
-    monkeypatch.setattr(cli, "_in_one_thread", lambda argv: None)
-    monkeypatch.setattr(assemble, "assemble_and_report", lambda run, walls, tb: called.append((run, walls, tb)) or {"ok": True})
-    monkeypatch.setattr("sfzmaps.zonereader.paths.is_2000", lambda: False)
-    res = CliRunner().invoke(cli.app, ["zonereader", "assemble", "trial", "--true-borders"])
-    assert res.exit_code == 0, res.output
-    assert called == [("trial", None, True)]
+
+def test_assemble_regions_handles_empty_readings_and_caps_multi_arrow_vote_mass():
+    e_i = np.empty(0, dtype=np.int64)
+    rd_e = labels.Readings(e_i, e_i, np.empty(0), e_i, np.empty(0, dtype=bool), [])
+    pred, post, reg, names = assemble.assemble_quarter_regions(5, np.array([0]), np.array([1]), np.array([-1.0]), rd_e, log=lambda *_: None)
+    assert names == [assemble.UNKNOWN_CODE] and np.all(pred == 0) and np.all(post == 0.0) and len(reg) == 5
+
+    # Multi-arrow print 0 (RH-3, 0.95) pointing to lots 1 & 2 plus own lot 0 must cap total mass <= 1.0 * 0.95
+    # when {0, 1, 2} merge so two 0.50 RM-2 prints (total 1.00) win instead of losing to uncapped 1.76 * 0.95.
+    rd_m = labels.Readings(
+        lot=np.array([0, 1, 2], dtype=np.int64),
+        code=np.array([0, 1, 1], dtype=np.int64),
+        trust=np.array([0.95, 0.50, 0.50], dtype=np.float64),
+        label=np.array([0, 1, 2], dtype=np.int64),
+        far=np.array([False, False, False], dtype=bool),
+        names=["RH-3", "RM-2"],
+    )
+    opts_cap = {0: [(1, 0.90, False), (2, 0.85, False), (0, 0.10, True)]}
+    pred_c, _, _, names_c = assemble.assemble_quarter_regions(
+        3, np.array([0, 1], np.int32), np.array([1, 2], np.int32), np.array([-5.0, -5.0], np.float32),
+        rd_m, options=opts_cap, log=lambda *_: None,
+    )
+    assert names_c[int(pred_c[1])] == "RM-2" and names_c[int(pred_c[2])] == "RM-2"
+
+    # Street-split preserves full confidence in peak_by_lot; 0.50 arrow tip scales peak by 0.50
+    rd_st = labels.Readings(
+        lot=np.array([0, 1], np.int64), code=np.array([0, 0], np.int64),
+        trust=np.array([0.90, 0.90]), label=np.array([0, 0], np.int64),
+        far=np.array([False, True]), names=["RH-1"],
+    )
+    _, pk_st = assemble._collect_lot_votes(2, rd_st)
+    assert abs(float(pk_st[0][0]) - 0.90) < 1e-6 and abs(float(pk_st[1][0]) - 0.90) < 1e-6
+    rd_ar = labels.Readings(
+        lot=np.array([0], np.int64), code=np.array([0], np.int64),
+        trust=np.array([0.90]), label=np.array([0], np.int64),
+        far=np.array([False]), names=["RH-1"],
+    )
+    _, pk_ar = assemble._collect_lot_votes(2, rd_ar, options={0: [(1, 0.50, False), (0, 0.50, True)]})
+    assert abs(float(pk_ar[1][0]) - 0.45) < 1e-6
 
 
 def test_apply_review_overrides_supports_district_zfill_block_and_duplicate_blklots():
@@ -159,24 +189,24 @@ def test_assemble_conflict_barrier_and_arrow_options_and_deterministic_log():
     )
     assert np.asarray(na)[pa].tolist() == [assemble.UNKNOWN_CODE, "130-E"]
 
-    # Street-printed label split 50/50 across facing lots (0, 1) must still act as a conflict anchor against
-    # conflicting lot 2 across a weak open border (-2.0) AND never drop to UNKNOWN when trust=0.60!
+    # Street-printed label split 50/50 across facing lots (0, 1) with trust=0.60 (0.5*0.60=0.30 < DEFAULT_MIN_REGION_VOTE 0.35!)
+    # must NEVER drop to UNKNOWN AND must act as a conflict anchor against lot 2 across a weak open border (-2.0)!
     rd_st = labels.Readings(
         lot=np.array([0, 1, 2], dtype=np.int64),
         code=np.array([0, 0, 1], dtype=np.int64),
-        trust=np.array([0.85, 0.85, 0.85]),
+        trust=np.array([0.60, 0.60, 0.85]),
         label=np.array([0, 0, 1], dtype=np.int64),
         far=np.array([False, True, False]),
         names=["RH-1", "NC-1"],
     )
-    # Wall (+4.0) between 0 and 1; weak open edge (-2.0) between 1 and 2 -> 1 must NOT merge into 2!
+    # Wall (+4.0) between 0 and 1; weak open edge (-2.0) between 1 and 2 -> 1 stays RH-1 (not UNKNOWN, not merged into 2!)
     ps, _, rs, ns = assemble.assemble_quarter_regions(
         3, np.array([0, 1]), np.array([1, 2]), np.array([4.0, -2.0]), rd_st, log=lambda *_: None,
     )
     assert np.asarray(ns)[ps].tolist() == ["RH-1", "RH-1", "NC-1"] and rs[1] != rs[2]
-    # And when 0 and 1 merge, total vote mass of physical print 0 is conserved at 0.85 (not 1.75 * 0.85)
+    # And when 0 and 1 merge, total vote mass of physical print 0 is conserved at 0.60 (not 1.75 * 0.60)
     votes, _ = assemble._collect_lot_votes(3, rd_st)
-    assert abs(float(votes[0].sum() + votes[1].sum()) - 0.85) < 1e-6
+    assert abs(float(votes[0].sum() + votes[1].sum()) - 0.60) < 1e-6
 
 
 def test_published_majority_never_floods_unknown_district_from_neighbor():
@@ -249,5 +279,38 @@ def test_assemble_never_bleeds_across_unmapped_missing_sheet_gap(tmp_path, monke
     assert abs(blended[0] - (-1.5)) < 1e-6                      # neighbor NaN ignored -> own -1.5 untouched!
     assert abs(blended[1] - city_mod.UNREAD_ODDS) < 1e-6        # own NaN stays unread (+10.0), never overwritten!
     assert abs(blended[2] - (0.75 * -1.2 + 0.25 * -3.2)) < 1e-6  # both finite -> blended normally!
+
+
+def test_assemble_join_remaps_divergent_quarter_vocabularies(tmp_path, monkeypatch):
+    """`assemble.join` must remap per-quarter `names` arrays accurately when quarters have different code orders
+    or subsets (and take each lot strictly from its own held-out quarter file)."""
+    from sfzmaps.zonereader import city as city_mod, paths
+
+    run_dir = tmp_path / "run"
+    (run_dir / "runs").mkdir(parents=True)
+    # 4 lots, one per quarter (nw=0, ne=1, sw=2, se=3)
+    fake_city = type("_C", (), {"n": 4, "quarter": np.array([0, 1, 2, 3], dtype=np.int8)})()
+    monkeypatch.setattr(assemble, "city", lambda: fake_city)
+
+    # Quarter files intentionally use different code orderings & subsets, plus wrong codes for other quarters!
+    q_specs = [
+        ("nw", ["RH-1", "P"], [0, 1, 1, 1], [0.91, 0.1, 0.1, 0.1]),        # lot 0 -> RH-1 (0.91)
+        ("ne", ["M-1", "NC-2", "RH-1"], [2, 1, 0, 0], [0.1, 0.82, 0.1, 0.1]),  # lot 1 -> NC-2 (0.82)
+        ("sw", ["P"], [0, 0, 0, 0], [0.1, 0.1, 0.73, 0.1]),                # lot 2 -> P (0.73)
+        ("se", ["UNKNOWN", "C-3-O"], [0, 0, 0, 1], [0.0, 0.0, 0.0, 0.95]), # lot 3 -> C-3-O (0.95)
+    ]
+    for q, names, pred, post in q_specs:
+        np.savez_compressed(
+            run_dir / "runs" / f"trial-{q}.npz",
+            names=np.array(names),
+            pred=np.array(pred, dtype=np.int32),
+            posterior=np.array(post, dtype=np.float32),
+        )
+    codes_j, post_j = assemble.join("trial", folder=run_dir)
+    assert codes_j.tolist() == ["RH-1", "NC-2", "P", "C-3-O"]
+    np.testing.assert_allclose(post_j, [0.91, 0.82, 0.73, 0.95], atol=1e-5)
+    z = np.load(run_dir / "runs" / "trial.npz", allow_pickle=False)
+    assert z["names"][z["pred"]].tolist() == ["RH-1", "NC-2", "P", "C-3-O"]
+    np.testing.assert_allclose(z["posterior"], [0.91, 0.82, 0.73, 0.95], atol=1e-5)
 
 

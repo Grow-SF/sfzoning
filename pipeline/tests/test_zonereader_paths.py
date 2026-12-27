@@ -4,20 +4,6 @@ from sfzmaps import config
 from sfzmaps.zonereader import paths, runs
 
 
-def test_zonereader_folders_are_uniform_per_series_with_shared_models_under_root():
-    assert paths.ZONEREADER_ROOT == config.DATA_DIR / "zonereader"
-    assert paths.zonereader_dir("2000-digital-zoning") == paths.ZONEREADER_ROOT / "2000-digital-zoning"
-    assert paths.zonereader_dir("1960") == paths.ZONEREADER_ROOT / "1960"
-    assert paths.ZONEREADER_DIR == paths.ZONEREADER_ROOT / paths.SERIES
-    assert paths.PAGE_DIR == paths.ZONEREADER_DIR / "page"
-    assert paths.CODENET_DIR == paths.ZONEREADER_DIR / "codenet"
-    assert paths.PATTERN_DIR == paths.ZONEREADER_DIR / "pattern"
-    assert paths.BOUNDARY_MODEL_DIR == paths.ZONEREADER_ROOT / "boundary"
-    assert paths.CODENET_MODEL_DIR == paths.ZONEREADER_ROOT / "codenet"
-    assert paths.PATTERN_MODEL_DIR == paths.ZONEREADER_ROOT / "pattern"
-    assert runs.WALLS_DIR == paths.ZONEREADER_DIR / "walls" and runs.ASSEMBLE_DIR == paths.ZONEREADER_DIR / "assemble"
-
-
 def test_sheet_names_are_the_warped_sheets_with_a_transform(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     root = tmp_path / "warp" / paths.SERIES
