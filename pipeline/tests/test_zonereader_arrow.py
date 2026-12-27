@@ -274,9 +274,9 @@ def test_arrow_benchmark_lookup_and_metrics_single_and_multi_arrow(tmp_path, mon
 
     # 2. `benchmark_human_arrows`: filters by keep_print_mask, separates codes_only vs not_a_code, strips whitespace
     ser = "2000-digital-zoning"
-    monkeypatch.setattr(paths, "ZONEREADER_DIR", tmp_path)
-    pdir = tmp_path / ser / "prints"
-    ldir = tmp_path / ser / "codenet"
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path)
+    pdir = paths.zonereader_dir(ser) / "prints"
+    ldir = paths.zonereader_dir(ser) / "codenet"
     pdir.mkdir(parents=True); ldir.mkdir(parents=True)
     pd.DataFrame({
         "sheet": ["sh1"] * 5,
@@ -290,7 +290,6 @@ def test_arrow_benchmark_lookup_and_metrics_single_and_multi_arrow(tmp_path, mon
         p_leader=np.array([0.90, 0.00, 0.80, 0.10, 0.20], dtype=np.float32),
         arrow_ft=np.array([[100.0, 0.0], [0.0, 0.0], [50.0, 50.0], [0.0, 0.0], [90.0, 10.0]], dtype=np.float32),
     )
-    monkeypatch.setattr(labels, "assemble_source", lambda s: type("S", (), {"prints_file": pdir / "prints.parquet", "labels_dir": ldir})())
     bcsv = tmp_path / "arrow_benchmark.csv"
     with bcsv.open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=["id", "series", "sheet", "wx", "wy", "code", "stratum", "status", "dx_ft", "dy_ft"])
@@ -309,9 +308,10 @@ def test_arrow_benchmark_lookup_and_metrics_single_and_multi_arrow(tmp_path, mon
     assert len(rep["worst_fns"]) == 1 and rep["worst_fns"][0]["id"] == "a4"
 
     # 3. Multi-arrow one-to-one recall, symmetric extra_tip_fps, single-tip primary error purity, & multi-tip parcel_hit
-    pdir2 = tmp_path / "ser_sym" / "prints"
-    ldir2 = tmp_path / "ser_sym" / "codenet"
-    lotdir2 = tmp_path / "ser_sym" / "lots"
+    ser2 = "1996-2000-zoning"
+    pdir2 = paths.zonereader_dir(ser2) / "prints"
+    ldir2 = paths.zonereader_dir(ser2) / "codenet"
+    lotdir2 = paths.zonereader_dir(ser2) / "lots"
     pdir2.mkdir(parents=True); ldir2.mkdir(parents=True); lotdir2.mkdir(parents=True)
     g_xy0, g_xy1, g_xy2 = grid.to_map(np.array([[10.5, 10.5], [20.5, 10.5], [10.5, 20.5]]))
     grown2 = np.full((32, 32), -1, dtype=np.int32)
@@ -337,18 +337,15 @@ def test_arrow_benchmark_lookup_and_metrics_single_and_multi_arrow(tmp_path, mon
             [0.92, 0.80, 0.01], [0.85, 0.80, 0.01], [0.10, 0.01, 0.01], [0.90, 0.01, 0.01], [0.90, 0.65, 0.01],
         ], dtype=np.float32),
     )
-    src2 = type("S", (), {"prints_file": pdir2 / "prints.parquet", "labels_dir": ldir2})()
     bcsv2 = tmp_path / "arrow_bench_sym.csv"
     with bcsv2.open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=["id", "series", "sheet", "wx", "wy", "code", "stratum", "status", "dx_ft", "dy_ft", "extra_tips"])
         w.writeheader()
-        w.writerow({"id": "s1", "series": ser, "sheet": "sh1", "wx": float(g_xy0[0]), "wy": float(g_xy0[1]), "code": "RH-3", "stratum": "exhaustive_sheet", "status": "leader", "dx_ft": dx1, "dy_ft": dy1, "extra_tips": f"{dx2:.2f},{dy2:.2f};nan,inf"})
-        w.writerow({"id": "s2", "series": ser, "sheet": "sh2", "wx": float(g_xy0[0]), "wy": float(g_xy0[1]), "code": "RH-2", "stratum": "exhaustive_sheet", "status": "leader", "dx_ft": dx1, "dy_ft": dy1, "extra_tips": f"{dx2:.2f},{dy2:.2f}"})
-        w.writerow({"id": "s3", "series": ser, "sheet": "sh3", "wx": float(g_xy0[0]), "wy": float(g_xy0[1]), "code": "RH-1", "stratum": "exhaustive_sheet", "status": "none", "dx_ft": "", "dy_ft": "", "extra_tips": ""})
-        w.writerow({"id": "s4", "series": ser, "sheet": "sh4", "wx": float(g_xy0[0]), "wy": float(g_xy0[1]), "code": "RM-2", "stratum": "all", "status": "leader", "dx_ft": -35.0, "dy_ft": 0.0, "extra_tips": "35.0,0.0"})
-        w.writerow({"id": "s5", "series": ser, "sheet": "sh5", "wx": float(g_xy0[0]), "wy": float(g_xy0[1]), "code": "NC-1", "stratum": "single", "status": "leader", "dx_ft": 0.0, "dy_ft": 0.0, "extra_tips": ""})
-    monkeypatch.setattr(labels, "assemble_source", lambda s: src2)
-    monkeypatch.setattr(paths, "zonereader_dir", lambda s: tmp_path / "ser_sym")
+        w.writerow({"id": "s1", "series": ser2, "sheet": "sh1", "wx": float(g_xy0[0]), "wy": float(g_xy0[1]), "code": "RH-3", "stratum": "exhaustive_sheet", "status": "leader", "dx_ft": dx1, "dy_ft": dy1, "extra_tips": f"{dx2:.2f},{dy2:.2f};nan,inf"})
+        w.writerow({"id": "s2", "series": ser2, "sheet": "sh2", "wx": float(g_xy0[0]), "wy": float(g_xy0[1]), "code": "RH-2", "stratum": "exhaustive_sheet", "status": "leader", "dx_ft": dx1, "dy_ft": dy1, "extra_tips": f"{dx2:.2f},{dy2:.2f}"})
+        w.writerow({"id": "s3", "series": ser2, "sheet": "sh3", "wx": float(g_xy0[0]), "wy": float(g_xy0[1]), "code": "RH-1", "stratum": "exhaustive_sheet", "status": "none", "dx_ft": "", "dy_ft": "", "extra_tips": ""})
+        w.writerow({"id": "s4", "series": ser2, "sheet": "sh4", "wx": float(g_xy0[0]), "wy": float(g_xy0[1]), "code": "RM-2", "stratum": "all", "status": "leader", "dx_ft": -35.0, "dy_ft": 0.0, "extra_tips": "35.0,0.0"})
+        w.writerow({"id": "s5", "series": ser2, "sheet": "sh5", "wx": float(g_xy0[0]), "wy": float(g_xy0[1]), "code": "NC-1", "stratum": "single", "status": "leader", "dx_ft": 0.0, "dy_ft": 0.0, "extra_tips": ""})
     rep2 = arrow_benchmark.benchmark_human_arrows(csv_path=bcsv2)
     assert rep2["multi_arrow"] == {
         "items": 3, "gt_tips": 6, "matched_tips_50ft": 3, "tip_recall": 0.5,

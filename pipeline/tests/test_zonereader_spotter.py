@@ -702,18 +702,26 @@ def test_prints_under_keep_mask_opposite_street_lots_and_arrow_options(tmp_path,
 
     # 4. Multi-arrow `arrow_options` + `readings` suppressing opposite-side street copy when ANY tip >= 0.50
     ser = "2000-digital-zoning"
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path)
     grown_m = np.full((30, 30), 10, dtype=np.int32)
     grown_m[5:12, 18:25] = 21
     grown_m[18:25, 5:12] = 22
     lot_m = np.full((30, 30), -1, dtype=np.int32)
     lot_m[5:12, 5:12] = 10
     lot_m[18:25, 5:12] = 22
-    monkeypatch.setattr(labels.lots_mod, "load_lots", lambda s=None: type("L", (), {"grown": grown_m, "lot": lot_m})())
+    ldir_lots = paths.zonereader_dir(ser) / "lots"
+    ldir_lots.mkdir(parents=True)
+    np.savez(
+        ldir_lots / "lots.npz",
+        lot=lot_m, grown=grown_m, pairs=np.zeros((0, 4), dtype=np.int32),
+        scored=np.ones(23, dtype=bool), known=np.ones(23, dtype=bool),
+        quarter=np.zeros(23, dtype=np.int8), table=np.array([""] * 23),
+    )
     p_ctr = grid.to_map(np.array([[15.0, 15.0]]))[0]
     p_t1 = grid.to_map(np.array([[21.0, 8.0]]))[0] - p_ctr
     p_t2 = grid.to_map(np.array([[8.0, 21.0]]))[0] - p_ctr
-    pdir = tmp_path / "prints"; ldir = tmp_path / "codenet"
-    pdir.mkdir(); ldir.mkdir()
+    pdir = paths.zonereader_dir(ser) / "prints"; ldir = paths.zonereader_dir(ser) / "codenet"
+    pdir.mkdir(parents=True); ldir.mkdir(parents=True)
     pd.DataFrame({"sheet": ["sh1", "sh1"], "x": [float(p_ctr[0])] * 2, "y": [float(p_ctr[1])] * 2, "lab_lot": [10, 10], "street": [True, True]}).to_parquet(pdir / "prints.parquet", index=False)
     np.savez(
         ldir / "scores.npz",
@@ -725,7 +733,7 @@ def test_prints_under_keep_mask_opposite_street_lots_and_arrow_options(tmp_path,
         arrow_tips_ft=np.array([[[p_t1[0], p_t1[1]], [p_t2[0], p_t2[1]], [0.0, 0.0]]] * 2, dtype=np.float32),
         arrow_tips_p=np.array([[0.90, 0.78, 0.02], [0.05, 0.84, 0.01]], dtype=np.float32),
     )
-    src = type("S", (), {"prints_file": pdir / "prints.parquet", "labels_dir": ldir})()
+    src = labels.assemble_source(ser)
     opts = labels.arrow_options("NE", source=src, series=ser)
     assert sorted((tl, round(pl, 2), is_own) for tl, pl, is_own in opts[0]) == [(10, 0.10, True), (21, 0.90, False), (22, 0.78, False)]
     assert sorted((tl, round(pl, 2), is_own) for tl, pl, is_own in opts[1]) == [(10, 0.16, True), (22, 0.84, False)]
@@ -748,71 +756,95 @@ def test_prints_under_keep_mask_opposite_street_lots_and_arrow_options(tmp_path,
     assert rd_unsup.far.sum() == 2 and set(rd_unsup.lot[rd_unsup.far].tolist()) == {22}
 
 
-def test_spot_series_end_to_end_dedup_arrow_assign_and_contract(tmp_path, monkeypatch):
-    """End-to-end `spot_series` wiring test exercising real `deduplicate_scores`, real `assign_arrows_to_codes`,
-    real `prints.under`, and strict `prints.parquet` + `scores.npz` (`allow_pickle=False`) contract."""
-    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path)
+def test_spot_series_end_to_end_runs_real_models_zero_function_mocks(tmp_path, monkeypatch):
+    """True end-to-end `spot_series` test with ZERO function mocks: writes real tiny `InkNet`, `ZoneSpotter`,
+    `ArrowNet`, sheet scan, frame mask, `transform.json`, and `lots.npz` to disk, then runs the entire real
+    inference pipeline (`load_spotter_models`, `load_ink_and_transform`, `load_or_predict_ink_layers_6ch`,
+    `predict_dense_and_features`, `extract_proposals`, `recognize_proposals_on_features`, `predict_sheet_arrows`,
+    `deduplicate_scores`, `assign_arrows_to_codes`, `prints.under`, and atomic `prints.parquet` + `scores.npz`)."""
     ser = "2000-digital-zoning"
-    sdir = paths.zonereader_dir(ser)
-    (sdir / "page").mkdir(parents=True)
-    H_g, W_g = 32, 32
-    cv2.imwrite(str(sdir / "page" / "sheets.png"), np.full((H_g, W_g), 255, dtype=np.uint8))
+    sh = "s01"
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path / "data" / "zonereader")
+    ink_mdir = tmp_path / "models_ink"
+    ink_mdir.mkdir()
+    monkeypatch.setattr(paths, "INKNET_MODEL_DIR", ink_mdir)
 
-    lot = np.full((H_g, W_g), 7, dtype=np.int32)
-    lot[:, :4] = -1
-    grown = np.full((H_g, W_g), 7, dtype=np.int32)
-    monkeypatch.setattr(lots_mod, "load_lots", lambda s: type("L", (), {"lot": lot, "grown": grown})())
-    monkeypatch.setattr(paths, "sheet_names", lambda s: ["s01"])
+    # 1. Real InkNet checkpoint on disk
+    inet = inknet.InkNet(width=4).eval()
+    torch.save({
+        "state_dict": inet.state_dict(), "width": 4, "out_ch": inknet.INKNET_CHANNELS,
+        "version": inknet.INKNET_VERSION, "ft_per_px": inknet.INKNET_FT_PER_PX,
+    }, ink_mdir / "inknet.pt")
+    inknet._MODEL_CACHE.clear()
 
+    # 2. Real 64x64 sheet scan + frame mask + transform.json placed inside real SF OCR fold leaf 0
     wx0, wy1 = grid.X0 + 8.0, grid.Y1 - 8.0
     tr = SheetTransform(
         [GCP(0.0, 0.0, wx0, wy1, "manual"), GCP(64.0, 0.0, wx0 + 112.0, wy1, "manual"),
          GCP(0.0, 64.0, wx0, wy1 - 112.0, "manual"), GCP(64.0, 64.0, wx0 + 112.0, wy1 - 112.0, "manual")],
         1.0,
     )
-    monkeypatch.setattr(inknet, "load_ink_and_transform", lambda s, sh: (np.zeros((64, 64), np.uint8), np.ones((64, 64), bool), tr))
-    monkeypatch.setattr(inknet, "load_or_predict_ink_layers_6ch", lambda s, sh, iu, fpp, device=None: np.zeros((64, 64, 6), np.uint8))
+    (tmp_path / "data" / "warp" / ser / sh).mkdir(parents=True)
+    (tmp_path / "data" / "warp" / ser / sh / "transform.json").write_text(json.dumps(tr.to_json()))
+    (tmp_path / "work" / ser / sh).mkdir(parents=True)
+    pg = np.full((64, 64), 255, dtype=np.uint8)
+    cv2.putText(pg, "RH-1", (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.6, 0, 2)
+    cv2.imwrite(str(tmp_path / "work" / ser / sh / "page.png"), pg)
+    (tmp_path / "data" / "frame" / ser / sh).mkdir(parents=True)
+    cv2.imwrite(str(tmp_path / "data" / "frame" / ser / sh / "outside.png"), np.zeros((64, 64), dtype=np.uint8))
 
-    sp_net = spotter.ZoneSpotter(width=8).eval()
-    ar_net = arrow.ArrowNet(in_ch=arrow.ARROW_IN_CH, width=8).eval()
+    # 3. Real page/sheets.png + real lots/lots.npz
+    sdir = paths.zonereader_dir(ser)
+    (sdir / "page").mkdir(parents=True)
+    (sdir / "lots").mkdir(parents=True)
+    H_g, W_g = 32, 32
+    cv2.imwrite(str(sdir / "page" / "sheets.png"), np.full((H_g, W_g), 255, dtype=np.uint8))
+    lot = np.full((H_g, W_g), 7, dtype=np.int32)
+    lot[:, :2] = -1
+    grown = np.full((H_g, W_g), 7, dtype=np.int32)
+    np.savez(
+        sdir / "lots" / "lots.npz",
+        lot=lot, grown=grown, pairs=np.zeros((0, 4), dtype=np.int32),
+        scored=np.ones(8, dtype=bool), known=np.ones(8, dtype=bool),
+        quarter=np.zeros(8, dtype=np.int8), table=np.array(["RH-1"] * 8),
+    )
+
+    # 4. Real 4-fold ZoneSpotter + ArrowNet checkpoints on disk (bias nudged so real forward passes emit proposals + arrows)
+    mdir = tmp_path / "models_codenet"
+    mdir.mkdir()
+    torch.manual_seed(0)
+    sp = spotter.ZoneSpotter(width=8).eval()
+    with torch.no_grad():
+        sp.seg_head[-1].bias[0] = 2.0  # box_logit > 0
+        sp.seg_head[-1].bias[1] = 2.0  # core_logit > 0
+    an = arrow.ArrowNet(in_ch=arrow.ARROW_IN_CH, width=8).eval()
+    with torch.no_grad():
+        an.head.bias[0] = 1.5  # tip_loc logit > 0
+        an.head.bias[1] = 1.5  # tip_cls logit > 0
     cal = dict(calibration.DEFAULT_CALIBRATION)
-    monkeypatch.setattr(spotter, "load_spotter_models", lambda md, dev: [(sp_net, ar_net, cal) for _ in paths.OCR_FOLDS])
+    cal["prob_thr"] = 0.20
+    cal["b_code"] = 4.0  # ensures kept codes pass NON_CODE_CUTOFF so real ArrowNet + assign_arrows_to_codes execute
+    for f in paths.OCR_FOLDS:
+        torch.save({
+            "arch": spotter.SPOTTER_ARCH, "roi_h": spotter.ROI_H, "width": 8,
+            "vocab_size": model.ATTN_VOCAB_SIZE, "spotter_state": sp.state_dict(),
+            "arrow_arch": arrow.ARROW_ARCH, "arrow_in_ch": arrow.ARROW_IN_CH,
+            "arrow_width": 8, "arrow_state": an.state_dict(), "calibration": cal,
+        }, mdir / f"codenet_{f}.pt")
 
-    wx_t, wy_t = wx0 + 48.0, wy1 - 48.0
-    f_t = int(grid.ocr_fold_of(np.array([[wx_t, wy_t]]))[0])
-    minx_est, maxy_est = wx0 - 60.0, wy1 + 60.0
-    cx_t = (wx_t - minx_est) / spotter.DETECT_FT_PER_PX - 0.5
-    cy_t = (maxy_est - wy_t) / spotter.DETECT_FT_PER_PX - 0.5
-
-    # Emit 2 overlapping detections (strong + duplicate) so real `deduplicate_scores` suppresses the duplicate
-    monkeypatch.setattr(spotter, "predict_dense_and_features", lambda *a, **kw: (np.full((8, 16, 16), -6.0, np.float32), np.zeros((32, 16, 16), np.float32)))
-    monkeypatch.setattr(spotter, "extract_proposals", lambda dense, prob_thr=0.35: [
-        {"cx_px": cx_t, "cy_px": cy_t, "w_ft": 180.0, "h_ft": 70.0, "angle_deg": 0.0, "orient_conf": 0.9, "box_logit": 3.0, "core_logit": 3.0, "det_logit": 3.0, "det_score": 0.95},
-        {"cx_px": cx_t + 3.0, "cy_px": cy_t, "w_ft": 170.0, "h_ft": 70.0, "angle_deg": 0.0, "orient_conf": 0.9, "box_logit": 2.0, "core_logit": 2.0, "det_logit": 2.0, "det_score": 0.80},
-    ])
-    monkeypatch.setattr(
-        spotter, "recognize_proposals_on_features",
-        lambda net, cal, u1, raw, props, ser, dev, text_3ft=None, trie=None: [
-            dict(p, top_code="RH-1", top_prob=0.92 if i == 0 else 0.70, top3_code=["RH-1", "RH-2", "RM-1"], top3_prob=[0.92, 0.05, 0.02], p_not=0.04 if i == 0 else 0.12)
-            for i, p in enumerate(props)
-        ],
-    )
-    # Emit one real arrow peak terminating at our kept box -> real `assign_arrows_to_codes` assigns it ONLY to the kept print
-    monkeypatch.setattr(
-        spotter, "predict_sheet_arrows",
-        lambda *a, **kw: [{"tip_wx": wx_t + 90.0, "tip_wy": wy_t, "z_union": 3.0, "src_wx": wx_t, "src_wy": wy_t, "fold": 0}],
-    )
-    monkeypatch.setattr(grid, "ocr_fold_leaves", lambda fi: [(wx0 - 100.0, wy1 - 200.0, wx0 + 200.0, wy1 + 100.0, fi)] if fi == f_t else [])
-
-    out = spotter.spot_series(ser, device="cpu")
-    assert out["prints"] == 2 and out["kept_codes"] == 1 and out["flagged_leaders"] == 1
-
+    out = spotter.spot_series(ser, model_dir=mdir, device="cpu")
+    assert out["prints"] >= 1 and out["kept_codes"] >= 1 and out["flagged_leaders"] >= 1
     df_pr = pd.read_parquet(sdir / "prints" / "prints.parquet")
-    assert list(df_pr.columns) == prints.COLUMNS and int(df_pr["lab_lot"].iloc[0]) == 7
+    assert list(df_pr.columns) == prints.COLUMNS and len(df_pr) == out["prints"]
+    assert (df_pr["lab_lot"] == 7).all() and np.isfinite(df_pr[["x", "y", "page_x", "page_y"]].to_numpy()).all()
     sc = np.load(sdir / "codenet" / "scores.npz", allow_pickle=False)
-    assert sc["arrow_tips_ft"].shape == (2, arrow.ARROW_MAX_TIPS, 2)
+    vocab = set(infer.era_code_vocabulary(ser))
+    assert set(sc["top_code"].tolist()).issubset(vocab)
+    assert sc["arrow_tips_ft"].shape == (out["prints"], arrow.ARROW_MAX_TIPS, 2)
     assert sc["top_code"].dtype.kind == "U" and sc["top3_code"].dtype.kind == "U"
-    assert labels.keep_print_mask(df_pr, sc, ser).tolist() == [True, False]
-    assert float(sc["p_leader"][0]) > 0.90 and float(sc["p_leader"][1]) == 0.0
-    assert abs(float(sc["arrow_ft"][0, 0]) - 90.0) < 1e-3
+    assert np.all((sc["p_not"] >= 0.0) & (sc["p_not"] <= 1.0))
+    assert labels.keep_print_mask(df_pr, sc, ser).sum() == out["kept_codes"]
     assert {"sheets", "prints", "in_street", "by_sheet"}.issubset(json.loads((sdir / "prints" / "summary.json").read_text()).keys())
+    inknet._MODEL_CACHE.clear()

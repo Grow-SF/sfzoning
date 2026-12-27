@@ -229,11 +229,22 @@ def test_assemble_never_bleeds_across_unmapped_missing_sheet_gap(tmp_path, monke
     from sfzmaps.zonereader import city as city_mod, lots as lots_mod, paths, runs
 
     # 1. Verify `_load_lot_mapped` loads `page/sheets.png` + `lots.load_lots()` cleanly and handles missing/mismatch
-    page_dir = tmp_path / "page"
-    page_dir.mkdir()
+    ser = "1996-2000-zoning"
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path)
+    monkeypatch.setattr(paths, "SERIES", ser)
+    page_dir = paths.zonereader_dir(ser) / "page"
+    lots_dir = paths.zonereader_dir(ser) / "lots"
+    page_dir.mkdir(parents=True)
+    lots_dir.mkdir(parents=True)
     monkeypatch.setattr(paths, "PAGE_DIR", page_dir)
+    monkeypatch.setattr(paths, "LOTS_DIR", lots_dir)
     lot_ras = np.array([[0, 0, 1, 1], [0, 0, 1, 1], [3, 3, 2, 2], [3, 3, 2, 2]], dtype=np.int32)
-    monkeypatch.setattr(lots_mod, "load_lots", lambda series=None: type("_L", (), {"lot": lot_ras})())
+    np.savez(
+        lots_dir / "lots.npz",
+        lot=lot_ras, grown=lot_ras, pairs=lots_mod.neighbour_pairs(lot_ras, lot_ras),
+        scored=np.ones(4, dtype=bool), known=np.ones(4, dtype=bool),
+        quarter=np.zeros(4, dtype=np.int8), table=np.array([""] * 4),
+    )
     assert assemble._load_lot_mapped(4) is None  # missing sheets.png -> None (with warning)
     cv2.imwrite(str(page_dir / "sheets.png"), np.ones((2, 2), dtype=np.uint8))
     assert assemble._load_lot_mapped(4) is None  # shape mismatch -> None (with warning)
@@ -266,15 +277,13 @@ def test_assemble_never_bleeds_across_unmapped_missing_sheet_gap(tmp_path, monke
     assert post[1] == 0.0 and post[2] == 0.0 and reg_id[0] != reg_id[3]
 
     # 4. `_blended_wall_odds` must ignore `NaN` unmapped pairs from adjacent eras and fill own `NaN` with `UNREAD_ODDS`
-    w_self = tmp_path / "self_walls"
-    w_nbr = tmp_path / "nbr" / "walls"
-    w_self.mkdir()
+    w_self = paths.zonereader_dir(ser) / "walls"
+    w_nbr = paths.zonereader_dir("2000-digital-zoning") / "walls"
+    w_self.mkdir(parents=True)
     w_nbr.mkdir(parents=True)
     np.savez_compressed(w_self / "walls_nw.npz", lo_ab=np.array([-1.5, np.nan, -1.2], dtype=np.float32))
     np.savez_compressed(w_nbr / "walls_nw.npz", lo_ab=np.array([np.nan, -4.0, -3.2], dtype=np.float32))
     monkeypatch.setattr(runs, "WALLS_DIR", w_self)
-    monkeypatch.setattr(paths, "temporal_neighbours", lambda s: ["nbr"])
-    monkeypatch.setattr(paths, "zonereader_dir", lambda s: tmp_path / s)
     blended = assemble._blended_wall_odds("nw")
     assert abs(blended[0] - (-1.5)) < 1e-6                      # neighbor NaN ignored -> own -1.5 untouched!
     assert abs(blended[1] - city_mod.UNREAD_ODDS) < 1e-6        # own NaN stays unread (+10.0), never overwritten!

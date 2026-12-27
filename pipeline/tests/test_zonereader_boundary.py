@@ -109,29 +109,37 @@ def test_walls_build_marks_unmapped_pairs_nan_and_excludes_from_calibration(tmp_
     lr[16:24, :] = 2
     lr[24:32, :] = 3
     pairs = lots_mod.neighbour_pairs(lr, lr)
-    # Put lots 0, 1 in quarter 0 and lots 2, 3 in quarter 1
-    lots_syn = lots_mod.Lots(
-        lot=lr, grown=lr, a=pairs[:, 0], b=pairs[:, 1], touching=pairs[:, 2], street=pairs[:, 3],
-        scored=np.array([True, True, True, False]),
-        known=np.array([True, True, True, True]),
-        quarter=np.array([0, 0, 1, 1], dtype=np.int8),
-        codes=np.array(["RH-1", "RH-1", "NC-1", "RH-1"]),
-    )
+    # Write real lots.npz on disk (no `load_lots` mock!) for both 2000 and 1996 transfer series
+    for ser_i in (paths.SERIES_2000, "1996-2000-zoning"):
+        ldir = tmp_path / ser_i / "lots"
+        ldir.mkdir(parents=True)
+        np.savez(
+            ldir / "lots.npz",
+            lot=lr, grown=lr, pairs=pairs,
+            scored=np.array([True, True, True, False]),
+            known=np.array([True, True, True, True]),
+            quarter=np.array([0, 0, 1, 1], dtype=np.int8),
+            table=np.array(["RH-1", "RH-1", "NC-1", "RH-1"]),
+        )
     wg = np.zeros((32, 16), dtype=np.float32)
     wg[15:17, :] = 0.95  # wall between lot 1 (RH-1) and lot 2 (NC-1)
     mapped = np.zeros((32, 16), dtype=bool)
     mapped[:24, :] = True  # lot 3 (rows 24..31) is unmapped!
 
+    def _deterministic_wall_grid(series, q_name, model_dir, shape, *, device=None, maps_dir=None):
+        assert shape == (32, 16) and q_name in paths.QUARTERS
+        return wg, mapped
+
     monkeypatch.setattr(paths, "SERIES", paths.SERIES_2000)
     monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path)
+    monkeypatch.setattr(paths, "LOTS_DIR", tmp_path / paths.SERIES_2000 / "lots")
     monkeypatch.setattr(runs, "WALLS_DIR", tmp_path / paths.SERIES_2000 / "walls")
-    monkeypatch.setattr(lots_mod, "load_lots", lambda series=None: lots_syn)
-    monkeypatch.setattr(walls, "infer_wall_grid", lambda *a, **kw: (wg, mapped))
+    monkeypatch.setattr(walls, "infer_wall_grid", _deterministic_wall_grid)
 
     ev = walls.build_walls(device="cpu")
-    p_unmapped = int(np.flatnonzero((lots_syn.a == 2) & (lots_syn.b == 3))[0])
-    p_open = int(np.flatnonzero((lots_syn.a == 0) & (lots_syn.b == 1))[0])
-    p_wall = int(np.flatnonzero((lots_syn.a == 1) & (lots_syn.b == 2))[0])
+    p_unmapped = int(np.flatnonzero((pairs[:, 0] == 2) & (pairs[:, 1] == 3))[0])
+    p_open = int(np.flatnonzero((pairs[:, 0] == 0) & (pairs[:, 1] == 1))[0])
+    p_wall = int(np.flatnonzero((pairs[:, 0] == 1) & (pairs[:, 1] == 2))[0])
 
     # Every quarter must write NaN on unmapped pair (2, 3) and finite odds on mapped pairs
     for q in paths.QUARTERS:
@@ -148,6 +156,7 @@ def test_walls_build_marks_unmapped_pairs_nan_and_excludes_from_calibration(tmp_
 
     # Transfer mode (non-2000 series): applies 2000 weights, preserves NaN on unmapped pairs, rejects wrong feature count
     monkeypatch.setattr(paths, "SERIES", "1996-2000-zoning")
+    monkeypatch.setattr(paths, "LOTS_DIR", tmp_path / "1996-2000-zoning" / "lots")
     w_dir_96 = tmp_path / "1996-2000-zoning" / "walls"
     monkeypatch.setattr(runs, "WALLS_DIR", w_dir_96)
     ev_96 = walls.build_walls(device="cpu")
@@ -159,6 +168,61 @@ def test_walls_build_marks_unmapped_pairs_nan_and_excludes_from_calibration(tmp_
     import pytest
     with pytest.raises(ValueError, match="weights shape mismatch"):
         walls.build_walls(device="cpu", weights_file=bad_w)
+
+
+def test_infer_wall_grid_runs_real_wallmapnet_and_projects_to_city_grid(tmp_path, monkeypatch):
+    """End-to-end `walls.infer_wall_grid` with ZERO function mocks: runs real `WallMapNet`, real `InkNet`,
+    real scan/frame/transform loading, and projects sheet probabilities onto the 4 ft/px city grid."""
+    import json
+    from sfzmaps import config
+    from sfzmaps.frame import data as frame_data
+    from sfzmaps.transform import GCP, SheetTransform
+    from sfzmaps.zonereader import grid
+
+    ser, sh = "2000-digital-zoning", "s01"
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
+    monkeypatch.setattr(frame_data, "WORK", tmp_path / "work")
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path / "data" / "zonereader")
+    ink_mdir = tmp_path / "models_ink"
+    b_mdir = tmp_path / "models_boundary"
+    ink_mdir.mkdir(); b_mdir.mkdir()
+    monkeypatch.setattr(paths, "INKNET_MODEL_DIR", ink_mdir)
+
+    # Real InkNet + WallMapNet checkpoints on disk
+    inet = inknet.InkNet(width=4).eval()
+    torch.save({
+        "state_dict": inet.state_dict(), "width": 4, "out_ch": inknet.INKNET_CHANNELS,
+        "version": inknet.INKNET_VERSION, "ft_per_px": inknet.INKNET_FT_PER_PX,
+    }, ink_mdir / "inknet.pt")
+    inknet._MODEL_CACHE.clear()
+    wnet = bmodel.WallMapNet(in_channels=4, width=8).eval()
+    torch.save({"arch": "wallmapnet_v2_4ch_gn", "in_channels": 4, "width": 8, "state_dict": wnet.state_dict()}, b_mdir / "boundary_nw.pt")
+
+    # Real 64x64 sheet covering the west half of a 32x32 city grid (east half must stay unmapped!)
+    wx0, wy1 = grid.X0 + 8.0, grid.Y1 - 8.0
+    tr = SheetTransform(
+        [GCP(0.0, 0.0, wx0, wy1, "manual"), GCP(64.0, 0.0, wx0 + 56.0, wy1, "manual"),
+         GCP(0.0, 64.0, wx0, wy1 - 112.0, "manual"), GCP(64.0, 64.0, wx0 + 56.0, wy1 - 112.0, "manual")],
+        1.0,
+    )
+    (tmp_path / "data" / "warp" / ser / sh).mkdir(parents=True)
+    (tmp_path / "data" / "warp" / ser / sh / "transform.json").write_text(json.dumps(tr.to_json()))
+    (tmp_path / "work" / ser / sh).mkdir(parents=True)
+    pg = np.full((64, 64), 255, dtype=np.uint8)
+    pg[28:36, :] = 0
+    cv2.imwrite(str(tmp_path / "work" / ser / sh / "page.png"), pg)
+    (tmp_path / "data" / "frame" / ser / sh).mkdir(parents=True)
+    cv2.imwrite(str(tmp_path / "data" / "frame" / ser / sh / "outside.png"), np.zeros((64, 64), dtype=np.uint8))
+
+    maps_dir = tmp_path / "maps_cache"
+    wg, mapped = walls.infer_wall_grid(ser, "nw", b_mdir, (32, 32), device="cpu", maps_dir=maps_dir)
+    assert wg.shape == (32, 32) and mapped.shape == (32, 32)
+    assert mapped[:, 3:14].any() and not mapped[:, 20:].any()
+    assert float(wg[mapped].min()) >= 0.0 and float(wg[mapped].max()) <= 1.0
+    assert float(wg[~mapped].max()) == 0.0
+    assert (maps_dir / "nw" / f"{sh}.png").is_file()
+    inknet._MODEL_CACHE.clear()
 
 
 def test_extract_pair_crossings_perp_street_and_corner_and_through_lot_rejection():

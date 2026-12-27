@@ -133,8 +133,12 @@ def test_solve_pattern_series_applies_out_of_classes_review_with_posterior_one(t
         crs="EPSG:2227",
     )
     tbl.to_parquet(sdir / "lots" / "table.parquet")
-    np.savez(sdir / "lots" / "lots.npz", lot=lot_r)
-    monkeypatch.setattr(lots_mod, "load_lots", lambda s=None: type("L", (), {"lot": lot_r, "n": 2})())
+    np.savez(
+        sdir / "lots" / "lots.npz",
+        lot=lot_r, grown=lot_r, pairs=lots_mod.neighbour_pairs(lot_r, lot_r),
+        scored=np.array([True, True]), known=np.array([True, True]),
+        quarter=np.array([0, 0], dtype=np.int8), table=np.array(["", ""]),
+    )
 
     rep = pinfer.solve_pattern_series("1929")
     assert rep["reviews_applied"] == 1 and rep["class_counts"] == {"1R": 1, "P": 1}
