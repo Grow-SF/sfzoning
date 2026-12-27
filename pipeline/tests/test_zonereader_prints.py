@@ -253,21 +253,21 @@ def test_zonespotter_v3_end_to_end_gradients_groupnorm_tta_and_kv_cache():
         assert abs(float(d_tta_i[0, 6, 16, 16]) - math.cos(2.0 * rad_t)) < 1e-4
         assert abs(float(d_tta_i[0, 7, 16, 16]) - math.sin(2.0 * rad_t)) < 1e-4
 
-    # Continuous `360°` RoI orientation decode + `_roi_ori_loss` round-trip + smooth `(w, h)` swap invariants
+    # Continuous `360°` RoI orientation decode (centered at -180,-170,...,0,...,+170) + `_roi_ori_loss` round-trip + smooth `(w, h)` swap
     logits_t = torch.full((4, spotter_model.ROI_ORI_BINS), -10.0)
     res_t = torch.zeros((4, spotter_model.ROI_ORI_BINS))
-    logits_t[0, 18] = 10.0; res_t[0, 18] = -2.5   # bin 18 center = +5.0 -> +2.5 deg
-    logits_t[1, 0] = 10.0; res_t[1, 0] = -4.0     # bin 0 center = -175.0 -> -179.0 deg
-    logits_t[2, 22] = 10.0; res_t[2, 22] = 0.0    # bin 22 center = +45.0 -> +45.0 deg
-    logits_t[3, 35] = 10.0; res_t[3, 35] = 5.0    # bin 35 center = +175.0 + 5.0 -> wraps to -180.0 deg
+    logits_t[0, 18] = 10.0; res_t[0, 18] = 2.5    # bin 18 center = 0.0 -> +2.5 deg
+    logits_t[1, 0] = 10.0; res_t[1, 0] = 2.0      # bin 0 center = -180.0 -> -178.0 deg
+    logits_t[2, 0] = 10.0; res_t[2, 0] = -2.0     # bin 0 center = -180.0 - 2.0 -> wraps to +178.0 deg
+    logits_t[3, 22] = 10.0; res_t[3, 22] = 5.0    # bin 22 center = +40.0 + 5.0 -> +45.0 deg
     dec_d = spotter_model.decode_roi_ori_delta_deg(logits_t, res_t)
     assert abs(float(dec_d[0]) - 2.5) < 1e-4
-    assert abs(float(dec_d[1]) - (-179.0)) < 1e-4
-    assert abs(float(dec_d[2]) - 45.0) < 1e-4
-    assert abs(abs(float(dec_d[3])) - 180.0) < 1e-4
-    # Verify `_roi_ori_loss` reaches near-minimum at exact target angles across (-180°, 180°]
-    test_ang = torch.tensor([-178.0, -90.0, -45.0, 2.5, 45.0, 178.0])
-    bin_c = torch.linspace(-180.0 + 0.5 * spotter_model.ROI_ORI_BIN_W, 180.0 - 0.5 * spotter_model.ROI_ORI_BIN_W, spotter_model.ROI_ORI_BINS)
+    assert abs(float(dec_d[1]) - (-178.0)) < 1e-4
+    assert abs(float(dec_d[2]) - 178.0) < 1e-4
+    assert abs(float(dec_d[3]) - 45.0) < 1e-4
+    # Verify `_roi_ori_loss` places 0°, ±90°, ±180° at bin centers (zero residual) and round-trips across (-180°, 180°]
+    test_ang = torch.tensor([-180.0, -178.0, -90.0, -45.0, 0.0, 2.5, 45.0, 90.0, 178.0])
+    bin_c = spotter_model.roi_ori_bin_centers(torch.device("cpu"))
     diff_rt = ((test_ang.unsqueeze(1) - bin_c.unsqueeze(0) + 180.0) % 360.0) - 180.0
     ideal_lg = -0.5 * (diff_rt / 4.2) ** 2
     ideal_rs = diff_rt.clamp(-5.0, 5.0)

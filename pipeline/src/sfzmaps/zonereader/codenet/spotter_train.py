@@ -72,6 +72,7 @@ from sfzmaps.zonereader.codenet.spotter_model import (
     _box_touches_fold,
     _oriented_rect_poly,
     extract_proposals,
+    roi_ori_bin_centers,
     roi_rotate_differentiable,
     smooth_swap_wh,
 )
@@ -82,7 +83,7 @@ log = logging.getLogger(__name__)
 DEFAULT_PRETRAIN_STEPS = 900
 DEFAULT_STEPS = 1000
 DEFAULT_SEED = 42
-SPOTTER_SYNTH_VERSION = 19
+SPOTTER_SYNTH_VERSION = 20
 SYNTH_BASE_PATH = paths.ZONEREADER_DIR / "zonespotter_synth_base.pt"
 
 
@@ -90,10 +91,7 @@ def _roi_ori_loss(ori_logits: torch.Tensor, ori_res: torch.Tensor, target_delta_
     """Soft circular Gaussian cross-entropy over `K=36` continuous bins (`σ = 4.2°`) + sub-bin SmoothL1 residual."""
     if ori_logits.shape[0] == 0:
         return torch.tensor(0.0, device=ori_logits.device)
-    bin_centers = torch.linspace(
-        -180.0 + 0.5 * ROI_ORI_BIN_W, 180.0 - 0.5 * ROI_ORI_BIN_W, ROI_ORI_BINS,
-        device=ori_logits.device, dtype=ori_logits.dtype,
-    )
+    bin_centers = roi_ori_bin_centers(ori_logits.device, ori_logits.dtype)
     diff = ((target_delta_deg.unsqueeze(1) - bin_centers.unsqueeze(0) + 180.0) % 360.0) - 180.0
     tgt_p = F.softmax(-0.5 * (diff / 4.2) ** 2, dim=-1)
     loss_ce = -(tgt_p * F.log_softmax(ori_logits, dim=-1)).sum(dim=-1).mean()
@@ -869,7 +867,7 @@ def pretrain_synth_spotter(
     t_w0 = time.perf_counter()
     net.train()
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        fut = pool.submit(synth.sample_strip_batch, 48, np.random.default_rng(seed + 7777))
+        fut = pool.submit(synth.sample_strip_batch, 48, np.random.default_rng(seed + 7777), False, True)
         ema_w = 0.0
         for ws in range(max_warm):
             if ws < 150:
@@ -879,15 +877,15 @@ def pretrain_synth_spotter(
                 lr_step = lr_w_min + 0.5 * (lr_w_max - lr_w_min) * (1.0 + math.cos(math.pi * prog_w))
             for pg in opt_w.param_groups:
                 pg["lr"] = lr_step
-            strips_np, toks_w, is_code_w = fut.result()
+            strips_np, toks_w, is_code_w, ang_w = fut.result()
             if ws + 1 < max_warm:
-                fut = pool.submit(synth.sample_strip_batch, 48, np.random.default_rng(seed + 7778 + ws))
+                fut = pool.submit(synth.sample_strip_batch, 48, np.random.default_rng(seed + 7778 + ws), False, True)
             x3 = torch.from_numpy(strips_np).to(device)
             gamma = torch.empty((48, 1, 1, 1), device=device).uniform_(0.75, 1.35)
             x3[:, :2] = (x3[:, :2].clamp(1e-4, 1.0).pow(gamma) + torch.randn_like(x3[:, :2]) * 0.02).clamp(0.0, 1.0)
 
             x3 = _dim_text_rois(x3, prob=0.12)
-            # Concatenate 180-deg flipped copies as negative `is_code` + `180°` `roi_ori_head` examples!
+            # Concatenate 180-deg flipped copies as negative `is_code` + exact `180° + ang_w` `roi_ori_head` examples!
             rois_cat = torch.cat([x3, torch.flip(x3[:24], dims=(2, 3))], dim=0)
             mem_w, code_w, ori_lw, ori_rw = net.encode_rois_with_ori(rois_cat, None)
             tin_w, tout_w = _pack_seq2seq_targets(toks_w, device)
@@ -902,7 +900,9 @@ def pretrain_synth_spotter(
                 code_w, y_code_w, pos_weight=(n_nw / n_pw.clamp_min(1.0)).clamp(0.1, 10.0),
             )
             ori_mask_w = torch.cat([ic_t > 0.5, ic_t[:24] > 0.5], dim=0)
-            ori_tgt_w = torch.cat([torch.zeros(48, device=device), torch.full((24,), 180.0, device=device)], dim=0)
+            ang_t = torch.from_numpy(ang_w).to(device)
+            ang_flip = ((ang_t[:24] + 360.0) % 360.0) - 180.0
+            ori_tgt_w = torch.cat([ang_t, ang_flip], dim=0)
             l_ori_w = _roi_ori_loss(ori_lw[ori_mask_w], ori_rw[ori_mask_w], ori_tgt_w[ori_mask_w])
             loss_w = l_seq + 0.50 * l_code + 0.40 * l_ori_w
             opt_w.zero_grad(set_to_none=True)

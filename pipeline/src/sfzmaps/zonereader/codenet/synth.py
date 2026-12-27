@@ -568,14 +568,17 @@ class _SynthSceneGen:
             "pos_boxes": pos_boxes, "neg_boxes": clean_negs,
         }
 
-    def sample_strip_batch(self, n: int, rng: np.random.Generator, oov_heavy: bool = False) -> tuple[np.ndarray, list[list[int]], np.ndarray]:
+    def sample_strip_batch(
+        self, n: int, rng: np.random.Generator, oov_heavy: bool = False, return_angles: bool = False,
+    ) -> tuple:
         """Fast pure-CPU generator of `(n, 3, ROI_H=64, ROI_W=256)` `[raw, text_all, in_box_mask]`
         strips matching `roi_rotate_differentiable`'s EXACT proportional framing, returning
-        `(strips_3ch, toks_list, is_code_arr)` where `is_code_arr` is `1.0` for zoning/height codes and `0.0` for
-        OOV street/block/empty strips."""
+        `(strips_3ch, toks_list, is_code_arr)` (or `+ delta_deg_arr` when `return_angles=True`) where
+        `is_code_arr` is `1.0` for zoning/height codes and `0.0` for OOV street/block/empty strips."""
         out = np.zeros((n, ROI_IN_CH, ROI_H, ROI_W), dtype=np.float32)
         toks_list: list[list[int]] = []
         is_code_arr = np.zeros(n, dtype=np.float32)
+        delta_deg_arr = np.zeros(n, dtype=np.float32)
         xs_px = np.linspace(-0.5 * (ROI_W - 1), 0.5 * (ROI_W - 1), ROI_W, dtype=np.float32)
         ys_px = np.linspace(-0.5 * (ROI_H - 1), 0.5 * (ROI_H - 1), ROI_H, dtype=np.float32)
 
@@ -678,10 +681,13 @@ class _SynthSceneGen:
             ox_s, oy_s = ROI_W * 0.5, ROI_H * 0.5
             jx_px = float(rng.uniform(-0.10, 0.10) * tw)
             jy_px = float(rng.uniform(-0.08, 0.08) * th)
-            M_s = cv2.getRotationMatrix2D((ox_s, oy_s), float(rng.uniform(-9.0, 9.0)), float(rng.uniform(0.86, 1.14)))
+            ang_ccw = float(rng.uniform(-9.0, 9.0))
+            M_s = cv2.getRotationMatrix2D((ox_s, oy_s), ang_ccw, float(rng.uniform(0.86, 1.14)))
             M_s[0, 2] += jx_px
             M_s[1, 2] += jy_px
             strip_main = cv2.warpAffine(strip_main, M_s, (ROI_W, ROI_H), flags=cv2.INTER_LINEAR, borderValue=0)
+            # OpenCV rotates CCW by `ang_ccw` (= CW by `-ang_ccw`), so CW correction back to upright is `+ang_ccw`
+            delta_deg_arr[i] = ang_ccw
 
             # Add realistic neighboring block-number/street clutter OUTSIDE the box on 45% of strips!
             if rng.random() < 0.45:
@@ -713,4 +719,6 @@ class _SynthSceneGen:
                 out[i, 2] = np.clip(1.0 - np.hypot(du, dv) / max(taper * su, 1.0), 0.0, 1.0)
             toks_list.append(toks)
             is_code_arr[i] = 0.0 if is_oov_item else 1.0
+        if return_angles:
+            return out, toks_list, is_code_arr, delta_deg_arr
         return out, toks_list, is_code_arr

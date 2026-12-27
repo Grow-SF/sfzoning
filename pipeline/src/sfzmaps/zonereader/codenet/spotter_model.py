@@ -45,8 +45,8 @@ MAX_PARCEL_DIST_FT = 120.0
 SPOTTER_IN_CH = 3                                   # [raw, text_all, zbd]
 ROI_IN_CH = 3                                       # [raw, text_all, in_box_mask]
 DENSE_OUT_CH = 8                                    # [box, core, dx, dy, log_w, log_h, cos 2θ, sin 2θ]
-SPOTTER_ARCH = "zonespotter_v4_3ch_gn_roiori"
-ROI_ORI_BINS = 36                                   # 10-deg circular bins + continuous residual in [-5°, +5°]
+SPOTTER_ARCH = "zonespotter_v4_3ch_gn_roiori2"
+ROI_ORI_BINS = 36                                   # 10-deg circular bins centered at -180,-170,...,0,...,+170
 ROI_ORI_BIN_W = 360.0 / ROI_ORI_BINS
 
 ROI_H = 64
@@ -64,12 +64,18 @@ def smooth_swap_wh(w_ft: float, h_ft: float, delta_deg: float) -> tuple[float, f
     return float(w_ft * c2 + h_ft * s2), float(w_ft * s2 + h_ft * c2)
 
 
+def roi_ori_bin_centers(device: torch.device, dtype: torch.dtype = torch.float32) -> torch.Tensor:
+    """`K=36` circular bin centers `[-180°, -170°, ..., 0°, ..., +170°]` placing `0°`, `±90°`, and `±180°`
+    at bin centers (zero seam tie and zero `tanh` saturation at exact `0°/±180°`)."""
+    return torch.arange(ROI_ORI_BINS, device=device, dtype=dtype) * ROI_ORI_BIN_W - 180.0
+
+
 def decode_roi_ori_delta_deg(ori_logits: torch.Tensor, ori_res: torch.Tensor) -> torch.Tensor:
     """Decode continuous `360°` residual angle `Δθ ∈ (-180°, 180°]` from `(K=36)` bin logits + sub-bin residual."""
     k = ori_logits.shape[-1]
     bin_w = 360.0 / float(k)
     bi = ori_logits.argmax(dim=-1)
-    base = bi.float() * bin_w - 180.0 + 0.5 * bin_w
+    base = bi.float() * bin_w - 180.0
     off = ori_res.gather(1, bi.unsqueeze(1)).squeeze(1)
     return ((base + off + 180.0) % 360.0) - 180.0
 
