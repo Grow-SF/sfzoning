@@ -712,7 +712,7 @@ def predict_ink_layers_6ch(
     device: torch.device | str | None = None,
     tile: int = 384,
     overlap: int = 64,
-    batch_size: int = 2,
+    batch_size: int = 8,
 ) -> np.ndarray:
     """Run 6-channel continuous-ink `InkNet v5` over a full sheet (`ink_u8` uint8, `0..255`), automatically scaling
     to `3.0 ft/px` with zero binarization threshold cliff and returning `(H, W, 6)` uint8
@@ -804,7 +804,7 @@ def predict_ink_layers(
     device: torch.device | str | None = None,
     tile: int = 384,
     overlap: int = 64,
-    batch_size: int = 2,
+    batch_size: int = 8,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Run `InkNet v5` and return the 3 consolidated layers `(all_text_u8, border_u8, block_u8)` at `ink_u8.shape`."""
     l6 = predict_ink_layers_6ch(net, ink_u8, ft_per_px=ft_per_px, device=device, tile=tile, overlap=overlap, batch_size=batch_size)

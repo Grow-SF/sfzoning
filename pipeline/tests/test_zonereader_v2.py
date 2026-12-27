@@ -508,6 +508,10 @@ def test_arrownet_v6_sheetwide_geometry_tta4_assign_train_and_guards(tmp_path, m
     w7_odd[96:104, 96:104, 1] = 255
     pks_sh = cmodel.predict_sheet_arrows([_IdealV6Net()], w7_odd, 0.0, 261 * 3.0, torch.device("cpu"), overlap_px=0, loc_thr=-2.0)
     assert len(pks_sh) == 1 and pks_sh[0]["tip_wx"] > 350.0
+    assert cmodel.predict_sheet_arrows([_IdealV6Net()], w7_odd, 0.0, 261 * 3.0, torch.device("cpu"), overlap_px=0, loc_thr=-2.0, code_xy=np.empty((0, 2))) == []
+    assert cmodel.predict_sheet_arrows([_IdealV6Net()], w7_odd, 0.0, 261 * 3.0, torch.device("cpu"), overlap_px=0, loc_thr=-2.0, code_xy=np.array([[9999.0, 9999.0]])) == []
+    pks_near = cmodel.predict_sheet_arrows([_IdealV6Net()], w7_odd, 0.0, 261 * 3.0, torch.device("cpu"), overlap_px=0, loc_thr=-2.0, code_xy=np.array([[300.0, 480.0]]))
+    assert len(pks_near) == 1 and abs(pks_near[0]["tip_wx"] - pks_sh[0]["tip_wx"]) < 1e-4
 
     # 3c. `eval_oof_arrow_fold` handles empty val_ex and strictly rejects wrong-direction arrows on positive codes as y=0!
     z_e, y_e, _, _, cnt_e = cmodel.eval_oof_arrow_fold(_IdealV6Net(), [], torch.device("cpu"))

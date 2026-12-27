@@ -198,16 +198,21 @@ def predict_dense_and_features(
         and (active_mask is None or active_mask[y0 : min(H, y0 + tile), x0 : min(W, x0 + tile)].any())
     ]
 
+    if not active:
+        acc_d[0] = -10.0
+        acc_d[1] = -10.0
+        return acc_d, acc_u
+
     for s_i in range(0, len(active), batch_size):
         chunk = active[s_i : s_i + batch_size]
         B = len(chunk)
-        batch = np.zeros((B, SPOTTER_IN_CH, tile, tile), dtype=np.float32)
+        batch_u8 = np.zeros((B, SPOTTER_IN_CH, tile, tile), dtype=np.uint8)
         for bi, (y0, x0) in enumerate(chunk):
             y1, x1 = min(H, y0 + tile), min(W, x0 + tile)
-            batch[bi, 0, : y1 - y0, : x1 - x0] = raw_3ft[y0:y1, x0:x1].astype(np.float32) * (1.0 / 255.0)
-            batch[bi, 1, : y1 - y0, : x1 - x0] = text_im[y0:y1, x0:x1].astype(np.float32) * (1.0 / 255.0)
-            batch[bi, 2, : y1 - y0, : x1 - x0] = zbd_im[y0:y1, x0:x1].astype(np.float32) * (1.0 / 255.0)
-        xb = torch.from_numpy(batch).to(device)
+            batch_u8[bi, 0, : y1 - y0, : x1 - x0] = raw_3ft[y0:y1, x0:x1]
+            batch_u8[bi, 1, : y1 - y0, : x1 - x0] = text_im[y0:y1, x0:x1]
+            batch_u8[bi, 2, : y1 - y0, : x1 - x0] = zbd_im[y0:y1, x0:x1]
+        xb = torch.from_numpy(batch_u8).to(device).to(torch.float32).mul_(1.0 / 255.0)
         d_out, u_out = net.forward_dense_tta4(xb) if tta4 else net.forward_dense(xb)
         d_np, u_np = d_out.cpu().numpy(), u_out.cpu().numpy()
         for bi, (y0, x0) in enumerate(chunk):
@@ -221,12 +226,20 @@ def predict_dense_and_features(
     if device.type == "mps":
         torch.mps.empty_cache()
 
-    m = wsum > 1e-6
-    inv_w = np.where(m, 1.0 / np.maximum(wsum, 1e-6), 0.0).astype(np.float32)
-    acc_d *= inv_w[None, :, :]
-    acc_d[0, ~m] = -10.0
-    acc_d[1, ~m] = -10.0
-    acc_u *= inv_w[None, :, :]
+    y_lo_d = min(y0 // DENSE_STRIDE for y0, _ in active)
+    y_hi_d = min(Hd, max(y0 // DENSE_STRIDE + tile_d for y0, _ in active))
+    x_lo_d = min(x0 // DENSE_STRIDE for _, x0 in active)
+    x_hi_d = min(Wd, max(x0 // DENSE_STRIDE + tile_d for _, x0 in active))
+    acc_d[0] = np.where(wsum > 1e-6, acc_d[0], -10.0)
+    acc_d[1] = np.where(wsum > 1e-6, acc_d[1], -10.0)
+    ws_sub = wsum[y_lo_d:y_hi_d, x_lo_d:x_hi_d]
+    m_sub = ws_sub > 1e-6
+    inv_sub = np.where(m_sub, 1.0 / np.maximum(ws_sub, 1e-6), 0.0).astype(np.float32)
+    acc_d[0:2, y_lo_d:y_hi_d, x_lo_d:x_hi_d] = np.where(
+        m_sub[None, :, :], acc_d[0:2, y_lo_d:y_hi_d, x_lo_d:x_hi_d] * inv_sub[None, :, :], -10.0
+    )
+    acc_d[2:, y_lo_d:y_hi_d, x_lo_d:x_hi_d] *= inv_sub[None, :, :]
+    acc_u[:, y_lo_d:y_hi_d, x_lo_d:x_hi_d] *= inv_sub[None, :, :]
     return acc_d, acc_u
 
 
@@ -417,6 +430,7 @@ def spot_series(
     rows_sc: list[dict] = []
     sheet_arrows: dict[str, list[dict]] = {}
 
+    print(f"ZoneSpotter v3 [{s}] on {dev}: {len(sheets)} sheets", flush=True)
     with gpu.gpu_turn(exclusive=True, device=dev):
         models = load_spotter_models(model_dir, dev)
         arrow_models = [m[1] for m in models]
@@ -518,7 +532,8 @@ def spot_series(
             n_sh = len(sheet_spotted)
             kept_local = [i for i, d in enumerate(sheet_spotted) if d["p_not"] < labels.NON_CODE_CUTOFF]
             if kept_local:
-                sheet_arrows[sh] = predict_sheet_arrows(arrow_models, w7, minx, maxy, dev)
+                kept_xy = np.array([[float(sheet_spotted[i]["wx"]), float(sheet_spotted[i]["wy"])] for i in kept_local], dtype=np.float64)
+                sheet_arrows[sh] = predict_sheet_arrows(arrow_models, w7, minx, maxy, dev, code_xy=kept_xy)
 
             if sheet_spotted:
                 wxy_sh = np.array([[float(d["wx"]), float(d["wy"])] for d in sheet_spotted], dtype=np.float64)

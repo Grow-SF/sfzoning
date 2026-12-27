@@ -306,13 +306,24 @@ def predict_sheet_arrows(
     tile_px: int = ARROW_IN_SIZE,
     overlap_px: int = ARROW_OVERLAP_PX,
     loc_thr: float = -4.0,
-    batch_size: int = 12,
+    batch_size: int = 24,
+    code_xy: np.ndarray | None = None,
+    code_pad_ft: float = 500.0,
 ) -> list[dict]:
     """Run held-out K-D tree fold-routed 4-way TTA sheet-wide `ArrowNet v6` ONCE over a north-up `3.0 ft/px`
-    7-channel sheet tensor `w7_u8 (H, W, 7)` and return decoded candidate leader arrows."""
+    7-channel sheet tensor `w7_u8 (H, W, 7)` and return decoded candidate leader arrows.
+    When `code_xy` `(M, 2)` is supplied, tiles more than `code_pad_ft` outside every kept code are skipped."""
     H0, W0 = w7_u8.shape[:2]
     if H0 < 32 or W0 < 32:
         return []
+    if code_xy is not None:
+        cxy = np.asarray(code_xy, dtype=np.float64).reshape(-1, 2)
+        cxy = cxy[np.all(np.isfinite(cxy), axis=1)]
+        if not len(cxy):
+            return []
+        cx_a, cy_a = cxy[:, 0], cxy[:, 1]
+    else:
+        cx_a = cy_a = None
     pad_h = (ARROW_HM_STRIDE - (H0 % ARROW_HM_STRIDE)) % ARROW_HM_STRIDE
     pad_w = (ARROW_HM_STRIDE - (W0 % ARROW_HM_STRIDE)) % ARROW_HM_STRIDE
     if pad_h or pad_w:
@@ -359,11 +370,21 @@ def predict_sheet_arrows(
             continue
         acc = np.zeros((4, Hh, Wh), dtype=np.float32)
         wsum = np.zeros((Hh, Wh), dtype=np.float32)
+        def _tile_near_code(y0: int, x0: int) -> bool:
+            if cx_a is None:
+                return True
+            tx_lo = minx + x0 * ARROW_FT_PER_PX - code_pad_ft
+            tx_hi = minx + (x0 + tile_px) * ARROW_FT_PER_PX + code_pad_ft
+            ty_hi = maxy - y0 * ARROW_FT_PER_PX + code_pad_ft
+            ty_lo = maxy - (y0 + tile_px) * ARROW_FT_PER_PX - code_pad_ft
+            return bool(((cx_a >= tx_lo) & (cx_a <= tx_hi) & (cy_a >= ty_lo) & (cy_a <= ty_hi)).any())
+
         active = [
             (y0, x0)
             for y0 in ys
             for x0 in xs
             if f_mask[y0 // ARROW_HM_STRIDE : min(Hh, y0 // ARROW_HM_STRIDE + td), x0 // ARROW_HM_STRIDE : min(Wh, x0 // ARROW_HM_STRIDE + td)].any()
+            and _tile_near_code(y0, x0)
             and w7[y0 : min(H3, y0 + tile_px), x0 : min(W3, x0 + tile_px), 0].max() > 0
         ]
         net = arrow_models[fi]
@@ -1057,7 +1078,9 @@ def rescore_arrows(
             if W_3 < 32 or H_3 < 32:
                 continue
             w7 = _warp_sheet_3ft(tr, np.concatenate([ink_u8[..., None], layers6], axis=-1), minx, maxy, W_3, H_3)
-            arrs = predict_sheet_arrows(arrow_models, w7, minx, maxy, dev)
+            k_sh = keep[idxs]
+            kept_xy = np.column_stack([xs_all[idxs][k_sh], ys_all[idxs][k_sh]])
+            arrs = predict_sheet_arrows(arrow_models, w7, minx, maxy, dev, code_xy=kept_xy)
             p_s, a_s, tf_s, tp_s = assign_arrows_to_codes(
                 arrs, xs_all[idxs], ys_all[idxs], bw_all[idxs], bh_all[idxs], ba_all[idxs], cals, keep=keep[idxs],
             )
