@@ -43,9 +43,9 @@ from sfzmaps.zonereader.codenet.model import ATTN_VOCAB_SIZE, obb_overlap
 from sfzmaps.zonereader.codenet.spotter_model import (
     DEFAULT_WIDTH,
     DENSE_FT_PER_PX,
+    DENSE_OUT_CH,
     DENSE_STRIDE,
     DETECT_FT_PER_PX,
-    FALLBACK_ANGLES_4,
     HALO_FT,
     INFER_OVERLAP_PX,
     INFER_TILE_PX,
@@ -60,6 +60,7 @@ from sfzmaps.zonereader.codenet.spotter_model import (
     _roi_framing_scalar,
     extract_proposals,
     roi_rotate_differentiable,
+    smooth_swap_wh,
 )
 
 log = logging.getLogger(__name__)
@@ -171,7 +172,7 @@ def predict_dense_and_features(
     tile_d = tile // DENSE_STRIDE
     ov_d = overlap // DENSE_STRIDE
     C_f = net.feat_ch
-    acc_d = np.zeros((8, Hd, Wd), dtype=np.float32)
+    acc_d = np.zeros((DENSE_OUT_CH, Hd, Wd), dtype=np.float32)
     acc_u = np.zeros((C_f, Hd, Wd), dtype=np.float32)
     wsum = np.zeros((Hd, Wd), dtype=np.float32)
 
@@ -255,9 +256,8 @@ def recognize_proposals_on_features(
     text_3ft: np.ndarray | None = None,
     trie: EraTrie | None = None,
 ) -> list[dict]:
-    """Run batched proportional 3-ch `RoIRotate` (`[raw, text_all, mask]`) + `encode_rois` (`is_code_head`
-    picks upright orientation from `(angle, angle+180°)` or `FALLBACK_ANGLES_4` when `orient_conf < 0.50`,
-    breaking ambiguous ties within 3.0 logits using Trie beam + free greedy `seq_llr`)!"""
+    """Run single-pass batched proportional 3-ch `RoIRotate` (`[raw, text_all, mask]`) + `encode_rois` +
+    Trie beam & free greedy decoding directly at each proposal's learned `360°` upright `angle_deg`."""
     if not props:
         return []
     era_trie = trie if trie is not None else build_era_trie(series)
@@ -276,14 +276,16 @@ def recognize_proposals_on_features(
     best_pc = np.zeros(N, dtype=np.float64)
     best_cs: list[list[str]] = [[""] * 3 for _ in range(N)]
     best_ps: list[list[float]] = [[0.0] * 3 for _ in range(N)]
-    win_ang = np.array([float(p["angle_deg"]) for p in props], dtype=np.float64)
+    refined_a = np.zeros(N, dtype=np.float64)
+    refined_w = np.zeros(N, dtype=np.float64)
+    refined_h = np.zeros(N, dtype=np.float64)
 
     xs_px_c = torch.linspace(-0.5 * (ROI_W - 1), 0.5 * (ROI_W - 1), ROI_W, dtype=torch.float32)
     ys_px_c = torch.linspace(-0.5 * (ROI_H - 1), 0.5 * (ROI_H - 1), ROI_H, dtype=torch.float32)
     gy_px_c, gx_px_c = torch.meshgrid(ys_px_c, xs_px_c, indexing="ij")
 
-    def _crop_roi_cpu(p: dict, ang_deg: float) -> tuple[torch.Tensor, torch.Tensor]:
-        bw, bh, su, sv, w_ctx, h_ctx, taper = _roi_framing_scalar(p["w_ft"], p["h_ft"])
+    def _crop_roi_cpu(p: dict, ang_deg: float, w_ft: float, h_ft: float) -> tuple[torch.Tensor, torch.Tensor]:
+        bw, bh, su, sv, w_ctx, h_ctx, taper = _roi_framing_scalar(w_ft, h_ft)
         rad_d = int(math.ceil(0.5 * math.hypot(w_ctx, h_ctx) / DENSE_FT_PER_PX)) + 3
         cx, cy = float(p["cx_px"]), float(p["cy_px"])
         xd0 = max(0, int(math.floor(cx / DENSE_STRIDE)) - rad_d)
@@ -323,74 +325,45 @@ def recognize_proposals_on_features(
         mask = (1.0 - torch.hypot(du, dv) / float(taper)).clamp(0.0, 1.0).view(1, 1, ROI_H, ROI_W)
         return torch.cat([ftr, mask], dim=1), fu
 
-    def _run_group(group_idx: list[int], angs_fn) -> None:
-        if not group_idx:
-            return
-        k_ang = len(angs_fn(props[group_idx[0]]))
-        step_p = max(1, 64 // k_ang)
-        for s in range(0, len(group_idx), step_p):
-            sub_p = group_idx[s : s + step_p]
-            m_p = len(sub_p)
-            pairs = []
-            cand_angs = []
-            for pi in sub_p:
-                as_i = angs_fn(props[pi])
-                cand_angs.append(as_i)
-                for a in as_i:
-                    pairs.append(_crop_roi_cpu(props[pi], a))
-            rx = torch.cat([p[0] for p in pairs], dim=0).to(device)
-            ru = torch.cat([p[1] for p in pairs], dim=0).to(device)
-            mem, cz = net.encode_rois(rx, ru)
-            cz_np = cz.view(m_p, k_ang).cpu().numpy().astype(np.float64)
+    for s in range(0, N, 64):
+        e = min(N, s + 64)
+        # Step 1: Predict learned continuous `360°` residual `Δθ` on the full-res `3.0 ft/px` proposal RoI
+        pairs0 = [_crop_roi_cpu(props[pi], float(props[pi]["angle_deg"]), float(props[pi]["w_ft"]), float(props[pi]["h_ft"])) for pi in range(s, e)]
+        rx0 = torch.cat([p[0] for p in pairs0], dim=0).to(device)
+        ru0 = torch.cat([p[1] for p in pairs0], dim=0).to(device)
+        deltas = net.predict_roi_delta_deg(rx0, ru0).cpu().numpy()
 
-            # Decode top-1 orientation by `code_z` + runner-up ONLY when within 3.0 logits (ambiguous ties!)
-            dec_flat: list[int] = []
-            dec_meta: list[tuple[int, int, float, float]] = []  # (j, pi, ang, cz)
-            for j, pi in enumerate(sub_p):
-                order = np.argsort(-cz_np[j])
-                k0 = int(order[0])
-                dec_flat.append(j * k_ang + k0)
-                dec_meta.append((j, pi, float(cand_angs[j][k0]), float(cz_np[j, k0])))
-                if k_ang >= 2:
-                    k1 = int(order[1])
-                    if (cz_np[j, k0] - cz_np[j, k1]) < 3.0:
-                        dec_flat.append(j * k_ang + k1)
-                        dec_meta.append((j, pi, float(cand_angs[j][k1]), float(cz_np[j, k1])))
-
-            mem_dec = mem.index_select(0, torch.tensor(dec_flat, dtype=torch.long, device=device))
-            tf_b = net.decode_beam_trie(mem_dec, era_trie, beam_trie=6)
-            _, free_lls = net.greedy_decode_mem(mem_dec)
-
-            best_j_score = np.full(m_p, -1e18, dtype=np.float64)
-            for idx_d, (j, pi, ang_d, cz_d) in enumerate(dec_meta):
-                cs, ps, lltok_d, llr_d, canon_ll_d = marginalize_trie_beam(tf_b[idx_d], era_trie, tau_seq=tau_seq, k=3, free_ll=float(free_lls[idx_d]))
-                lpseq_d = math.log(max(float(ps[0]), 1e-4))
-                pc_d = float(_sigmoid(w_det * float(props[pi]["det_logit"]) + w_code * cz_d + w_llr * llr_d + w_lltok * lltok_d + w_pseq * lpseq_d + b_code))
-                # Use uncalibrated `tau=1.0` top-1 probability in orientation selection to match OOF calibration exactly!
-                if canon_ll_d:
-                    v_raw = np.fromiter(canon_ll_d.values(), dtype=np.float64)
-                    m_raw = float(v_raw.max())
-                    p1_raw = 1.0 / max(float(np.exp(np.clip(v_raw - m_raw, -60.0, 0.0)).sum()), 1.0)
-                else:
-                    p1_raw = 0.0
-                joint_d = float(_sigmoid(cz_d)) * p1_raw * math.exp(max(-20.0, min(0.0, llr_d)))
-                if joint_d > best_j_score[j]:
-                    best_j_score[j] = joint_d
-                    win_ang[pi] = ang_d
-                    best_pc[pi] = pc_d
-                    best_cs[pi] = cs
-                    best_ps[pi] = ps
-
-    ori_idx = [i for i, p in enumerate(props) if p["orient_conf"] >= 0.50]
-    iso_idx = [i for i, p in enumerate(props) if p["orient_conf"] < 0.50]
-    _run_group(ori_idx, lambda p: (float(p["angle_deg"]), float(p["angle_deg"]) + 180.0))
-    _run_group(iso_idx, lambda _p: FALLBACK_ANGLES_4)
+        # Step 2: Smoothly update `(angle_deg, w_ft, h_ft)` and run ONE final encode + Trie beam + greedy decode
+        pairs1 = []
+        for j, pi in enumerate(range(s, e)):
+            d_deg = float(deltas[j])
+            a_fin = float(((float(props[pi]["angle_deg"]) + d_deg + 180.0) % 360.0) - 180.0)
+            w_fin, h_fin = smooth_swap_wh(float(props[pi]["w_ft"]), float(props[pi]["h_ft"]), d_deg)
+            refined_a[pi] = a_fin
+            refined_w[pi] = w_fin
+            refined_h[pi] = h_fin
+            pairs1.append(_crop_roi_cpu(props[pi], a_fin, w_fin, h_fin))
+        rx = torch.cat([p[0] for p in pairs1], dim=0).to(device)
+        ru = torch.cat([p[1] for p in pairs1], dim=0).to(device)
+        mem, cz = net.encode_rois(rx, ru)
+        cz_np = cz.cpu().numpy().astype(np.float64)
+        tf_b = net.decode_beam_trie(mem, era_trie, beam_trie=6)
+        _, free_lls = net.greedy_decode_mem(mem)
+        for j, pi in enumerate(range(s, e)):
+            cz_d = float(cz_np[j])
+            cs, ps, lltok_d, llr_d, _ = marginalize_trie_beam(tf_b[j], era_trie, tau_seq=tau_seq, k=3, free_ll=float(free_lls[j]))
+            lpseq_d = math.log(max(float(ps[0]), 1e-4))
+            best_pc[pi] = float(_sigmoid(w_det * float(props[pi]["det_logit"]) + w_code * cz_d + w_llr * llr_d + w_lltok * lltok_d + w_pseq * lpseq_d + b_code))
+            best_cs[pi] = cs
+            best_ps[pi] = ps
 
     out: list[dict] = []
     for i, p in enumerate(props):
         pc_i = float(best_pc[i])
         d = dict(p)
-        d["angle_deg"] = float(((win_ang[i] + 180.0) % 360.0) - 180.0)
+        d["angle_deg"] = float(refined_a[i])
+        d["w_ft"] = float(refined_w[i])
+        d["h_ft"] = float(refined_h[i])
         d["top_code"] = best_cs[i][0]
         d["top_prob"] = float(pc_i * best_ps[i][0])
         d["top3_code"] = best_cs[i]

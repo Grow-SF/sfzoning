@@ -368,28 +368,50 @@ def make_synth_tile(
                     py = bcy + float(rng.uniform(-0.22, 0.22) * (by1 - by0))
                 t_ang = 0.0 if rng.random() < 0.85 else float(rng.choice([-90.0, 90.0]))
                 code_anchors.append((px, py))
-                if rng.random() < 0.10:
-                    l1, l2 = _STACKED_CODES[int(rng.integers(0, len(_STACKED_CODES)))]
-                    fs = int(rng.integers(14, 24))
-                    sw = int(rng.choice([0, 1]))
-                    fnt = _get_font(str(rng.choice(font_list)), fs)
-                    dy = fs * 0.58
-                    _draw_rotated_text(code_txt, l1, px, py - dy, t_ang, fnt, stroke_w=sw)
-                    _draw_rotated_text(code_txt, l2, px, py + dy, t_ang, fnt, stroke_w=sw)
+                if rng.random() < 0.14:
+                    # Perpendicular unit vector for rotated stacked lines (`t_ang` is PIL CCW degrees)
+                    rad_s = math.radians(-t_ang)
+                    nx_s, ny_s = -math.sin(rad_s), math.cos(rad_s)
+                    if rng.random() < 0.35:
+                        ncd_lines = str(rng.choice(["UPPER FILLMORE", "UNION", "INNER CLEMENT", "NORTH BEACH", "WEST PORTAL", "HAYES-GOUGH"]))
+                        fs_n = int(rng.integers(16, 26))
+                        fnt = _get_font(str(rng.choice(font_list)), fs_n)
+                        sw = int(rng.choice([1, 2]))
+                        dy = fs_n * 0.58 + sw
+                        _draw_rotated_text(code_txt, ncd_lines, px - dy * nx_s, py - dy * ny_s, t_ang, fnt, stroke_w=sw)
+                        _draw_rotated_text(code_txt, "NCD", px + dy * nx_s, py + dy * ny_s, t_ang, fnt, stroke_w=sw)
+                    else:
+                        l1, l2 = _STACKED_CODES[int(rng.integers(0, len(_STACKED_CODES)))]
+                        fs = int(rng.integers(14, 24))
+                        sw = int(rng.choice([0, 1]))
+                        fnt = _get_font(str(rng.choice(font_list)), fs)
+                        dy = fs * 0.58 + sw
+                        _draw_rotated_text(code_txt, l1, px - dy * nx_s, py - dy * ny_s, t_ang, fnt, stroke_w=sw)
+                        _draw_rotated_text(code_txt, l2, px + dy * nx_s, py + dy * ny_s, t_ang, fnt, stroke_w=sw)
                 else:
                     code = (
-                        str(rng.choice(["RH-1", "RM-1", "NC-1", "RH-1(D)", "RH-1(S)", "R-1", "M-1", "C-1", "RC-1", "RH-2", "RH-3", "RM-2", "NC-2", "NC-3", "P", "OS", "C-2", "C-M", "C-3-G", "40-X", "50-X", "80-130-F", "250-S"]))
+                        str(rng.choice(["RH-1", "RM-1", "NC-1", "RH-1(D)", "RH-1(S)", "R-1", "M-1", "C-1", "RC-1", "RH-2", "RH-3", "RM-2", "RM-4", "NC-2", "NC-3", "P", "OS", "C-2", "C-M", "C-3-G", "40-X", "50-X", "80-130-F", "250-S"]))
                         if rng.random() < 0.55
                         else str(rng.choice(_BASE_CODES))
                     )
                     shear = float(rng.uniform(-0.28, 0.28)) if rng.random() < 0.65 else 0.0
+                    is_giant = rng.random() < 0.22
                     if rng.random() < 0.50:
-                        sh_h = float(rng.uniform(22.0, 42.0)) if rng.random() < 0.45 else float(rng.uniform(14.0, 24.0))
-                        _draw_hand_stroke_text(code_txt, code, px, py, t_ang, sh_h, int(rng.choice([2, 3, 4])), shear)
+                        if is_giant:
+                            sh_h = float(rng.uniform(42.0, 68.0))
+                            sh_t = int(rng.choice([4, 5, 6, 7]))
+                        else:
+                            sh_h = float(rng.uniform(22.0, 42.0)) if rng.random() < 0.45 else float(rng.uniform(14.0, 24.0))
+                            sh_t = int(rng.choice([2, 3, 4]))
+                        _draw_hand_stroke_text(code_txt, code, px, py, t_ang, sh_h, sh_t, shear)
                     else:
                         fp = str(rng.choice(font_list))
-                        fs = int(rng.integers(28, 52)) if rng.random() < 0.35 else int(rng.integers(16, 30))
-                        sw = int(rng.choice([1, 2, 2])) if fs >= 28 else int(rng.choice([0, 1]))
+                        if is_giant:
+                            fs = int(rng.integers(48, 76))
+                            sw = int(rng.choice([2, 3, 4]))
+                        else:
+                            fs = int(rng.integers(28, 50)) if rng.random() < 0.35 else int(rng.integers(16, 30))
+                            sw = int(rng.choice([1, 2, 2])) if fs >= 28 else int(rng.choice([0, 1]))
                         _draw_rotated_text(code_txt, code, px, py, t_ang, _get_font(fp, fs), stroke_w=sw, shear_x=shear)
 
         for iy in range(1, len(ys) - 1, 2):

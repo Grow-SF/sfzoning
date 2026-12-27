@@ -149,7 +149,6 @@ def test_era_trie_and_marginalize_beam_scores_aliases_and_height_vocab():
     assert -10.0 <= ll_tok <= 0.0 and -20.0 <= seq_llr <= 0.0
     assert abs(c_ll[ci_nv1] - (-1.0 + math.log(2.0))) < 1e-4  # exact logsumexp of two aliases!
     assert cs[0] == "24TH-NOE VALLEY" and ps[0] > 0.90
-    assert spotter_model.is_isotropic_box(75.0, 78.0) and not spotter_model.is_isotropic_box(220.0, 80.0)
 
     # Every `_STACKED_EXAMPLES` joined string (`HAYES GOUGH NCD`, `CR NC`, `200-400-S`, etc.) MUST be in EraTrie!
     h_trie = infer.build_era_trie("2000-digital-height")
@@ -179,10 +178,10 @@ def test_era_trie_and_marginalize_beam_scores_aliases_and_height_vocab():
 
 
 def test_zonespotter_v3_end_to_end_gradients_groupnorm_tta_and_kv_cache():
-    """Verify core ZoneSpotter v3 invariants:
+    """Verify core ZoneSpotter v4 invariants:
       1. Zero `BatchNorm2d` modules anywhere in `ZoneSpotter` (100% GroupNorm!).
-      2. End-to-end `_spotter_train_step` yields finite, non-zero gradients in detector + 2D-Attn decoder + `is_code_head`.
-      3. Exact `180°` `(cos 2θ, sin 2θ)` + `(dx, dy)` 4-way TTA equivariance (`forward_dense_tta4`).
+      2. End-to-end `_spotter_train_step` yields finite, non-zero gradients in detector + 2D-Attn decoder + `is_code_head` + `roi_ori_head`.
+      3. Exact `180°` `(cos 2θ, sin 2θ)` + `(dx, dy)` 4-way TTA equivariance (`forward_dense_tta4`) and continuous `360°` `roi_ori_head` decode.
       4. KV-cached `decode_step` matches full `decode_teacher` to `<1e-4` & `decode_beam_trie` returns valid Trie hypotheses."""
     torch.manual_seed(0)
     net = spotter.ZoneSpotter(width=8).train()
@@ -226,25 +225,26 @@ def test_zonespotter_v3_end_to_end_gradients_groupnorm_tta_and_kv_cache():
     assert float(net.ori_head[-1].weight.grad.abs().sum()) > 0.0
     assert float(net.out_proj.weight.grad.abs().sum()) > 0.0
     assert float(net.is_code_head[-1].weight.grad.abs().sum()) > 0.0
+    assert float(net.roi_ori_head[-1].weight.grad.abs().sum()) > 0.0
 
-    # Exact 180-deg `(cos 2θ, sin 2θ)` + `(dx, dy)` 4-way TTA equivariance test
-    class _Ideal180Spotter(spotter.ZoneSpotter):
+    # Exact 8-ch `(cos 2θ, sin 2θ)` + `(dx, dy)` 4-way TTA equivariance + continuous `roi_ori_head` decode tests
+    class _IdealAxisSpotter(spotter.ZoneSpotter):
         def forward_dense(self, x_in: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
             p = torch.nn.functional.avg_pool2d(x_in[:, 0:1], 2, 2)
             gx = torch.nn.functional.pad(p[:, :, :, 2:] - p[:, :, :, :-2], (1, 1, 0, 0))
             gy = torch.nn.functional.pad(p[:, :, 2:, :] - p[:, :, :-2, :], (0, 0, 1, 1))
             nrm = torch.hypot(gx, gy).clamp_min(1e-6)
             ux, uy = gx / nrm, gy / nrm
-            d = torch.zeros((x_in.shape[0], 8, p.shape[2], p.shape[3]), dtype=x_in.dtype, device=x_in.device)
+            d = torch.zeros((x_in.shape[0], spotter_model.DENSE_OUT_CH, p.shape[2], p.shape[3]), dtype=x_in.dtype, device=x_in.device)
             d[:, 2:3] = ux
             d[:, 3:4] = uy
             d[:, 6:7] = ux * ux - uy * uy
             d[:, 7:8] = 2.0 * ux * uy
             return d, torch.zeros((x_in.shape[0], self.feat_ch, p.shape[2], p.shape[3]))
 
-    ideal_net = _Ideal180Spotter(width=8).eval()
+    ideal_net = _IdealAxisSpotter(width=8).eval()
     yy_i, xx_i = torch.meshgrid(torch.linspace(-1, 1, 64), torch.linspace(-1, 1, 64), indexing="ij")
-    for deg_t in (0.0, 37.0, -90.0, 143.0, -37.0):
+    for deg_t in (0.0, 37.0, -90.0, 143.0, -143.0, -37.0):
         rad_t = math.radians(deg_t)
         ramp_img = (xx_i * math.cos(rad_t) + yy_i * math.sin(rad_t)).view(1, 1, 64, 64).expand(1, spotter_model.SPOTTER_IN_CH, 64, 64).contiguous()
         d_tta_i, _ = ideal_net.forward_dense_tta4(ramp_img)
@@ -253,13 +253,41 @@ def test_zonespotter_v3_end_to_end_gradients_groupnorm_tta_and_kv_cache():
         assert abs(float(d_tta_i[0, 6, 16, 16]) - math.cos(2.0 * rad_t)) < 1e-4
         assert abs(float(d_tta_i[0, 7, 16, 16]) - math.sin(2.0 * rad_t)) < 1e-4
 
+    # Continuous `360°` RoI orientation decode + `_roi_ori_loss` round-trip + smooth `(w, h)` swap invariants
+    logits_t = torch.full((4, spotter_model.ROI_ORI_BINS), -10.0)
+    res_t = torch.zeros((4, spotter_model.ROI_ORI_BINS))
+    logits_t[0, 18] = 10.0; res_t[0, 18] = -2.5   # bin 18 center = +5.0 -> +2.5 deg
+    logits_t[1, 0] = 10.0; res_t[1, 0] = -4.0     # bin 0 center = -175.0 -> -179.0 deg
+    logits_t[2, 22] = 10.0; res_t[2, 22] = 0.0    # bin 22 center = +45.0 -> +45.0 deg
+    logits_t[3, 35] = 10.0; res_t[3, 35] = 5.0    # bin 35 center = +175.0 + 5.0 -> wraps to -180.0 deg
+    dec_d = spotter_model.decode_roi_ori_delta_deg(logits_t, res_t)
+    assert abs(float(dec_d[0]) - 2.5) < 1e-4
+    assert abs(float(dec_d[1]) - (-179.0)) < 1e-4
+    assert abs(float(dec_d[2]) - 45.0) < 1e-4
+    assert abs(abs(float(dec_d[3])) - 180.0) < 1e-4
+    # Verify `_roi_ori_loss` reaches near-minimum at exact target angles across (-180°, 180°]
+    test_ang = torch.tensor([-178.0, -90.0, -45.0, 2.5, 45.0, 178.0])
+    bin_c = torch.linspace(-180.0 + 0.5 * spotter_model.ROI_ORI_BIN_W, 180.0 - 0.5 * spotter_model.ROI_ORI_BIN_W, spotter_model.ROI_ORI_BINS)
+    diff_rt = ((test_ang.unsqueeze(1) - bin_c.unsqueeze(0) + 180.0) % 360.0) - 180.0
+    ideal_lg = -0.5 * (diff_rt / 4.2) ** 2
+    ideal_rs = diff_rt.clamp(-5.0, 5.0)
+    pred_rt = spotter_model.decode_roi_ori_delta_deg(ideal_lg, ideal_rs)
+    err_rt = ((pred_rt - test_ang + 180.0) % 360.0) - 180.0
+    assert float(err_rt.abs().max()) < 1e-4
+    assert float(spotter_train._roi_ori_loss(ideal_lg, ideal_rs, test_ang)) < float(spotter_train._roi_ori_loss(torch.zeros_like(ideal_lg), torch.zeros_like(ideal_rs), test_ang))
+    assert spotter_model.smooth_swap_wh(200.0, 80.0, 0.0) == (200.0, 80.0)
+    w180, h180 = spotter_model.smooth_swap_wh(200.0, 80.0, 180.0)
+    assert abs(w180 - 200.0) < 1e-6 and abs(h180 - 80.0) < 1e-6
+    w90, h90 = spotter_model.smooth_swap_wh(200.0, 80.0, 90.0)
+    assert abs(w90 - 80.0) < 1e-6 and abs(h90 - 200.0) < 1e-6
+
     # Odd spatial dimension check on `forward_dense` + `forward_dense_tta4`
     net.eval()
     with torch.no_grad():
         d_odd, u_odd = net.forward_dense(torch.zeros(1, 1, 65, 73))
-        assert d_odd.shape == (1, 8, 33, 37) and u_odd.shape == (1, net.feat_ch, 33, 37)
+        assert d_odd.shape == (1, spotter_model.DENSE_OUT_CH, 33, 37) and u_odd.shape == (1, net.feat_ch, 33, 37)
         d_tta, u_tta = net.forward_dense_tta4(torch.zeros(1, spotter_model.SPOTTER_IN_CH, 65, 73))
-        assert d_tta.shape == (1, 8, 33, 37) and u_tta.shape == (1, net.feat_ch, 33, 37)
+        assert d_tta.shape == (1, spotter_model.DENSE_OUT_CH, 33, 37) and u_tta.shape == (1, net.feat_ch, 33, 37)
 
         # KV-cached incremental `decode_step` MUST match full parallel `decode_teacher`!
         rx = torch.randn(3, spotter_model.ROI_IN_CH, spotter.ROI_H, spotter_model.ROI_W)
@@ -296,7 +324,7 @@ def test_zonespotter_v3_end_to_end_gradients_groupnorm_tta_and_kv_cache():
 
 def test_extract_proposals_merges_split_cores_and_preserves_parallel_neighbors():
     H, W = 180, 260
-    dense = np.zeros((8, H, W), dtype=np.float32)
+    dense = np.zeros((spotter_model.DENSE_OUT_CH, H, W), dtype=np.float32)
     dense[0] = -6.0
     dense[1] = -6.0
     gy, gx = np.mgrid[0:H, 0:W].astype(np.float32)
@@ -312,10 +340,9 @@ def test_extract_proposals_merges_split_cores_and_preserves_parallel_neighbors()
         dense[3, bm] = (cy - gy[bm]) * sc
         dense[4, bm] = math.log(w_ft / spotter_model.BOX_W_REF_FT)
         dense[5, bm] = math.log(h_ft / spotter_model.BOX_H_REF_FT)
-        if not is_sq:
-            rad = math.radians(ang_deg)
-            dense[6, bm] = math.cos(2.0 * rad)
-            dense[7, bm] = math.sin(2.0 * rad)
+        rad = math.radians(ang_deg)
+        dense[6, bm] = math.cos(2.0 * rad)
+        dense[7, bm] = math.sin(2.0 * rad)
         for ccx, ccy, cw, ch in (core_boxes or [(cx, cy, w_px * 0.6, h_px * 0.4)]):
             mc = np.zeros((H, W), dtype=np.uint8)
             cv2.fillConvexPoly(mc, spotter_model._oriented_rect_poly(ccx, ccy, cw, ch, ang_deg), 1)
@@ -323,8 +350,8 @@ def test_extract_proposals_merges_split_cores_and_preserves_parallel_neighbors()
 
     # 1. Wide-kerned `RC   4` with TWO split cores voting for the SAME full 240x66 ft box -> MUST merge into 1!
     _paint(80.0, 50.0, 240.0, 66.0, 0.0, core_boxes=[(55.0, 50.0, 18.0, 10.0), (105.0, 50.0, 16.0, 10.0)])
-    # 2. Vertical rotated code at +37 deg (180-deg unimodal orientation preservation!)
-    _paint(210.0, 45.0, 42.0, 42.0, 37.0, is_sq=False)
+    # 2. Diagonal rotated box at 37 deg (`180°` axis preservation on dense `(cos 2θ, sin 2θ)`)
+    _paint(210.0, 45.0, 42.0, 42.0, 37.0)
     # 3. Two close parallel horizontal codes at y=110 and y=132 -> MUST stay separate (2 proposals)!
     _paint(160.0, 110.0, 180.0, 42.0, 0.0)
     _paint(160.0, 132.0, 180.0, 42.0, 0.0)
@@ -337,7 +364,7 @@ def test_extract_proposals_merges_split_cores_and_preserves_parallel_neighbors()
     assert abs(diag["angle_deg"] - 37.0) < 1e-3 and diag["orient_conf"] > 0.99
 
     # Empty-box core blob ("box around nothing") MUST be rejected!
-    d_empty = np.full((8, 64, 64), -6.0, dtype=np.float32)
+    d_empty = np.full((spotter_model.DENSE_OUT_CH, 64, 64), -6.0, dtype=np.float32)
     d_empty[1, 20:32, 20:32] = 4.0
     assert spotter.extract_proposals(d_empty) == []
 
@@ -346,7 +373,7 @@ def test_fit_nested_spotter_calibration_and_inference_pipeline():
     net = spotter.ZoneSpotter(width=8).eval()
     blank = np.zeros((64, 64), dtype=np.uint8)
     d_out, u_out = spotter.predict_dense_and_features(net, blank, torch.device("cpu"), tile=128, overlap=16)
-    assert d_out.shape == (8, 32, 32) and u_out.shape == (net.feat_ch, 32, 32)
+    assert d_out.shape == (spotter_model.DENSE_OUT_CH, 32, 32) and u_out.shape == (net.feat_ch, 32, 32)
     assert spotter.extract_proposals(d_out) == []
 
     # Recognize proposals on synthetic feature map (tests CPU local-crop 3-ch RoIRotate -> encode_rois -> KV-cached beam path)
@@ -690,7 +717,8 @@ def test_extract_spotter_crop_3ch_and_v3_decoder_guards():
       1. `extract_spotter_crop_3ch` preserves exact `[raw, max(code_text, other_text), zbd]` channel order.
       2. `greedy_decode_mem` masks `ATTN_PAD`/`ATTN_BOS` and floors `free_ll >= log P(EOS|BOS)` against looping OOD.
       3. `marginalize_trie_beam` handles empty beams, `free_ll=None`, and `-20.0` LLR clamp.
-      4. `recognize_proposals_on_features` uses `(angle, angle+180)` vs `FALLBACK_ANGLES_4` and breaks `<3.0` ties."""
+      4. `recognize_proposals_on_features` refines each proposal with learned `predict_roi_delta_deg` + `smooth_swap_wh`
+         and re-crops the RoI at the refined angle before running single-pass OCR decoding."""
     from sfzmaps.transform import GCP, SheetTransform
     from sfzmaps.zonereader.codenet import data as data_mod
 
@@ -739,37 +767,44 @@ def test_extract_spotter_crop_3ch_and_v3_decoder_guards():
     strs, lls = lnet.greedy_decode_mem(torch.zeros(1, 8, lnet.dm), max_steps=6)
     assert len(strs[0]) == 6 and lls[0] > -4.0  # bounded by step-0 EOS, not -9.6 from looping!
 
-    # `recognize_proposals_on_features`: tie-break (<3.0) decodes top-2, wide gap (>=3.0) decodes top-1, `orient_conf<0.5` uses 4 cardinals
-    class _TieSpotter(spotter_model.ZoneSpotter):
-        def __init__(self, cz_seq: list[float]):
+    # `recognize_proposals_on_features`: learned `predict_roi_delta_deg` refinement + actual re-crop + smooth `(w, h)` swap!
+    class _DirectSpotter(spotter_model.ZoneSpotter):
+        def __init__(self, cz_seq: list[float], delta_seq: list[float]):
             super().__init__(width=8)
             self._cz_seq = cz_seq
+            self._delta_seq = delta_seq
             self.n_decoded = 0
+            self.seen_rx: list[torch.Tensor] = []
+
+        def predict_roi_delta_deg(self, roi_x, roi_u=None):
+            return torch.tensor(self._delta_seq[: roi_x.shape[0]], dtype=torch.float32)
 
         def encode_rois(self, roi_x, roi_u=None):
             N = roi_x.shape[0]
+            self.seen_rx.append(roi_x.detach().clone())
             cz = torch.tensor(self._cz_seq[:N], dtype=torch.float32)
             return torch.arange(N, dtype=torch.float32).view(N, 1, 1).expand(N, 4, self.dm), cz
 
         def decode_beam_trie(self, mem, trie, beam_trie=6, top_fin=12):
             self.n_decoded += mem.shape[0]
-            return [[(-0.2 if float(mem[i, 0, 0]) == 1.0 else -5.0, tok_p, si_p)] for i in range(mem.shape[0])]
+            return [[(-0.2, tok_p, si_p)] for _ in range(mem.shape[0])]
 
         def greedy_decode_mem(self, mem, max_steps=model.MAX_DEC_STEPS):
             return ["P"] * mem.shape[0], np.array([-0.2 for _ in range(mem.shape[0])], dtype=np.float64)
 
     u_dummy = np.zeros((32, 32, 32), dtype=np.float32)
-    img_dummy = np.zeros((64, 64), dtype=np.uint8)
-    prop_ori = {"cx_px": 32.0, "cy_px": 32.0, "w_ft": 180.0, "h_ft": 70.0, "angle_deg": 10.0, "orient_conf": 0.9, "det_logit": 2.0}
-    t_tie = _TieSpotter([4.3, 4.0]).eval()
-    out_tie = spotter.recognize_proposals_on_features(t_tie, calibration.DEFAULT_CALIBRATION, u_dummy, img_dummy, [prop_ori], "2000-digital-zoning", torch.device("cpu"), text_3ft=img_dummy, trie=z_trie)
-    assert t_tie.n_decoded == 2 and abs(out_tie[0]["angle_deg"] - (-170.0)) < 1e-4  # runner-up (+190 -> -170) won via better seq_llr!
-
-    t_clear = _TieSpotter([6.0, 1.0]).eval()
-    out_clear = spotter.recognize_proposals_on_features(t_clear, calibration.DEFAULT_CALIBRATION, u_dummy, img_dummy, [prop_ori], "2000-digital-zoning", torch.device("cpu"), text_3ft=img_dummy, trie=z_trie)
-    assert t_clear.n_decoded == 1 and abs(out_clear[0]["angle_deg"] - 10.0) < 1e-4
-
-    prop_iso = dict(prop_ori, orient_conf=0.2)
-    t_iso = _TieSpotter([-2.0, 5.0, -3.0, -4.0]).eval()
-    out_iso = spotter.recognize_proposals_on_features(t_iso, calibration.DEFAULT_CALIBRATION, u_dummy, img_dummy, [prop_iso], "2000-digital-zoning", torch.device("cpu"), text_3ft=img_dummy, trie=z_trie)
-    assert t_iso.n_decoded == 1 and abs(out_iso[0]["angle_deg"] - 90.0) < 1e-4
+    # Paint an asymmetric marker strictly on the LEFT half (`x < 32`) so a `180°` re-crop flips it to the RIGHT half!
+    img_asym = np.zeros((64, 64), dtype=np.uint8)
+    img_asym[28:36, 16:26] = 255
+    props_360 = [
+        {"cx_px": 32.0, "cy_px": 32.0, "w_ft": 180.0, "h_ft": 70.0, "angle_deg": 0.0, "orient_conf": 0.9, "det_logit": 2.0},
+        {"cx_px": 32.0, "cy_px": 32.0, "w_ft": 90.0, "h_ft": 60.0, "angle_deg": -42.0, "orient_conf": 0.2, "det_logit": 2.0},
+    ]
+    t_dir = _DirectSpotter([5.0, 5.0], [180.0, 90.0]).eval()
+    out_dir = spotter.recognize_proposals_on_features(t_dir, calibration.DEFAULT_CALIBRATION, u_dummy, img_asym, props_360, "2000-digital-zoning", torch.device("cpu"), text_3ft=img_asym, trie=z_trie)
+    assert t_dir.n_decoded == 2
+    assert abs(abs(out_dir[0]["angle_deg"]) - 180.0) < 1e-4 and abs(out_dir[0]["w_ft"] - 180.0) < 1e-4 and abs(out_dir[0]["h_ft"] - 70.0) < 1e-4
+    assert abs(out_dir[1]["angle_deg"] - 48.0) < 1e-4 and abs(out_dir[1]["w_ft"] - 60.0) < 1e-4 and abs(out_dir[1]["h_ft"] - 90.0) < 1e-4
+    # Confirm item 0 was actually re-cropped at `180°` (marker moved from left half to right half of `roi_x[0, 0]`)!
+    rx0_ch = t_dir.seen_rx[0][0, 0]
+    assert float(rx0_ch[:, 128:].mean()) > 0.02 and float(rx0_ch[:, :128].mean()) < 1e-4

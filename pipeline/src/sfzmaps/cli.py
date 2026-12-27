@@ -1056,8 +1056,8 @@ def zonereader_boundary(
 @zonereader_app.command("codenet-train")
 def zonereader_codenet_train(
     device: str = _DEVICE_OPTION,
-    pretrain_steps: int = typer.Option(1200, "--pretrain-steps", min=0, help="Synthetic scene pretrain ceiling (early-stopped on synth val)."),
-    steps: int = typer.Option(1200, "--steps", min=1, help="ZoneSpotter end-to-end fine-tune ceiling per K-D tree fold (early-stopped on inner val)."),
+    pretrain_steps: int = typer.Option(900, "--pretrain-steps", min=0, help="Synthetic scene pretrain ceiling (early-stopped on synth val)."),
+    steps: int = typer.Option(1000, "--steps", min=1, help="ZoneSpotter end-to-end fine-tune ceiling per K-D tree fold (early-stopped on inner val)."),
     arrow_steps: int = typer.Option(850, "--arrow-steps", min=1, help="ArrowNet train steps per fold."),
     keep_existing_arrow: bool = typer.Option(False, "--keep-existing-arrow", help="Reuse existing ArrowNet weights."),
 ) -> None:

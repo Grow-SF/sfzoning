@@ -28,9 +28,12 @@ from scipy.sparse.csgraph import connected_components
 
 from sfzmaps import threads
 from sfzmaps.zonereader import energy as E, lots as lots_mod, paths, reviews, runs, temporal
-from sfzmaps.zonereader.city import city, load_run, run_file, save_run, wall_odds
+from sfzmaps.zonereader.city import UNREAD_ODDS, city, load_run, run_file, save_run, wall_odds
 from sfzmaps.zonereader.codes import canon_for_series, table_vocabulary
 from sfzmaps.zonereader.labels import arrow_options, readings
+
+_LOG = logging.getLogger(__name__)
+_UNSET = object()
 
 UNKNOWN_CODE = "UNKNOWN"
 TRUE_BORDER_ODDS = 6.0
@@ -49,20 +52,29 @@ def check_run(
     runs.check_final(run, walls_dir, true_borders)
 
 
+def _load_raw_wall_odds(q: str, walls_dir: Path | None = None) -> np.ndarray:
+    """Load raw `lo_ab` float64 preserving `NaN` for unread/unmapped pairs so `temporal.blend_walls` ignores them."""
+    f = Path(walls_dir or runs.WALLS_DIR) / f"walls_{q}.npz"
+    if not f.is_file():
+        raise FileNotFoundError(f"can't read {f}: run `sfzmaps zonereader walls`")
+    return np.load(f)["lo_ab"].astype(np.float64)
+
+
 def _blended_wall_odds(q: str, walls_dir: Path | None = None) -> np.ndarray:
     """Load quarter `q` wall log-odds for `paths.SERIES`, applying uncertainty-gated temporal blending
-    with chronologically adjacent series' wall files if present."""
-    lo = wall_odds(q, walls_dir)
+    with chronologically adjacent series' wall files if present (ignoring `NaN` missing-sheet pairs)."""
     if walls_dir is not None:
-        return lo
+        return wall_odds(q, walls_dir)
+    lo_raw = _load_raw_wall_odds(q, None)
     nbrs = []
     for nb in paths.temporal_neighbours(paths.SERIES):
         nf = paths.zonereader_dir(nb) / "walls" / f"walls_{q}.npz"
         if nf.is_file():
-            arr = wall_odds(q, nf.parent)
-            if len(arr) == len(lo):
+            arr = _load_raw_wall_odds(q, nf.parent)
+            if len(arr) == len(lo_raw):
                 nbrs.append(arr)
-    return temporal.blend_walls(lo, nbrs)
+    blended = temporal.blend_walls(lo_raw, nbrs)
+    return np.nan_to_num(blended, nan=UNREAD_ODDS)
 
 
 def _collect_lot_votes_with_multi(
@@ -166,12 +178,14 @@ def assemble_quarter_regions(
     conflict_override_odds: float = DEFAULT_CONFLICT_OVERRIDE_ODDS,
     anchor_conf: float = DEFAULT_ANCHOR_CONF,
     min_region_vote: float = DEFAULT_MIN_REGION_VOTE,
+    lot_mapped: np.ndarray | None = None,
     log=print,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
     """Flood-free average-linkage wall-bounded region assembly.
 
     Returns `(pred_idx, posterior, region_id, names)` where `names[-1] == UNKNOWN_CODE` marks bounded districts
-    that have no supporting printed label (never flooded from outside their walls)."""
+    that have no supporting printed label (never flooded from outside their walls) as well as any unmapped
+    parcels (`lot_mapped[i] == False`, e.g. from a missing sheet — never allowed to conduct floods)."""
     t0 = time.perf_counter()
     K = len(rd.names)
     names = list(rd.names) + [UNKNOWN_CODE]
@@ -184,16 +198,25 @@ def assemble_quarter_regions(
             names,
         )
 
+    mapped_mask = np.asarray(lot_mapped, dtype=bool) if lot_mapped is not None else None
+    if mapped_mask is not None and len(mapped_mask) != n_lots:
+        raise ValueError(f"lot_mapped length {len(mapped_mask)} != n_lots {n_lots}")
+
     votes_by_lot, peak_by_lot, multi_by_lot = _collect_lot_votes_with_multi(n_lots, rd, options)
+    if mapped_mask is not None:
+        for d in (votes_by_lot, peak_by_lot, multi_by_lot):
+            for li in [k for k in d if not mapped_mask[k]]:
+                del d[li]
 
     # Fast pre-merge of guaranteed interior edges (`odds <= min(premerge_odds, conflict_override_odds)`),
-    # skipping any edge touching a labeled parcel so conflicting anchors can never merge blindly!
+    # skipping any edge touching a labeled parcel or unmapped missing-sheet parcel!
     eff_pre = min(float(premerge_odds), float(conflict_override_odds))
     if len(a):
         has_lbl = np.zeros(n_lots, dtype=bool)
         if votes_by_lot:
             has_lbl[np.fromiter(votes_by_lot.keys(), dtype=np.int64)] = True
-        pre = (odds <= eff_pre) & (~has_lbl[a]) & (~has_lbl[b])
+        pair_ok = (mapped_mask[a] & mapped_mask[b]) if mapped_mask is not None else np.ones(len(a), dtype=bool)
+        pre = pair_ok & (odds <= eff_pre) & (~has_lbl[a]) & (~has_lbl[b])
         _, init_reg = connected_components(
             coo_matrix((np.ones(int(pre.sum()), dtype=np.int8), (a[pre], b[pre])), shape=(n_lots, n_lots)),
             directed=False,
@@ -251,7 +274,7 @@ def assemble_quarter_regions(
     heap: list[tuple[float, int, int, int]] = []
     if len(a):
         ra, rb = init_reg[a], init_reg[b]
-        diff = ra != rb
+        diff = (ra != rb) & pair_ok
         if diff.any():
             ra_d, rb_d, lo_d = ra[diff], rb[diff], odds[diff].astype(np.float64)
             lo_r = np.minimum(ra_d, rb_d)
@@ -381,6 +404,9 @@ def assemble_quarter_regions(
 
     pred = reg_pred[reg_id]
     post = reg_post[reg_id]
+    if mapped_mask is not None:
+        pred = np.where(mapped_mask, pred, unk_idx)
+        post = np.where(mapped_mask, post, 0.0)
     n_unk = int((pred == unk_idx).sum())
     # Deterministic log line (no wall-clock time so `runs/{run}-{q}.log` is byte-identical across runs)
     log(
@@ -422,6 +448,28 @@ def _apply_review_overrides(
     return out_p, out_po, out_names, int(touched.sum())
 
 
+def _load_lot_mapped(n_lots: int) -> np.ndarray | None:
+    """Return bool mask `(n_lots,)` of lots touched by at least one mapped sheet pixel in `page/sheets.png`."""
+    sheets_png = paths.PAGE_DIR / "sheets.png"
+    if not sheets_png.is_file():
+        _LOG.warning("missing %s; skipping missing-sheet unmapped lot isolation", sheets_png)
+        return None
+    import cv2
+    sh_im = cv2.imread(str(sheets_png), cv2.IMREAD_GRAYSCALE)
+    if sh_im is None:
+        _LOG.warning("unreadable %s; skipping missing-sheet unmapped lot isolation", sheets_png)
+        return None
+    L = lots_mod.load_lots()
+    if sh_im.shape != L.lot.shape:
+        _LOG.warning("shape mismatch between %s %s and lots raster %s; skipping unmapped lot isolation", sheets_png, sh_im.shape, L.lot.shape)
+        return None
+    lot_mapped = np.zeros(n_lots, dtype=bool)
+    cov = L.lot[(L.lot >= 0) & (L.lot < n_lots) & (sh_im > 0)]
+    if len(cov):
+        lot_mapped[cov] = True
+    return lot_mapped
+
+
 def assemble_quarter(
     run: str,
     q: str,
@@ -429,6 +477,7 @@ def assemble_quarter(
     true_borders: bool = False,
     keep_costs: bool = False,
     folder: Path | None = None,
+    lot_mapped: np.ndarray | None | object = _UNSET,
 ) -> None:
     """Assemble the city with holdout `q`'s inputs and write `runs/{run}-{q}.npz` into `folder`."""
     check_run(run, walls_dir, true_borders)
@@ -460,7 +509,15 @@ def assemble_quarter(
         f"(arrow options {len(options):,}, reviews {len(constraints):,})"
     )
 
-    pred, post, reg_id, names = assemble_quarter_regions(C.n, C.a, C.b, odds, rd, options, log=log)
+    if lot_mapped is _UNSET:
+        lot_mapped = _load_lot_mapped(C.n)
+    lm_arr = lot_mapped if isinstance(lot_mapped, np.ndarray) else None
+    if lm_arr is not None:
+        n_uncov = int((~lm_arr).sum())
+        if n_uncov:
+            log(f"unmapped lots (missing sheet coverage): {n_uncov:,} isolated as {UNKNOWN_CODE}")
+
+    pred, post, reg_id, names = assemble_quarter_regions(C.n, C.a, C.b, odds, rd, options, lot_mapped=lm_arr, log=log)
     pred, post, names, n_rev = _apply_review_overrides(
         pred, post, names, C.lots["blklot"].astype(str).values, constraints
     )
@@ -534,9 +591,10 @@ def assemble_all(
     check_run(run, walls_dir, true_borders)
     folder = Path(folder or runs.assemble_dir(run))
     (folder / "runs").mkdir(parents=True, exist_ok=True)
+    lot_mapped = _load_lot_mapped(city().n)
     t0 = time.perf_counter()
     for q in paths.QUARTERS:
-        assemble_quarter(run, q, walls_dir=walls_dir, true_borders=true_borders, keep_costs=keep_costs, folder=folder)
+        assemble_quarter(run, q, walls_dir=walls_dir, true_borders=true_borders, keep_costs=keep_costs, folder=folder, lot_mapped=lot_mapped)
     print(f"assembled 4 quarters in {time.perf_counter() - t0:.2f}s", flush=True)
     return join(run, folder)
 

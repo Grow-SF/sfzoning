@@ -1,5 +1,5 @@
-"""Synthetic multi-era SF map scene & strip generator (`_SynthSceneGen`) for `ZoneSpotter v3`
-(single-scale 3-ch `[raw, text_all, zbd]`, unimodal `180°` `(cos 2θ, sin 2θ)` + isotropic square boxes)."""
+"""Synthetic multi-era SF map scene & strip generator (`_SynthSceneGen`) for `ZoneSpotter v4`
+(single-scale 3-ch `[raw, text_all, zbd]`, dense `180°` axis `(cos 2θ, sin 2θ)` + continuous `360°` RoIs)."""
 from __future__ import annotations
 
 import math
@@ -32,13 +32,12 @@ from sfzmaps.zonereader.codenet.spotter_model import (
     ROI_W,
     _oriented_rect_poly,
     _roi_framing_scalar,
-    is_isotropic_box,
 )
 
 _LONG_NCD_STRIPS = (
     "NORTH BEACH NCD", "NORTH BEACH", "HAYES-GOUGH NCD", "HAYES GOUGH NCD",
     "24TH MISSION NCD", "24TH-MISSION NCD", "24TH-NOE VALLEY NCD", "24TH NOE VALLEY NCD", "NOE VALLEY NCD",
-    "WEST PORTAL AVENUE NCD", "WEST PORTAL NCD", "UPPER MARKET NCD", "VALENCIA NCD",
+    "WEST PORTAL AVENUE NCD", "WEST PORTAL NCD", "UPPER MARKET NCD", "UPPER FILLMORE NCD", "UPPER FILLMORE", "VALENCIA NCD",
     "INNER CLEMENT NCD", "OUTER CLEMENT NCD", "INNER SUNSET NCD", "CASTRO NCD",
     "UNION NCD", "HAIGHT NCD", "POLK NCD", "SACRAMENTO NCD", "PACIFIC AVENUE NCD",
     "BROADWAY NCD", "JAPANTOWN NCD", "CR NC", "40-X/85-B", "200-400-S",
@@ -64,7 +63,7 @@ _STACKED_EXAMPLES = (
     ("105", "-K"), ("105-", "K"), ("200-", "400-S"), ("200-", "400-S"), ("26-", "40-X"), ("26", "-40-X"),
     ("80-", "130-F"), ("40-X/", "85-B"), ("40-X/", "65-B"),
     ("RH", "-3"), ("RM", "-2"), ("CR", "NC"),
-    ("NORTH BEACH", "NCD"), ("NORTH BEACH", "NCD"), ("UPPER MARKET", "NCD"), ("HAYES-GOUGH", "NCD"),
+    ("NORTH BEACH", "NCD"), ("NORTH BEACH", "NCD"), ("UPPER MARKET", "NCD"), ("UPPER FILLMORE", "NCD"), ("UPPER", "FILLMORE", "NCD"), ("HAYES-GOUGH", "NCD"),
     ("HAYES", "GOUGH", "NCD"), ("CASTRO", "NCD"), ("VALENCIA", "NCD"), ("VALENCIA", "NCD"),
     ("WEST PORTAL", "NCD"), ("HAIGHT", "NCD"), ("UNION", "NCD"), ("INNER CLEMENT", "NCD"),
     ("OUTER CLEMENT", "NCD"), ("24TH-NOE VALLEY", "NCD"), ("24TH-MISSION", "NCD"),
@@ -220,7 +219,7 @@ class _SynthSceneGen:
 
         fsz = max(12, int(round(cap_h_px / 0.76)))
         f = self._font(self.fonts[int(rng.integers(len(self.fonts)))], fsz) if self.fonts else ImageFont.load_default()
-        stroke = 0 if fsz < 20 else (int(rng.choice([0, 1])) if fsz < 32 else int(rng.choice([1, 1, 2])))
+        stroke = 0 if fsz < 20 else (int(rng.choice([0, 1])) if fsz < 32 else (int(rng.choice([1, 1, 2])) if fsz < 52 else int(rng.choice([2, 3, 4]))))
 
         # Compute tight canvas size dynamically
         cw = max(128, int(max(len(ln) for ln in lines_g) * (fsz + letter_space) * 1.3 + 48))
@@ -272,8 +271,8 @@ class _SynthSceneGen:
         np.maximum(canvas, rot, out=canvas)
 
     def sample_tile(self, rng: np.random.Generator) -> dict:
-        """Generate one 3-ch `[raw, text_all, zbd]` synthetic scene `(3, PATCH_PX, PATCH_PX)` with unimodal `180°`
-        `(cos 2θ, sin 2θ)` (and `(0, 0)` on isotropic squares), per-box normalized regression weights, tight cores,
+        """Generate one 3-ch `[raw, text_all, zbd]` synthetic scene `(3, PATCH_PX, PATCH_PX)` with `180°`
+        box axis `(cos 2θ, sin 2θ)` on every box, per-box normalized regression weights, tight cores,
         realistic background + between-code `zbd` borders, and OOV + empty distractors."""
         code_txt_img = np.zeros((PATCH_PX, PATCH_PX), dtype=np.uint8)
         code_raw_img = np.zeros((PATCH_PX, PATCH_PX), dtype=np.uint8)
@@ -288,7 +287,7 @@ class _SynthSceneGen:
         w_reg = np.zeros((DENSE_PATCH_PX, DENSE_PATCH_PX), dtype=np.float32)
         m_in_full = np.zeros((PATCH_PX, PATCH_PX), dtype=np.uint8)
 
-        grid_ang = float(rng.choice([0.0, 0.0, 7.5, -37.0, 37.0, 45.0, -45.0]) + rng.uniform(-3.0, 3.0))
+        grid_ang = float(rng.uniform(-180.0, 180.0))
         # Draw realistic thick background zoning borders (`4..9 px`, straight & stair-step) across 80% of tiles
         # (including over empty/distractor regions so `x_zbd > 0` NEVER becomes a shortcut for `code nearby`!)
         if rng.random() < 0.80:
@@ -371,7 +370,11 @@ class _SynthSceneGen:
                 cap_h = int(np.clip(round((h_ft_emp / DETECT_FT_PER_PX) * rng.uniform(0.75, 1.05)), 14, 34))
             elif r_kind < 0.78:
                 code = self.codes[int(rng.integers(len(self.codes)))]
-                cap_h = int(np.clip(round(h_ft_emp / DETECT_FT_PER_PX * 0.85), 18, 44)) if len(code) <= 6 else int(np.clip(round(h_ft_emp / DETECT_FT_PER_PX * 0.70), 15, 28))
+                if len(code) <= 8 and rng.random() < 0.22:
+                    # Giant open-district codes (`RH-1(D)`, `RM-4`, `NC-3`, `RH-1`, `P`: 140..200 ft tall!)
+                    cap_h = int(rng.integers(44, 66))
+                else:
+                    cap_h = int(np.clip(round(h_ft_emp / DETECT_FT_PER_PX * 0.85), 18, 44)) if len(code) <= 6 else int(np.clip(round(h_ft_emp / DETECT_FT_PER_PX * 0.70), 15, 28))
                 letter_space = int(rng.integers(4, 16)) if (len(code) <= 6 and rng.random() < 0.50) else 0
             else:
                 code = self.codes[int(rng.integers(len(self.codes)))]
@@ -408,7 +411,7 @@ class _SynthSceneGen:
             if w_px > PATCH_PX - 16 or h_px > PATCH_PX - 16:
                 continue
 
-            ang = float(rng.choice([0.0, 0.0, 7.5, 90.0, -90.0, 37.0, -37.0, 45.0, -45.0, 180.0]) + rng.uniform(-6.0, 6.0))
+            ang = float(rng.uniform(-180.0, 180.0))
             cw_deg = -ang
             rad = math.radians(cw_deg)
             hx = 0.5 * (abs(w_px * math.cos(rad)) + abs(h_px * math.sin(rad)))
@@ -524,20 +527,15 @@ class _SynthSceneGen:
             t_size[0, bm] = math.log(max(w_ft, 24.0) / BOX_W_REF_FT)
             t_size[1, bm] = math.log(max(h_ft, 24.0) / BOX_H_REF_FT)
 
-            is_sq = is_isotropic_box(w_px, h_px)
-            if not is_sq:
-                t_ori[0, bm] = math.cos(2.0 * rad)
-                t_ori[1, bm] = math.sin(2.0 * rad)
-            else:
-                t_ori[0, bm] = 0.0
-                t_ori[1, bm] = 0.0
+            t_ori[0, bm] = math.cos(2.0 * rad)
+            t_ori[1, bm] = math.sin(2.0 * rad)
 
             cy_i, cx_i = np.nonzero(cm)
             if len(cy_i) >= 2:
                 pos_boxes.append({
                     "cx_px": cx, "cy_px": cy, "w_ft": w_ft, "h_ft": h_ft,
                     "cw_deg": cw_deg, "tokens": toks, "core_ys": cy_i, "core_xs": cx_i,
-                    "is_square": is_sq, "is_real": False,
+                    "is_real": False,
                 })
 
         clean_negs = [

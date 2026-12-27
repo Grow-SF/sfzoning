@@ -1,7 +1,8 @@
-"""`ZoneSpotter v3` architecture: single-scale 3-channel `[raw, text_all, zbd]` GroupNorm dense oriented-box
-detector (`3.0 ft/px -> stride-2 6.0 ft/px`, unimodal `180°` `(cos 2θ, sin 2θ)` with isotropic square boxes),
-proportional differentiable 3-ch `RoIRotate`, 2D Cross-Attention Seq2Seq recognizer with learned `is_code_head`,
-and KV-cached Trie beam + free greedy decoder."""
+"""`ZoneSpotter v4` architecture: single-scale 3-channel `[raw, text_all, zbd]` GroupNorm dense oriented-box
+detector (`3.0 ft/px -> stride-2 6.0 ft/px`, pure `180°` box axis `(cos 2θ, sin 2θ)`), proportional
+differentiable 3-ch `RoIRotate`, unified full-res `3.0 ft/px` RoI encoder with learned continuous `360°`
+`roi_ori_head` (`K=36` circular bins + sub-bin residual, zero hardcoded angle rules), `is_code_head`,
+2D Cross-Attention Seq2Seq recognizer, and KV-cached Trie beam + free greedy decoder."""
 from __future__ import annotations
 
 import math
@@ -43,20 +44,34 @@ MAX_PARCEL_DIST_FT = 120.0
 
 SPOTTER_IN_CH = 3                                   # [raw, text_all, zbd]
 ROI_IN_CH = 3                                       # [raw, text_all, in_box_mask]
-SPOTTER_ARCH = "zonespotter_v3_3ch_gn"
+DENSE_OUT_CH = 8                                    # [box, core, dx, dy, log_w, log_h, cos 2θ, sin 2θ]
+SPOTTER_ARCH = "zonespotter_v4_3ch_gn_roiori"
+ROI_ORI_BINS = 36                                   # 10-deg circular bins + continuous residual in [-5°, +5°]
+ROI_ORI_BIN_W = 360.0 / ROI_ORI_BINS
 
 ROI_H = 64
 ROI_W = 256
 
 DEFAULT_WIDTH = 24
 
-FALLBACK_ANGLES_4 = (0.0, 90.0, 180.0, 270.0)
+
+def smooth_swap_wh(w_ft: float, h_ft: float, delta_deg: float) -> tuple[float, float]:
+    """Smooth analytic `(w, h)` update when rotating a proposal box by `delta_deg`:
+    exact identity at `0°/180°` and exact `(w, h) <-> (h, w)` swap at `±90°` with zero thresholds."""
+    rad = math.radians(delta_deg)
+    c2 = math.cos(rad) ** 2
+    s2 = math.sin(rad) ** 2
+    return float(w_ft * c2 + h_ft * s2), float(w_ft * s2 + h_ft * c2)
 
 
-def is_isotropic_box(w: float, h: float) -> bool:
-    """Pure geometric isotropy check: near-square boxes (`ar < 1.35`) have no strong `180°` long axis,
-    so `ori_head` targets `(0, 0)` and `FALLBACK_ANGLES_4` handles them cleanly under 4-way TTA."""
-    return max(float(w), float(h)) / max(min(float(w), float(h)), 1.0) < 1.35
+def decode_roi_ori_delta_deg(ori_logits: torch.Tensor, ori_res: torch.Tensor) -> torch.Tensor:
+    """Decode continuous `360°` residual angle `Δθ ∈ (-180°, 180°]` from `(K=36)` bin logits + sub-bin residual."""
+    k = ori_logits.shape[-1]
+    bin_w = 360.0 / float(k)
+    bi = ori_logits.argmax(dim=-1)
+    base = bi.float() * bin_w - 180.0 + 0.5 * bin_w
+    off = ori_res.gather(1, bi.unsqueeze(1)).squeeze(1)
+    return ((base + off + 180.0) % 360.0) - 180.0
 
 
 def _oriented_rect_poly(cx: float, cy: float, w_px: float, h_px: float, cw_deg: float) -> np.ndarray:
@@ -141,6 +156,7 @@ def roi_rotate_differentiable(
     angle_rad: torch.Tensor,
     mask_drop: torch.Tensor | None = None,
     neutral_mask: bool = False,
+    batch_idx_np: np.ndarray | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Proportional 3-channel Differentiable Rotated RoI-Align (`F.grid_sample`) returning:
       - `roi_x`: `(N_roi, 3, ROI_H=64, ROI_W=256)` (`[raw, text_all, smooth_in_box_mask]`) at `3.0 ft/px`
@@ -203,7 +219,7 @@ def roi_rotate_differentiable(
     grid_u_half = F.avg_pool2d(grid_u_full.permute(0, 3, 1, 2), kernel_size=2, stride=2).permute(0, 2, 3, 1)
 
     B = feat_map.shape[0]
-    b_cpu = batch_idx.detach().cpu().numpy()
+    b_cpu = batch_idx_np if batch_idx_np is not None else batch_idx.detach().cpu().numpy()
     u_chunks: list[torch.Tensor] = []
     t_chunks: list[torch.Tensor] = []
     out_order: list[np.ndarray] = []
@@ -336,10 +352,12 @@ class _ASPPBottleneck(nn.Module):
 
 
 class ZoneSpotter(nn.Module):
-    """Unified End-to-End GroupNorm 3-ch 2D-Attention Rotated Text Spotter (`ZoneSpotter v3`):
+    """Unified End-to-End GroupNorm 3-ch 2D-Attention Rotated Text Spotter (`ZoneSpotter v4`):
       - `forward_dense(x3)` -> `(dense [B, 8, ceil(H/2), ceil(W/2)], u1 [B, 32, ceil(H/2), ceil(W/2)])`
-        where channels `6:8` predict unimodal `180°` `(cos 2θ, sin 2θ)` (and `(0, 0)` on isotropic squares).
-      - `encode_rois(roi_x [N, 3, 64, 256], roi_u [N, 32, 32, 128] | None)` -> `(mem [N, 512, 256], is_code_logit [N])`
+        where channels `6:8` predict pure `180°` box axis `(cos 2θ, sin 2θ)`.
+      - `predict_roi_delta_deg(roi_x, roi_u)` -> learned continuous `360°` residual `Δθ ∈ (-180°, 180°]`
+        from shared full-res `3.0 ft/px` RoI features (`roi_ori_head`, zero hardcoded angle rules).
+      - `encode_rois(roi_x, roi_u)` -> `(mem [N, 512, 256], is_code_logit [N])`
       - `decode_teacher(mem, tgt_in)` -> `logits [N, L, ATTN_VOCAB_SIZE]`
       - `decode_beam_trie(mem, trie)` + `greedy_decode_mem(mem)` -> KV-cached Trie beam + free greedy!"""
 
@@ -426,6 +444,16 @@ class ZoneSpotter(nn.Module):
             nn.Linear(160, 1),
         )
 
+        # Learned Continuous `360°` RoI Orientation Head (`K=36` circular bins + sub-bin residual in `[-5°, +5°]`):
+        # shares `rec_stem_x + rec_l1 + rec_l2` full-res `3.0 ft/px` features with zero extra CNN backbone!
+        self.roi_ori_head = nn.Sequential(
+            nn.Dropout(0.15),
+            nn.Linear(160 * 16 + 160, 256),
+            nn.SiLU(inplace=True),
+            nn.Dropout(0.10),
+            nn.Linear(256, ROI_ORI_BINS * 2),
+        )
+
     def forward_dense(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         C = x.shape[1]
         if C == 1:
@@ -503,8 +531,7 @@ class ZoneSpotter(nn.Module):
         assert d_sum is not None and u0 is not None
         return d_sum * 0.25, u0
 
-    def encode_rois(self, roi_x: torch.Tensor, roi_u: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
-        """Encode `(N, 3, 64, 256)` + optional `(N_u, 32, 32, 128)` (`N_u <= N`) -> `(mem [N, 512, 256], is_code_logit [N])`."""
+    def _encode_roi_feats(self, roi_x: torch.Tensor, roi_u: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
         s_x = self.rec_stem_x(roi_x)  # (N, 48, 32, 128)
         if roi_u is None or roi_u.shape[0] == 0:
             s_u = s_x.new_zeros(s_x.shape[0], 16, s_x.shape[2], s_x.shape[3])
@@ -514,12 +541,23 @@ class ZoneSpotter(nn.Module):
             s_u_part = self.rec_stem_u(roi_u)
             s_u = torch.cat([s_u_part, s_x.new_zeros(s_x.shape[0] - roi_u.shape[0], 16, s_x.shape[2], s_x.shape[3])], dim=0)
         f = self.rec_l2(self.rec_l1(torch.cat([s_x, s_u], dim=1)))  # (N, 160, 8, 64)
-        N, C, Hf, Wf = f.shape
-        mem_raw = self.mem_proj(f.flatten(2).transpose(1, 2))  # (N, Hf*Wf, dm)
-        mem = mem_raw + _2d_sincos_pos_emb(Hf, Wf, self.dm, roi_x.device, mem_raw.dtype)
-
-        # 2D mask-weighted pooling for `is_code_head` (captures upright orientation + full code vs non-code identity!)
+        Hf, Wf = f.shape[2], f.shape[3]
         m = F.avg_pool2d(roi_x[:, -1:], kernel_size=(roi_x.shape[2] // Hf, roi_x.shape[3] // Wf), stride=(roi_x.shape[2] // Hf, roi_x.shape[3] // Wf))
+        return f, m
+
+    def _predict_roi_ori_from_feats(self, f: torch.Tensor, m: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        f_glob = (f * m).sum(dim=(2, 3)) / m.sum(dim=(2, 3)).clamp_min(1e-3)
+        fm_num = F.avg_pool2d(f * m, kernel_size=(4, 8), stride=(4, 8))
+        fm_den = F.avg_pool2d(m, kernel_size=(4, 8), stride=(4, 8)).clamp_min(1e-3)
+        f_grid = (fm_num / fm_den).flatten(1)
+        out = self.roi_ori_head(torch.cat([f_grid, f_glob], dim=1))
+        return out[:, :ROI_ORI_BINS], torch.tanh(out[:, ROI_ORI_BINS:]) * (0.5 * ROI_ORI_BIN_W)
+
+    def _encode_roi_mem_and_code(self, f: torch.Tensor, m: torch.Tensor, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
+        N, _, Hf, Wf = f.shape
+        mem_raw = self.mem_proj(f.flatten(2).transpose(1, 2))  # (N, Hf*Wf, dm)
+        mem = mem_raw + _2d_sincos_pos_emb(Hf, Wf, self.dm, device, mem_raw.dtype)
+
         f_roi = (f * m).sum(dim=(2, 3)) / m.sum(dim=(2, 3)).clamp_min(1e-3)
         mem_2d = mem_raw.view(N, Hf, Wf, self.dm)
         m_2d = m.squeeze(1).unsqueeze(-1)  # (N, 8, 64, 1)
@@ -540,6 +578,28 @@ class ZoneSpotter(nn.Module):
         ], dim=1)
         is_code_logit = self.is_code_head(code_feat).squeeze(-1)
         return mem, is_code_logit
+
+    def encode_rois_with_ori(
+        self, roi_x: torch.Tensor, roi_u: torch.Tensor | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Encode `(N, 3, 64, 256)` + optional `(N_u, 32, 32, 128)` ->
+        `(mem [N, 512, 256], is_code_logit [N], ori_logits [N, 36], ori_res_deg [N, 36])` in ONE pass."""
+        f, m = self._encode_roi_feats(roi_x, roi_u)
+        mem, is_code_logit = self._encode_roi_mem_and_code(f, m, roi_x.device)
+        ori_logits, ori_res = self._predict_roi_ori_from_feats(f, m)
+        return mem, is_code_logit, ori_logits, ori_res
+
+    def encode_rois(self, roi_x: torch.Tensor, roi_u: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+        """Encode `(N, 3, 64, 256)` + optional `(N_u, 32, 32, 128)` (`N_u <= N`) -> `(mem [N, 512, 256], is_code_logit [N])`."""
+        f, m = self._encode_roi_feats(roi_x, roi_u)
+        return self._encode_roi_mem_and_code(f, m, roi_x.device)
+
+    @torch.no_grad()
+    def predict_roi_delta_deg(self, roi_x: torch.Tensor, roi_u: torch.Tensor | None = None) -> torch.Tensor:
+        """Fast batched continuous `360°` residual angle prediction `Δθ ∈ (-180°, 180°]` (skips Seq2Seq projections)."""
+        f, m = self._encode_roi_feats(roi_x, roi_u)
+        ori_logits, ori_res = self._predict_roi_ori_from_feats(f, m)
+        return decode_roi_ori_delta_deg(ori_logits, ori_res)
 
     def decode_teacher(self, mem: torch.Tensor, tgt_in: torch.Tensor) -> torch.Tensor:
         """Parallel causal teacher-forced decoding `(N, L) -> (N, L, vocab_size)`."""
@@ -779,8 +839,8 @@ def extract_proposals(
         h_ft = float(np.clip(BOX_H_REF_FT * math.exp(lh), 24.0, 600.0))
         c2 = float((dense_8ch[6, ys, xs] * w_pix).sum() / w_sum)
         s2 = float((dense_8ch[7, ys, xs] * w_pix).sum() / w_sum)
+        ang_deg = 0.5 * math.degrees(math.atan2(s2, c2))
         oc = min(1.0, math.hypot(c2, s2))
-        ang_deg = float(0.5 * math.degrees(math.atan2(s2, c2))) if oc >= 0.50 else 0.0
         b_log = float(box_l[ys, xs].mean())
         c_log = float(core_l[ys, xs].max())
         raw_props.append({
@@ -835,6 +895,7 @@ def extract_proposals(
             lh = float(np.clip((dense_8ch[5, ys, xs] * w_pix).sum() / w_sum, -1.6, 2.0))
             c2 = float((dense_8ch[6, ys, xs] * w_pix).sum() / w_sum)
             s2 = float((dense_8ch[7, ys, xs] * w_pix).sum() / w_sum)
+            ang_m = 0.5 * math.degrees(math.atan2(s2, c2))
             oc = min(1.0, math.hypot(c2, s2))
             b_log = float(box_l[ys, xs].mean())
             c_log = float(core_l[ys, xs].max())
@@ -842,7 +903,7 @@ def extract_proposals(
                 "cx_px": cx, "cy_px": cy,
                 "w_ft": float(np.clip(BOX_W_REF_FT * math.exp(lw), 24.0, 1600.0)),
                 "h_ft": float(np.clip(BOX_H_REF_FT * math.exp(lh), 24.0, 600.0)),
-                "angle_deg": float(0.5 * math.degrees(math.atan2(s2, c2))) if oc >= 0.50 else 0.0,
+                "angle_deg": ang_m,
                 "orient_conf": oc,
                 "box_logit": b_log, "core_logit": c_log,
                 "det_logit": 0.5 * b_log + 0.5 * c_log,

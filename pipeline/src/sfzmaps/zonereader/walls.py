@@ -317,9 +317,15 @@ def build_walls(device: str | None = None, maps_dir: Path | None = None, weights
             )
             X = score_pairs_from_wall_grid(wall_grid, mapped, crossings, lots_)
             n_features = int(X.shape[1])
+            lot_mapped = np.zeros(lots_.n, dtype=bool)
+            cov_lots = lots_.lot[(lots_.lot >= 0) & mapped]
+            if len(cov_lots):
+                lot_mapped[cov_lots] = True
+            both_mapped = lot_mapped[lots_.a] & lot_mapped[lots_.b]
             if fit_mode:
                 assert y is not None
-                train, held = training_pairs(lots_, qi), held_out_pairs(lots_, qi)
+                train = training_pairs(lots_, qi) & both_mapped
+                held = held_out_pairs(lots_, qi) & both_mapped
                 w = fit_quarter(X, y, train)
                 lo = X @ w
                 weights.append(w)
@@ -339,7 +345,12 @@ def build_walls(device: str | None = None, maps_dir: Path | None = None, weights
                         f"rerun `sfzmaps zonereader --series {paths.SERIES_2000} walls`"
                     )
                 lo = X @ saved_w[qi]
-                quarters[q] = {"positive_pairs": int((lo > 0).sum())}
+            # Mark pairs touching unmapped/missing sheet gaps as `NaN` (unread) so `temporal.blend_walls`
+            # ignores them in neighboring eras and `city.wall_odds` treats them as hard `UNREAD_ODDS` walls!
+            if not both_mapped.all():
+                lo = np.where(both_mapped, lo, np.nan)
+            if not fit_mode:
+                quarters[q] = {"positive_pairs": int(np.sum(np.isfinite(lo) & (lo > 0)))}
             odds[q] = lo.astype(np.float32)
 
     evaluation = {

@@ -191,3 +191,63 @@ def test_published_majority_never_floods_unknown_district_from_neighbor():
     assert out.tolist() == ["RH-1", "UNKNOWN", "RH-1"]
     assert how.tolist() == ["area", "area", "nearest"]
 
+
+def test_assemble_never_bleeds_across_unmapped_missing_sheet_gap(tmp_path, monkeypatch):
+    """Unmapped parcels (`lot_mapped == False`, e.g. missing sheet) must stay UNKNOWN, strip stray readings,
+    NEVER conduct a flood between mapped districts, and NEVER pollute adjacent eras via `temporal.blend_walls`."""
+    import cv2
+    from sfzmaps.zonereader import city as city_mod, lots as lots_mod, paths, runs
+
+    # 1. Verify `_load_lot_mapped` loads `page/sheets.png` + `lots.load_lots()` cleanly and handles missing/mismatch
+    page_dir = tmp_path / "page"
+    page_dir.mkdir()
+    monkeypatch.setattr(paths, "PAGE_DIR", page_dir)
+    lot_ras = np.array([[0, 0, 1, 1], [0, 0, 1, 1], [3, 3, 2, 2], [3, 3, 2, 2]], dtype=np.int32)
+    monkeypatch.setattr(lots_mod, "load_lots", lambda series=None: type("_L", (), {"lot": lot_ras})())
+    assert assemble._load_lot_mapped(4) is None  # missing sheets.png -> None (with warning)
+    cv2.imwrite(str(page_dir / "sheets.png"), np.ones((2, 2), dtype=np.uint8))
+    assert assemble._load_lot_mapped(4) is None  # shape mismatch -> None (with warning)
+    sh = np.zeros((4, 4), dtype=np.uint8)
+    sh[:, :2] = 1
+    cv2.imwrite(str(page_dir / "sheets.png"), sh)
+    lm = assemble._load_lot_mapped(4)
+    assert lm is not None and lm.tolist() == [True, False, False, True]
+
+    # 2. Verify length mismatch guard in `assemble_quarter_regions`
+    rd = labels.Readings(
+        lot=np.array([0, 1, 3], dtype=np.int64),   # lot 1 is unmapped -> its stray reading must be stripped!
+        code=np.array([0, 1, 1], dtype=np.int64),
+        trust=np.array([0.95, 0.99, 0.95]),
+        label=np.array([0, 2, 1], dtype=np.int64),
+        far=np.array([False, False, False]),
+        names=["RH-2", "P"],
+    )
+    a = np.array([0, 1, 2], dtype=np.int64)
+    b = np.array([1, 2, 3], dtype=np.int64)
+    odds = np.array([-6.0, -6.0, -6.0], dtype=np.float32)
+    with pytest.raises(ValueError, match="lot_mapped"):
+        assemble.assemble_quarter_regions(4, a, b, odds, rd, lot_mapped=np.ones(2, dtype=bool), log=lambda *_: None)
+
+    # 3. Chain 0 - 1 - 2 - 3 where lots 1 & 2 are unmapped: stay UNKNOWN (even with stray reading on lot 1) & block flood
+    pred, post, reg_id, names = assemble.assemble_quarter_regions(
+        4, a, b, odds, rd, lot_mapped=lm, log=lambda *_: None,
+    )
+    assert np.asarray(names)[pred].tolist() == ["RH-2", assemble.UNKNOWN_CODE, assemble.UNKNOWN_CODE, "P"]
+    assert post[1] == 0.0 and post[2] == 0.0 and reg_id[0] != reg_id[3]
+
+    # 4. `_blended_wall_odds` must ignore `NaN` unmapped pairs from adjacent eras and fill own `NaN` with `UNREAD_ODDS`
+    w_self = tmp_path / "self_walls"
+    w_nbr = tmp_path / "nbr" / "walls"
+    w_self.mkdir()
+    w_nbr.mkdir(parents=True)
+    np.savez_compressed(w_self / "walls_nw.npz", lo_ab=np.array([-1.5, np.nan, -1.2], dtype=np.float32))
+    np.savez_compressed(w_nbr / "walls_nw.npz", lo_ab=np.array([np.nan, -4.0, -3.2], dtype=np.float32))
+    monkeypatch.setattr(runs, "WALLS_DIR", w_self)
+    monkeypatch.setattr(paths, "temporal_neighbours", lambda s: ["nbr"])
+    monkeypatch.setattr(paths, "zonereader_dir", lambda s: tmp_path / s)
+    blended = assemble._blended_wall_odds("nw")
+    assert abs(blended[0] - (-1.5)) < 1e-6                      # neighbor NaN ignored -> own -1.5 untouched!
+    assert abs(blended[1] - city_mod.UNREAD_ODDS) < 1e-6        # own NaN stays unread (+10.0), never overwritten!
+    assert abs(blended[2] - (0.75 * -1.2 + 0.25 * -3.2)) < 1e-6  # both finite -> blended normally!
+
+
