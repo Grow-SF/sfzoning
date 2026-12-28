@@ -43,7 +43,7 @@ To handle all 22 series cleanly without hand-picking control points or distortin
 
 7. **Coupled crossing-TPS warp (`warp.fit_series` → `warp.write_sheet` → `warp.place_series`)**
    Starting from Step 6's rigid similarities, each sheet keeps its own smooth mapping rather than pasting sheets into one giant raster:
-   - Any sheet with rigid misfit > `0.18 * d_block` runs a fast local chamfer FFT over small X/Y aspect scales (±6% / ±4%) to remove photocopy/scanner aspect stretch.
+   - Stage 0 (`_verify_and_unstretch_series`) runs a two-pass global bidirectional affine + neighbour-seam check over anisotropic scales (`±4%`) and multi-block shifts so periodic-grid local optima and scanner aspect stretch are resolved before local refinement.
    - A joint Huber-IRLS affine solve across all sheets (with world match radius capped below `0.48 * d_block` so parallel avenues cannot alias) aligns every sheet to `today.npz` and to its neighbours' overlap crossings.
    - One sparse linear solve (`scipy.sparse.linalg.splu`) fits a coupled discrete thin-plate spline residual grid (~3 blocks/cell) across all sheets simultaneously, minimizing exact discrete bending energy (`Dxx, Dyy, √2 Dxy`) with Tukey-weighted world ties (so moved/historic streets drop to weight 0) and strongly weighted seam ties.
    - Each sheet exports its affine as a 4-corner `SheetTransform` and its smooth TPS residual as a 50-px `Correction` grid (`correction.npz`), then warps `warped.tif` and `warped_paper.tif` directly to `data/warp/<series>/<sheet>/` on CPU via `sfzmaps.warp.warp_with_correction`.
