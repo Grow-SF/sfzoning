@@ -2158,12 +2158,14 @@ def frame_angle(series: str, s: str) -> float:
     return (phi + 45.0) % 90.0 - 45.0
 
 
-def load_series_data(series: str, sheets: list[str], ex=None) -> dict:
+def load_series_data(series: str, sheets: list[str], ex=None, streets_root: Path | None = None) -> dict:
     """Load north-up `(keep, xy, skeleton, width_med, width_px, k)` once per sheet."""
+    sroot = Path(streets_root) if streets_root is not None else config.DATA_DIR / "streets"
+
     def _one(s):
         k = quarter(f"{series}/{s}")
         keep = north_up(place_data.frame_cut(series, s), k)
-        c = place_data.load_crossings(config.DATA_DIR / "streets" / series / f"{s}.npz")
+        c = place_data.load_crossings(sroot / series / f"{s}.npz")
         return s, (keep, points_north_up(c.xy, c.skeleton.shape, k), north_up(c.skeleton, k),
                    float(np.median(c.width_px)) if len(c.width_px) else 1.0, c.width_px, k)
 
@@ -2346,7 +2348,8 @@ def singleton_sheets(series: str, sheets: list[str], in_table: set[str]) -> tupl
     return singletons, reasons
 
 
-def join_series(series: str, out: Path | None = None, previews: bool = True) -> dict:
+def join_series(series: str, out: Path | None = None, previews: bool = True,
+                streets_root: Path | None = None) -> dict:
     """Join a series' sheets into one citywide frame, place onto `today.npz`, and write outputs to `out`."""
     dest = Path(out) if out is not None else (config.DATA_DIR / "place" / "join" / series)
     dest.mkdir(parents=True, exist_ok=True)
@@ -2363,7 +2366,7 @@ def join_series(series: str, out: Path | None = None, previews: bool = True) -> 
     with ThreadPoolExecutor(POOL) as ex:
         # Step 0: load sheets once and build working-resolution street pictures
         t0 = time.perf_counter()
-        sheet_data = load_series_data(series, active, ex)
+        sheet_data = load_series_data(series, active, ex, streets_root=streets_root)
         d, ds, med = working_scales(active, sheet_data)
         phi = {s: frame_angle(series, s) for s in joined}
 

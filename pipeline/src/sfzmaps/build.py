@@ -95,7 +95,9 @@ def _tile_files(series: str) -> tuple[str, ...]:
 
 
 def _placement_stages(all_series: tuple[str, ...]) -> dict[str, Stage]:
-    """Render, frame-model, frame, find-model, place-reference, streets-<S>, and warp-<S>."""
+    """Render, frame-model, frame, 2-pass find-model bootstrap, place-reference, streets-<S>, and warp-<S>."""
+    from sfzmaps.find import data as find_data
+
     out: dict[str, Stage] = {}
     renders = tuple(f"render-{s}" for s in all_series)
     for s in all_series:
@@ -128,17 +130,6 @@ def _placement_stages(all_series: tuple[str, ...]) -> dict[str, Stage]:
         code=("sfzmaps.frame.run",),
         alone=True,
     )
-    out["find-model"] = Stage(
-        "find-model",
-        command=("find", "train", "--run", "all-pieces", "--no-resize", "--no-trace"),
-        upstream=("frame",),
-        reads=("inputs/find/label_sources.csv", "inputs/find-labels/train",
-               "inputs/find-labels/choose", "inputs/find-labels/test", "inputs/page_kinds.csv",
-               *(f"data/work/{s}" for s in all_series), *(f"data/frame/{s}" for s in all_series)),
-        writes=(f"{FIND_RUN}/model.pt",),
-        code=("sfzmaps.find.train",),
-        alone=True,
-    )
     out["place-reference"] = Stage(
         "place-reference",
         command=("place", "reference"),
@@ -146,6 +137,47 @@ def _placement_stages(all_series: tuple[str, ...]) -> dict[str, Stage]:
         reads=("data/ref",),
         writes=("data/placeref",),
         code=("sfzmaps.place.reference",),
+    )
+    out["find-boot-model"] = Stage(
+        "find-boot-model",
+        command=("find", "train", "--run", "boot", "--no-resize", "--no-trace"),
+        upstream=("frame",),
+        reads=("inputs/find/label_sources.csv", "inputs/find-labels/train",
+               "inputs/find-labels/choose", "inputs/find-labels/test", "inputs/page_kinds.csv",
+               *(f"data/work/{s}" for s in all_series), *(f"data/frame/{s}" for s in all_series)),
+        writes=("data/find/runs/boot/model.pt",),
+        code=("sfzmaps.find.train",),
+        alone=True,
+    )
+    boot_dups = tuple(d for s in find_data.BOOT_SERIES for d in _present(f"inputs/{s}/duplicate_scans.csv"))
+    out["find-boot-labels"] = Stage(
+        "find-boot-labels",
+        command=("find", "boot-labels"),
+        upstream=("find-boot-model", "frame", "place-reference", "refdata"),
+        reads=("data/find/runs/boot/model.pt", "data/placeref", "data/ref",
+               "inputs/page_kinds.csv", "inputs/sheet_neighbours.csv",
+               "inputs/find/label_sources.csv", "inputs/find/unlabelled_lots.csv",
+               "inputs/zoning-2000/april2000.geojson.gz",
+               *boot_dups,
+               *(f"data/work/{s}" for s in find_data.BOOT_SERIES),
+               *(f"data/frame/{s}" for s in find_data.BOOT_SERIES)),
+        writes=("data/find/boot", "data/find/labels"),
+        code=("sfzmaps.find.boot",),
+        alone=True,
+    )
+    out["find-model"] = Stage(
+        "find-model",
+        command=("find", "train", "--run", "all-pieces", "--placement", "boot", "--no-trace",
+                 *(a for s, sh in find_data.TRAIN_SHEETS for a in ("--sheet", f"{s}/{sh}"))),
+        upstream=("find-boot-labels", "frame"),
+        reads=("data/find/boot", "data/find/labels",
+               "inputs/find/label_sources.csv", "inputs/find/unlabelled_lots.csv",
+               "inputs/find-labels/train", "inputs/find-labels/choose", "inputs/find-labels/test",
+               "inputs/page_kinds.csv",
+               *(f"data/work/{s}" for s in all_series), *(f"data/frame/{s}" for s in all_series)),
+        writes=(f"{FIND_RUN}/model.pt",),
+        code=("sfzmaps.find.train",),
+        alone=True,
     )
     for s in all_series:
         out[f"streets-{s}"] = Stage(

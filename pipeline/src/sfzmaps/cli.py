@@ -1204,6 +1204,7 @@ def find_train(run: str = typer.Option(..., "--run", help="The run's name: its f
                seed: int = typer.Option(0, "--seed", help="The recipe's seed: the tile draws, the noise, the print "
                                                          "sizes drawn and the network's start all derive from it."),
                device: str = typer.Option(None, "--device", help="cpu or mps (default: mps where there is one)."),
+               placement: str = typer.Option("warp", "--placement", help="Placement root: warp (data/warp) or boot (data/find/boot/warp)."),
                look: bool = typer.Option(False, "--look", help="Also draw training tiles without and with noise "
                                                                "(data/find/runs/<run>/noise-examples.png).")) -> None:
     """Train the finder on the named lot-labelled sheets (`sfzmaps find labels`) and every `train` hand crop, the
@@ -1226,9 +1227,11 @@ def find_train(run: str = typer.Option(..., "--run", help="The run's name: its f
     import torch
 
     from sfzmaps import gpu
-    from sfzmaps.find import counts, data, handlabels, pages, train
+    from sfzmaps.find import counts, data, handlabels, lotlabels, pages, train
     from sfzmaps.find.device import THREADS, default_device
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if placement not in lotlabels.PLACEMENTS:
+        raise typer.BadParameter(f"expected one of {', '.join(lotlabels.PLACEMENTS)}", param_hint="--placement")
     if not run or run == "." or ".." in run or "/" in run or "\\" in run:
         raise typer.BadParameter(f"{run!r}: a run's name is one folder name (no path separator, no '..')",
                                  param_hint="--run")
@@ -1250,7 +1253,7 @@ def find_train(run: str = typer.Option(..., "--run", help="The run's name: its f
     items, failed, on_sheet = [], 0, []                # on_sheet: each item's (series, sheet)
     try:
         for sid in sids:
-            items.append(data.sheet_labelled(sid))
+            items.append(data.sheet_labelled(sid, which=placement))
             on_sheet.append(sid)
     except (FileNotFoundError, ValueError, KeyError) as e:
         typer.echo(said(e), err=True)
@@ -1258,7 +1261,7 @@ def find_train(run: str = typer.Option(..., "--run", help="The run's name: its f
     for path, s in handlabels.crop_files(("train",)):
         try:
             crop = handlabels.read_crop(path, s)
-            items.append(data.crop_labelled(crop, require_placement=recipe.resize))
+            items.append(data.crop_labelled(crop, require_placement=recipe.resize, which=placement))
             on_sheet.append((crop.series, crop.sheet))
         except (ValueError, FileNotFoundError, KeyError) as e:
             failed += 1
@@ -1293,7 +1296,9 @@ def find_train(run: str = typer.Option(..., "--run", help="The run's name: its f
     sizes, size_fields = None, {}
     if recipe.resize:
         try:
-            sizes, left_out, sheets_left_out = data.print_sizes()
+            sizes, left_out, sheets_left_out = (
+                data.print_sizes() if placement == "warp" else data.print_sizes(which=placement)
+            )
         except (FileNotFoundError, ValueError, KeyError) as e:
             typer.echo(f"the print sizes: {said(e)}; nothing trained", err=True)
             raise typer.Exit(1) from None
@@ -1328,6 +1333,18 @@ def find_train(run: str = typer.Option(..., "--run", help="The run's name: its f
               "seconds": round(time.perf_counter() - t0, 1)}
     for f in train.save_run(out, fitted, recipe, fields):
         typer.echo(str(f))
+
+
+@find_app.command("boot-labels")
+def find_boot_labels(
+    device: str = typer.Option(None, "--device", help="cpu or mps (default: mps where there is one)."),
+) -> None:
+    """Pass-1 bootstrap placements (transforms only) and lot labels for training `find-model`."""
+    import logging
+    from sfzmaps.find import boot
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    boot.run_boot_labels(device=device)
 
 
 def _git(*args: str) -> tuple[str | None, str | None]:

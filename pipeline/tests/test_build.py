@@ -93,11 +93,21 @@ def test_fresh_clone_plan_builds_every_stage_for_every_year():
 
 def test_placement_and_bootstrap_stages_break_find_warp_cycle():
     t = build.stages()
-    # find-model trains without --resize / warp outputs so warp-* can depend on streets-* -> find-model
+    # Two-pass find-model bootstrap: find-boot-model (--no-resize) -> find-boot-labels (transforms-only boot
+    # placements + 7 lot-labelled training sheets) -> find-model (all-pieces, resize=True, reading boot placements)
+    fb = t["find-boot-model"]
+    assert fb.command == ("find", "train", "--run", "boot", "--no-resize", "--no-trace") and fb.alone
+    assert fb.upstream == ("frame",)
+    assert {"inputs/find-labels/train", "inputs/find-labels/choose", "inputs/find-labels/test"} <= set(fb.reads)
+    assert not any(r.startswith("data/warp/") for r in fb.reads)
+    fbl = t["find-boot-labels"]
+    assert fbl.command == ("find", "boot-labels") and fbl.alone
+    assert fbl.upstream == ("find-boot-model", "frame", "place-reference", "refdata")
+    assert fbl.writes == ("data/find/boot", "data/find/labels")
     fm = t["find-model"]
-    assert fm.command == ("find", "train", "--run", "all-pieces", "--no-resize", "--no-trace")
-    assert fm.upstream == ("frame",)
-    assert {"inputs/find-labels/train", "inputs/find-labels/choose", "inputs/find-labels/test"} <= set(fm.reads)
+    assert fm.command[:7] == ("find", "train", "--run", "all-pieces", "--placement", "boot", "--no-trace")
+    assert fm.upstream == ("find-boot-labels", "frame")
+    assert {"data/find/boot", "data/find/labels"} <= set(fm.reads)
     assert not any(r.startswith("data/warp/") for r in fm.reads)
     assert fm.writes == (f"{build.FIND_RUN}/model.pt",)
     # frame-model trains on inputs/frame-labels + rendered pages; frame predicts all 22 series
@@ -113,9 +123,9 @@ def test_placement_and_bootstrap_stages_break_find_warp_cycle():
     # place-reference runs from refdata alone
     ref = t["place-reference"]
     assert ref.upstream == ("refdata",) and ref.reads == ("data/ref",) and ref.writes == ("data/placeref",)
-    # Targeted plan for warp-1921 runs fetch -> render-* -> frame-model -> frame -> find-model -> streets-1921 + refdata -> place-reference -> warp-1921
+    # Targeted plan for warp-1921 runs fetch -> render-* -> frame-model -> frame -> find-boot-model -> find-boot-labels -> find-model -> streets-1921 + refdata -> place-reference -> warp-1921
     plan = build.plan_run(set(t), ["warp-1921"], t)
-    assert "warp-1921" in plan and "streets-1921" in plan and "find-model" in plan and "frame-model" in plan
+    assert {"frame-model", "find-boot-model", "find-boot-labels", "find-model", "streets-1921", "warp-1921"} <= set(plan)
     assert "streets-1960" not in plan and "warp-1960" not in plan
 
 

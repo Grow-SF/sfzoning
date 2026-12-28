@@ -400,26 +400,23 @@ def _network(model_path: Path):
     return counts.network(saved["state_dict"])
 
 
-def streets_series(series: str, root: Path = config.DATA_DIR, device: str | None = None) -> dict[str, int]:
-    """Stage `streets-<series>`: every sheet of `series_sheets` read whole by the finder's run RUN
-    (`root`/find/runs/RUN/model.pt; the reads written to `root`/find/runs/RUN/sheets/<series>/, all in one exclusive
-    GPU turn), then each sheet's crossings on the CPU (`street_mask`, `street_crossings`), written to
-    `root`/streets/<series>/<sheet>.npz with a sidecar naming what they were made from (`run`, `model_sha256`, the
-    frame cut's `frame_cut_sha256`, the read's `read_sha256`) and their counts. Files of sheets no longer listed are
-    removed from `root`/streets/<series>/ and from the run's sheets/<series>/. Refused (ValueError, one line per
-    sheet, before anything is read): no map sheet, a sheet `wholesheet.check` refuses (no page image, no frame cut), no model. `device`: "cpu" or "mps"
-    (default: mps where there is one). Returns sheet -> its number of crossings."""
+def streets_series(series: str, root: Path = config.DATA_DIR, device: str | None = None, *,
+                   run: str = RUN, model_path: Path | None = None) -> dict[str, int]:
+    """Stage `streets-<series>`: every sheet of `series_sheets` read whole by the finder's run `run`
+    (`model_path` or `root/find/runs/<run>/model.pt`; the reads written to `root/find/runs/<run>/sheets/<series>/`,
+    all in one exclusive GPU turn), then each sheet's crossings on the CPU (`street_mask`, `street_crossings`),
+    written to `root/streets/<series>/<sheet>.npz`."""
     from sfzmaps import gpu
     from sfzmaps.find.device import default_device
     sheets = series_sheets(series)
     if not sheets:
         raise ValueError(f"{series}: no map sheet in inputs/page_kinds.csv (less its duplicate scans); nothing read")
-    run_folder = Path(root) / "find" / "runs" / RUN
-    model_path = run_folder / "model.pt"
+    run_folder = Path(root) / "find" / "runs" / run
+    model_path = Path(model_path) if model_path is not None else run_folder / "model.pt"
     refused = [why for why in (wholesheet.check((series, s)) for s in sheets) if why]
     if not model_path.is_file():
         refused.append(f"{model_path}: no model (the finder's trained run): run `sfzmaps build find-model` "
-                       f"or `sfzmaps find train --run {RUN} --no-resize --no-trace`")
+                       f"or `sfzmaps find train --run {run} --no-resize --no-trace`")
     if refused:
         raise ValueError("\n".join(refused) + "\nnothing read")
     model_sha = sha256(model_path)
@@ -428,7 +425,7 @@ def streets_series(series: str, root: Path = config.DATA_DIR, device: str | None
     t0 = time.perf_counter()
     with gpu.gpu_turn(True, device):
         for s in sheets:
-            got = wholesheet.read_sheet(net, (series, s), device, run_folder, RUN)
+            got = wholesheet.read_sheet(net, (series, s), device, run_folder, run)
             log.info("%s/%s: read in %.1f s", series, s, got["seconds"])
     log.info("%s: %d sheets read in %.1f s", series, len(sheets), time.perf_counter() - t0)
     out_dir = Path(root) / "streets" / series
@@ -439,7 +436,7 @@ def streets_series(series: str, root: Path = config.DATA_DIR, device: str | None
         f_read = wholesheet.paths(run_folder, (series, s))[0]
         mask, mask_info = street_mask(read_chance(series, s, run_folder))
         c, info = street_crossings(mask)
-        meta = {"run": RUN, "model_sha256": model_sha, "frame_cut_sha256": sha256(frame_cut_path(series, s)),
+        meta = {"run": run, "model_sha256": model_sha, "frame_cut_sha256": sha256(frame_cut_path(series, s)),
                 "read_sha256": sha256(f_read), **mask_info, **info}
         place_data.save_crossings(place_data.crossings_path(out_dir.parent, series, s), c, meta)
         found[s] = len(c.xy)

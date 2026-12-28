@@ -92,8 +92,9 @@ whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, 
   crossing-TPS warp (`sfzmaps place series <series>`, stage `warp-<series>`), into
   `data/warp/<series>/` and `data/stitch/<series>/`. Before it: `frame-model` trains the frame
   cutter on `inputs/frame-labels` (`sfzmaps frame --train-only`), `frame` cuts every series' pages,
-  `find-model` trains the street-and-block finder on `inputs/find-labels/train` (`sfzmaps find train
-  --run all-pieces --no-resize --no-trace`), `streets-<series>` extracts street crossings, and
+  `find-boot-model` → `find-boot-labels` → `find-model` trains the street-and-block finder in two
+  passes (Pass-1 hand crops → transforms-only boot placements & 7 lot-labelled sheets → Pass-2
+  scale-normalized `all-pieces` model), `streets-<series>` extracts street crossings, and
   `place-reference` builds `data/placeref/today.npz`. GPU and all-core stages (`alone=True`) run
   exclusively one at a time.
 - **Downstream only when it changed.** A stage that is not stale itself but comes after one that

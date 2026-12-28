@@ -687,6 +687,8 @@ def write_sheet(
     warp: SheetWarp,
     keep: np.ndarray,
     series_stats: dict[str, object],
+    *,
+    write_rasters: bool = True,
 ) -> dict[str, object]:
     """Write one sheet's `data/warp/<series>/<sheet>/` folder in the standard per-sheet format."""
     t0 = time.perf_counter()
@@ -694,9 +696,10 @@ def write_sheet(
     if out_dir.exists() and any(out_dir.iterdir()):
         raise ValueError(f"{series}/{sheet}: {out_dir.name} is not a fresh folder")
     base, corr, pad, shifts = sheet_correction(warp, keep)
-    scan = Sheet(series, sheet)
-    if tuple(scan.page.shape[:2]) != warp.shape:
-        raise ValueError(f"{series}/{sheet}: page shape {scan.page.shape[:2]} != keep shape {warp.shape}")
+    if write_rasters:
+        scan = Sheet(series, sheet)
+        if tuple(scan.page.shape[:2]) != warp.shape:
+            raise ValueError(f"{series}/{sheet}: page shape {scan.page.shape[:2]} != keep shape {warp.shape}")
     raster_warp._require_covers(corr, warp.shape, pad)
     out_dir.mkdir(parents=True, exist_ok=True)
     save_npz(out_dir / "correction.npz", compressed=True, Gc=corr.grid,
@@ -715,7 +718,8 @@ def write_sheet(
         ) if k in series_stats},
     }
     (out_dir / "scores.json").write_text(json.dumps(scores, indent=1, sort_keys=True, allow_nan=False) + "\n")
-    raster_warp.warp_with_correction(scan, corr, out_dir, ~keep, base=base, pad=pad)
+    if write_rasters:
+        raster_warp.warp_with_correction(scan, corr, out_dir, ~keep, base=base, pad=pad)
     (out_dir / "transform.json").write_text(json.dumps(
         {**base.to_json(), "correction": {"file": "correction.npz"}, "placement": KIND},
         allow_nan=False,
@@ -729,15 +733,17 @@ def write_sheet(
     }
 
 
-def fit_series(series: str, placed: dict[str, Similarity] | None = None) -> tuple[CoupledFit, dict[str, np.ndarray]]:
+def fit_series(series: str, placed: dict[str, Similarity] | None = None,
+               streets_root: Path | None = None) -> tuple[CoupledFit, dict[str, np.ndarray]]:
     """Load crossings, frame cuts, neighbours, and `today.npz` for `series` and run `fit_coupled`."""
+    sroot = Path(streets_root) if streets_root is not None else config.DATA_DIR / "streets"
     sim_by = placed if placed is not None else join.load_placement(series)
     sheets = sorted(sim_by, key=join.nat)
     edges_raw = join.neighbour_edges(series, sheets)
     edges = [(a, b) for a, b, _, _ in edges_raw if a in sim_by and b in sim_by]
     px_by, width_by, keeps, shapes = {}, {}, {}, {}
     for s in sheets:
-        cr = place_data.load_crossings(place_data.crossings_path(config.DATA_DIR / "streets", series, s))
+        cr = place_data.load_crossings(place_data.crossings_path(sroot, series, s))
         px_by[s] = np.asarray(cr.xy, dtype=np.float64)
         width_by[s] = np.asarray(cr.width_px, dtype=np.float64)
         kp = place_data.frame_cut(series, s)
@@ -764,14 +770,15 @@ def _streets_stage(series: str) -> str:
     return f"run `sfzmaps build streets-{series}`"
 
 
-def require_inputs(series: str, sheets: list[str]) -> None:
+def require_inputs(series: str, sheets: list[str], streets_root: Path | None = None) -> None:
     """Refuse (ValueError, one line per sheet, naming the stage to run) any missing or stale input."""
+    sroot = Path(streets_root) if streets_root is not None else config.DATA_DIR / "streets"
     bad = []
     for sheet in sheets:
         sid = f"{series}/{sheet}"
         page = config.WORK_DIR / series / sheet / "page.png"
         cut = frame_cut_path(series, sheet)
-        f = place_data.crossings_path(config.DATA_DIR / "streets", series, sheet)
+        f = place_data.crossings_path(sroot, series, sheet)
         if not page.is_file():
             bad.append(f"{sid}: no page image ({page}); {_streets_stage(series)} (its upstreams make the page)")
         elif not cut.is_file():
@@ -793,12 +800,12 @@ def require_reference() -> Path:
     return root
 
 
-def _checked_sheets(series: str) -> list[str]:
+def _checked_sheets(series: str, streets_root: Path | None = None) -> list[str]:
     """The series' active-`map_type` sheets, refused by name before anything is read or written."""
     sheets = series_sheets(series)
     if not sheets:
         raise ValueError(f"{series}: no map sheet in inputs/page_kinds.csv (less its duplicate scans); nothing placed")
-    require_inputs(series, sheets)
+    require_inputs(series, sheets, streets_root=streets_root)
     for sid in (f"{series}/{s}" for s in sheets):
         place_data.way_up(sid)                                    # MissingWayUp names page_kinds.csv `way_up`
     return sheets
@@ -868,6 +875,8 @@ def write_sheets(
     keeps: dict,
     warp_dir: Path,
     workers: int,
+    *,
+    write_rasters: bool = True,
 ) -> dict[str, dict]:
     """Write every sheet's warped folder under `warp_dir`, collecting and naming every failure."""
     out, failed = {}, {}
@@ -882,10 +891,12 @@ def write_sheets(
             failed[sid] = str(e) if str(e).startswith(sid) else f"{sid}: {type(e).__name__}: {e}"
             log.error("%s failed", sid, exc_info=e)
 
-    if workers <= 1:
+    if workers <= 1 or not write_rasters:
         for s in sheets:
-            _finish(s, lambda s=s: write_sheet(
-                warp_dir / s, series, s, fit.warps[s], keeps[s], fit.stats,
+            _finish(s, lambda s=s: (
+                write_sheet(warp_dir / s, series, s, fit.warps[s], keeps[s], fit.stats)
+                if write_rasters else
+                write_sheet(warp_dir / s, series, s, fit.warps[s], keeps[s], fit.stats, write_rasters=False)
             ))
     else:
         with _worker_pool(workers) as pool:
@@ -902,7 +913,8 @@ def write_sheets(
     return {f"{series}/{s}": out[f"{series}/{s}"] for s in sheets}
 
 
-def place_series(series: str, out_root: Path = config.DATA_DIR, workers: int | None = None) -> dict:
+def place_series(series: str, out_root: Path = config.DATA_DIR, workers: int | None = None, *,
+                 streets_root: Path | None = None, write_rasters: bool = True) -> dict:
     """Stage `warp-<series>`: writes `out_root/warp/<series>/` and `out_root/stitch/<series>/`."""
     seconds: dict[str, float] = {}
     t = time.perf_counter()
@@ -913,7 +925,7 @@ def place_series(series: str, out_root: Path = config.DATA_DIR, workers: int | N
         log.info("%s: %s in %.1f s", series, name, seconds[name])
         t = time.perf_counter()
 
-    sheets = _checked_sheets(series)
+    sheets = _checked_sheets(series, streets_root=streets_root)
     require_reference()
     try:
         edges = join.neighbour_edges(series, sheets)
@@ -931,7 +943,11 @@ def place_series(series: str, out_root: Path = config.DATA_DIR, workers: int | N
         _remove(rec_new)
         rec_new.mkdir(parents=True)
         try:
-            joined = join.join_series(series, out=rec_new / "join", previews=False)
+            joined = (
+                join.join_series(series, out=rec_new / "join", previews=False)
+                if streets_root is None else
+                join.join_series(series, out=rec_new / "join", previews=False, streets_root=streets_root)
+            )
         except join.Stop as e:
             raise ValueError(f"{e}; nothing placed") from None
         in_table = {s for a, b, _, _ in edges for s in (a, b)}
@@ -948,14 +964,18 @@ def place_series(series: str, out_root: Path = config.DATA_DIR, workers: int | N
             raise ValueError("\n".join(lines) + "\nnothing placed")
         lap("join")
 
-        fit, keeps = fit_series(series, placed=placed)
+        fit, keeps = (
+            fit_series(series, placed=placed)
+            if streets_root is None else
+            fit_series(series, placed=placed, streets_root=streets_root)
+        )
         _json(rec_new / "warp.json", {"series": series, **fit.stats})
         lap("coupled warp")
 
         placed_sheets = sorted(fit.warps, key=join.nat)
         warp_new.mkdir(parents=True)
         n_workers = workers if workers is not None else min(len(placed_sheets), os.cpu_count() or 1)
-        made = write_sheets(series, placed_sheets, fit, keeps, warp_new, n_workers)
+        made = write_sheets(series, placed_sheets, fit, keeps, warp_new, n_workers, write_rasters=write_rasters)
         _swap_in(warp_new, warp_dir)
         _swap_in(rec_new, rec_dir)
     except BaseException:
