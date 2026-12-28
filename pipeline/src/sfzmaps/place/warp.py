@@ -2,13 +2,15 @@
 
 1. Validate every active-`map_type` sheet's inputs (page image, frame cut, street crossings,
    `way_up`, `data/placeref/today.npz`, and `inputs/sheet_neighbours.csv`).
-2. Run `sfzmaps.place.join.join_series` (previews off) for citywide rigid placements.
-3. Fit coupled per-sheet warps on street crossings (`fit_series` -> `fit_coupled`, CPU, ~1-3 s):
-   - Global bidirectional affine + seam verification (`_verify_and_unstretch_series`) to fix
-     anisotropic scan stretch and 1–3 block periodic-grid local optima before local refinement.
-   - Joint Huber-IRLS affine across all sheets (`_solve_coupled_affine`, match radius < `0.48 * d_block`).
+2. Run `sfzmaps.place.join.join_series` (previews off) for whole-group stitched placements
+   (rigid + global 6-DOF mosaic affine).
+3. Fit coupled per-sheet warps on street crossings (`fit_series` -> `fit_coupled`, CPU, ~1-2 s):
+   - Bounded anisotropic un-stretch (`_unstretch_sheet`, disabled on sparse sheets `< 40` crossings,
+     bidirectional F1 guarded) when mosaic misfit > `0.18 * d_block`.
+   - Joint Huber-IRLS affine across all sheets (`_solve_coupled_affine`, match radius < `0.48 * d_block`)
+     with stitched-mosaic virtual border ties on abutting/sparse seams (`< 5` crossing ties).
    - One sparse discrete thin-plate spline solve (`_solve_coupled_tps`, exact discrete bending energy
-     with Tukey-weighted world ties and strongly weighted seam ties).
+     with Tukey-weighted world ties and strongly weighted seam + virtual border ties).
 4. Export each sheet's affine base + 50-px `Correction` grid (`sheet_correction`, `write_sheet`)
    and write `data/warp/<series>/<sheet>/` + `data/stitch/<series>/` atomically (`place_series`).
 """
@@ -28,7 +30,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy import fft as sfft, sparse
-from scipy.ndimage import gaussian_filter, maximum_filter
+from scipy.ndimage import gaussian_filter
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
@@ -266,406 +268,140 @@ def _sim_to_affine(sim: Similarity, shape: tuple[int, int]) -> np.ndarray:
     return np.linalg.lstsq(np.c_[corners, np.ones(4)], sim.to_world(corners), rcond=None)[0]
 
 
-# ---------------------------------------------------------------- stages 0-2: unstretch, affine, TPS
+# ---------------------------------------------------------------- stages 0-2: coupled pre-solve, affine, TPS
 
-def _apply_affine(px: np.ndarray, A: np.ndarray) -> np.ndarray:
-    return px @ A[:2, :] + A[2, :]
+def _virtual_seam_ties(
+    A_a: np.ndarray, A_b: np.ndarray, shape_a: tuple[int, int], shape_b: tuple[int, int], n_pts: int = 9,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Sample up to `n_pts` virtual border ties `(px_a, px_b)` where sheets A and B meet under `(A_a, A_b)`.
+    Restricted to within 2% of both pages' rectangles so every tie lies strictly inside both padded TPS grids."""
+    empty = np.empty((0, 2), dtype=np.float64)
 
+    def _sample_one(A_src, A_dst, shp_src, shp_dst):
+        hs, ws = shp_src
+        hd, wd = shp_dst
+        if abs(float(A_dst[0, 0] * A_dst[1, 1] - A_dst[0, 1] * A_dst[1, 0])) < 1e-12:
+            return empty, empty
+        inv_dst = np.linalg.inv(A_dst[:2, :])
+        t = np.linspace(0.05, 0.95, 25)
+        borders = np.vstack([
+            np.c_[t * (ws - 1.0), np.zeros_like(t)],
+            np.c_[t * (ws - 1.0), np.full_like(t, float(hs - 1))],
+            np.c_[np.zeros_like(t), t * (hs - 1.0)],
+            np.c_[np.full_like(t, float(ws - 1)), t * (hs - 1.0)],
+        ])
+        w_src = borders @ A_src[:2, :] + A_src[2, :]
+        p_dst = (w_src - A_dst[2, :]) @ inv_dst
+        dx = np.maximum(0.0, np.maximum(-p_dst[:, 0], p_dst[:, 0] - (wd - 1.0))) / max(float(wd), 1.0)
+        dy = np.maximum(0.0, np.maximum(-p_dst[:, 1], p_dst[:, 1] - (hd - 1.0))) / max(float(hd), 1.0)
+        near = (dx <= 0.02) & (dy <= 0.02)
+        if not near.any():
+            return empty, empty
+        return borders[near], p_dst[near]
 
-def _fit_affine_3x2(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
-    return np.linalg.lstsq(np.c_[src, np.ones(len(src))], dst, rcond=None)[0]
-
-
-def _affine_valid(A: np.ndarray, A0: np.ndarray) -> bool:
-    """Reject non-finite, degenerate, reflected, rotated (>25 deg), sheared, or extreme-scale affines."""
-    if not (np.isfinite(A).all() and np.isfinite(A0).all()):
-        return False
-    L, L0 = A[:2, :], A0[:2, :]
-    det, det0 = float(L[0, 0] * L[1, 1] - L[0, 1] * L[1, 0]), float(L0[0, 0] * L0[1, 1] - L0[0, 1] * L0[1, 0])
-    if abs(det) < 1e-12 or abs(det0) < 1e-12 or (det * det0) < 0.0:
-        return False
-    u, sv, vt = np.linalg.svd(L)
-    u0, sv0, vt0 = np.linalg.svd(L0)
-    if sv.min() <= 0.0 or sv0.min() <= 0.0:
-        return False
-    if (sv.max() / sv.min()) > 1.25:
-        return False
-    if abs(math.log(float(sv.mean()) / float(sv0.mean()))) > 0.28:
-        return False
-    # Polar rotation angle relative to A0 (handles reflection-preserving sign via det > 0 product)
-    R, R0 = u @ vt, u0 @ vt0
-    cos_dth = 0.5 * float(np.trace(R.T @ R0))
-    return cos_dth >= math.cos(math.radians(25.0))
-
-
-def _affine_corner_dist(A1: np.ndarray, A2: np.ndarray, shape: tuple[int, int]) -> float:
-    """Max world displacement (ft) across the 4 page corners between two affines."""
-    h, w = shape
-    corners = np.array([[0.0, 0.0], [w - 1.0, 0.0], [0.0, h - 1.0], [w - 1.0, h - 1.0]])
-    return float(np.hypot(*(_apply_affine(corners, A1) - _apply_affine(corners, A2)).T).max())
-
-
-def _points_in_keep(pts_w: np.ndarray, A: np.ndarray, shape: tuple[int, int], keep: np.ndarray | None) -> np.ndarray:
-    """Boolean mask of world points `pts_w` whose inverse-affine projection lands inside the sheet frame."""
-    if len(pts_w) == 0 or not np.isfinite(A).all():
-        return np.zeros(len(pts_w), dtype=bool)
-    L = A[:2, :]
-    if abs(float(L[0, 0] * L[1, 1] - L[0, 1] * L[1, 0])) < 1e-12:
-        return np.zeros(len(pts_w), dtype=bool)
-    try:
-        A_inv = np.linalg.inv(L)
-    except np.linalg.LinAlgError:
-        return np.zeros(len(pts_w), dtype=bool)
-    px = (pts_w - A[2, :]) @ A_inv
-    h, w = shape
-    fin = np.isfinite(px).all(axis=1)
-    ok = fin & (px[:, 0] >= -0.5) & (px[:, 0] < w - 0.5) & (px[:, 1] >= -0.5) & (px[:, 1] < h - 0.5)
-    if keep is None:
-        return ok
-    m = np.zeros(len(pts_w), dtype=bool)
-    if ok.any():
-        ix = np.clip(np.rint(px[ok, 0]).astype(np.intp), 0, w - 1)
-        iy = np.clip(np.rint(px[ok, 1]).astype(np.intp), 0, h - 1)
-        m[ok] = keep[iy, ix]
-    return m
+    pa, pb = _sample_one(A_a, A_b, shape_a, shape_b)
+    if not len(pa):
+        pb, pa = _sample_one(A_b, A_a, shape_b, shape_a)
+    if not len(pa):
+        return empty, empty
+    if len(pa) > n_pts:
+        idx = np.linspace(0, len(pa) - 1, n_pts).round().astype(int)
+        pa, pb = pa[idx], pb[idx]
+    return pa, pb
 
 
-def _refine_affine_icp(
-    px: np.ndarray, A_init: np.ndarray, A_ref: np.ndarray,
-    city_xy: np.ndarray, city_tree: cKDTree, d_block: float,
-) -> np.ndarray:
-    """Coarse-to-fine 6-DOF affine ICP against `city_tree`, guarded by `_affine_valid`."""
-    A = A_init.copy()
-    for mult in (0.90, 0.50, 0.28, 0.16):
-        p = _apply_affine(px, A)
-        d, idx = city_tree.query(p)
-        m = d < (mult * d_block)
-        if int(m.sum()) < 15:
-            break
-        An = _fit_affine_3x2(px[m], city_xy[idx[m]])
-        if not _affine_valid(An, A_ref):
-            break
-        A = An
-    return A
+def _unstretch_sheet(
+    px: np.ndarray,
+    A0: np.ndarray,
+    city_xy: np.ndarray,
+    city_tree: cKDTree,
+    d_block: float,
+) -> tuple[np.ndarray, bool]:
+    """Bounded anisotropic unstretch (±6% X, ±4% Y) around `A0` with bidirectional F1 guard.
+    Disabled on sparse sheets (`< 40` crossings) so coastal/park sheets stay strictly locked to their
+    stitched mosaic; dense sheets (`>= 80` crossings) can absorb up to `1.5 * d_block` of mosaic bow
+    and 4-5% photocopy stretch only if both forward chamfer (+25%) and bidirectional F1 improve."""
+    if len(px) < 40:
+        return A0.copy(), False
+    w0 = px @ A0[:2, :] + A0[2, :]
+    d0 = city_tree.query(w0)[0]
+    if float(np.median(d0)) < 0.18 * d_block:
+        return A0.copy(), False
 
-
-def _bidir_world_cost(
-    p_w: np.ndarray, A: np.ndarray, shape: tuple[int, int], keep: np.ndarray | None,
-    city_xy: np.ndarray, city_tree: cKDTree, d_block: float,
-) -> tuple[float, float]:
-    """Bidirectional truncated chamfer cost (ft) between sheet crossings and world crossings inside `keep`."""
-    cap = 0.92 * d_block
-    if len(p_w) == 0:
-        return cap, 0.0
-    d_fwd = city_tree.query(p_w)[0]
-    fwd_cost = float(np.minimum(d_fwd, cap).mean())
-    fwd_hit = float((d_fwd < 0.21 * d_block).mean())
-
-    pad = 0.55 * d_block
-    in_bb = (
-        (city_xy[:, 0] >= p_w[:, 0].min() - pad) & (city_xy[:, 0] <= p_w[:, 0].max() + pad)
-        & (city_xy[:, 1] >= p_w[:, 1].min() - pad) & (city_xy[:, 1] <= p_w[:, 1].max() + pad)
-    )
-    w_sub = city_xy[in_bb]
-    if len(w_sub) < 10:
-        return fwd_cost, fwd_hit
-    w_in = w_sub[_points_in_keep(w_sub, A, shape, keep)]
-    if len(w_in) < 10:
-        return fwd_cost, fwd_hit
-    d_rev = cKDTree(p_w).query(w_in)[0]
-    rev_cost = float(np.minimum(d_rev, cap).mean())
-    return 0.5 * (fwd_cost + rev_cost), fwd_hit
-
-
-def _bidir_seam_cost(
-    p_s: np.ndarray, A_s: np.ndarray, shape_s: tuple[int, int], keep_s: np.ndarray | None,
-    nb_states: list[tuple[np.ndarray, np.ndarray, tuple[int, int], np.ndarray | None, cKDTree, bool]],
-    cap: float,
-) -> float:
-    """Mean bidirectional truncated chamfer cost (ft) over neighbour sheets.
-
-    Only edges that had overlapping crossings initially (`expect_overlap=True`) incur `cap`
-    when overlap drops below 4 crossings, so cleanly abutting sheets are not pushed on top of neighbours.
-    """
-    if not nb_states or len(p_s) == 0:
-        return 0.0
-    ts = cKDTree(p_s)
-    costs = []
-    for p_u, A_u, shape_u, keep_u, tree_u, expect_overlap in nb_states:
-        if len(p_u) == 0:
-            continue
-        m_s = _points_in_keep(p_s, A_u, shape_u, keep_u)
-        m_u = _points_in_keep(p_u, A_s, shape_s, keep_s)
-        if int(m_s.sum()) + int(m_u.sum()) < 4:
-            costs.append(cap if expect_overlap else 0.0)
-            continue
-        parts = []
-        if int(m_s.sum()) >= 2:
-            parts.append(float(np.minimum(tree_u.query(p_s[m_s])[0], cap).mean()))
-        if int(m_u.sum()) >= 2:
-            parts.append(float(np.minimum(ts.query(p_u[m_u])[0], cap).mean()))
-        costs.append(float(np.mean(parts)))
-    return float(np.mean(costs)) if costs else 0.0
-
-
-def _propose_dense_candidates(
-    px: np.ndarray, A_sim: np.ndarray, shape: tuple[int, int],
-    city_xy: np.ndarray, city_tree: cKDTree, d_block: float,
-) -> list[np.ndarray]:
-    """Propose distinct affine-ICP candidates around `A_sim` via multi-scale anisotropic FFT."""
-    c_px = px.mean(axis=0)
-    w0 = _apply_affine(px, A_sim)
-    max_shift = 12.0 * d_block
-    bin_ft = d_block / 5.5
+    # Scale shift budget to crossing density: dense sheets (>= 80 crossings) can absorb up to 1.5 blocks
+    # of cumulative mosaic bow + 4-5% photocopy stretch (guarded by bidirectional F1 below); sparse sheets
+    # (< 40) stay strictly locked to their stitched mosaic.
+    max_shift = (1.5 * d_block) if len(px) >= 80 else (0.75 * d_block)
+    bin_ft = d_block / 8.5
     span = w0.max(axis=0) - w0.min(axis=0)
-    pad_xy = 0.08 * span + max_shift + 1.5 * d_block
+    pad_xy = 0.06 * span + max_shift + d_block
     lo, hi = w0.min(axis=0) - pad_xy, w0.max(axis=0) + pad_xy
-    in_b = (
-        (city_xy[:, 0] >= lo[0]) & (city_xy[:, 0] <= hi[0])
-        & (city_xy[:, 1] >= lo[1]) & (city_xy[:, 1] <= hi[1])
-    )
+    in_b = ((city_xy[:, 0] >= lo[0]) & (city_xy[:, 0] <= hi[0])
+            & (city_xy[:, 1] >= lo[1]) & (city_xy[:, 1] <= hi[1]))
     cl = city_xy[in_b]
-
-    # Always include the unrefined and affine-ICP-refined initial similarity
-    cands: list[np.ndarray] = [A_sim]
-    A_base_icp = _refine_affine_icp(px, A_sim, A_sim, city_xy, city_tree, d_block)
-    cands.append(A_base_icp)
-
     if len(cl) < 20:
-        return cands
+        return A0.copy(), False
 
     nx = int(math.ceil((hi[0] - lo[0]) / bin_ft)) + 1
     ny = int(math.ceil((hi[1] - lo[1]) / bin_ft)) + 1
-    rmax = int(math.ceil(max_shift / bin_ft))
-    fny, fnx = sfft.next_fast_len(ny + rmax), sfft.next_fast_len(nx + rmax)
-    if fny * fnx > 16_000_000:
-        return cands
-
+    rmax = max(1, int(math.ceil(max_shift / bin_ft)))
     grid = np.zeros((ny, nx), dtype=np.float32)
     grid[np.clip(((cl[:, 1] - lo[1]) / bin_ft).astype(int), 0, ny - 1),
          np.clip(((cl[:, 0] - lo[0]) / bin_ft).astype(int), 0, nx - 1)] = 1.0
-    chamf = gaussian_filter(grid, sigma=1.1)
+    chamf = gaussian_filter(grid, sigma=1.2)
+    fny, fnx = sfft.next_fast_len(ny + rmax), sfft.next_fast_len(nx + rmax)
     Fc = sfft.rfft2(chamf, (fny, fnx))
-    sy_i, sx_i = np.arange(-rmax, rmax + 1), np.arange(-rmax, rmax + 1)
 
-    wc0 = c_px @ A_sim[:2, :] + A_sim[2, :]
-    raw: list[tuple[float, float, np.ndarray]] = []
-    for ax in (0.96, 1.00, 1.04):
-        for ay in (0.96, 1.00, 1.04):
-            A_try = A_sim.copy()
-            A_try[:2, :] = np.diag([ax, ay]) @ A_sim[:2, :]
-            A_try[2, :] = wc0 - c_px @ A_try[:2, :]
-            ws = _apply_affine(px, A_try)
+    sy, sx = np.arange(-rmax, rmax + 1), np.arange(-rmax, rmax + 1)
+    yy, xx = np.meshgrid(sy, sx, indexing="ij")
+    r2_ft = (xx * bin_ft) ** 2 + (yy * bin_ft) ** 2
+    prior = np.where(r2_ft <= max_shift ** 2, np.exp(-0.5 * r2_ft / ((3.0 * d_block) ** 2)), 0.0)
+
+    q0 = np.zeros((ny, nx), dtype=np.float32)
+    q0[np.clip(((w0[:, 1] - lo[1]) / bin_ft).astype(int), 0, ny - 1),
+       np.clip(((w0[:, 0] - lo[0]) / bin_ft).astype(int), 0, nx - 1)] = 1.0
+    base_val = float((chamf * q0).sum())
+
+    cen_px = px.mean(axis=0)
+    dpx = px - cen_px
+    best_val, best_w = base_val, w0
+    for ax in (0.94, 0.96, 0.98, 1.00, 1.02, 1.04, 1.06):
+        for ay in (0.96, 0.98, 1.00, 1.02, 1.04):
+            p_s = cen_px + np.c_[dpx[:, 0] * ax, dpx[:, 1] * ay]
+            ws = p_s @ A0[:2, :] + A0[2, :]
             q = np.zeros((ny, nx), dtype=np.float32)
             q[np.clip(((ws[:, 1] - lo[1]) / bin_ft).astype(int), 0, ny - 1),
               np.clip(((ws[:, 0] - lo[0]) / bin_ft).astype(int), 0, nx - 1)] = 1.0
             cc = sfft.irfft2(Fc * np.conj(sfft.rfft2(q, (fny, fnx))), (fny, fnx))
-            sub = cc[np.ix_(sy_i % fny, sx_i % fnx)]
-            mx = maximum_filter(sub, size=5)
-            pks = np.argwhere((sub == mx) & (sub > 0.0))
-            if len(pks):
-                vals = sub[pks[:, 0], pks[:, 1]]
-                for ti in np.argsort(vals)[::-1][:6]:
-                    iy, ix = pks[ti]
-                    dx, dy = float(sx_i[ix] * bin_ft), float(sy_i[iy] * bin_ft)
-                    A_sh = A_try.copy()
-                    A_sh[2, :] += np.array([dx, dy])
-                    raw.append((float(vals[ti]), math.hypot(dx, dy), A_sh))
-                # Also retain top local peaks within 3 * d_block so far-field aliases cannot crowd out local unstretch
-                near_r = 3.0 * d_block
-                near_d = np.hypot(sx_i[pks[:, 1]] * bin_ft, sy_i[pks[:, 0]] * bin_ft)
-                near_idx = np.flatnonzero(near_d <= near_r)
-                if len(near_idx):
-                    for ti in near_idx[np.argsort(vals[near_idx])[::-1][:2]]:
-                        iy, ix = pks[ti]
-                        dx, dy = float(sx_i[ix] * bin_ft), float(sy_i[iy] * bin_ft)
-                        A_sh = A_try.copy()
-                        A_sh[2, :] += np.array([dx, dy])
-                        raw.append((float(vals[ti]), math.hypot(dx, dy), A_sh))
+            sub = cc[np.ix_(sy % fny, sx % fnx)] * prior
+            iy, ix = np.unravel_index(int(np.argmax(sub)), sub.shape)
+            val = float(sub[iy, ix])
+            if val > best_val:
+                dt = np.array([sx[ix] * bin_ft, sy[iy] * bin_ft])
+                best_val, best_w = val, ws + dt
 
-    raw.sort(key=lambda x: x[0], reverse=True)
-    init_seen: list[np.ndarray] = []
-    pre_sep = 0.75 * d_block
-    post_sep = 0.25 * d_block
-    # Deduplicate in full affine space (max 4-corner displacement) so stretched candidates at the same center survive
-    near_raw = [x for x in raw if x[1] <= 3.0 * d_block]
-    for pool, limit in ((near_raw, 4), (raw, 16)):
-        added = 0
-        for _, _, A_try in pool:
-            if any(_affine_corner_dist(A_try, prev, shape) < pre_sep for prev in init_seen):
-                continue
-            init_seen.append(A_try)
-            added += 1
-            A_ref = _refine_affine_icp(px, A_try, A_sim, city_xy, city_tree, d_block)
-            if all(_affine_corner_dist(A_ref, prev, shape) >= post_sep for prev in cands):
-                cands.append(A_ref)
-            if added >= limit:
-                break
-    return cands
+    if best_val >= 1.25 * max(base_val, 1e-6):
+        A_new = np.linalg.lstsq(np.c_[px, np.ones(len(px))], best_w, rcond=None)[0]
+        if abs(float(A_new[0, 0] * A_new[1, 1] - A_new[0, 1] * A_new[1, 0])) > 1e-12:
+            # Verify bidirectional improvement (reverse coverage of modern crossings inside the sheet's bbox)
+            # so a sparse/coastal sheet can never improve forward chamfer by sliding onto a denser interior grid.
+            r_in = d_block / 3.0
 
+            def _bidir_f1(w_pts: np.ndarray) -> float:
+                df = city_tree.query(w_pts)[0]
+                hf = float((df < r_in).mean())
+                lo_w, hi_w = w_pts.min(axis=0), w_pts.max(axis=0)
+                in_w = ((city_xy[:, 0] >= lo_w[0]) & (city_xy[:, 0] <= hi_w[0])
+                        & (city_xy[:, 1] >= lo_w[1]) & (city_xy[:, 1] <= hi_w[1]))
+                cw = city_xy[in_w]
+                if len(cw) == 0:
+                    return hf
+                hr = float((cKDTree(w_pts).query(cw)[0] < r_in).mean())
+                return (2.0 * hf * hr) / max(hf + hr, 1e-9)
 
-def _propose_sparse_candidates(
-    px: np.ndarray, A_sim: np.ndarray, shape: tuple[int, int],
-    city_xy: np.ndarray, nb_pts: list[np.ndarray], d_block: float,
-    extra: list[np.ndarray] | None = None,
-) -> list[np.ndarray]:
-    """Propose translation-refined candidates for sparse sheets (`20 <= n < 80`) using world + neighbour crossings."""
-    cands: list[np.ndarray] = [A_sim]
-    ref_all = np.vstack([city_xy, *nb_pts]) if nb_pts else city_xy
-    ref_tree = cKDTree(ref_all)
-
-    def _refine_trans(A_init: np.ndarray) -> np.ndarray:
-        A = A_init.copy()
-        for mult in (0.90, 0.50, 0.28):
-            p = _apply_affine(px, A)
-            d, idx = ref_tree.query(p)
-            m = d < (mult * d_block)
-            if int(m.sum()) < 10:
-                break
-            A[2, :] += np.median(ref_all[idx[m]] - p[m], axis=0)
-        return A
-
-    # Always include the direct local translation refinement of A_sim and any carry-forward sweep-1 solution
-    cands.append(_refine_trans(A_sim))
-    for A_ex in (extra or ()):
-        if all(_affine_corner_dist(A_ex, prev, shape) >= 0.05 * d_block for prev in cands):
-            cands.append(A_ex.copy())
-
-    step = 1.5 * d_block
-    post_sep = 0.25 * d_block
-    for ix in range(-4, 5):
-        for iy in range(-4, 5):
-            if ix == 0 and iy == 0:
-                continue
-            A_init = A_sim.copy()
-            A_init[2, :] += np.array([ix * step, iy * step], dtype=np.float64)
-            A = _refine_trans(A_init)
-            if all(_affine_corner_dist(A, prev, shape) >= post_sep for prev in cands):
-                cands.append(A)
-    return cands
-
-
-def _verify_and_unstretch_series(
-    sheets: list[str],
-    edges: list[tuple[str, str]],
-    px_by: dict[str, np.ndarray],
-    sim_by: dict[str, Similarity],
-    shapes: dict[str, tuple[int, int]],
-    keeps: dict[str, np.ndarray] | None,
-    city_xy: np.ndarray,
-    city_tree: cKDTree,
-    d_block: float,
-) -> tuple[dict[str, np.ndarray], list[str]]:
-    """Stage 0: global bidirectional affine + neighbour-seam verification for every sheet in `sheets`."""
-    cap = 0.92 * d_block
-    A_sim_by = {s: _sim_to_affine(sim_by[s], shapes[s]) for s in sheets}
-    A_cur = {s: A_sim_by[s].copy() for s in sheets}
-    adj: dict[str, list[str]] = {s: [] for s in sheets}
-    for a, b in edges:
-        if a in adj and b in adj:
-            adj[a].append(b)
-            adj[b].append(a)
-
-    # Pass 1: propose dense candidates and pick initial world-optimal affines so neighbours are anchored
-    dense_cands: dict[str, list[np.ndarray]] = {}
-    world_scores: dict[str, list[tuple[float, float]]] = {}
-    for s in sheets:
-        px = px_by[s]
-        if len(px) < 80:
-            continue
-        keep_s = keeps.get(s) if keeps is not None else None
-        cs = _propose_dense_candidates(px, A_sim_by[s], shapes[s], city_xy, city_tree, d_block)
-        sc = [_bidir_world_cost(_apply_affine(px, A), A, shapes[s], keep_s, city_xy, city_tree, d_block) for A in cs]
-        dense_cands[s] = cs
-        world_scores[s] = sc
-        base_wc = min(sc[0][0], sc[1][0])
-        best_i = min(range(len(cs)), key=lambda i: sc[i][0])
-        if sc[best_i][0] < base_wc - 0.015 * d_block and sc[best_i][1] >= 0.35:
-            A_cur[s] = cs[best_i].copy()
-        elif sc[1][0] < sc[0][0] - 0.01 * d_block:
-            A_cur[s] = cs[1].copy()
-
-    # Record which edges genuinely overlap (vs cleanly abutting sheets cut down a border street)
-    p_init = {s: _apply_affine(px_by[s], A_cur[s]) if len(px_by[s]) else np.empty((0, 2)) for s in sheets}
-    overlap_edges: set[tuple[str, str]] = set()
-    for a, b in edges:
-        if a not in p_init or b not in p_init:
-            continue
-        ka = keeps.get(a) if keeps is not None else None
-        kb = keeps.get(b) if keeps is not None else None
-        ma = _points_in_keep(p_init[a], A_cur[b], shapes[b], kb)
-        mb = _points_in_keep(p_init[b], A_cur[a], shapes[a], ka)
-        if int(ma.sum()) + int(mb.sum()) >= 4:
-            overlap_edges.add((a, b))
-            overlap_edges.add((b, a))
-
-    # Pass 2: joint world + bidirectional neighbour-seam selection (2 simultaneous Jacobi sweeps for order invariance)
-    for _ in range(2):
-        p_cur = {s: _apply_affine(px_by[s], A_cur[s]) if len(px_by[s]) else np.empty((0, 2)) for s in sheets}
-        trees = {s: cKDTree(p_cur[s]) if len(p_cur[s]) else None for s in sheets}
-        A_next = {s: A_cur[s].copy() for s in sheets}
-        for s in sheets:
-            px = px_by[s]
-            if len(px) < 20:
-                continue
-            keep_s = keeps.get(s) if keeps is not None else None
-            nb_states = [
-                (p_cur[u], A_cur[u], shapes[u], keeps.get(u) if keeps is not None else None, trees[u], (s, u) in overlap_edges)
-                for u in adj[s] if trees[u] is not None
-            ]
-            if s in dense_cands:
-                cs = dense_cands[s]
-                w_sc = world_scores[s]
-                w_seam = 0.5
-            else:
-                cs = _propose_sparse_candidates(
-                    px, A_sim_by[s], shapes[s], city_xy, [nb[0] for nb in nb_states], d_block, extra=[A_cur[s]],
-                )
-                w_sc = [_bidir_world_cost(_apply_affine(px, A), A, shapes[s], keep_s, city_xy, city_tree, d_block) for A in cs]
-                w_seam = 1.0
-
-            totals = []
-            for A, (wc, _) in zip(cs, w_sc):
-                p_c = _apply_affine(px, A)
-                sc_s = _bidir_seam_cost(p_c, A, shapes[s], keep_s, nb_states, cap)
-                totals.append(wc + w_seam * sc_s)
-
-            # Compare multi-block jumps against the best local unstretch within 0.95 * d_block of A_sim
-            c_px = px.mean(axis=0)
-            cen0 = c_px @ A_sim_by[s][:2, :] + A_sim_by[s][2, :]
-            shifts = [
-                math.hypot(float((c_px @ A[:2, :] + A[2, :])[0] - cen0[0]),
-                           float((c_px @ A[:2, :] + A[2, :])[1] - cen0[1]))
-                for A in cs
-            ]
-            local_idxs = [i for i, sh_ft in enumerate(shifts) if sh_ft <= 0.95 * d_block]
-            local_best_i = min(local_idxs, key=lambda i: totals[i]) if local_idxs else 0
-            if local_best_i != 0 and totals[local_best_i] >= totals[0] - 0.01 * d_block:
-                local_best_i = 0
-
-            # Preserve the Pass-1 world-hit floor on far jumps for dense sheets
-            min_hit = min(0.35, w_sc[local_best_i][1]) if s in dense_cands else 0.0
-            eligible = [
-                i for i in range(len(cs))
-                if (i in local_idxs) or (w_sc[i][1] >= min_hit)
-            ]
-            best_i = min(eligible, key=lambda i: totals[i]) if eligible else local_best_i
-            if best_i in local_idxs:
-                chosen_i = local_best_i
-            else:
-                chosen_i = best_i if (totals[best_i] < totals[local_best_i] - 0.025 * d_block) else local_best_i
-            A_next[s] = cs[chosen_i].copy()
-        A_cur = A_next
-
-    unstretched = []
-    for s in sheets:
-        px = px_by[s]
-        if len(px) == 0:
-            continue
-        disp = np.hypot(*(_apply_affine(px, A_cur[s]) - _apply_affine(px, A_sim_by[s])).T)
-        if float(np.median(disp)) > 0.04 * d_block:
-            unstretched.append(s)
-    return A_cur, unstretched
+            if _bidir_f1(best_w) >= _bidir_f1(w0):
+                return A_new, True
+    return A0.copy(), False
 
 
 def _solve_coupled_affine(
@@ -678,6 +414,8 @@ def _solve_coupled_affine(
     shapes: dict[str, tuple[int, int]],
     d_block: float,
     seam_weight: float = 3.0,
+    virtual_ties: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] | None = None,
+    virtual_weight: float = 1.5,
 ) -> dict[str, np.ndarray]:
     """Joint Huber-IRLS per-sheet affine `(3, 2)` across all sheets, capped below `0.48 * d_block`."""
     idx_s = {s: i for i, s in enumerate(sheets)}
@@ -691,6 +429,14 @@ def _solve_coupled_affine(
         px_n[s] = (px_by[s] - c0) / sc
         An[s] = np.array([[sc, 0.0, 0.0], [0.0, sc, 0.0], [c0[0], c0[1], 1.0]]) @ A0_by[s]
     An0 = {s: An[s].copy() for s in sheets}
+
+    vt_n: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}
+    if virtual_ties:
+        for (a, b), (pa, pb) in virtual_ties.items():
+            if len(pa) and a in norm and b in norm:
+                ca, sa = norm[a]
+                cb, sb = norm[b]
+                vt_n[(a, b)] = ((pa - ca) / sa, (pb - cb) / sb)
 
     schedule = (
         (0.48 * d_block, 0.50 * d_block, 0.115 * d_block),
@@ -724,18 +470,30 @@ def _solve_coupled_affine(
                 H[k:k + 3, k:k + 3] += Xw.T @ X
                 rhs[k:k + 3] += Xw.T @ city_xy[j_c]
             for (a, b), (ia, ib) in seam_m.items():
-                if len(ia) == 0:
-                    continue
-                wt = seam_weight * _huber(np.hypot(*(cur_w[a][ia] - cur_w[b][ib]).T), delta)
-                Xa = np.c_[px_n[a][ia], np.ones(len(ia))]
-                Xb = np.c_[px_n[b][ib], np.ones(len(ib))]
-                ka, kb = 3 * idx_s[a], 3 * idx_s[b]
-                Xaw, Xbw = Xa * wt[:, None], Xb * wt[:, None]
-                H[ka:ka + 3, ka:ka + 3] += Xaw.T @ Xa
-                H[kb:kb + 3, kb:kb + 3] += Xbw.T @ Xb
-                Sab = Xaw.T @ Xb
-                H[ka:ka + 3, kb:kb + 3] -= Sab
-                H[kb:kb + 3, ka:ka + 3] -= Sab.T
+                if len(ia) > 0:
+                    wt = seam_weight * _huber(np.hypot(*(cur_w[a][ia] - cur_w[b][ib]).T), delta)
+                    Xa = np.c_[px_n[a][ia], np.ones(len(ia))]
+                    Xb = np.c_[px_n[b][ib], np.ones(len(ib))]
+                    ka, kb = 3 * idx_s[a], 3 * idx_s[b]
+                    Xaw, Xbw = Xa * wt[:, None], Xb * wt[:, None]
+                    H[ka:ka + 3, ka:ka + 3] += Xaw.T @ Xa
+                    H[kb:kb + 3, kb:kb + 3] += Xbw.T @ Xb
+                    Sab = Xaw.T @ Xb
+                    H[ka:ka + 3, kb:kb + 3] -= Sab
+                    H[kb:kb + 3, ka:ka + 3] -= Sab.T
+                # Taper virtual border ties linearly as real crossing ties grow from 0 to 5
+                if len(ia) < 5 and (a, b) in vt_n:
+                    va, vb = vt_n[(a, b)]
+                    vw = virtual_weight * ((5 - len(ia)) / 5.0)
+                    Xa = np.c_[va, np.ones(len(va))]
+                    Xb = np.c_[vb, np.ones(len(vb))]
+                    ka, kb = 3 * idx_s[a], 3 * idx_s[b]
+                    Xaw, Xbw = Xa * vw, Xb * vw
+                    H[ka:ka + 3, ka:ka + 3] += Xaw.T @ Xa
+                    H[kb:kb + 3, kb:kb + 3] += Xbw.T @ Xb
+                    Sab = Xaw.T @ Xb
+                    H[ka:ka + 3, kb:kb + 3] -= Sab
+                    H[kb:kb + 3, ka:ka + 3] -= Sab.T
             sol = np.linalg.solve(H, rhs)
             for s in sheets:
                 An[s] = sol[3 * idx_s[s]:3 * idx_s[s] + 3]
@@ -759,6 +517,7 @@ def _solve_coupled_tps(
     d_block: float,
     lam_bend: float = 2.0,
     seam_weight: float = 4.0,
+    virtual_ties: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] | None = None,
 ) -> tuple[dict[str, SheetWarp], dict[str, object]]:
     """Coupled sparse discrete thin-plate spline across all sheets simultaneously."""
     cell_ft = 3.0 * d_block
@@ -777,6 +536,14 @@ def _solve_coupled_tps(
     BtB = (B.T @ B).tocsc()
     Phi_c = {s: grids[s].interp_matrix(px_by[s], offsets[s], total) for s in sheets}
     aff_w = {s: np.c_[px_by[s], np.ones(len(px_by[s]))] @ A_by[s] for s in sheets}
+
+    vt_ops: dict[tuple[str, str], tuple[sparse.csr_matrix, np.ndarray]] = {}
+    if virtual_ties:
+        for (a, b), (pa, pb) in virtual_ties.items():
+            if len(pa) and a in grids and b in grids:
+                D_v = grids[a].interp_matrix(pa, offsets[a], total) - grids[b].interp_matrix(pb, offsets[b], total)
+                rhs_v = (np.c_[pb, np.ones(len(pb))] @ A_by[b]) - (np.c_[pa, np.ones(len(pa))] @ A_by[a])
+                vt_ops[(a, b)] = (D_v, rhs_v)
 
     delta_all = np.zeros((total, 2), dtype=np.float64)
     schedule = (
@@ -811,12 +578,16 @@ def _solve_coupled_tps(
                 rhs += P_sub.T @ (wt[keep, None] * (city_xy[j_c[keep]] - aff_w[s][i_s[keep]]))
 
             for (a, b), (ia, ib) in seam_m.items():
-                if len(ia) == 0:
-                    continue
-                wt = seam_weight * _huber(np.hypot(*(cur_w[a][ia] - cur_w[b][ib]).T), huber_seam)
-                D_ab = Phi_c[a][ia] - Phi_c[b][ib]
-                H = H + (D_ab.T @ sparse.diags(wt) @ D_ab).tocsc()
-                rhs += D_ab.T @ (wt[:, None] * (aff_w[b][ib] - aff_w[a][ia]))
+                if len(ia) > 0:
+                    wt = seam_weight * _huber(np.hypot(*(cur_w[a][ia] - cur_w[b][ib]).T), huber_seam)
+                    D_ab = Phi_c[a][ia] - Phi_c[b][ib]
+                    H = H + (D_ab.T @ sparse.diags(wt) @ D_ab).tocsc()
+                    rhs += D_ab.T @ (wt[:, None] * (aff_w[b][ib] - aff_w[a][ia]))
+                if len(ia) < 5 and (a, b) in vt_ops:
+                    D_v, rhs_v = vt_ops[(a, b)]
+                    vw_tps = 2.0 * ((5 - len(ia)) / 5.0)
+                    H = H + (vw_tps * (D_v.T @ D_v)).tocsc()
+                    rhs += vw_tps * (D_v.T @ rhs_v)
 
             lu = splu(H.tocsc())
             delta_all[:, 0] = lu.solve(rhs[:, 0])
@@ -870,9 +641,9 @@ def fit_coupled(
     shapes: dict[str, tuple[int, int]],
     city_xy: np.ndarray,
     lam_bend: float = 2.0,
-    keeps: dict[str, np.ndarray] | None = None,
+    affine_by: dict[str, np.ndarray] | None = None,
 ) -> CoupledFit:
-    """Fit coupled crossing-TPS warps for all `sheets` starting from rigid similarities `sim_by`."""
+    """Fit coupled crossing-TPS warps for all `sheets` starting from stitched mosaic affines or `sim_by`."""
     if not sheets:
         raise ValueError("fit_coupled requires at least one sheet")
     city_xy = np.asarray(city_xy, dtype=np.float64).reshape(-1, 2)
@@ -881,13 +652,34 @@ def fit_coupled(
     city_tree = cKDTree(city_xy)
     d_block = max(float(np.median(city_tree.query(city_xy, k=2)[0][:, 1])), 1.0)
 
-    A0_by, unstretched = _verify_and_unstretch_series(
-        sheets, edges, px_by, sim_by, shapes, keeps, city_xy, city_tree, d_block,
-    )
+    A_init = {
+        s: (np.asarray(affine_by[s], dtype=np.float64).copy()
+            if (affine_by is not None and s in affine_by) else _sim_to_affine(sim_by[s], shapes[s]))
+        for s in sheets
+    }
+    # Bounded anisotropic unstretch (disabled on sparse sheets < 40 crossings; bidirectional F1 guard)
+    A0_by, unstretched = {}, []
+    for s in sheets:
+        A0_by[s], changed = _unstretch_sheet(px_by[s], A_init[s], city_xy, city_tree, d_block)
+        if changed:
+            unstretched.append(s)
 
-    A_by = _solve_coupled_affine(sheets, edges, px_by, A0_by, city_xy, city_tree, shapes, d_block)
+    # Precompute virtual border ties ONLY for edges where neither sheet jumped significantly in unstretch
+    # (keeps abutting/sparse stitched seams locked without dragging unstretched sheets back onto mosaic bow).
+    unstretched_set = set(unstretched)
+    virtual_ties: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}
+    for a, b in edges:
+        if a in A0_by and b in A0_by and a not in unstretched_set and b not in unstretched_set:
+            pa, pb = _virtual_seam_ties(A0_by[a], A0_by[b], shapes[a], shapes[b])
+            if len(pa):
+                virtual_ties[(a, b)] = (pa, pb)
+
+    A_by = _solve_coupled_affine(
+        sheets, edges, px_by, A0_by, city_xy, city_tree, shapes, d_block, virtual_ties=virtual_ties,
+    )
     warps, stats = _solve_coupled_tps(
-        sheets, edges, px_by, A_by, city_xy, city_tree, shapes, d_block, lam_bend=lam_bend,
+        sheets, edges, px_by, A_by, city_xy, city_tree, shapes, d_block,
+        lam_bend=lam_bend, virtual_ties=virtual_ties,
     )
     stats["unstretched"] = unstretched
     return CoupledFit(warps=warps, stats=stats)
@@ -1064,10 +856,13 @@ def write_sheet(
 
 
 def fit_series(series: str, placed: dict[str, Similarity] | None = None,
-               streets_root: Path | None = None) -> tuple[CoupledFit, dict[str, np.ndarray]]:
+               streets_root: Path | None = None,
+               affines: dict[str, np.ndarray] | None = None) -> tuple[CoupledFit, dict[str, np.ndarray]]:
     """Load crossings, frame cuts, neighbours, and `today.npz` for `series` and run `fit_coupled`."""
     sroot = Path(streets_root) if streets_root is not None else config.DATA_DIR / "streets"
     sim_by = placed if placed is not None else join.load_placement(series)
+    if affines is None and placed is None:
+        affines = join.load_placement_affines(series) or None
     sheets = sorted(sim_by, key=join.nat)
     edges_raw = join.neighbour_edges(series, sheets)
     edges = [(a, b) for a, b, _, _ in edges_raw if a in sim_by and b in sim_by]
@@ -1080,7 +875,7 @@ def fit_series(series: str, placed: dict[str, Similarity] | None = None,
         keeps[s] = kp
         shapes[s] = (int(kp.shape[0]), int(kp.shape[1]))
     city = place_data.load_city(config.DATA_DIR / "placeref")
-    fit = fit_coupled(sheets, edges, px_by, sim_by, shapes, np.asarray(city.xy, dtype=np.float64), keeps=keeps)
+    fit = fit_coupled(sheets, edges, px_by, sim_by, shapes, np.asarray(city.xy, dtype=np.float64), affine_by=affines)
     widths_ft = []
     for s in sheets:
         A = fit.warps[s].affine[:2, :]
@@ -1294,11 +1089,13 @@ def place_series(series: str, out_root: Path = config.DATA_DIR, workers: int | N
             raise ValueError("\n".join(lines) + "\nnothing placed")
         lap("join")
 
-        fit, keeps = (
-            fit_series(series, placed=placed)
-            if streets_root is None else
-            fit_series(series, placed=placed, streets_root=streets_root)
-        )
+        affines = {s: joined["affines"][s] for s in placed if s in (joined.get("affines") or {})} or None
+        fit_kw: dict = {"placed": placed}
+        if streets_root is not None:
+            fit_kw["streets_root"] = streets_root
+        if affines is not None:
+            fit_kw["affines"] = affines
+        fit, keeps = fit_series(series, **fit_kw)
         _json(rec_new / "warp.json", {"series": series, **fit.stats})
         lap("coupled warp")
 

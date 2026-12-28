@@ -22,28 +22,27 @@ Historic zoning atlases are tricky to stitch for two reasons: San Francisco's re
 
 To handle all 22 series cleanly without hand-picking control points or distorting historic streets, `join.py` and `warp.py` run seven steps:
 
-1. **Relative rotations (`join.sheet_turn` → `join.solve_turns`)**
-   Each sheet is oriented north-up and downsampled so streets are ~3 working pixels wide (giving mixed-DPI scans their own grid size). For each pair in `pipeline/inputs/sheet_neighbours.csv`, we compare faded Fourier magnitude spectra to measure relative rotation, then run a robust mixture solve across the whole graph so bad seams drop out.
+1. **Relative rotations & print scales (`join.sheet_turn` → `join.solve_turns`)**
+   Each sheet is oriented north-up and downsampled so streets are ~3 working pixels wide (giving mixed-DPI scans their own grid size). For each pair in `pipeline/inputs/sheet_neighbours.csv`, we correlate faded 2-D log-polar Fourier magnitude spectra to measure relative rotation and print-to-print working-grid scale ratio (switching off unit scale only when a scale-shifted row beats unit scale by ≥1.25× on mixed-DPI scans), then run a robust mixture solve across the whole graph so bad seams drop out.
 
 2. **Coarse street-grid prior (`join.anchor_series`)**
-   We match each sheet's street crossings against the modern street grid (`today.npz`) via a Gaussian distance field and iterative similarity ICP, starting from the clearest sheet and propagating along neighbour edges. All scales and acceptance thresholds are measured from `today.npz` itself (block spacing, empirical null hit rate, and log-likelihood ratio).
-   This gives photocopy scale ratios and a ~1–2 block search window for each seam. We do **not** place sheets directly on `today.npz`: historic streets shifted and paper warps, so the prior only prevents periodic-grid and open-water jumps. If print-to-print overlapping streets strongly contradict a sheet's prior, that sheet's translation window is dropped automatically.
+   We match each sheet's street crossings against the modern street grid (`today.npz`) via a Gaussian distance field and a two-tier similarity ICP search (global citywide basins plus local ±1–2 block lattice refinement) ranked by bidirectional F1-weighted GLRT evidence so sparse/coastal sheets cannot slide onto denser interior grids. All scales and acceptance thresholds are measured from `today.npz` itself. Unanchored sheets inherit print-to-print scale ratios from Step 1 via `anchor_rs`. If print-to-print overlapping streets contradict a sheet's prior—either unmistakably on one edge or via ≥2 neighbours agreeing on the same shift vector—that sheet's prior window is dropped automatically.
 
 3. **Pairwise seam maps (`join.pair_at` → `join.select_anchored_evidence`)**
-   Inside each seam's coarse window, we evaluate both overlapping interior streets (`lines`, phase correlation × street agreement) and abutting border edges (`frontier`, outer border + arriving perpendicular streets) and pick whichever signal is stronger for that seam.
+   Evidence selection runs independently per connected group (so abutting zoning layers never force `frontier` onto overlapping height layers). Inside each seam's coarse window (wide `1–2 * d_block` for 2-D `lines`, halved for 1-D `frontier`), we pick whichever signal is stronger for that seam.
 
 4. **Global coarse placement (`join.solve_mixture`)**
-   A two-phase mixture solver combines all pairwise shift maps into one rigid layout: Phase 1 downweights outlier seams, 2-D map consensus rescues any shifted sheet or block, and Phase 2 re-reads sub-pixel shifts from the match maps until everything settles.
+   A two-phase mixture solver combines all pairwise shift maps into one rigid layout: Phase 1 downweights outlier seams, 2-D map consensus rescues any shifted sheet or block (preserving already-inlier windowed edges), and Phase 2 re-reads sub-pixel shifts from the match maps until everything settles.
 
 5. **Full-resolution crossing fit (`join.match_crossings` → `join.solve_held`)**
-   We lift the coarse layout back to full page resolution and run three rounds of mutual-nearest street-crossing matching and mixture-weighted least squares, refining every sheet's shift, rotation, and scale strictly from the historic print itself.
+   We lift the coarse layout back to full page resolution and run three rounds of mutual-nearest street-crossing matching (with an alley-collapse radius floor of `0.45 * d_block`) and mixture-weighted least squares on overlapping `lines` edges—solving per crossing-connected component and re-attaching across Step-4 bridge seams rather than aborting a whole group over one sparse or abutting seam.
 
 6. **Whole-year world placement (`join.place_group`)**
-   We lift every sheet's crossings into the joined frame and fit **one** rigid citywide similarity onto `today.npz` (today's + retired crossings), initialized from Step 2's anchors. Composing that with each sheet's `M[sheet]` and `way_up` quarter-turn yields a `Similarity` (`scan page px -> EPSG:2227 ft`) for every sheet in `placement-<series>.json`.
+   We lift every sheet's crossings into the joined frame, fit **one** citywide rigid similarity onto `today.npz`, and refine **one** global bounded 6-DOF affine on the whole stitched mosaic to absorb linear citywide bow safely. Composing that with each sheet's `M[sheet]` and `way_up` quarter-turn writes per-sheet `Similarity` and `affine_ft` into `placement-<series>.json`.
 
 7. **Coupled crossing-TPS warp (`warp.fit_series` → `warp.write_sheet` → `warp.place_series`)**
-   Starting from Step 6's rigid similarities, each sheet keeps its own smooth mapping rather than pasting sheets into one giant raster:
-   - Stage 0 (`_verify_and_unstretch_series`) runs a two-pass global bidirectional affine + neighbour-seam check over anisotropic scales (`±4%`) and multi-block shifts so periodic-grid local optima and scanner aspect stretch are resolved before local refinement.
-   - A joint Huber-IRLS affine solve across all sheets (with world match radius capped below `0.48 * d_block` so parallel avenues cannot alias) aligns every sheet to `today.npz` and to its neighbours' overlap crossings.
-   - One sparse linear solve (`scipy.sparse.linalg.splu`) fits a coupled discrete thin-plate spline residual grid (~3 blocks/cell) across all sheets simultaneously, minimizing exact discrete bending energy (`Dxx, Dyy, √2 Dxy`) with Tukey-weighted world ties (so moved/historic streets drop to weight 0) and strongly weighted seam ties.
+   Starting from Step 6's whole-mosaic affines, each sheet keeps its own smooth mapping rather than pasting sheets into one giant raster:
+   - Any dense sheet (`≥ 40` crossings) with initial misfit > `0.18 * d_block` runs a bounded local chamfer FFT over small X/Y aspect scales (±6% / ±4%), guarded by bidirectional F1 so sparse/coastal sheets stay strictly locked to their stitched mosaic.
+   - A joint Huber-IRLS affine solve across all sheets (world match radius capped below `0.48 * d_block` so parallel avenues cannot alias) aligns every sheet to `today.npz` and to its neighbours' overlap crossings, with stitched-mosaic virtual border ties keeping abutting/sparse seams (`< 5` crossing ties) continuous.
+   - One sparse linear solve (`scipy.sparse.linalg.splu`) fits a coupled discrete thin-plate spline residual grid (~3 blocks/cell) across all sheets simultaneously, minimizing exact discrete bending energy (`Dxx, Dyy, √2 Dxy`) with Tukey-weighted world ties (so moved/historic streets drop to weight 0) and strongly weighted seam + virtual border ties.
    - Each sheet exports its affine as a 4-corner `SheetTransform` and its smooth TPS residual as a 50-px `Correction` grid (`correction.npz`), then warps `warped.tif` and `warped_paper.tif` directly to `data/warp/<series>/<sheet>/` on CPU via `sfzmaps.warp.warp_with_correction`.
