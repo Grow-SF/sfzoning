@@ -703,6 +703,19 @@ def test_bidir_score_penalizes_sparse_sheet_sliding_onto_dense_grid():
     sc_dense = anchor._bidir_score(idx, cr_coast, s, R, t_dense, llr_fwd=95.0, hit_fwd=0.90, keep_mask=keep)
     assert sc_true > 2.0 * sc_dense
 
+    # Uniform-in-disc false overlaps on dense neighborhoods (hit > p0, but d^2 ~ r_in^2 / 2) must not
+    # accumulate spurious positive GLRT evidence (negative spatial LLR offsets the binomial term).
+    r_in, d_blk = 73.0, 219.0
+    rng = np.random.default_rng(11)
+    d_uniform_disc = r_in * np.sqrt(rng.uniform(0.0, 1.0, size=200))
+    d_outside = rng.uniform(r_in + 1.0, 2.0 * d_blk, size=500)
+    llr_noise, _, _, _ = anchor._glrt_evidence(np.concatenate([d_uniform_disc, d_outside]), r_in, 0.17, d_blk)
+    assert llr_noise == 0.0
+    d_concentrated = rng.normal(0.0, 20.0, size=(200, 2))
+    d_conc = np.hypot(d_concentrated[:, 0], d_concentrated[:, 1])
+    llr_real, _, _, _ = anchor._glrt_evidence(np.concatenate([d_conc, d_outside]), r_in, 0.17, d_blk)
+    assert llr_real > 100.0
+
 
 def test_cycle_consistent_prior_pruning_and_step5_bridge_and_frontier_skip():
     """Multi-edge cycle-consistent pruning drops periodic-grid aliases; Step 5 skips `frontier` edges and bridges."""

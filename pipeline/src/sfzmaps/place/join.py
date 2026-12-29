@@ -709,10 +709,11 @@ def _glrt_evidence(d: np.ndarray, r_in: float, p0: float, d_block: float):
     if hit <= p0:
         return 0.0, hit, n_in, in_med
     llr_bin = n_in * math.log(hit / p0) + ((n_tot - n_in) * math.log((1.0 - hit) / (1.0 - p0)) if n_in < n_tot else 0.0)
-    # Adjust inlier variance for the 4 fitted similarity DOFs; compare to uniform-on-disc E[d^2] = r_in^2 / 2
+    # Adjust inlier variance for the 4 fitted similarity DOFs; compare to uniform-on-disc E[d^2] = r_in^2 / 2.
+    # Keep negative spatial LLR unclipped so uniform-in-disc noise on dense grids cannot accumulate positive LLR.
     sig2 = max(float(np.sum(d_in * d_in)) / max(2 * n_in - 4, 2), (0.05 * d_block) ** 2)
-    spatial = max(0.0, math.log((r_in * r_in) / (2.0 * sig2)) - 1.0)
-    return llr_bin + n_in * spatial, hit, n_in, in_med
+    spatial = math.log((r_in * r_in) / (2.0 * sig2)) - 1.0
+    return max(0.0, llr_bin + n_in * spatial), hit, n_in, in_med
 
 
 def _top_peaks_sub(arr: np.ndarray, ys, xs, k: int, min_sep: int, mask_window=None):
