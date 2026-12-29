@@ -2190,6 +2190,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -2216,8 +2220,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -2370,8 +2374,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -2410,8 +2414,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -2570,8 +2574,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -2610,8 +2614,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -2770,8 +2774,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -2810,8 +2814,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -2966,8 +2970,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -3006,8 +3010,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -3162,8 +3166,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -3202,8 +3206,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -3358,8 +3362,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -3398,8 +3402,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -3554,8 +3558,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -3594,8 +3598,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -3750,8 +3754,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -3790,8 +3794,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -3950,8 +3954,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -3990,8 +3994,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -4150,8 +4154,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -4190,8 +4194,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -4346,8 +4350,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -4386,8 +4390,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -4542,8 +4546,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -4582,8 +4586,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -4738,8 +4742,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -4778,8 +4782,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -4934,8 +4938,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -4974,8 +4978,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -5130,8 +5134,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -5170,8 +5174,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -5326,8 +5330,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -5366,8 +5370,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -5522,8 +5526,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -5562,8 +5566,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -5722,8 +5726,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -5762,8 +5766,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -5918,8 +5922,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -5958,8 +5962,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -6114,8 +6118,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -6154,8 +6158,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -6310,8 +6314,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -6350,8 +6354,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -6506,8 +6510,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -6546,8 +6550,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -6724,8 +6728,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -6776,8 +6780,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -6954,8 +6958,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -7006,8 +7010,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -7184,8 +7188,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -7236,8 +7240,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -7410,8 +7414,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -7462,8 +7466,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -7636,8 +7640,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -7688,8 +7692,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -7862,8 +7866,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -7914,8 +7918,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -8088,8 +8092,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -8140,8 +8144,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -8314,8 +8318,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -8366,8 +8370,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -8544,8 +8548,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -8596,8 +8600,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -8774,8 +8778,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -8826,8 +8830,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -9000,8 +9004,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -9052,8 +9056,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -9226,8 +9230,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -9278,8 +9282,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -9452,8 +9456,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -9504,8 +9508,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -9678,8 +9682,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -9730,8 +9734,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -9904,8 +9908,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -9956,8 +9960,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -10130,8 +10134,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -10182,8 +10186,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -10356,8 +10360,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -10408,8 +10412,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -10586,8 +10590,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -10638,8 +10642,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -10812,8 +10816,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -10864,8 +10868,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -11038,8 +11042,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -11090,8 +11094,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -11264,8 +11268,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -11316,8 +11320,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -11490,8 +11494,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -11542,8 +11546,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -11585,6 +11589,10 @@ stages:
       md5: 9cfa6bf4051d1aa70ecc8defe497c512.dir
       size: 7300077
       nfiles: 26
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -11597,6 +11605,10 @@ stages:
       hash: md5
       md5: df4a0e78f916bec25449d171926e4b52
       size: 4952
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -11615,8 +11627,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -11649,6 +11661,10 @@ stages:
       md5: 9c99952dea772968363303e9e7b12473.dir
       size: 38197045
       nfiles: 26
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -11661,6 +11677,10 @@ stages:
       hash: md5
       md5: df4a0e78f916bec25449d171926e4b52
       size: 4952
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -11679,8 +11699,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -11713,6 +11733,10 @@ stages:
       md5: 03fa4756ab90bc8131af6383085158b2.dir
       size: 50947197
       nfiles: 36
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -11725,6 +11749,10 @@ stages:
       hash: md5
       md5: df4a0e78f916bec25449d171926e4b52
       size: 4952
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -11743,8 +11771,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -11756,8 +11784,8 @@ stages:
     outs:
     - path: data/zonereader/1964/page
       hash: md5
-      md5: 9cc7cd9c97179831d05c9f66932b502b.dir
-      size: 5578640
+      md5: 5a5d7f1a85b148db849265946e7b8782.dir
+      size: 5470070
       nfiles: 3
   zonereader-page-1968:
     cmd: uv run --frozen sfzmaps stage zonereader-page-1968
@@ -11777,6 +11805,10 @@ stages:
       md5: 7847990c4ab6c558515d71a061187e03.dir
       size: 60629608
       nfiles: 46
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -11789,6 +11821,10 @@ stages:
       hash: md5
       md5: df4a0e78f916bec25449d171926e4b52
       size: 4952
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -11807,8 +11843,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -11820,8 +11856,8 @@ stages:
     outs:
     - path: data/zonereader/1968/page
       hash: md5
-      md5: 6e05ef949ab6f92a187d196b5539dd06.dir
-      size: 5741460
+      md5: f655ee04020653cc445e3167ad8825c0.dir
+      size: 5529299
       nfiles: 3
   zonereader-lots-2000-digital-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-lots-2000-digital-zoning
@@ -11855,6 +11891,10 @@ stages:
       hash: md5
       md5: 7fcb2348d204f115889b33da4b9d7347
       size: 1214
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -11881,8 +11921,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -11933,6 +11973,10 @@ stages:
       hash: md5
       md5: 7fcb2348d204f115889b33da4b9d7347
       size: 1214
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -11959,8 +12003,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -11984,8 +12028,8 @@ stages:
     deps:
     - path: data/zonereader/1964/page
       hash: md5
-      md5: 9cc7cd9c97179831d05c9f66932b502b.dir
-      size: 5578640
+      md5: 5a5d7f1a85b148db849265946e7b8782.dir
+      size: 5470070
       nfiles: 3
     - path: inputs/zoning-2000/april2000.geojson.gz
       hash: md5
@@ -12011,6 +12055,10 @@ stages:
       hash: md5
       md5: 7fcb2348d204f115889b33da4b9d7347
       size: 1214
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -12037,8 +12085,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -12062,8 +12110,8 @@ stages:
     deps:
     - path: data/zonereader/1968/page
       hash: md5
-      md5: 6e05ef949ab6f92a187d196b5539dd06.dir
-      size: 5741460
+      md5: f655ee04020653cc445e3167ad8825c0.dir
+      size: 5529299
       nfiles: 3
     - path: inputs/zoning-2000/april2000.geojson.gz
       hash: md5
@@ -12089,6 +12137,10 @@ stages:
       hash: md5
       md5: 7fcb2348d204f115889b33da4b9d7347
       size: 1214
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -12115,8 +12167,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -12153,6 +12205,10 @@ stages:
       md5: 41a1f720826134dbd17774509da88bc6.dir
       size: 7465442
       nfiles: 26
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -12165,6 +12221,10 @@ stages:
       hash: md5
       md5: df4a0e78f916bec25449d171926e4b52
       size: 4952
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -12183,8 +12243,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -12217,6 +12277,10 @@ stages:
       md5: c5b58ca740935cf6c8351fdfa44128a2.dir
       size: 88664893
       nfiles: 62
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -12229,6 +12293,10 @@ stages:
       hash: md5
       md5: df4a0e78f916bec25449d171926e4b52
       size: 4952
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -12247,8 +12315,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -12260,8 +12328,8 @@ stages:
     outs:
     - path: data/zonereader/1972/page
       hash: md5
-      md5: 7c739f5a5e2c6d0a086b6be5d207b6bc.dir
-      size: 6603208
+      md5: 5636c0217d278d2623f1ca588eb7c334.dir
+      size: 5516490
       nfiles: 3
   zonereader-page-1980:
     cmd: uv run --frozen sfzmaps stage zonereader-page-1980
@@ -12281,6 +12349,14 @@ stages:
       md5: bd0c4de3c3f856041343e4e8a984d2c5.dir
       size: 73694077
       nfiles: 68
+    - path: inputs/1980/duplicate_scans.csv
+      hash: md5
+      md5: 3603589eaeaf0ba48bfc72b1cb6fb84e
+      size: 312
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -12293,6 +12369,10 @@ stages:
       hash: md5
       md5: df4a0e78f916bec25449d171926e4b52
       size: 4952
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -12311,8 +12391,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -12324,8 +12404,8 @@ stages:
     outs:
     - path: data/zonereader/1980/page
       hash: md5
-      md5: 3d69d289b174c925d6cd78b315704105.dir
-      size: 7820434
+      md5: 045ad10ea0f74dd0dac088348a4965a7.dir
+      size: 6362727
       nfiles: 3
   zonereader-page-1975:
     cmd: uv run --frozen sfzmaps stage zonereader-page-1975
@@ -12345,6 +12425,14 @@ stages:
       md5: 9d3b401dafea825f5ed99b3f5ace2e71.dir
       size: 89501794
       nfiles: 64
+    - path: inputs/1975/duplicate_scans.csv
+      hash: md5
+      md5: 0dc7e23663fd130f2ab22a3ba53f86b9
+      size: 137
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -12357,6 +12445,10 @@ stages:
       hash: md5
       md5: df4a0e78f916bec25449d171926e4b52
       size: 4952
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -12375,8 +12467,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -12388,8 +12480,8 @@ stages:
     outs:
     - path: data/zonereader/1975/page
       hash: md5
-      md5: 8d70103b0f58efdb107e62b8f8299ad5.dir
-      size: 6506870
+      md5: 69e935a1b933c3f2f589551c2f61b481.dir
+      size: 5474568
       nfiles: 3
   zonereader-lots-1980-1990-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-lots-1980-1990-zoning
@@ -12423,6 +12515,10 @@ stages:
       hash: md5
       md5: 7fcb2348d204f115889b33da4b9d7347
       size: 1214
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -12449,8 +12545,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -12474,8 +12570,8 @@ stages:
     deps:
     - path: data/zonereader/1972/page
       hash: md5
-      md5: 7c739f5a5e2c6d0a086b6be5d207b6bc.dir
-      size: 6603208
+      md5: 5636c0217d278d2623f1ca588eb7c334.dir
+      size: 5516490
       nfiles: 3
     - path: inputs/zoning-2000/april2000.geojson.gz
       hash: md5
@@ -12501,6 +12597,10 @@ stages:
       hash: md5
       md5: 7fcb2348d204f115889b33da4b9d7347
       size: 1214
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -12527,8 +12627,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -12552,8 +12652,8 @@ stages:
     deps:
     - path: data/zonereader/1980/page
       hash: md5
-      md5: 3d69d289b174c925d6cd78b315704105.dir
-      size: 7820434
+      md5: 045ad10ea0f74dd0dac088348a4965a7.dir
+      size: 6362727
       nfiles: 3
     - path: inputs/zoning-2000/april2000.geojson.gz
       hash: md5
@@ -12579,6 +12679,10 @@ stages:
       hash: md5
       md5: 7fcb2348d204f115889b33da4b9d7347
       size: 1214
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -12605,8 +12709,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -12630,8 +12734,8 @@ stages:
     deps:
     - path: data/zonereader/1975/page
       hash: md5
-      md5: 8d70103b0f58efdb107e62b8f8299ad5.dir
-      size: 6506870
+      md5: 69e935a1b933c3f2f589551c2f61b481.dir
+      size: 5474568
       nfiles: 3
     - path: inputs/zoning-2000/april2000.geojson.gz
       hash: md5
@@ -12657,6 +12761,10 @@ stages:
       hash: md5
       md5: 7fcb2348d204f115889b33da4b9d7347
       size: 1214
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -12683,8 +12791,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -12721,6 +12829,10 @@ stages:
       md5: 6a00b30757523f936bd4e9f6bb8eff2e.dir
       size: 12780452
       nfiles: 66
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -12733,6 +12845,10 @@ stages:
       hash: md5
       md5: df4a0e78f916bec25449d171926e4b52
       size: 4952
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -12751,8 +12867,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -12785,6 +12901,10 @@ stages:
       md5: 5a8143d270c4e4c7cabd1b5ae7d5ceff.dir
       size: 14658915
       nfiles: 74
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -12797,6 +12917,10 @@ stages:
       hash: md5
       md5: df4a0e78f916bec25449d171926e4b52
       size: 4952
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -12815,8 +12939,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -12849,6 +12973,10 @@ stages:
       md5: 7a950ff1adf4c544365c7a072a7a324a.dir
       size: 6881245
       nfiles: 26
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -12861,6 +12989,10 @@ stages:
       hash: md5
       md5: df4a0e78f916bec25449d171926e4b52
       size: 4952
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -12879,8 +13011,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -12913,6 +13045,10 @@ stages:
       md5: 631c1e6c3687e0b1bce13cfe621d3219.dir
       size: 7639502
       nfiles: 26
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -12925,6 +13061,10 @@ stages:
       hash: md5
       md5: df4a0e78f916bec25449d171926e4b52
       size: 4952
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -12943,8 +13083,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -12991,6 +13131,10 @@ stages:
       hash: md5
       md5: 7fcb2348d204f115889b33da4b9d7347
       size: 1214
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -13017,8 +13161,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -13069,6 +13213,10 @@ stages:
       hash: md5
       md5: 7fcb2348d204f115889b33da4b9d7347
       size: 1214
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -13095,8 +13243,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -13147,6 +13295,10 @@ stages:
       hash: md5
       md5: 7fcb2348d204f115889b33da4b9d7347
       size: 1214
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -13173,8 +13325,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -13211,6 +13363,10 @@ stages:
       md5: 3d97fb21e78b6a6a020670005588785d.dir
       size: 7549764
       nfiles: 26
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -13223,6 +13379,10 @@ stages:
       hash: md5
       md5: df4a0e78f916bec25449d171926e4b52
       size: 4952
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -13241,8 +13401,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -13289,6 +13449,10 @@ stages:
       hash: md5
       md5: 7fcb2348d204f115889b33da4b9d7347
       size: 1214
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -13315,8 +13479,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -13353,6 +13517,10 @@ stages:
       md5: 273ca018dfb75f32384ebc2ca9a2e2d7.dir
       size: 7360795
       nfiles: 26
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -13365,6 +13533,10 @@ stages:
       hash: md5
       md5: df4a0e78f916bec25449d171926e4b52
       size: 4952
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -13383,8 +13555,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -13431,6 +13603,10 @@ stages:
       hash: md5
       md5: 7fcb2348d204f115889b33da4b9d7347
       size: 1214
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -13457,8 +13633,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -13509,6 +13685,10 @@ stages:
       hash: md5
       md5: 7fcb2348d204f115889b33da4b9d7347
       size: 1214
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -13535,8 +13715,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -13578,6 +13758,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -13604,8 +13788,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -13688,6 +13872,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -13742,8 +13930,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -14052,6 +14240,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -14126,8 +14318,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -14294,6 +14486,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -14312,8 +14508,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -14430,6 +14626,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -14464,8 +14664,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -14602,6 +14802,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -14636,8 +14840,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -14774,6 +14978,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -14808,8 +15016,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -14942,6 +15150,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -14976,8 +15188,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -15086,6 +15298,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -15148,8 +15364,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -15262,6 +15478,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -15324,8 +15544,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -15443,6 +15663,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -15505,8 +15729,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -15624,6 +15848,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -15686,8 +15914,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -15785,6 +16013,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -15813,6 +16045,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -15879,8 +16115,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/prints.py
       hash: md5
       md5: 458eba813d3e869df620efce9001ae07
@@ -15941,6 +16177,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -15981,6 +16221,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -16035,8 +16279,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -16101,6 +16345,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -16129,6 +16377,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -16195,8 +16447,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/prints.py
       hash: md5
       md5: 458eba813d3e869df620efce9001ae07
@@ -16261,6 +16513,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -16301,6 +16557,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -16355,8 +16615,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -16408,8 +16668,8 @@ stages:
       nfiles: 2
     - path: data/zonereader/1964/page
       hash: md5
-      md5: 9cc7cd9c97179831d05c9f66932b502b.dir
-      size: 5578640
+      md5: 5a5d7f1a85b148db849265946e7b8782.dir
+      size: 5470070
       nfiles: 3
     - path: data/zonereader/codenet
       hash: md5
@@ -16421,6 +16681,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -16449,6 +16713,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -16515,8 +16783,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/prints.py
       hash: md5
       md5: 458eba813d3e869df620efce9001ae07
@@ -16536,13 +16804,13 @@ stages:
     outs:
     - path: data/zonereader/1964/codenet
       hash: md5
-      md5: 373ec3bc9b48d7a80ad3f8adc2ecb482.dir
-      size: 105218
+      md5: 47924412f279b273bb3227936c76d188.dir
+      size: 97866
       nfiles: 2
     - path: data/zonereader/1964/prints
       hash: md5
-      md5: 945ac22f5009fc1804d003c5ec56d585.dir
-      size: 219086
+      md5: 88129f8b11a022dc301e454175e28d64.dir
+      size: 195629
       nfiles: 2
   zonereader-walls-1964:
     cmd: uv run --frozen sfzmaps stage zonereader-walls-1964
@@ -16581,6 +16849,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -16621,6 +16893,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -16675,8 +16951,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -16696,8 +16972,8 @@ stages:
     outs:
     - path: data/zonereader/1964/walls
       hash: md5
-      md5: f13a31125ef6649deda76665076ad161.dir
-      size: 6056439
+      md5: 76e7005bea227c35e8ff650d59f8d4a8.dir
+      size: 6052569
       nfiles: 5
   zonereader-codenet-score-1968:
     cmd: uv run --frozen sfzmaps stage zonereader-codenet-score-1968
@@ -16728,8 +17004,8 @@ stages:
       nfiles: 2
     - path: data/zonereader/1968/page
       hash: md5
-      md5: 6e05ef949ab6f92a187d196b5539dd06.dir
-      size: 5741460
+      md5: f655ee04020653cc445e3167ad8825c0.dir
+      size: 5529299
       nfiles: 3
     - path: data/zonereader/codenet
       hash: md5
@@ -16741,6 +17017,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -16769,6 +17049,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -16835,8 +17119,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/prints.py
       hash: md5
       md5: 458eba813d3e869df620efce9001ae07
@@ -16856,13 +17140,13 @@ stages:
     outs:
     - path: data/zonereader/1968/codenet
       hash: md5
-      md5: d02aecc0b57f0e93a689ac188658b2c8.dir
-      size: 112028
+      md5: 79aa4feda68295747a840a4b2a08b834.dir
+      size: 99368
       nfiles: 2
     - path: data/zonereader/1968/prints
       hash: md5
-      md5: 403ac62e5788669b6ddd9f4ba9c5b96b.dir
-      size: 237722
+      md5: 7fa7aa219b7843b30f9262732b1e2fbf.dir
+      size: 196068
       nfiles: 2
   zonereader-walls-1968:
     cmd: uv run --frozen sfzmaps stage zonereader-walls-1968
@@ -16901,6 +17185,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -16941,6 +17229,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -16995,8 +17287,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -17016,8 +17308,8 @@ stages:
     outs:
     - path: data/zonereader/1968/walls
       hash: md5
-      md5: a7df3d1acf0094699caa8c7df7fafbe7.dir
-      size: 6062056
+      md5: 23b6853dad424f76979455db65ca6a3e.dir
+      size: 6054137
       nfiles: 5
   zonereader-codenet-score-1972:
     cmd: uv run --frozen sfzmaps stage zonereader-codenet-score-1972
@@ -17048,8 +17340,8 @@ stages:
       nfiles: 2
     - path: data/zonereader/1972/page
       hash: md5
-      md5: 7c739f5a5e2c6d0a086b6be5d207b6bc.dir
-      size: 6603208
+      md5: 5636c0217d278d2623f1ca588eb7c334.dir
+      size: 5516490
       nfiles: 3
     - path: data/zonereader/codenet
       hash: md5
@@ -17061,6 +17353,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -17089,6 +17385,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -17155,8 +17455,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/prints.py
       hash: md5
       md5: 458eba813d3e869df620efce9001ae07
@@ -17176,13 +17476,13 @@ stages:
     outs:
     - path: data/zonereader/1972/codenet
       hash: md5
-      md5: 67ee68d2fb9e961d9551efec21089f03.dir
-      size: 146782
+      md5: ce20e5b5111703c9cfb9566abb07c6d5.dir
+      size: 100948
       nfiles: 2
     - path: data/zonereader/1972/prints
       hash: md5
-      md5: aee3e6b991cbda024d2e05b8e25b399a.dir
-      size: 346979
+      md5: 82f0309ed82cf1ba82b0f4b58b2df2b5.dir
+      size: 195790
       nfiles: 2
   zonereader-walls-1972:
     cmd: uv run --frozen sfzmaps stage zonereader-walls-1972
@@ -17221,6 +17521,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -17261,6 +17565,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -17315,8 +17623,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -17336,8 +17644,8 @@ stages:
     outs:
     - path: data/zonereader/1972/walls
       hash: md5
-      md5: a230646000775565d69197756cdf3f3a.dir
-      size: 6079163
+      md5: 89f381d58581e41ca159ee97584a9c14.dir
+      size: 6055045
       nfiles: 5
   zonereader-codenet-score-1975:
     cmd: uv run --frozen sfzmaps stage zonereader-codenet-score-1975
@@ -17368,8 +17676,8 @@ stages:
       nfiles: 2
     - path: data/zonereader/1975/page
       hash: md5
-      md5: 8d70103b0f58efdb107e62b8f8299ad5.dir
-      size: 6506870
+      md5: 69e935a1b933c3f2f589551c2f61b481.dir
+      size: 5474568
       nfiles: 3
     - path: data/zonereader/codenet
       hash: md5
@@ -17381,6 +17689,14 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/1975/duplicate_scans.csv
+      hash: md5
+      md5: 0dc7e23663fd130f2ab22a3ba53f86b9
+      size: 137
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -17409,6 +17725,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -17475,8 +17795,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/prints.py
       hash: md5
       md5: 458eba813d3e869df620efce9001ae07
@@ -17496,13 +17816,13 @@ stages:
     outs:
     - path: data/zonereader/1975/codenet
       hash: md5
-      md5: b6ac45cf4ed391c0622187757f0e1a99.dir
-      size: 146254
+      md5: c68b7a939aff385cf17f0b15df631c79.dir
+      size: 101092
       nfiles: 2
     - path: data/zonereader/1975/prints
       hash: md5
-      md5: 6db5bfb0474f0f923c91536c888f019e.dir
-      size: 349945
+      md5: 511b389072b808ea92f2d0333ed5d15b.dir
+      size: 200585
       nfiles: 2
   find-boot-model:
     cmd: uv run --frozen sfzmaps stage find-boot-model
@@ -17850,6 +18170,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -17876,8 +18200,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -18216,8 +18540,8 @@ stages:
       size: 5765
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/place/__init__.py
       hash: md5
       md5: 9b921c3c10400e0efe05c92a1f9a7b8a
@@ -18268,8 +18592,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -18330,6 +18654,14 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/1975/duplicate_scans.csv
+      hash: md5
+      md5: 0dc7e23663fd130f2ab22a3ba53f86b9
+      size: 137
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -18370,6 +18702,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -18424,8 +18760,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -18445,8 +18781,8 @@ stages:
     outs:
     - path: data/zonereader/1975/walls
       hash: md5
-      md5: f08d78d04f6266f624202347282a46c8.dir
-      size: 6079125
+      md5: 93092075a2029dcc3b42bbfa6d50439c.dir
+      size: 6059492
       nfiles: 5
   zonereader-codenet-score-1980:
     cmd: uv run --frozen sfzmaps stage zonereader-codenet-score-1980
@@ -18477,8 +18813,8 @@ stages:
       nfiles: 2
     - path: data/zonereader/1980/page
       hash: md5
-      md5: 3d69d289b174c925d6cd78b315704105.dir
-      size: 7820434
+      md5: 045ad10ea0f74dd0dac088348a4965a7.dir
+      size: 6362727
       nfiles: 3
     - path: data/zonereader/codenet
       hash: md5
@@ -18490,6 +18826,14 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/1980/duplicate_scans.csv
+      hash: md5
+      md5: 3603589eaeaf0ba48bfc72b1cb6fb84e
+      size: 312
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -18518,6 +18862,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -18584,8 +18932,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/prints.py
       hash: md5
       md5: 458eba813d3e869df620efce9001ae07
@@ -18605,13 +18953,13 @@ stages:
     outs:
     - path: data/zonereader/1980/codenet
       hash: md5
-      md5: 668ace6a9dabd2645763ea6a3cb8e467.dir
-      size: 174110
+      md5: b5fb377c6be6c15e48786124e412d20e.dir
+      size: 126185
       nfiles: 2
     - path: data/zonereader/1980/prints
       hash: md5
-      md5: 8e9fcf84a670a804480a2391d699ae63.dir
-      size: 360381
+      md5: d842cd652129071fe60a46db5f9ed91f.dir
+      size: 212431
       nfiles: 2
   zonereader-walls-1980:
     cmd: uv run --frozen sfzmaps stage zonereader-walls-1980
@@ -18650,6 +18998,14 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/1980/duplicate_scans.csv
+      hash: md5
+      md5: 3603589eaeaf0ba48bfc72b1cb6fb84e
+      size: 312
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -18690,6 +19046,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -18744,8 +19104,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -18765,8 +19125,8 @@ stages:
     outs:
     - path: data/zonereader/1980/walls
       hash: md5
-      md5: e5afb147da9f2c7f79028cdad9392909.dir
-      size: 6119971
+      md5: 338a11f344331c034ea750d7269121e1.dir
+      size: 6102135
       nfiles: 5
   zonereader-codenet-score-1980-1990-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-codenet-score-1980-1990-zoning
@@ -18810,6 +19170,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -18838,6 +19202,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -18904,8 +19272,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/prints.py
       hash: md5
       md5: 458eba813d3e869df620efce9001ae07
@@ -18970,6 +19338,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -19010,6 +19382,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -19064,8 +19440,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -19130,6 +19506,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -19158,6 +19538,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -19224,8 +19608,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/prints.py
       hash: md5
       md5: 458eba813d3e869df620efce9001ae07
@@ -19290,6 +19674,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -19330,6 +19718,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -19384,8 +19776,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -19450,6 +19842,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -19478,6 +19874,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -19544,8 +19944,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/prints.py
       hash: md5
       md5: 458eba813d3e869df620efce9001ae07
@@ -19610,6 +20010,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -19650,6 +20054,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -19704,8 +20112,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -19770,6 +20178,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -19798,6 +20210,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -19864,8 +20280,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/prints.py
       hash: md5
       md5: 458eba813d3e869df620efce9001ae07
@@ -19930,6 +20346,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -19970,6 +20390,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -20024,8 +20448,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -20090,6 +20514,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -20118,6 +20546,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -20184,8 +20616,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/prints.py
       hash: md5
       md5: 458eba813d3e869df620efce9001ae07
@@ -20250,6 +20682,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -20290,6 +20726,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -20344,8 +20784,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -20410,6 +20850,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -20438,6 +20882,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -20504,8 +20952,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/prints.py
       hash: md5
       md5: 458eba813d3e869df620efce9001ae07
@@ -20570,6 +21018,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -20610,6 +21062,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -20664,8 +21120,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -20731,6 +21187,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -20759,6 +21219,10 @@ stages:
       hash: md5
       md5: f51268d51bc9e9425931426f20e6acec
       size: 699
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/transform.py
       hash: md5
       md5: e34bc80ae873c9f7eaab6d74fabd5aad
@@ -20825,8 +21289,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/prints.py
       hash: md5
       md5: 458eba813d3e869df620efce9001ae07
@@ -20891,6 +21355,10 @@ stages:
       md5: d0e53eddbf1a06f4e6e05716dd718ada.dir
       size: 9183716
       nfiles: 2
+    - path: inputs/page_kinds.csv
+      hash: md5
+      md5: 25e50e081628cab9d541588d8b7d6b29
+      size: 93129
     - path: pyproject.toml
       hash: md5
       md5: 6ad34e3cdb017f0748ccd99a2e311f93
@@ -20931,6 +21399,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -20985,8 +21457,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/runs.py
       hash: md5
       md5: 9e59fa79cb898cde52f704d26b4c2cc3
@@ -21042,8 +21514,8 @@ stages:
       nfiles: 5
     - path: data/zonereader/1964/walls
       hash: md5
-      md5: f13a31125ef6649deda76665076ad161.dir
-      size: 6056439
+      md5: 76e7005bea227c35e8ff650d59f8d4a8.dir
+      size: 6052569
       nfiles: 5
     - path: pyproject.toml
       hash: md5
@@ -21085,6 +21557,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -21147,8 +21623,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -21200,8 +21676,8 @@ stages:
     outs:
     - path: data/zonereader/1960/assemble
       hash: md5
-      md5: b1c96368c57fb89c35eb0ab9a2816b02.dir
-      size: 4289009
+      md5: cdcb77e3d28defadb66d53dbf60e436b.dir
+      size: 4289465
       nfiles: 12
   zonereader-assemble-1964:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1964
@@ -21217,8 +21693,8 @@ stages:
       nfiles: 5
     - path: data/zonereader/1964/codenet
       hash: md5
-      md5: 373ec3bc9b48d7a80ad3f8adc2ecb482.dir
-      size: 105218
+      md5: 47924412f279b273bb3227936c76d188.dir
+      size: 97866
       nfiles: 2
     - path: data/zonereader/1964/lots
       hash: md5
@@ -21227,22 +21703,22 @@ stages:
       nfiles: 2
     - path: data/zonereader/1964/page
       hash: md5
-      md5: 9cc7cd9c97179831d05c9f66932b502b.dir
-      size: 5578640
+      md5: 5a5d7f1a85b148db849265946e7b8782.dir
+      size: 5470070
       nfiles: 3
     - path: data/zonereader/1964/prints/prints.parquet
       hash: md5
-      md5: 06dcd3920ef9190b811423a2815e9fe9
-      size: 218402
+      md5: 49f0f3e801a62d4e9459d02f24ee1f25
+      size: 195038
     - path: data/zonereader/1964/walls
       hash: md5
-      md5: f13a31125ef6649deda76665076ad161.dir
-      size: 6056439
+      md5: 76e7005bea227c35e8ff650d59f8d4a8.dir
+      size: 6052569
       nfiles: 5
     - path: data/zonereader/1968/walls
       hash: md5
-      md5: a7df3d1acf0094699caa8c7df7fafbe7.dir
-      size: 6062056
+      md5: 23b6853dad424f76979455db65ca6a3e.dir
+      size: 6054137
       nfiles: 5
     - path: pyproject.toml
       hash: md5
@@ -21284,6 +21760,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -21346,8 +21826,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -21399,8 +21879,8 @@ stages:
     outs:
     - path: data/zonereader/1964/assemble
       hash: md5
-      md5: 1c8489edb941f8a1c178ed12be889110.dir
-      size: 4312958
+      md5: 717c55aebf732c2fad622c080cfa9769.dir
+      size: 4292216
       nfiles: 12
   zonereader-assemble-1968:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1968
@@ -21411,13 +21891,13 @@ stages:
       size: 47240
     - path: data/zonereader/1964/walls
       hash: md5
-      md5: f13a31125ef6649deda76665076ad161.dir
-      size: 6056439
+      md5: 76e7005bea227c35e8ff650d59f8d4a8.dir
+      size: 6052569
       nfiles: 5
     - path: data/zonereader/1968/codenet
       hash: md5
-      md5: d02aecc0b57f0e93a689ac188658b2c8.dir
-      size: 112028
+      md5: 79aa4feda68295747a840a4b2a08b834.dir
+      size: 99368
       nfiles: 2
     - path: data/zonereader/1968/lots
       hash: md5
@@ -21426,22 +21906,22 @@ stages:
       nfiles: 2
     - path: data/zonereader/1968/page
       hash: md5
-      md5: 6e05ef949ab6f92a187d196b5539dd06.dir
-      size: 5741460
+      md5: f655ee04020653cc445e3167ad8825c0.dir
+      size: 5529299
       nfiles: 3
     - path: data/zonereader/1968/prints/prints.parquet
       hash: md5
-      md5: 78c662030a1d10a988a4b737984574c4
-      size: 236942
+      md5: 067488f6b4a9337d98aee381eaa68170
+      size: 195477
     - path: data/zonereader/1968/walls
       hash: md5
-      md5: a7df3d1acf0094699caa8c7df7fafbe7.dir
-      size: 6062056
+      md5: 23b6853dad424f76979455db65ca6a3e.dir
+      size: 6054137
       nfiles: 5
     - path: data/zonereader/1972/walls
       hash: md5
-      md5: a230646000775565d69197756cdf3f3a.dir
-      size: 6079163
+      md5: 89f381d58581e41ca159ee97584a9c14.dir
+      size: 6055045
       nfiles: 5
     - path: pyproject.toml
       hash: md5
@@ -21483,6 +21963,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -21545,8 +22029,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -21598,8 +22082,8 @@ stages:
     outs:
     - path: data/zonereader/1968/assemble
       hash: md5
-      md5: 077ac576549d4471a727b77da6967c09.dir
-      size: 4264300
+      md5: 59bf98823648d622f792668e8d8c5fac.dir
+      size: 4237671
       nfiles: 12
   zonereader-assemble-1972:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1972
@@ -21610,13 +22094,13 @@ stages:
       size: 47240
     - path: data/zonereader/1968/walls
       hash: md5
-      md5: a7df3d1acf0094699caa8c7df7fafbe7.dir
-      size: 6062056
+      md5: 23b6853dad424f76979455db65ca6a3e.dir
+      size: 6054137
       nfiles: 5
     - path: data/zonereader/1972/codenet
       hash: md5
-      md5: 67ee68d2fb9e961d9551efec21089f03.dir
-      size: 146782
+      md5: ce20e5b5111703c9cfb9566abb07c6d5.dir
+      size: 100948
       nfiles: 2
     - path: data/zonereader/1972/lots
       hash: md5
@@ -21625,22 +22109,22 @@ stages:
       nfiles: 2
     - path: data/zonereader/1972/page
       hash: md5
-      md5: 7c739f5a5e2c6d0a086b6be5d207b6bc.dir
-      size: 6603208
+      md5: 5636c0217d278d2623f1ca588eb7c334.dir
+      size: 5516490
       nfiles: 3
     - path: data/zonereader/1972/prints/prints.parquet
       hash: md5
-      md5: b3a1029baa8f8b1ebacdda53f7696d7a
-      size: 345912
+      md5: e750a113351768dc0d2ac58bcbf0c676
+      size: 195199
     - path: data/zonereader/1972/walls
       hash: md5
-      md5: a230646000775565d69197756cdf3f3a.dir
-      size: 6079163
+      md5: 89f381d58581e41ca159ee97584a9c14.dir
+      size: 6055045
       nfiles: 5
     - path: data/zonereader/1975/walls
       hash: md5
-      md5: f08d78d04f6266f624202347282a46c8.dir
-      size: 6079125
+      md5: 93092075a2029dcc3b42bbfa6d50439c.dir
+      size: 6059492
       nfiles: 5
     - path: pyproject.toml
       hash: md5
@@ -21682,6 +22166,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -21744,8 +22232,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -21797,8 +22285,8 @@ stages:
     outs:
     - path: data/zonereader/1972/assemble
       hash: md5
-      md5: e2b81063e7ac29a9bb093d7fcfb2bf4a.dir
-      size: 4605961
+      md5: c569d81eb56285abb1b18872aa594d3c.dir
+      size: 4302263
       nfiles: 12
   zonereader-assemble-1975:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1975
@@ -21809,13 +22297,13 @@ stages:
       size: 47240
     - path: data/zonereader/1972/walls
       hash: md5
-      md5: a230646000775565d69197756cdf3f3a.dir
-      size: 6079163
+      md5: 89f381d58581e41ca159ee97584a9c14.dir
+      size: 6055045
       nfiles: 5
     - path: data/zonereader/1975/codenet
       hash: md5
-      md5: b6ac45cf4ed391c0622187757f0e1a99.dir
-      size: 146254
+      md5: c68b7a939aff385cf17f0b15df631c79.dir
+      size: 101092
       nfiles: 2
     - path: data/zonereader/1975/lots
       hash: md5
@@ -21824,22 +22312,22 @@ stages:
       nfiles: 2
     - path: data/zonereader/1975/page
       hash: md5
-      md5: 8d70103b0f58efdb107e62b8f8299ad5.dir
-      size: 6506870
+      md5: 69e935a1b933c3f2f589551c2f61b481.dir
+      size: 5474568
       nfiles: 3
     - path: data/zonereader/1975/prints/prints.parquet
       hash: md5
-      md5: d4adc574a5a69dbe4e658cb816c90645
-      size: 348876
+      md5: e0d4e4dbd6a0c1c3220cae80ba95e110
+      size: 199993
     - path: data/zonereader/1975/walls
       hash: md5
-      md5: f08d78d04f6266f624202347282a46c8.dir
-      size: 6079125
+      md5: 93092075a2029dcc3b42bbfa6d50439c.dir
+      size: 6059492
       nfiles: 5
     - path: data/zonereader/1980/walls
       hash: md5
-      md5: e5afb147da9f2c7f79028cdad9392909.dir
-      size: 6119971
+      md5: 338a11f344331c034ea750d7269121e1.dir
+      size: 6102135
       nfiles: 5
     - path: pyproject.toml
       hash: md5
@@ -21881,6 +22369,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -21943,8 +22435,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -21996,8 +22488,8 @@ stages:
     outs:
     - path: data/zonereader/1975/assemble
       hash: md5
-      md5: 1adc11d5f662b0bcbc642decfd539d3a.dir
-      size: 4622385
+      md5: d8c338fdc51565b527ca5c769eb25c78.dir
+      size: 4368421
       nfiles: 12
   zonereader-assemble-1980:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1980
@@ -22008,8 +22500,8 @@ stages:
       size: 47240
     - path: data/zonereader/1975/walls
       hash: md5
-      md5: f08d78d04f6266f624202347282a46c8.dir
-      size: 6079125
+      md5: 93092075a2029dcc3b42bbfa6d50439c.dir
+      size: 6059492
       nfiles: 5
     - path: data/zonereader/1980-1990-zoning/walls
       hash: md5
@@ -22018,8 +22510,8 @@ stages:
       nfiles: 5
     - path: data/zonereader/1980/codenet
       hash: md5
-      md5: 668ace6a9dabd2645763ea6a3cb8e467.dir
-      size: 174110
+      md5: b5fb377c6be6c15e48786124e412d20e.dir
+      size: 126185
       nfiles: 2
     - path: data/zonereader/1980/lots
       hash: md5
@@ -22028,17 +22520,17 @@ stages:
       nfiles: 2
     - path: data/zonereader/1980/page
       hash: md5
-      md5: 3d69d289b174c925d6cd78b315704105.dir
-      size: 7820434
+      md5: 045ad10ea0f74dd0dac088348a4965a7.dir
+      size: 6362727
       nfiles: 3
     - path: data/zonereader/1980/prints/prints.parquet
       hash: md5
-      md5: a0dd4e7236a20d767cbcf1c563969585
-      size: 359313
+      md5: fc8ce1fe94b109a2edca87df32099c76
+      size: 211840
     - path: data/zonereader/1980/walls
       hash: md5
-      md5: e5afb147da9f2c7f79028cdad9392909.dir
-      size: 6119971
+      md5: 338a11f344331c034ea750d7269121e1.dir
+      size: 6102135
       nfiles: 5
     - path: pyproject.toml
       hash: md5
@@ -22080,6 +22572,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -22142,8 +22638,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -22195,8 +22691,8 @@ stages:
     outs:
     - path: data/zonereader/1980/assemble
       hash: md5
-      md5: 9c590fb656e66af30158d4971c5400c7.dir
-      size: 4697096
+      md5: b81b5bd20e0bc82627bc5e433f0d7bff.dir
+      size: 4438616
       nfiles: 12
   zonereader-assemble-1980-1990-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1980-1990-zoning
@@ -22231,8 +22727,8 @@ stages:
       nfiles: 5
     - path: data/zonereader/1980/walls
       hash: md5
-      md5: e5afb147da9f2c7f79028cdad9392909.dir
-      size: 6119971
+      md5: 338a11f344331c034ea750d7269121e1.dir
+      size: 6102135
       nfiles: 5
     - path: data/zonereader/1990-1996-zoning/walls
       hash: md5
@@ -22279,6 +22775,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -22341,8 +22841,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -22394,8 +22894,8 @@ stages:
     outs:
     - path: data/zonereader/1980-1990-zoning/assemble
       hash: md5
-      md5: 6871e3c1cd1ce58bafdc73836fcab793.dir
-      size: 4365853
+      md5: 62b8cc0d4eb0ffb02e8232ae96a18ca8.dir
+      size: 4396981
       nfiles: 12
   zonereader-assemble-1990-1996-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1990-1996-zoning
@@ -22478,6 +22978,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -22540,8 +23044,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -22677,6 +23181,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -22739,8 +23247,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -22871,6 +23379,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -22933,8 +23445,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -23065,6 +23577,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -23127,8 +23643,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -23264,6 +23780,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -23326,8 +23846,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -23463,6 +23983,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -23525,8 +24049,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -23657,6 +24181,10 @@ stages:
       hash: md5
       md5: 2de0ac5778f443d065374e7c0d5efce5
       size: 5765
+    - path: src/sfzmaps/inputs.py
+      hash: md5
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/threads.py
       hash: md5
       md5: cea4c712233e0f0d75dbb07800fd0664
@@ -23719,8 +24247,8 @@ stages:
       size: 8738
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/__init__.py
       hash: md5
       md5: 3ad6e561b0ad2f6e0fafef3f49d615e1
@@ -23877,8 +24405,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -23905,8 +24433,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -24042,8 +24570,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -24070,8 +24598,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -24207,8 +24735,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -24235,8 +24763,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -24372,8 +24900,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -24400,8 +24928,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -24448,12 +24976,12 @@ stages:
       size: 45637038
     - path: data/zonereader/1960/assemble/report.json
       hash: md5
-      md5: 24ba99165a455e5d8b4f7790226f91c9
+      md5: ec227bbf31be165236caf1663572b3b1
       size: 405
     - path: data/zonereader/1960/assemble/runs/final.npz
       hash: md5
-      md5: ff580a86255cca07dacd92352bb005a3
-      size: 133941
+      md5: ec55eaba2859bb79ff617f16cc6e0656
+      size: 134004
     - path: data/zonereader/1960/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -24529,8 +25057,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -24557,8 +25085,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -24574,19 +25102,19 @@ stages:
     outs:
     - path: data/out/1960/districts/districts.fgb
       hash: md5
-      md5: 0106e337b0f04ef820d8b3ae05381c4d
-      size: 11050160
+      md5: 2e7ac68c4aabc969a14b831ea5f0b0fd
+      size: 11048784
     - path: data/out/1960/districts/parcels.fgb
       hash: md5
-      md5: ebd26d90ba8eb826409bc300cb7a0dc5
-      size: 71273016
+      md5: ae0f70133e135aa7b7439f5ad0687603
+      size: 71273240
     - path: data/out/1960/districts/stats.json
       hash: md5
-      md5: 62d8a3c92ac9a154248cc3938683151c
+      md5: b08206e16d158edf4c4c650375e2bd4d
       size: 1248
     - path: data/out/1960/districts/stats.json.inputs.json
       hash: md5
-      md5: 4871b86d68ea649ce9df51a9f72d6b6b
+      md5: 189ecd418d07cfbf8daee9f6eacba006
       size: 2244
     - path: data/out/1960/districts/unknown_codes.json
       hash: md5
@@ -24605,12 +25133,12 @@ stages:
       size: 45637038
     - path: data/zonereader/1964/assemble/report.json
       hash: md5
-      md5: b557d0f71d4595e60973ea0f0f434228
+      md5: 58826b0c28d03a9e3e8d2cf783b0d647
       size: 408
     - path: data/zonereader/1964/assemble/runs/final.npz
       hash: md5
-      md5: 655cdd087a401e08a6ed3e7f4c33d4ce
-      size: 138343
+      md5: fa582bf6974e99c40885d418dc944e53
+      size: 137670
     - path: data/zonereader/1964/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -24686,8 +25214,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -24714,8 +25242,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -24731,19 +25259,19 @@ stages:
     outs:
     - path: data/out/1964/districts/districts.fgb
       hash: md5
-      md5: 945c344fa6b5f21801db4e121fa4dc4f
-      size: 10929064
+      md5: 1067ce28fdb5f2ccd43519791001885a
+      size: 10995656
     - path: data/out/1964/districts/parcels.fgb
       hash: md5
-      md5: b743270b1ed567ac84af48517669e7c1
-      size: 71237640
+      md5: 5dd6cf2fd818cacf11aa199ffc874303
+      size: 71222288
     - path: data/out/1964/districts/stats.json
       hash: md5
-      md5: 79236368a498ae31a9336f34b1f15fef
-      size: 1249
+      md5: 0589db26c21e37a3ad81b4600a951401
+      size: 1248
     - path: data/out/1964/districts/stats.json.inputs.json
       hash: md5
-      md5: 50b1203543a3346f9e38b579e761f79d
+      md5: d9cb5173cc70530551e6b7a3f473d396
       size: 2244
     - path: data/out/1964/districts/unknown_codes.json
       hash: md5
@@ -24762,12 +25290,12 @@ stages:
       size: 45637038
     - path: data/zonereader/1968/assemble/report.json
       hash: md5
-      md5: a0e9d91a30e915c031b0ec0f20b7dbe2
+      md5: 35576402bb1d3787b0b27fbd781bd221
       size: 503
     - path: data/zonereader/1968/assemble/runs/final.npz
       hash: md5
-      md5: 58f654e221a1b3be00ddcfe183370c38
-      size: 140384
+      md5: 740864d5226963395b78b2fce44f2c04
+      size: 138582
     - path: data/zonereader/1968/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -24843,8 +25371,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -24871,8 +25399,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -24888,19 +25416,19 @@ stages:
     outs:
     - path: data/out/1968/districts/districts.fgb
       hash: md5
-      md5: 58e97686357ade5d8e460a70caecb3cd
-      size: 10965088
+      md5: ad3bc3874d2b8917c0c5ab3bf3dd3f38
+      size: 11065720
     - path: data/out/1968/districts/parcels.fgb
       hash: md5
-      md5: e62bb64e2cf941e7655bfbfc3c852ead
-      size: 71207992
+      md5: 3f602f19d7811cb85453a546738b504f
+      size: 71239088
     - path: data/out/1968/districts/stats.json
       hash: md5
-      md5: ccc2afae090e578ce0768559418e0869
+      md5: 5666bb70db85b8ad73a5ed568c908cd3
       size: 1249
     - path: data/out/1968/districts/stats.json.inputs.json
       hash: md5
-      md5: b2a07e2d3d0e043c186560f9f00fcc8a
+      md5: 632314e72f4ee184dbb5499b85c9189c
       size: 2244
     - path: data/out/1968/districts/unknown_codes.json
       hash: md5
@@ -24919,12 +25447,12 @@ stages:
       size: 45637038
     - path: data/zonereader/1972/assemble/report.json
       hash: md5
-      md5: 5928f8d17b6c03496f24ecf2e982e836
-      size: 488
+      md5: 8f356007a5a5ae827a206e3ea6fb5865
+      size: 491
     - path: data/zonereader/1972/assemble/runs/final.npz
       hash: md5
-      md5: 116a5583ff91e0eeb2969110f69236fb
-      size: 142177
+      md5: 699ae02bdce3fd4a1becccb938dc2878
+      size: 139424
     - path: data/zonereader/1972/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -25000,8 +25528,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -25028,8 +25556,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -25045,19 +25573,19 @@ stages:
     outs:
     - path: data/out/1972/districts/districts.fgb
       hash: md5
-      md5: 2b535ca1a45b85e4355fb8fa5236282b
-      size: 10809424
+      md5: c81c7e3e5563a0d8c988877f5da00f0f
+      size: 11119056
     - path: data/out/1972/districts/parcels.fgb
       hash: md5
-      md5: 966b5e879c2b572fb8a7f66c153303b3
-      size: 70924568
+      md5: a0ad9fbd14f446cb68d5511eba2d8414
+      size: 71234920
     - path: data/out/1972/districts/stats.json
       hash: md5
-      md5: f5023bfe5522187259a7fd447ca20072
-      size: 1247
+      md5: ad6faa8d0cb5ea199a590d3f186183ec
+      size: 1246
     - path: data/out/1972/districts/stats.json.inputs.json
       hash: md5
-      md5: 1a67ab215cbd06c0e19f77c2ac5d6d7d
+      md5: 813eee81c6983d25c61b4c59ceb0957b
       size: 2244
     - path: data/out/1972/districts/unknown_codes.json
       hash: md5
@@ -25076,12 +25604,12 @@ stages:
       size: 45637038
     - path: data/zonereader/1975/assemble/report.json
       hash: md5
-      md5: e061d94605301c9179bcefaec8a1cef6
-      size: 473
+      md5: 66d0f12ab37e2de122e14950b79d6409
+      size: 474
     - path: data/zonereader/1975/assemble/runs/final.npz
       hash: md5
-      md5: 215fc32bec570358686fb6437c1d73bc
-      size: 140724
+      md5: cf5343f28ef23c11e05a3370301b0e06
+      size: 138392
     - path: data/zonereader/1975/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -25157,8 +25685,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -25185,8 +25713,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -25202,19 +25730,19 @@ stages:
     outs:
     - path: data/out/1975/districts/districts.fgb
       hash: md5
-      md5: 5ea5443af86cedc9d4ee02f7535b251a
-      size: 10703504
+      md5: 2dea548a5cd74197505cb6935fa2cf83
+      size: 11114632
     - path: data/out/1975/districts/parcels.fgb
       hash: md5
-      md5: 32e199a946c95c49dd554c4ec78d21e1
-      size: 71017232
+      md5: 235ca4192cfde26ba1b010d5915b8426
+      size: 71226336
     - path: data/out/1975/districts/stats.json
       hash: md5
-      md5: 60ce76a3a9bed11d6f433be9efd81bba
-      size: 1246
+      md5: d8d2044bb117ad6cc1e8cefd0a180d9e
+      size: 1248
     - path: data/out/1975/districts/stats.json.inputs.json
       hash: md5
-      md5: cd2db50981cf01aeb62c2e95371f6124
+      md5: 8f6101274a2ef623207346d53a7246bf
       size: 2244
     - path: data/out/1975/districts/unknown_codes.json
       hash: md5
@@ -25233,12 +25761,12 @@ stages:
       size: 45637038
     - path: data/zonereader/1980/assemble/report.json
       hash: md5
-      md5: 141604ff104dc3ba1c4d84e62f7ad0b6
-      size: 553
+      md5: 5159d9629c688fe08abff145a9ec3fae
+      size: 522
     - path: data/zonereader/1980/assemble/runs/final.npz
       hash: md5
-      md5: 01723661c8be14d0320f89276b2bbd2d
-      size: 152182
+      md5: f34aa22c8210c119c69dc9d0efcca6c5
+      size: 145178
     - path: data/zonereader/1980/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -25314,8 +25842,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -25342,8 +25870,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -25359,19 +25887,19 @@ stages:
     outs:
     - path: data/out/1980/districts/districts.fgb
       hash: md5
-      md5: 91a547458339d0b50fcc06fd78e8218b
-      size: 11090208
+      md5: 6673e94c5b41913c1035f183c81d5d4c
+      size: 11354064
     - path: data/out/1980/districts/parcels.fgb
       hash: md5
-      md5: d9255530326790a2cc88d66291dd3527
-      size: 71070256
+      md5: 3af66e8f66407abd254b9449dcd54da5
+      size: 71289272
     - path: data/out/1980/districts/stats.json
       hash: md5
-      md5: 4d251e259781e28516f432b38ee446cd
+      md5: 33c21daef2745c9e210273bc1bea4d0e
       size: 1257
     - path: data/out/1980/districts/stats.json.inputs.json
       hash: md5
-      md5: 3fc58d2d1c6a399ebd705ccfde7d9633
+      md5: 2ea15c4a4ce4de45138f4c4d33a6f357
       size: 2244
     - path: data/out/1980/districts/unknown_codes.json
       hash: md5
@@ -25406,12 +25934,12 @@ stages:
       size: 20801201
     - path: data/zonereader/1980-1990-zoning/assemble/report.json
       hash: md5
-      md5: 3aaaa91f8b79207c4e5adc96a394e8c6
+      md5: 601f382ce75e5a807ffc9ea93d493e6c
       size: 570
     - path: data/zonereader/1980-1990-zoning/assemble/runs/final.npz
       hash: md5
-      md5: 73277a92ce707e0db18ccef81bfd7cb7
-      size: 147386
+      md5: 57a020f7e6400c8e6ea06e2977ca84e2
+      size: 147515
     - path: data/zonereader/1980-1990-zoning/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -25492,8 +26020,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -25520,8 +26048,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -25537,19 +26065,19 @@ stages:
     outs:
     - path: data/out/1980-1990-zoning/districts/districts.fgb
       hash: md5
-      md5: f26833d0e233fc294a228a19d3673529
-      size: 11321784
+      md5: e7166a4ad79df84d6c6c9c318cacfaac
+      size: 11327088
     - path: data/out/1980-1990-zoning/districts/parcels.fgb
       hash: md5
-      md5: 2853d20b6f848f82dbea1755a9c8b575
-      size: 73223512
+      md5: 7772404c12b4a812b0105bbf0362063e
+      size: 73222816
     - path: data/out/1980-1990-zoning/districts/stats.json
       hash: md5
-      md5: bba9d5986bf91a1762a5851532bf0867
+      md5: 1afe8f45efdd69c30b3d850e5c51f7ed
       size: 1270
     - path: data/out/1980-1990-zoning/districts/stats.json.inputs.json
       hash: md5
-      md5: 5f5d8fcb2451820106363e07e01fe07a
+      md5: da6a85e474c502dcb6032e68a7e7415a
       size: 2629
     - path: data/out/1980-1990-zoning/districts/unknown_codes.json
       hash: md5
@@ -25670,8 +26198,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -25698,8 +26226,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -25848,8 +26376,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -25876,8 +26404,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -26025,8 +26553,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -26053,8 +26581,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -26165,8 +26693,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -26193,8 +26721,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -26310,8 +26838,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -26362,8 +26890,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -26502,8 +27030,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -26554,8 +27082,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -26694,8 +27222,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -26746,8 +27274,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -26882,8 +27410,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -26934,8 +27462,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -26990,8 +27518,8 @@ stages:
       size: 1362
     - path: data/out/1960/districts
       hash: md5
-      md5: da35c3e68f9df490a2906576f4c7d972.dir
-      size: 82326670
+      md5: d43b95dd9e3f5148f8dd8c25f27fd1a9.dir
+      size: 82325518
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -27065,8 +27593,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -27117,8 +27645,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -27173,8 +27701,8 @@ stages:
       size: 1362
     - path: data/out/1964/districts
       hash: md5
-      md5: a90b14a78e82e05f52a2951fd595046a.dir
-      size: 82170199
+      md5: 94dc3d58ef24eddff124178d44646ba7.dir
+      size: 82221438
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -27248,8 +27776,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -27300,8 +27828,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -27388,8 +27916,8 @@ stages:
       size: 1362
     - path: data/out/1968/districts
       hash: md5
-      md5: 5a4d9abf34a1a45dea69f011f46fc600.dir
-      size: 82176575
+      md5: 679b9a684f0eb5e225c3e9ffb8265965.dir
+      size: 82308303
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -27463,8 +27991,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -27515,8 +28043,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -27673,8 +28201,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -27725,8 +28253,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -27781,8 +28309,8 @@ stages:
       size: 1362
     - path: data/out/1972/districts
       hash: md5
-      md5: fdc6d3183b86d478a9d36ea155b050b8.dir
-      size: 81737485
+      md5: 172c9b06fe6807a6745bb52ec4eb7242.dir
+      size: 82357468
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -27856,8 +28384,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -27908,8 +28436,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -28066,8 +28594,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -28118,8 +28646,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -28174,8 +28702,8 @@ stages:
       size: 1362
     - path: data/out/1975/districts
       hash: md5
-      md5: c543e11b66fce0e67d9125ad1fd934d4.dir
-      size: 81724228
+      md5: 466bd4d0bc62b0bd18d8952c068da85d.dir
+      size: 82344462
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -28253,8 +28781,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -28305,8 +28833,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -28393,8 +28921,8 @@ stages:
       size: 1362
     - path: data/out/1980/districts
       hash: md5
-      md5: 3a419ab7f154122a64e010d0391b79a3.dir
-      size: 82163967
+      md5: b33527d6510e66021029390b1cc8a887.dir
+      size: 82646839
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -28472,8 +29000,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -28524,8 +29052,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -28612,8 +29140,8 @@ stages:
       size: 1362
     - path: data/out/1980-1990-zoning/districts
       hash: md5
-      md5: 60164b90b17302ae90379d915b1d5b86.dir
-      size: 84549197
+      md5: 361badbc481e5d3381ac79e630a6122c.dir
+      size: 84553805
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -28687,8 +29215,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -28739,8 +29267,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -28865,8 +29393,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -28917,8 +29445,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -29043,8 +29571,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -29095,8 +29623,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -29231,8 +29759,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -29283,8 +29811,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -29409,8 +29937,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -29461,8 +29989,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -29592,8 +30120,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -29644,8 +30172,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -29774,8 +30302,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -29826,8 +30354,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -29984,8 +30512,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -30036,8 +30564,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -30104,38 +30632,38 @@ stages:
       nfiles: 5
     - path: data/out/1960/districts
       hash: md5
-      md5: da35c3e68f9df490a2906576f4c7d972.dir
-      size: 82326670
+      md5: d43b95dd9e3f5148f8dd8c25f27fd1a9.dir
+      size: 82325518
       nfiles: 5
     - path: data/out/1964/districts
       hash: md5
-      md5: a90b14a78e82e05f52a2951fd595046a.dir
-      size: 82170199
+      md5: 94dc3d58ef24eddff124178d44646ba7.dir
+      size: 82221438
       nfiles: 5
     - path: data/out/1968/districts
       hash: md5
-      md5: 5a4d9abf34a1a45dea69f011f46fc600.dir
-      size: 82176575
+      md5: 679b9a684f0eb5e225c3e9ffb8265965.dir
+      size: 82308303
       nfiles: 5
     - path: data/out/1972/districts
       hash: md5
-      md5: fdc6d3183b86d478a9d36ea155b050b8.dir
-      size: 81737485
+      md5: 172c9b06fe6807a6745bb52ec4eb7242.dir
+      size: 82357468
       nfiles: 5
     - path: data/out/1975/districts
       hash: md5
-      md5: c543e11b66fce0e67d9125ad1fd934d4.dir
-      size: 81724228
+      md5: 466bd4d0bc62b0bd18d8952c068da85d.dir
+      size: 82344462
       nfiles: 5
     - path: data/out/1980-1990-zoning/districts
       hash: md5
-      md5: 60164b90b17302ae90379d915b1d5b86.dir
-      size: 84549197
+      md5: 361badbc481e5d3381ac79e630a6122c.dir
+      size: 84553805
       nfiles: 5
     - path: data/out/1980/districts
       hash: md5
-      md5: 3a419ab7f154122a64e010d0391b79a3.dir
-      size: 82163967
+      md5: b33527d6510e66021029390b1cc8a887.dir
+      size: 82646839
       nfiles: 5
     - path: data/out/1990-1996-zoning/districts
       hash: md5
@@ -30224,8 +30752,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/parks.py
       hash: md5
       md5: 3a5a09f8fb607b25ea6e4cfe02bc63f7
@@ -30252,8 +30780,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -30269,9 +30797,9 @@ stages:
     outs:
     - path: data/out/shared
       hash: md5
-      md5: e83f971d119a4229f57d7a60c52f782b.dir
-      size: 76722166
-      nfiles: 13
+      md5: eb7564cae998dc13324b32d57567eb08.dir
+      size: 102146517
+      nfiles: 17
   publish-2000-digital-zoning:
     cmd: uv run --frozen sfzmaps stage publish-2000-digital-zoning
     deps:
@@ -30360,8 +30888,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -30412,8 +30940,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
@@ -30538,8 +31066,8 @@ stages:
       size: 9340
     - path: src/sfzmaps/inputs.py
       hash: md5
-      md5: d0d04cb19a7b3a4250c6a70de0088fc6
-      size: 3074
+      md5: c31ec33c5b642c2abdebc00af3db5226
+      size: 3460
     - path: src/sfzmaps/manifest.py
       hash: md5
       md5: 20cb1b8a5dd88226917182a3872fdff0
@@ -30590,8 +31118,8 @@ stages:
       size: 4228
     - path: src/sfzmaps/zonereader/paths.py
       hash: md5
-      md5: fd2019a96a3ce7416fb2beeff8434ead
-      size: 5525
+      md5: d8e61d8284532e884e2e0ba3b68f636b
+      size: 5871
     - path: src/sfzmaps/zonereader/pattern/split.py
       hash: md5
       md5: 018b96ee1f83036931d80e88e281df18
