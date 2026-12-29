@@ -1,8 +1,8 @@
 """Tracked end-to-end builds: the stage table, pipeline/dvc.yaml, `sfzmaps stage` and `sfzmaps build`.
 
 DVC (`pipeline/dvc.yaml` + `dvc.lock`) records the content hash of every input and output of every stage.
-`sfzmaps build` runs stale stages in dependency order (up to `--jobs` at once, GPU/all-core stages marked
-`alone=True` one at a time) and commits each success to `dvc.lock`.
+`sfzmaps build` runs stale stages in dependency order (up to `--jobs` at once, with separate GPU and
+all-CPU resource slots so GPU stages overlap with CPU work) and commits each success to `dvc.lock`.
 
 A fresh clone needs zero local data, zero trained weights, and zero API keys: `sfzmaps build` runs the
 entire pipeline from scratch for every year:
@@ -58,7 +58,8 @@ class Stage:
     writes: tuple[str, ...] = ()    # output paths relative to pipeline/
     code: tuple[str, ...] = ()      # entry modules (import closure tracked by DVC)
     cut: tuple[str, ...] = OUTPUT_NEUTRAL
-    alone: bool = False             # takes GPU or all CPU cores alone
+    gpu: bool = False               # uses the GPU (at most one at a time)
+    all_cpus: bool = False          # saturates all CPU cores (blocks other CPU stages)
 
 
 def _present(*rel_paths: str) -> tuple[str, ...]:
@@ -117,7 +118,8 @@ def _placement_stages(all_series: tuple[str, ...]) -> dict[str, Stage]:
                *(f"data/work/{s}" for s in all_series)),
         writes=("data/frame/model", "data/frame/reducer.npz"),
         code=("sfzmaps.frame.run",),
-        alone=True,
+        gpu=True,
+        all_cpus=True,
     )
     out["frame"] = Stage(
         "frame",
@@ -128,7 +130,8 @@ def _placement_stages(all_series: tuple[str, ...]) -> dict[str, Stage]:
                *(f"data/work/{s}" for s in all_series)),
         writes=(*(f"data/frame/{s}" for s in all_series), *(f"data/frame/features/{s}" for s in all_series)),
         code=("sfzmaps.frame.run",),
-        alone=True,
+        gpu=True,
+        all_cpus=True,
     )
     out["place-reference"] = Stage(
         "place-reference",
@@ -147,7 +150,7 @@ def _placement_stages(all_series: tuple[str, ...]) -> dict[str, Stage]:
                *(f"data/work/{s}" for s in all_series), *(f"data/frame/{s}" for s in all_series)),
         writes=("data/find/runs/boot/model.pt",),
         code=("sfzmaps.find.train",),
-        alone=True,
+        gpu=True,
     )
     boot_dups = tuple(d for s in find_data.BOOT_SERIES for d in _present(f"inputs/{s}/duplicate_scans.csv"))
     out["find-boot-labels"] = Stage(
@@ -163,7 +166,8 @@ def _placement_stages(all_series: tuple[str, ...]) -> dict[str, Stage]:
                *(f"data/frame/{s}" for s in find_data.BOOT_SERIES)),
         writes=("data/find/boot", "data/find/labels"),
         code=("sfzmaps.find.boot",),
-        alone=True,
+        gpu=True,
+        all_cpus=True,
     )
     out["find-model"] = Stage(
         "find-model",
@@ -177,7 +181,7 @@ def _placement_stages(all_series: tuple[str, ...]) -> dict[str, Stage]:
                *(f"data/work/{s}" for s in all_series), *(f"data/frame/{s}" for s in all_series)),
         writes=(f"{FIND_RUN}/model.pt",),
         code=("sfzmaps.find.train",),
-        alone=True,
+        gpu=True,
     )
     for s in all_series:
         out[f"streets-{s}"] = Stage(
@@ -188,7 +192,7 @@ def _placement_stages(all_series: tuple[str, ...]) -> dict[str, Stage]:
                    *_present(f"inputs/{s}/duplicate_scans.csv")),
             writes=(f"{FIND_RUN}/sheets/{s}", f"data/streets/{s}"),
             code=("sfzmaps.place.streets",),
-            alone=True,
+            gpu=True,
         )
     for s in all_series:
         out[f"warp-{s}"] = Stage(
@@ -201,7 +205,7 @@ def _placement_stages(all_series: tuple[str, ...]) -> dict[str, Stage]:
                    "../pixi.toml", "../pixi.lock"),
             writes=(f"data/warp/{s}", f"data/stitch/{s}"),
             code=("sfzmaps.place.warp",),
-            alone=True,
+            all_cpus=True,
         )
     return out
 
@@ -246,7 +250,7 @@ def _zonereader_stages() -> dict[str, Stage]:
         reads=(),
         writes=("data/zonereader/inknet",),
         code=("sfzmaps.zonereader.codenet.inknet",),
-        alone=True,
+        gpu=True,
     )
     out["zonereader-boundary"] = Stage(
         "zonereader-boundary",
@@ -256,7 +260,7 @@ def _zonereader_stages() -> dict[str, Stage]:
                f"data/frame/{s2000}"),
         writes=("data/zonereader/boundary",),
         code=("sfzmaps.zonereader.boundary.train",),
-        alone=True,
+        gpu=True,
     )
     out["zonereader-codenet"] = Stage(
         "zonereader-codenet",
@@ -279,7 +283,7 @@ def _zonereader_stages() -> dict[str, Stage]:
                *(f"data/frame/{s}" for s in paths.LINE_SERIES)),
         writes=("data/zonereader/codenet",),
         code=("sfzmaps.zonereader.codenet.spotter_train",),
-        alone=True,
+        gpu=True,
     )
     out["zonereader-pattern"] = Stage(
         "zonereader-pattern",
@@ -294,7 +298,7 @@ def _zonereader_stages() -> dict[str, Stage]:
                *(f"{FIND_RUN}/sheets/{s}" for s in paths.PATTERN_SERIES)),
         writes=("data/zonereader/pattern",),
         code=("sfzmaps.zonereader.pattern.train",),
-        alone=True,
+        gpu=True,
     )
 
     # 3. Pattern inference (all 4 pattern maps) -> pattern assembly (after all temporal neighbors finish infer)
@@ -309,7 +313,7 @@ def _zonereader_stages() -> dict[str, Stage]:
                    "inputs/page_kinds.csv", *_present(f"inputs/{s}/duplicate_scans.csv")),
             writes=(f"{root}/pattern",),
             code=("sfzmaps.zonereader.pattern.infer",),
-            alone=True,
+            gpu=True,
         )
     for s in pat_pub:
         root = f"data/zonereader/{s}"
@@ -336,7 +340,7 @@ def _zonereader_stages() -> dict[str, Stage]:
                    "../docs/research/zoning-districts.csv"),
             writes=(f"{root}/prints", f"{root}/codenet"),
             code=("sfzmaps.zonereader.codenet.spotter",),
-            alone=True,
+            gpu=True,
         )
         w_up = (
             ("zonereader-inknet", "zonereader-boundary", f"zonereader-lots-{s}", f"warp-{s}", "frame")
@@ -356,7 +360,7 @@ def _zonereader_stages() -> dict[str, Stage]:
             reads=w_reads,
             writes=(f"{root}/walls",),
             code=("sfzmaps.zonereader.walls",),
-            alone=True,
+            gpu=True,
         )
     for s in line_ordered:
         root = f"data/zonereader/{s}"
@@ -678,7 +682,7 @@ def run_build(order: list[str], table: dict[str, Stage], jobs: int, *,
               run_stage: Callable[[str], None], commit: Callable[[str], None],
               guard: Callable[[], str | None] = lambda: None,
               recheck: Callable[[str], bool] | None = None, must_run: set[str] | None = None) -> BuildResult:
-    """Run `order` up to `jobs` at once in dependency order, running `alone=True` stages exclusively."""
+    """Run `order` up to `jobs` at once in dependency order, keeping GPU and all-CPU slots conflict-free."""
     todo = list(order)
     done: set[str] = set()
     failed: dict[str, str] = {}
@@ -701,11 +705,21 @@ def run_build(order: list[str], table: dict[str, Stage], jobs: int, *,
                 todo.remove(n)
                 skipped.append(n)
             freed = False
+            cpu_reserved = False
             for n in [n for n in todo if ready(n)]:
-                if len(running) >= max(1, jobs) or any(table[r].alone for r in running.values()):
+                if len(running) >= max(1, jobs):
                     break
-                if table[n].alone and running:
-                    break
+                st = table[n]
+                gpu_busy = any(table[r].gpu for r in running.values())
+                all_cpus_busy = any(table[r].all_cpus for r in running.values())
+                cpu_busy = any(not table[r].gpu or table[r].all_cpus for r in running.values())
+                if st.gpu and gpu_busy:
+                    continue
+                if st.all_cpus and cpu_busy:
+                    cpu_reserved = True
+                    continue
+                if not st.gpu and (all_cpus_busy or cpu_reserved):
+                    continue
                 todo.remove(n)
                 if n in check and not recheck(n):
                     fresh.append(n)

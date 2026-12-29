@@ -1,7 +1,7 @@
 """Build DAG (`sfzmaps.build`) and `pipeline/dvc.yaml` invariants:
 - Single unified non-frozen DAG covering every series from raw fetch through `shared`.
 - Zero overlapping stage outputs, zero cycles, every non-data dep exists in git.
-- Parallel scheduler (`run_build`): `--jobs`, `alone=True` exclusivity, failure/skip, recheck.
+- Parallel scheduler (`run_build`): `--jobs`, GPU / all-CPU resource slots, failure/skip, recheck.
 """
 import json
 import threading
@@ -96,12 +96,12 @@ def test_placement_and_bootstrap_stages_break_find_warp_cycle():
     # Two-pass find-model bootstrap: find-boot-model (--no-resize) -> find-boot-labels (transforms-only boot
     # placements + 7 lot-labelled training sheets) -> find-model (all-pieces, resize=True, reading boot placements)
     fb = t["find-boot-model"]
-    assert fb.command == ("find", "train", "--run", "boot", "--no-resize", "--no-trace") and fb.alone
+    assert fb.command == ("find", "train", "--run", "boot", "--no-resize", "--no-trace") and fb.gpu and not fb.all_cpus
     assert fb.upstream == ("frame",)
     assert {"inputs/find-labels/train", "inputs/find-labels/choose", "inputs/find-labels/test"} <= set(fb.reads)
     assert not any(r.startswith("data/warp/") for r in fb.reads)
     fbl = t["find-boot-labels"]
-    assert fbl.command == ("find", "boot-labels") and fbl.alone
+    assert fbl.command == ("find", "boot-labels") and fbl.gpu and fbl.all_cpus
     assert fbl.upstream == ("find-boot-model", "frame", "place-reference", "refdata")
     assert fbl.writes == ("data/find/boot", "data/find/labels")
     fm = t["find-model"]
@@ -112,10 +112,10 @@ def test_placement_and_bootstrap_stages_break_find_warp_cycle():
     assert fm.writes == (f"{build.FIND_RUN}/model.pt",)
     # frame-model trains on inputs/frame-labels + rendered pages; frame predicts all 22 series
     fr_m = t["frame-model"]
-    assert fr_m.command == ("frame", "--train-only") and fr_m.alone
+    assert fr_m.command == ("frame", "--train-only") and fr_m.gpu and fr_m.all_cpus
     assert set(fr_m.upstream) == {f"render-{s}" for s in SERIES}
     fr = t["frame"]
-    assert fr.upstream[0] == "frame-model" and fr.alone
+    assert fr.upstream[0] == "frame-model" and fr.gpu and fr.all_cpus
     assert build.stage_outs(fr) == [
         *(f"data/frame/{s}" for s in sorted(SERIES)),
         *(f"data/frame/features/{s}" for s in sorted(SERIES)),
@@ -133,7 +133,7 @@ def test_every_warp_reads_only_its_own_series_and_sheet_neighbours():
     t = build.stages()
     for s in sorted(SERIES):
         st = t[f"warp-{s}"]
-        assert st.command == ("place", "series", s) and st.alone
+        assert st.command == ("place", "series", s) and st.all_cpus and not st.gpu
         assert st.upstream == (f"render-{s}", "frame", f"streets-{s}", "place-reference")
         assert {f"data/streets/{s}", f"data/frame/{s}", f"data/work/{s}", "data/placeref",
                 "inputs/page_kinds.csv", "inputs/sheet_neighbours.csv", "../pixi.lock"} <= set(st.reads)
@@ -181,7 +181,7 @@ def test_zonereader_line_and_pattern_stages_wire_temporal_neighbours_and_height_
 def test_publish_tiles_stages_and_multi_layer_books():
     t = build.stages()
     p = t["publish-1921"]
-    assert p.command == ("tiles", "--year", "1921", "--with-paper") and not p.alone
+    assert p.command == ("tiles", "--year", "1921", "--with-paper") and not p.gpu and not p.all_cpus
     assert p.upstream == ("warp-1921", "render-1921", "zonereader-publish-1921", "refdata")
     assert build.stage_outs(p) == [f"data/out/1921/{f}" for f in TILE_FILES]
     deps = build.stage_deps(p)
@@ -418,27 +418,73 @@ def test_a_failed_record_is_reported_not_raised():
     assert "recording it failed" in res.failed["a"] and set(res.ran) == {"a", "b"} and not res.ok
 
 
-def test_a_stage_run_alone_has_no_other_stage_beside_it():
+def test_gpu_and_all_cpus_resource_slots_overlap_without_contending():
     S = build.Stage
-    t = {"a": S("a", ("x",)), "b": S("b", ("x",), alone=True), "c": S("c", ("x",)), "d": S("d", ("x",)),
-         "z": S("z", ("x",), ("b",), alone=True)}
+    # g1/g2 use GPU only (never overlap each other, DO overlap CPU and all_cpus stages);
+    # w1/w2 use all CPUs (never overlap each other or normal CPU stages, DO overlap GPU);
+    # x uses both GPU and all CPUs (runs strictly alone); c1/c2 are normal CPU stages.
+    t = {
+        "g1": S("g1", ("x",), gpu=True),
+        "g2": S("g2", ("x",), gpu=True),
+        "w1": S("w1", ("x",), all_cpus=True),
+        "w2": S("w2", ("x",), all_cpus=True),
+        "c1": S("c1", ("x",)),
+        "c2": S("c2", ("x",)),
+        "x": S("x", ("x",), ("g1",), gpu=True, all_cpus=True),
+    }
     live, spans, lock = set(), {}, threading.Lock()
 
     def run(n):
         with lock:
             spans[n] = set(live)
-            live.add(n)
-        time.sleep(0.03)
-        with lock:
-            live.discard(n)
             for m in live:
                 spans[m].add(n)
+            live.add(n)
+        time.sleep(0.05)
+        with lock:
+            live.discard(n)
 
     res = build.run_build(list(t), t, 4, run_stage=run, commit=lambda n: None)
     assert res.ok and sorted(res.ran) == sorted(t)
-    assert not spans["b"] and not spans["z"]
-    assert not any({"b", "z"} & spans[n] for n in "acd")
-    assert spans["a"] or spans["c"] or spans["d"]
+    # GPU stages never overlap each other or x
+    assert "g2" not in spans["g1"] and "x" not in spans["g1"] and "x" not in spans["g2"]
+    # all_cpus stages never overlap each other, normal CPU stages, or x
+    assert not (spans["w1"] & {"w2", "c1", "c2", "x"})
+    assert not (spans["w2"] & {"w1", "c1", "c2", "x"})
+    # x (gpu + all_cpus) runs strictly alone
+    assert not spans["x"]
+    # GPU stages DO overlap with all_cpus stages, and normal CPU stages overlap each other
+    assert (spans["g1"] | spans["g2"]) & {"w1", "w2"}
+    assert "c2" in spans["c1"]
+
+
+def test_gpu_stage_overlaps_normal_cpu_stages_up_to_jobs():
+    S = build.Stage
+    t = {
+        "g1": S("g1", ("x",), gpu=True),
+        "g2": S("g2", ("x",), gpu=True),
+        "c1": S("c1", ("x",)),
+        "c2": S("c2", ("x",)),
+        "c3": S("c3", ("x",)),
+    }
+    live, spans, peak, lock = set(), {}, 0, threading.Lock()
+
+    def run(n):
+        nonlocal peak
+        with lock:
+            spans[n] = set(live)
+            for m in live:
+                spans[m].add(n)
+            live.add(n)
+            peak = max(peak, len(live))
+        time.sleep(0.05)
+        with lock:
+            live.discard(n)
+
+    res = build.run_build(list(t), t, 4, run_stage=run, commit=lambda n: None)
+    assert res.ok and peak == 4
+    assert "g2" not in spans["g1"]
+    assert {"c1", "c2", "c3"} <= spans["g1"]
 
 
 def test_run_stage_executes_command_and_raises_on_nonzero():
