@@ -67,6 +67,18 @@ and the license notices. See `NOTICE` and `LICENSING.md`. Shipped code
 would put the code under their terms; MIT, BSD, ISC and Apache-2.0 are fine,
 and LGPL only as a separate library.
 
+## Modeling and inference
+
+- **No hard cliffs — use probabilities, priors, and posteriors**: Never discard
+  strong evidence or switch branches via arbitrary binary cutoffs (e.g., hard
+  residual thresholds or all-or-nothing gates). Score competing hypotheses with
+  continuous log-likelihoods / posteriors and combine multiple noisy estimates
+  (such as pairwise geometry and reference-map fits) via precision-weighted
+  Bayesian updates rather than `if/else` cliffs.
+- **Unified, learned behavior across eras**: Run the same pipeline across all
+  series without year-specific hacks or hardcoded angle/heuristic rules; when
+  a heuristic fails, fix the probabilistic model or train a calibrated model.
+
 ## Replacing old code
 
 When a new subsystem replaces an older one (frame cutter, placement, warper,
@@ -88,5 +100,9 @@ stitcher, reader), be relentless about deleting the old code in the same PR:
   missing ink have all slipped past the tests here. After changing warping,
   stitching or tiling, render the affected area and look at it; check the
   sheet seams and the solid-black districts.
+- Don't trust summary medians or zoomed-out thumbnails alone on periodic street
+  grids (like Chinatown or the Mission): a 1–4 block grid-aliased shift can
+  still report low residual and high tie counts. Inspect high-resolution zoomed
+  street overlays and color-coded seam crops on tricky sheets.
 - Story text describes what's on screen. If you change a step's view or
   colors, check the text still matches.

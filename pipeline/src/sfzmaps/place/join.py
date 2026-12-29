@@ -604,6 +604,7 @@ class SheetAnchor:
     inlier_med_ft: float = 0.0
     llr: float = 0.0      # Gaussian-vs-uniform GLRT evidence (nats)
     span_ft: float = 0.0
+    rms_ft: float = 0.0   # RMS crossing lever arm around crossing centroid (ft)
 
 
 class CityIndex:
@@ -976,10 +977,16 @@ def search_sheet(index: CityIndex, cr: np.ndarray, c0: np.ndarray, s_center: flo
             return None
         M = np.eye(3, dtype=np.float64)
         M[:2, :2], M[:2, 2] = s_r * R_r, t_r
+        # Measure rotational lever arm on matched inliers only so unmatched border/paper crossings
+        # cannot overstate the angular precision of a partial or coastal sheet.
+        d_in_m = index.tree.query(cr @ (s_r * R_r.T) + t_r)[0] < index.r_in
+        cr_in = cr[d_in_m]
+        rms_px = float(np.sqrt(np.mean(np.sum((cr_in - cr_in.mean(axis=0)) ** 2, axis=1)))) if len(cr_in) > 1 else 0.0
         anc = SheetAnchor(
             M=M, scale=s_r, angle_rad=math.atan2(R_r[1, 0], R_r[0, 0]), centre_ft=cen_r,
             med_ft=med, hit80=hit, n_in=n_in, inlier_med_ft=in_med, llr=llr,
             span_ft=(span_px * s_r) if span_px > 0.0 else 0.0,
+            rms_ft=rms_px * s_r,
         )
         score = _bidir_score(index, cr, s_r, R_r, t_r, llr, hit, keep_mask=keep_mask, keep_bbox=keep_bbox)
         return (score, anc, v_c)
@@ -1044,12 +1051,18 @@ def _anchor_group(g, g_edges, cr_by, c0_by, span_by, d_base, ds, med_w, rs_rot, 
                   shape_by: dict[str, tuple[int, int]] | None = None) -> dict[str, SheetAnchor]:
     """Anchor one connected component: find an unambiguous seed sheet, then propagate along neighbour edges."""
     def _ok(anc: SheetAnchor, n_hyp: int) -> bool:
+        # Pure Bayesian posterior threshold: GLRT log-evidence must exceed the uniform prior penalty
+        # log(N_grid * N_hyp) (with >= 12 inliers so the 4-DOF similarity isn't underdetermined).
+        # `_glrt_evidence` already penalizes loose residuals continuously via its Gaussian-vs-uniform term.
         return (
             anc.n_in >= 12
             and anc.llr >= math.log(max(index.ny * index.nx * max(n_hyp, 1), 2))
-            and anc.med_ft <= 0.50 * index.d_block
-            and anc.inlier_med_ft < 0.50 * index.r_in
         )
+
+    def _decisive(cands: list[tuple[float, SheetAnchor, float]], n_hyp: int) -> bool:
+        # Branch-and-bound early stop: skip expanding to wide angles/scales only when the MAP
+        # hypothesis already beats the uniform null and explains a substantial fraction of crossings.
+        return bool(cands) and _ok(cands[0][1], n_hyp) and cands[0][1].hit80 >= 0.45
 
     def _step(span_px: float, sc_est: float) -> float:
         return float(np.clip(2.0 * index.sigma_ft / max(0.5 * span_px * sc_est, index.d_block), 0.035, 0.06))
@@ -1063,6 +1076,15 @@ def _anchor_group(g, g_edges, cr_by, c0_by, span_by, d_base, ds, med_w, rs_rot, 
     if not dense:
         return {}
 
+    def _dedup_cands(cands: list[tuple[float, SheetAnchor, float]]) -> list[tuple[float, SheetAnchor, float]]:
+        sep = 4.0 * index.d_block
+        kept_c: list[tuple[float, SheetAnchor, float]] = []
+        for c in sorted(cands, key=lambda x: x[0], reverse=True):
+            if any(float(np.hypot(*(c[1].centre_ft - k[1].centre_ft))) < sep for k in kept_c):
+                continue
+            kept_c.append(c)
+        return kept_c
+
     seed_pool = []
     for sh in dense:
         s0 = s_base0 * (d_base / ds[sh])
@@ -1074,17 +1096,18 @@ def _anchor_group(g, g_edges, cr_by, c0_by, span_by, d_base, ds, med_w, rs_rot, 
         shp_sh = shape_by.get(sh) if shape_by else None
         cs = search_sheet(index, cr_by[sh], c0_by[sh], s0, 0.0, seed_scales, seed_angs,
                           span_px=span_by[sh], keep_mask=kp_sh, shape=shp_sh)
-        cs_ok = [c for c in cs if _ok(c[1], len(seed_scales) * len(seed_angs))]
-        if not cs_ok:
+        n_hyp_seed = len(seed_scales) * len(seed_angs)
+        if not _decisive(cs, n_hyp_seed):
             wide_angs = tuple(np.linspace(-60.0, 60.0, int(math.ceil(120.0 / ang_step)) | 1))
-            cs = search_sheet(index, cr_by[sh], c0_by[sh], s0, 0.0, seed_scales, wide_angs,
-                              span_px=span_by[sh], keep_mask=kp_sh, shape=shp_sh)
-            cs_ok = [c for c in cs if _ok(c[1], len(seed_scales) * len(wide_angs))]
-        if cs_ok:
-            s1 = cs_ok[0][0]
-            s2 = cs[1][0] if (len(cs) > 1 and cs[0][1] is cs_ok[0][1]) else (cs[0][0] if cs[0][1] is not cs_ok[0][1] else 0.0)
-            seed_pool.append((s1 - 0.5 * s2, sh, cs_ok[0][1]))
-            if s1 >= 2.0 * max(s2, 1.0) and cs_ok[0][1].hit80 > 0.5:
+            cs_w = search_sheet(index, cr_by[sh], c0_by[sh], s0, 0.0, seed_scales, wide_angs,
+                                span_px=span_by[sh], keep_mask=kp_sh, shape=shp_sh)
+            cs = _dedup_cands(cs + cs_w)
+            n_hyp_seed += len(seed_scales) * len(wide_angs)
+        if cs and _ok(cs[0][1], n_hyp_seed):
+            s1 = cs[0][0]
+            s2 = cs[1][0] if len(cs) > 1 else 0.0
+            seed_pool.append((s1 - 0.5 * s2, sh, cs[0][1]))
+            if s1 >= 2.0 * max(s2, 1.0) and cs[0][1].hit80 > 0.5:
                 break
     if not seed_pool:
         return {}
@@ -1177,14 +1200,16 @@ def _anchor_group(g, g_edges, cr_by, c0_by, span_by, d_base, ds, med_w, rs_rot, 
         cfn, roi = _compat_and_roi(u, anbs, span_by[u], s_sh0 * float(fast_scales[-1]))
         cs = search_sheet(index, cr_by[u], c0_by[u], s_sh0, ang_pred, fast_scales, fast_angs,
                           compat_fn=cfn, roi_ft=roi, span_px=span_by[u], keep_mask=kp_u, shape=shp_u)
-        ok_cand = next((c for c in cs if _ok(c[1], len(fast_scales) * len(fast_angs))), None)
-        if ok_cand is None:
+        all_cs = list(cs)
+        n_hyp_tot = len(fast_scales) * len(fast_angs)
+        if not _decisive(cs, n_hyp_tot):
             wide_scales = np.exp(np.linspace(-0.28, 0.28, int(math.ceil(0.56 / step)) | 1))
             cfn2, roi2 = _compat_and_roi(u, anbs, span_by[u], s_sh0 * float(wide_scales[-1]))
             cs2 = search_sheet(index, cr_by[u], c0_by[u], s_sh0, ang_pred, wide_scales, fast_angs,
                                compat_fn=cfn2, roi_ft=roi2, span_px=span_by[u], keep_mask=kp_u, shape=shp_u)
-            ok_cand = next((c for c in cs2 if _ok(c[1], len(wide_scales) * len(fast_angs))), None)
-            if ok_cand is None and u not in tried_wide:
+            all_cs.extend(cs2)
+            n_hyp_tot += len(wide_scales) * len(fast_angs)
+            if not _decisive(cs2, n_hyp_tot) and u not in tried_wide:
                 if len(anbs) >= 2:
                     tried_wide.add(u)
                 ang_nb = float(np.median([math.degrees(chosen[nb].angle_rad) for nb, _ in anbs]))
@@ -1192,11 +1217,13 @@ def _anchor_group(g, g_edges, cr_by, c0_by, span_by, d_base, ds, med_w, rs_rot, 
                 for scs, c_fn, r_oi in ((fast_scales, cfn, roi), (wide_scales, cfn2, roi2)):
                     cs3 = search_sheet(index, cr_by[u], c0_by[u], s_sh0, ang_nb, scs, wide_angs,
                                        compat_fn=c_fn, roi_ft=r_oi, span_px=span_by[u], keep_mask=kp_u, shape=shp_u)
-                    ok_cand = next((c for c in cs3 if _ok(c[1], len(scs) * len(wide_angs))), None)
-                    if ok_cand is not None:
+                    all_cs.extend(cs3)
+                    n_hyp_tot += len(scs) * len(wide_angs)
+                    if _decisive(cs3, n_hyp_tot):
                         break
-        if ok_cand is not None:
-            chosen[u] = ok_cand[1]
+        best_c = max(all_cs, key=lambda c: c[0]) if all_cs else None
+        if best_c is not None and _ok(best_c[1], n_hyp_tot):
+            chosen[u] = best_c[1]
 
     if len(chosen) >= 3:
         s_med = float(np.median([chosen[sh].scale * (ds[sh] / d_base) for sh in chosen]))
@@ -1237,8 +1264,9 @@ def anchor_series(groups_list, edges, preloaded: dict, d_base: int, ds: dict, me
 def anchor_rs(g, anchors: dict[str, SheetAnchor], rs_rot: dict, d_base: int, ds: dict,
               s_rot: float | None = None, d_block: float = 220.0,
               pair_scales: dict[tuple[str, str], tuple[float, float]] | None = None) -> dict:
-    """Convert anchors into working-grid `(r, th)` relative to `g[0]`, keeping Step-1 rotations within 5-sigma.
-    Unanchored sheets inherit print-to-print log-polar scale ratios from `pair_scales` before falling back to `s_med_base`."""
+    """Convert anchors into working-grid `(r, th)` relative to `g[0]` via precision-weighted Student-t fusion
+    of Step-1 rotations with Cramér-Rao ICP likelihoods. Unanchored sheets inherit print-to-print log-polar
+    scale ratios from `pair_scales` before falling back to `s_med_base`."""
     anch = [s for s in g if s in anchors]
     if len(anch) < 2:
         return {s: rs_rot[s] for s in g}
@@ -1289,8 +1317,40 @@ def anchor_rs(g, anchors: dict[str, SheetAnchor], rs_rot: dict, d_base: int, ds:
         if s not in anchors:
             return unanch_scale.get(s, s_med_base * (d_base / ds[s])), th_step1
         anc = anchors[s]
-        s_icp = max(anc.inlier_med_ft, anc.med_ft * 0.5, 0.05 * d_block) / max(0.5 * anc.span_ft, 10.0 * d_block)
-        th_sh = th_step1 if abs(_wrap_pi(anc.angle_rad - th_step1)) <= 5.0 * math.hypot(s_step1, s_icp) else anc.angle_rad
+        # Cramér-Rao rotation std from the inlier crossing lever arm (`rms_ft`), 2-D Rayleigh
+        # median-to-sigma (`1 / sqrt(2 ln 2) ≈ 0.8493`), and effective independent crossing groups
+        # (`n_in / 16`), with a ~0.12 deg paper-stretch floor and smooth sparse-sheet inflation.
+        sig_pos = 0.8493 * max(anc.inlier_med_ft, anc.med_ft * 0.5, 0.05 * d_block)
+        lever_ft = anc.rms_ft if anc.rms_ft > 0.0 else max(0.35 * anc.span_ft, 4.0 * d_block)
+        n_eff = max(float(anc.n_in) / 16.0, 1.0)
+        s_icp = math.hypot(sig_pos / max(lever_ft * math.sqrt(n_eff), d_block), math.radians(0.12))
+        s_icp *= math.hypot(1.0, 4.0 / n_eff)
+        # Exact 1-D global MAP of Student-t (nu=5) Step-1 prior + Gaussian ICP likelihood:
+        #   NLL(u) = 0.5*(nu+1)*log1p(((u - delta)/s_step1)^2 / nu) + 0.5*(u / s_icp)^2
+        # Majorization-minimization (IRLS) from both modes `u = 0` (ICP) and `u = delta` (Step 1)
+        # is guaranteed to reach both candidate basins of this bimodal 1-D posterior.
+        delta = _wrap_pi(th_step1 - anc.angle_rad)
+        nu = 5.0
+        v_s1 = max(s_step1 * s_step1, 1e-12)
+        tau_icp = 1.0 / max(s_icp * s_icp, 1e-12)
+
+        def _nll(u: float) -> float:
+            r2 = (u - delta) ** 2 / v_s1
+            return 0.5 * (nu + 1.0) * math.log1p(r2 / nu) + 0.5 * (u * u) * tau_icp
+
+        cands_u = [0.0, delta]
+        for u0 in (0.0, delta):
+            u = u0
+            for _ in range(15):
+                tau_s1 = ((nu + 1.0) / (nu + ((u - delta) ** 2) / v_s1)) / v_s1
+                u_new = (tau_s1 * delta) / (tau_s1 + tau_icp)
+                if abs(u_new - u) < 1e-12:
+                    u = u_new
+                    break
+                u = u_new
+            cands_u.append(u)
+        u_map = min(cands_u, key=_nll)
+        th_sh = _wrap_pi(anc.angle_rad + u_map)
         return anc.scale, th_sh
 
     poses = {s: _pose(s) for s in g}
@@ -1419,6 +1479,139 @@ def _fit_global_affine(index: CityIndex, P_all: np.ndarray, sc: float, R: np.nda
     return T_sim, False
 
 
+def _fit_anchor_global_affine(
+    index: CityIndex,
+    g: list[str],
+    M: dict[str, np.ndarray],
+    keep_by: dict[str, np.ndarray],
+    anchors: dict[str, SheetAnchor],
+    P_all: np.ndarray,
+    T_curr: np.ndarray,
+) -> tuple[np.ndarray, bool]:
+    """Fit a bounded 6-DOF global affine from Step-2 sheet anchor centres via Student-t IRLS,
+    polish on `P_all`, and select between `T_curr` and the anchor-seeded affine by joint
+    Bayesian log-posterior (`crossing GLRT + Student-t anchor consensus + anisotropy prior`).
+
+    Requires >= 4 anchored sheets (at least 2 excess DOFs over a 6-DOF affine) so a single
+    high-leverage 1-block outlier cannot warp the linear model, while preventing periodic-grid
+    aliasing when rigid-similarity stitching accumulates 1-2% global anisotropy across a city.
+    """
+    anch_s = [s for s in g if s in anchors and s in M and s in keep_by]
+    if len(anch_s) < 4 or len(P_all) < 20:
+        return T_curr, False
+
+    Pm, Pw, w_n = [], [], []
+    for s in anch_s:
+        h, w = keep_by[s].shape
+        c_px = np.array([w * 0.5, h * 0.5], dtype=np.float64)
+        Pm.append(c_px @ M[s][:2, :2].T + M[s][:2, 2])
+        Pw.append(anchors[s].centre_ft)
+        # Bound per-sheet weight so one dense outlier anchor cannot outvote multiple smaller good anchors
+        w_n.append(min(0.5 * max(float(anchors[s].n_in), 1.0), 150.0))
+    Pm_arr = np.asarray(Pm, dtype=np.float64)
+    Pw_arr = np.asarray(Pw, dtype=np.float64)
+    w_arr = np.asarray(w_n, dtype=np.float64)
+
+    nu = 3.0
+    sig_a = 0.25 * index.d_block
+
+    def _anchor_ll(A32: np.ndarray) -> float:
+        res = np.hypot(*((Pm_arr @ A32[:2, :] + A32[2, :]) - Pw_arr).T)
+        return float(-np.sum(w_arr * 0.5 * (nu + 1.0) * np.log1p((res / sig_a) ** 2 / nu)))
+
+    def _aniso_log_prior(L22: np.ndarray) -> float:
+        sv = np.linalg.svd(L22, compute_uv=False)
+        if sv[1] <= 1e-12:
+            return -math.inf
+        # Gaussian prior on global X/Y aspect ratio (sigma = 2.5% typical paper stretch)
+        return -75.0 * (math.log(sv[0] / sv[1]) / 0.025) ** 2
+
+    A_curr = np.vstack([T_curr[:2, :2].T, T_curr[:2, 2]])
+    sv_curr = np.linalg.svd(T_curr[:2, :2], compute_uv=False)
+    if float(np.linalg.det(T_curr[:2, :2])) <= 0.0 or sv_curr[1] <= 1e-12:
+        return T_curr, False
+    sc_base = math.sqrt(sv_curr[0] * sv_curr[1])
+
+    # Initialize from `T_curr` or any valid single-sheet anchor similarity by Student-t anchor consensus
+    best_init = (_anchor_ll(A_curr), A_curr)
+    for s in anch_s:
+        T0 = anchors[s].M @ np.linalg.inv(M[s])
+        L0 = T0[:2, :2]
+        if float(np.linalg.det(L0)) <= 0.0:
+            continue
+        sv0 = np.linalg.svd(L0, compute_uv=False)
+        if sv0[1] <= 1e-12:
+            continue
+        A0 = np.vstack([L0.T, T0[:2, 2]])
+        val = _anchor_ll(A0)
+        if val > best_init[0]:
+            best_init = (val, A0)
+    A = best_init[1].copy()
+
+    # Regularized Student-t IRLS in centred mosaic coordinates (stable even on strip-like sheet layouts)
+    c_m0 = Pm_arr.mean(axis=0)
+    span_m = max(float(np.sqrt(np.mean(np.sum((Pm_arr - c_m0) ** 2, axis=1)))), 1.0)
+    Pn = (Pm_arr - c_m0) / span_m
+    An0 = np.vstack([A[:2, :] * span_m, c_m0 @ A[:2, :] + A[2, :]])
+    An = An0.copy()
+    w_norm = w_arr / max(float(w_arr.max()), 1.0)
+    lam_reg = 0.15
+    for _ in range(15):
+        res = np.hypot(*((Pn @ An[:2, :] + An[2, :]) - Pw_arr).T)
+        w_rob = w_norm * ((nu + 1.0) / (nu + (res / sig_a) ** 2))
+        X = np.c_[Pn, np.ones(len(Pn), dtype=np.float64)]
+        H = (X * w_rob[:, None]).T @ X + np.diag([lam_reg, lam_reg, 1e-6])
+        rhs = (X * w_rob[:, None]).T @ Pw_arr + np.vstack([lam_reg * An0[:2, :], np.zeros((1, 2))])
+        try:
+            An_new = np.linalg.solve(H, rhs)
+        except np.linalg.LinAlgError:
+            break
+        L_new = (An_new[:2, :] / span_m).T
+        if float(np.linalg.det(L_new)) <= 0.0:
+            break
+        sv = np.linalg.svd(L_new, compute_uv=False)
+        if sv[1] <= 1e-12 or (sv[0] / sv[1]) > 1.15 or abs(math.log(math.sqrt(sv[0] * sv[1]) / sc_base)) > 0.12:
+            break
+        An = An_new
+    A_ref = np.vstack([An[:2, :] / span_m, An[2, :] - (c_m0 / span_m) @ An[:2, :]])
+
+    # Polish on citywide crossings with bounded Huber-IRLS (keeps global scale/anisotropy physical)
+    d_blk = index.d_block
+    for cut in (1.2 * d_blk, 0.75 * d_blk, 0.50 * d_blk):
+        delta = 0.25 * cut
+        for _ in range(3):
+            w = P_all @ A_ref[:2, :] + A_ref[2, :]
+            d, idx = index.tree.query(w)
+            m = d < cut
+            if int(m.sum()) < 20:
+                break
+            wt_i = 1.0 / np.maximum(1.0, d[m] / delta)
+            X = np.c_[P_all[m], np.ones(int(m.sum()), dtype=np.float64)]
+            sw = np.sqrt(wt_i)[:, None]
+            A_try = np.linalg.lstsq(X * sw, index.t_xy[idx[m]] * sw, rcond=None)[0]
+            L = A_try[:2, :].T
+            if float(np.linalg.det(L)) <= 0.0:
+                break
+            sv = np.linalg.svd(L, compute_uv=False)
+            if sv[1] <= 1e-12 or (sv[0] / sv[1]) > 1.15 or abs(math.log(math.sqrt(sv[0] * sv[1]) / sc_base)) > 0.12:
+                break
+            A_ref = A_try
+
+    d_curr, _ = index.tree.query(P_all @ A_curr[:2, :] + A_curr[2, :])
+    llr_curr, *_ = _glrt_evidence(d_curr, index.r_in, index.p0, index.d_block)
+    post_curr = llr_curr + _anchor_ll(A_curr) + _aniso_log_prior(A_curr[:2, :].T)
+
+    d_ref, _ = index.tree.query(P_all @ A_ref[:2, :] + A_ref[2, :])
+    llr_ref, *_ = _glrt_evidence(d_ref, index.r_in, index.p0, index.d_block)
+    post_ref = llr_ref + _anchor_ll(A_ref) + _aniso_log_prior(A_ref[:2, :].T)
+
+    if post_ref > post_curr:
+        T_aff = np.eye(3, dtype=np.float64)
+        T_aff[:2, :2], T_aff[:2, 2] = A_ref[:2, :].T, A_ref[2, :]
+        return T_aff, True
+    return T_curr, False
+
+
 def to_world_affine(T_world_ydown: np.ndarray, M_s: np.ndarray, orig_shape: tuple[int, int], k: int) -> np.ndarray:
     """Convert `(T_world_ydown @ M_s @ U_k)` (scan px -> y-down ft) into a `(3, 2)` y-up affine `[px, py, 1] @ A -> (E, N)`."""
     A = T_world_ydown @ M_s @ north_up_matrix(orig_shape, k)
@@ -1497,19 +1690,13 @@ def place_group(g: list[str], M: dict[str, np.ndarray], cr_by: dict[str, np.ndar
             return (
                 anc.n_in >= min(12, len(cr_sh))
                 and anc.llr >= math.log(max(index.ny * index.nx * max(n_hyp, 1), 2))
-                and anc.med_ft <= 0.50 * index.d_block
-                and anc.inlier_med_ft < 0.50 * index.r_in
             )
 
         cs = search_sheet(index, cr_sh, c0_sh, s0, 0.0, scs, (-da, 0.0, da), span_px=span_sh, keep_mask=keep_by[sh])
-        cs_ok = [c for c in cs if _ok_fb(c[1], len(scs) * 3)]
-        if not cs_ok:
+        if not (cs and _ok_fb(cs[0][1], len(scs) * 3) and cs[0][1].hit80 >= 0.45):
             angs = tuple(np.linspace(-60.0, 60.0, int(math.ceil(120.0 / math.degrees(step))) | 1))
             cs2 = search_sheet(index, cr_sh, c0_sh, s0, 0.0, scs, angs, span_px=span_sh, keep_mask=keep_by[sh])
-            cs_ok = [c for c in cs2 if _ok_fb(c[1], len(scs) * len(angs))]
-            cs = cs_ok or cs2 or cs
-        else:
-            cs = cs_ok
+            cs = sorted(cs + cs2, key=lambda c: c[0], reverse=True)
         if not cs or cs[0][0] <= 0.0:
             raise ValueError("place_group: failed to locate joined group on today.npz")
         T_fb = cs[0][1].M @ np.linalg.inv(M[sh])
@@ -1547,6 +1734,20 @@ def place_group(g: list[str], M: dict[str, np.ndarray], cr_by: dict[str, np.ndar
         T_aff, used_aff = _fit_global_affine(index, P_all, sc, R, t, llr, med_ft, n_in)
     else:
         T_aff, used_aff = T_world, False
+    T_anc, used_anc = _fit_anchor_global_affine(index, g, M, keep_by, anchors, P_all, T_aff)
+    if used_anc:
+        T_aff = T_anc
+        used_aff = True
+        # Keep the reported global similarity aligned with the MAP anchor-consensus affine via polar decomposition
+        U_p, sv_p, Vt_p = np.linalg.svd(T_aff[:2, :2])
+        R_p = U_p @ Vt_p
+        if float(np.linalg.det(R_p)) < 0.0:
+            U_p[:, -1] *= -1.0
+            R_p = U_p @ Vt_p
+        sc_p = math.sqrt(max(float(sv_p[0] * sv_p[1]), 1e-12))
+        t_p = (c_all @ T_aff[:2, :2].T + T_aff[:2, 2]) - c_all @ (sc_p * R_p.T)
+        T_world = np.eye(3, dtype=np.float64)
+        T_world[:2, :2], T_world[:2, 2] = sc_p * R_p, t_p
     if used_aff:
         d_aff, _ = index.tree.query(P_all @ T_aff[:2, :2].T + T_aff[:2, 2])
         llr, hit, n_in, in_med = _glrt_evidence(d_aff, index.r_in, index.p0, index.d_block)
@@ -1776,12 +1977,15 @@ def _scale_pair_res(res: dict, k_sc: float) -> dict:
     return out
 
 
-def prune_contradicted_priors(res_l: dict, priors: dict, anchors: dict, lab: dict, peak_r: int = 3,
-                              ds: dict[str, int] | None = None, d_block: float = 220.0) -> dict:
+def _prune_contradicted_priors_with_dropped(
+    res_l: dict, priors: dict, anchors: dict, lab: dict, peak_r: int = 3,
+    ds: dict[str, int] | None = None, d_block: float = 220.0,
+) -> tuple[dict, set[str]]:
     """Un-window any sheet whose `today.npz` prior is contradicted by either an unmistakable single-edge
-    print-to-print `lines` peak or >= 2 incident `lines` edges agreeing on a consistent shift vector."""
+    print-to-print `lines` peak or >= 2 incident `lines` edges agreeing on a consistent shift vector.
+    Returns `(kept_priors, dropped_sheets)`."""
     if not priors or not res_l:
-        return dict(priors)
+        return dict(priors), set()
     bad_edges = set()
     # Collect per-sheet implied shift vectors (world ft) from outside-window raw `lines` peaks
     sheet_shifts: dict[str, list[tuple[tuple[str, str], np.ndarray]]] = {}
@@ -1824,7 +2028,7 @@ def prune_contradicted_priors(res_l: dict, priors: dict, anchors: dict, lab: dic
             confirmed_dropped.add(u)
 
     if not bad_edges and not confirmed_dropped:
-        return dict(priors)
+        return dict(priors), set()
 
     # Greedy hitting set over remaining single-edge contradictions after confirmed multi-edge drops
     rem = {e for e in bad_edges if e[0] not in confirmed_dropped and e[1] not in confirmed_dropped}
@@ -1843,7 +2047,17 @@ def prune_contradicted_priors(res_l: dict, priors: dict, anchors: dict, lab: dic
         dropped.add(victim)
         rem = {e for e in rem if victim not in e}
     print("  un-windowing contradicted prior on sheet(s): " + ", ".join(lab.get(u, u) for u in sorted(dropped)), flush=True)
-    return {e: pr for e, pr in priors.items() if e[0] not in dropped and e[1] not in dropped}
+    return {e: pr for e, pr in priors.items() if e[0] not in dropped and e[1] not in dropped}, dropped
+
+
+def prune_contradicted_priors(res_l: dict, priors: dict, anchors: dict, lab: dict, peak_r: int = 3,
+                              ds: dict[str, int] | None = None, d_block: float = 220.0) -> dict:
+    """Un-window any sheet whose `today.npz` prior is contradicted by either an unmistakable single-edge
+    print-to-print `lines` peak or >= 2 incident `lines` edges agreeing on a consistent shift vector."""
+    kept, _ = _prune_contradicted_priors_with_dropped(
+        res_l, priors, anchors, lab, peak_r=peak_r, ds=ds, d_block=d_block,
+    )
+    return kept
 
 
 def select_anchored_evidence(res_l, fail_l, res_f, fail_f, priors, peak_r: int = 3):
@@ -2794,10 +3008,46 @@ def join_series(series: str, out: Path | None = None, previews: bool = True,
                 tgt_r[k_e] = res
             else:
                 tgt_f[k_e] = "no positive spot on match map"
+        place_anchors = anchors
         if pair_priors:
-            pair_priors = prune_contradicted_priors(
+            kept_priors, bad_nodes = _prune_contradicted_priors_with_dropped(
                 res_l, pair_priors, anchors, lab, peak_r=STREET_PX, ds=ds, d_block=city_idx.d_block,
             )
+            pair_priors = kept_priors
+            if bad_nodes:
+                # Drop contradicted Step-2 anchors from `anchor_rs`, refresh every edge whose relative
+                # `(r_ba, th_ba)` changed (or touches a dropped node), and keep `pair_priors` in sync.
+                place_anchors = {s: a for s, a in anchors.items() if s not in bad_nodes}
+                rs_old = dict(rs)
+                for g in init_groups:
+                    if any(u in bad_nodes for u in g):
+                        rs.update(anchor_rs(g, place_anchors, rs_rot, d, ds, s_rot=s_rot,
+                                            d_block=city_idx.d_block, pair_scales=pair_scales))
+                ref_edges = []
+                for e in edges:
+                    a, b = e[0], e[1]
+                    r_old, th_old = rs_old[b][0] / rs_old[a][0], rs_old[b][1] - rs_old[a][1]
+                    r_new, th_new = rs[b][0] / rs[a][0], rs[b][1] - rs[a][1]
+                    if (
+                        a in bad_nodes or b in bad_nodes
+                        or abs(r_new - r_old) > 1e-4 or abs(_wrap_pi(th_new - th_old)) > 1e-4
+                    ):
+                        ref_edges.append(e)
+                        if (a, b) in pair_priors:
+                            pr_new = pair_prior(
+                                place_anchors, a, b, ds[a], ds[b], th_ba=th_new, r_ba=r_new,
+                                d_block=city_idx.d_block, peak_r=STREET_PX,
+                            )
+                            if pr_new is not None:
+                                pair_priors[(a, b)] = pr_new
+                for ev, k_e, res in ex.map(_one_map, [(ev, e) for ev in ("lines", "frontier") for e in ref_edges]):
+                    tgt_r, tgt_f = (res_l, fail_l) if ev == "lines" else (res_f, fail_f)
+                    if res["peaks"]:
+                        tgt_r[k_e] = res
+                        tgt_f.pop(k_e, None)
+                    else:
+                        tgt_r.pop(k_e, None)
+                        tgt_f[k_e] = "no positive spot on match map"
         # Select evidence independently per connected group so abutting and overlapping layers never mix `maj_ev`
         results, failed, ev_labels = {}, {}, set()
         for g in init_groups:
@@ -2829,11 +3079,11 @@ def join_series(series: str, out: Path | None = None, previews: bool = True,
             if s not in in_group:
                 not_joined[s] = "every pair failed"
         # Per-sheet minimum crossing-match radius (0.45 * d_block in page px) prevents alley-period collapse
-        s_med_base = (float(np.median([anchors[s].scale * (ds[s] / d) for s in anchors]))
-                      if anchors else 0.0)
+        s_med_base = (float(np.median([place_anchors[s].scale * (ds[s] / d) for s in place_anchors]))
+                      if place_anchors else 0.0)
         min_r_px = {}
         for s in joined:
-            sc_s = anchors[s].scale if s in anchors else (s_med_base * (d / ds[s]) if s_med_base > 0.0 else 0.0)
+            sc_s = place_anchors[s].scale if s in place_anchors else (s_med_base * (d / ds[s]) if s_med_base > 0.0 else 0.0)
             if sc_s > 0.0:
                 min_r_px[s] = 0.45 * city_idx.d_block / sc_s
         P = {"edges": edges, "ds": ds, "pics": pics, "results": results,
@@ -2851,7 +3101,7 @@ def join_series(series: str, out: Path | None = None, previews: bool = True,
         k_by = {s: sheet_data[s][5] for s in active}
         W, A_world, W_groups = {}, {}, []
         for grp in G:
-            wg = place_group(grp["sheets"], grp["M"], cr_by, keep_by, k_by, anchors, city_idx)
+            wg = place_group(grp["sheets"], grp["M"], cr_by, keep_by, k_by, place_anchors, city_idx)
             grp["world"] = wg
             W.update(wg["world"])
             A_world.update(wg["affines"])
