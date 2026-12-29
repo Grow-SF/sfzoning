@@ -6,6 +6,7 @@ file per year/series, a machine-readable manifest, and a review page. Sheets tha
 miss the accuracy bar go to a local control-point editor for human review.
 
 Design: `docs/superpowers/specs/2026-10-29-map-georeferencing-design.md`.
+Full pipeline architecture, learned models, math, and assumptions: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 Tuning history and final results: `docs/superpowers/notes/2026-10-29-tuning.md`.
 
 ## Setup
