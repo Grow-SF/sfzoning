@@ -14444,8 +14444,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -14616,8 +14616,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -14788,8 +14788,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -14956,8 +14956,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -15100,8 +15100,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -15116,8 +15116,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -15276,8 +15276,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -15292,8 +15292,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -15457,8 +15457,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -15473,8 +15473,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -15638,8 +15638,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -15654,8 +15654,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -21099,8 +21099,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -21115,8 +21115,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -21200,8 +21200,8 @@ stages:
     outs:
     - path: data/zonereader/1960/assemble
       hash: md5
-      md5: 3fea8feac621e0cd9130198790d5ae47.dir
-      size: 4303147
+      md5: b1c96368c57fb89c35eb0ab9a2816b02.dir
+      size: 4289009
       nfiles: 12
   zonereader-assemble-1964:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1964
@@ -21298,8 +21298,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -21314,8 +21314,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -21399,8 +21399,8 @@ stages:
     outs:
     - path: data/zonereader/1964/assemble
       hash: md5
-      md5: 5edd122f4c92d7173f85e8196244f102.dir
-      size: 4402310
+      md5: 1c8489edb941f8a1c178ed12be889110.dir
+      size: 4312958
       nfiles: 12
   zonereader-assemble-1968:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1968
@@ -21497,8 +21497,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -21513,8 +21513,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -21598,8 +21598,8 @@ stages:
     outs:
     - path: data/zonereader/1968/assemble
       hash: md5
-      md5: d730a4fcaab016c0725c6ba596891c95.dir
-      size: 4359656
+      md5: 077ac576549d4471a727b77da6967c09.dir
+      size: 4264300
       nfiles: 12
   zonereader-assemble-1972:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1972
@@ -21696,8 +21696,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -21712,8 +21712,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -21797,8 +21797,8 @@ stages:
     outs:
     - path: data/zonereader/1972/assemble
       hash: md5
-      md5: 0e9fad2ed266138998935f651adf59e2.dir
-      size: 4623669
+      md5: e2b81063e7ac29a9bb093d7fcfb2bf4a.dir
+      size: 4605961
       nfiles: 12
   zonereader-assemble-1975:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1975
@@ -21895,8 +21895,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -21911,8 +21911,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -21996,8 +21996,8 @@ stages:
     outs:
     - path: data/zonereader/1975/assemble
       hash: md5
-      md5: 12e67dec4c37a6b0363e2ce70969d858.dir
-      size: 4650817
+      md5: 1adc11d5f662b0bcbc642decfd539d3a.dir
+      size: 4622385
       nfiles: 12
   zonereader-assemble-1980:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1980
@@ -22094,8 +22094,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -22110,8 +22110,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -22195,8 +22195,8 @@ stages:
     outs:
     - path: data/zonereader/1980/assemble
       hash: md5
-      md5: 04475778d1908dc4f2c66e68dc2d0421.dir
-      size: 4725547
+      md5: 9c590fb656e66af30158d4971c5400c7.dir
+      size: 4697096
       nfiles: 12
   zonereader-assemble-1980-1990-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1980-1990-zoning
@@ -22293,8 +22293,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -22309,8 +22309,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -22394,8 +22394,8 @@ stages:
     outs:
     - path: data/zonereader/1980-1990-zoning/assemble
       hash: md5
-      md5: 541b4ba25ca4e206d67347e2e0e18be2.dir
-      size: 4380495
+      md5: 6871e3c1cd1ce58bafdc73836fcab793.dir
+      size: 4365853
       nfiles: 12
   zonereader-assemble-1990-1996-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1990-1996-zoning
@@ -22492,8 +22492,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -22508,8 +22508,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -22593,8 +22593,8 @@ stages:
     outs:
     - path: data/zonereader/1990-1996-zoning/assemble
       hash: md5
-      md5: 5d953e154d917c9856c2ca3dc5dd7298.dir
-      size: 4581842
+      md5: 4b3ca823b8111c6a1d97c6c0f3ca4559.dir
+      size: 4555114
       nfiles: 12
   zonereader-assemble-1996-2000-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1996-2000-zoning
@@ -22691,8 +22691,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -22707,8 +22707,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -22792,8 +22792,8 @@ stages:
     outs:
     - path: data/zonereader/1996-2000-zoning/assemble
       hash: md5
-      md5: fa159a3e763d2cb90eae38307a0fec14.dir
-      size: 4397776
+      md5: 74bd3a832836864a07bdd0ee389a1e08.dir
+      size: 4420698
       nfiles: 12
   zonereader-assemble-1980-1990-height:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1980-1990-height
@@ -22885,8 +22885,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -22901,8 +22901,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -22986,8 +22986,8 @@ stages:
     outs:
     - path: data/zonereader/1980-1990-height/assemble
       hash: md5
-      md5: f9b813c55219d008c1525b1856123181.dir
-      size: 4159206
+      md5: 7597f9f52db857a050b427e136ae0a85.dir
+      size: 4257429
       nfiles: 12
   zonereader-assemble-2000-digital-zoning:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-2000-digital-zoning
@@ -23079,8 +23079,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -23095,8 +23095,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -23180,8 +23180,8 @@ stages:
     outs:
     - path: data/zonereader/2000-digital-zoning/assemble
       hash: md5
-      md5: a48df2ef8d5f6438c2ba4153aa37c535.dir
-      size: 11421727
+      md5: ed77199f800be5ce30c631b8284dc567.dir
+      size: 11422091
       nfiles: 19
   zonereader-assemble-1990-1996-height:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1990-1996-height
@@ -23278,8 +23278,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -23294,8 +23294,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -23379,8 +23379,8 @@ stages:
     outs:
     - path: data/zonereader/1990-1996-height/assemble
       hash: md5
-      md5: 905d8f4445a2002a22274eb633b65b6c.dir
-      size: 4252300
+      md5: d07a617444f2f999109f3e3a7f51839a.dir
+      size: 4278840
       nfiles: 12
   zonereader-assemble-1996-2000-height:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-1996-2000-height
@@ -23477,8 +23477,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -23493,8 +23493,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -23578,8 +23578,8 @@ stages:
     outs:
     - path: data/zonereader/1996-2000-height/assemble
       hash: md5
-      md5: 6425958aa8109a0b16ba748af1713b10.dir
-      size: 4292968
+      md5: 10a844573e1aa0247c4c1d514f5bd14a.dir
+      size: 4332007
       nfiles: 12
   zonereader-assemble-2000-digital-height:
     cmd: uv run --frozen sfzmaps stage zonereader-assemble-2000-digital-height
@@ -23671,8 +23671,8 @@ stages:
       size: 107
     - path: src/sfzmaps/zonereader/assemble.py
       hash: md5
-      md5: 86f64caeab80bde277e4fd79a4d45118
-      size: 28405
+      md5: 496ab22f0216a79cd2960f59bfee9e26
+      size: 32258
     - path: src/sfzmaps/zonereader/borders.py
       hash: md5
       md5: e06518901ac653e5ff0418f7338aa573
@@ -23687,8 +23687,8 @@ stages:
       size: 5295
     - path: src/sfzmaps/zonereader/energy.py
       hash: md5
-      md5: 4b9eb2d6f8e21ac49b921cf85315a07f
-      size: 3030
+      md5: 93f72dda96105636d404380819fff233
+      size: 3072
     - path: src/sfzmaps/zonereader/grid.py
       hash: md5
       md5: 311fb722ca483d02bce0bcd1eea4e976
@@ -23772,8 +23772,8 @@ stages:
     outs:
     - path: data/zonereader/2000-digital-height/assemble
       hash: md5
-      md5: 8eef36a06e19c4b345f51009e26e8d10.dir
-      size: 4098276
+      md5: 630bf841beacae40488387f88d042496.dir
+      size: 4286784
       nfiles: 12
   zonereader-publish-1929:
     cmd: uv run --frozen sfzmaps stage zonereader-publish-1929
@@ -24448,12 +24448,12 @@ stages:
       size: 45637038
     - path: data/zonereader/1960/assemble/report.json
       hash: md5
-      md5: 72b8890536b32bb829d30f2e6007ca99
+      md5: 24ba99165a455e5d8b4f7790226f91c9
       size: 405
     - path: data/zonereader/1960/assemble/runs/final.npz
       hash: md5
-      md5: eaa84e1545116225d5be56f9be685aaf
-      size: 131473
+      md5: ff580a86255cca07dacd92352bb005a3
+      size: 133941
     - path: data/zonereader/1960/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -24574,19 +24574,19 @@ stages:
     outs:
     - path: data/out/1960/districts/districts.fgb
       hash: md5
-      md5: 3223dbc626cf81fe5ba1e9f019436389
-      size: 11028456
+      md5: 0106e337b0f04ef820d8b3ae05381c4d
+      size: 11050160
     - path: data/out/1960/districts/parcels.fgb
       hash: md5
-      md5: 9dc584f4c4229553e8e7f6b52f169212
-      size: 71247664
+      md5: ebd26d90ba8eb826409bc300cb7a0dc5
+      size: 71273016
     - path: data/out/1960/districts/stats.json
       hash: md5
-      md5: 8dd7e43fcb7520fce53832ee00a2081f
+      md5: 62d8a3c92ac9a154248cc3938683151c
       size: 1248
     - path: data/out/1960/districts/stats.json.inputs.json
       hash: md5
-      md5: 2e47fb86dbce81f5aed51fe3df629f24
+      md5: 4871b86d68ea649ce9df51a9f72d6b6b
       size: 2244
     - path: data/out/1960/districts/unknown_codes.json
       hash: md5
@@ -24605,12 +24605,12 @@ stages:
       size: 45637038
     - path: data/zonereader/1964/assemble/report.json
       hash: md5
-      md5: 77c0e8d81879fb291757b29971730170
+      md5: b557d0f71d4595e60973ea0f0f434228
       size: 408
     - path: data/zonereader/1964/assemble/runs/final.npz
       hash: md5
-      md5: 96b83613e56e462249c07f8e0177a8cf
-      size: 135756
+      md5: 655cdd087a401e08a6ed3e7f4c33d4ce
+      size: 138343
     - path: data/zonereader/1964/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -24731,19 +24731,19 @@ stages:
     outs:
     - path: data/out/1964/districts/districts.fgb
       hash: md5
-      md5: 81f19d877efd37fd59bdc538d1d14a74
-      size: 10915848
+      md5: 945c344fa6b5f21801db4e121fa4dc4f
+      size: 10929064
     - path: data/out/1964/districts/parcels.fgb
       hash: md5
-      md5: 872b784e67f5a3d0fe13faeeeb84b0a4
-      size: 71255608
+      md5: b743270b1ed567ac84af48517669e7c1
+      size: 71237640
     - path: data/out/1964/districts/stats.json
       hash: md5
-      md5: f0ec1934b3b9fa7a92098609ef25e847
+      md5: 79236368a498ae31a9336f34b1f15fef
       size: 1249
     - path: data/out/1964/districts/stats.json.inputs.json
       hash: md5
-      md5: 104cd8a23a47390051aee52d425dd22b
+      md5: 50b1203543a3346f9e38b579e761f79d
       size: 2244
     - path: data/out/1964/districts/unknown_codes.json
       hash: md5
@@ -24762,12 +24762,12 @@ stages:
       size: 45637038
     - path: data/zonereader/1968/assemble/report.json
       hash: md5
-      md5: 618d5a38b3b2b32bdffb08aeef91a2ac
-      size: 486
+      md5: a0e9d91a30e915c031b0ec0f20b7dbe2
+      size: 503
     - path: data/zonereader/1968/assemble/runs/final.npz
       hash: md5
-      md5: 723d41cc246710d7909904e7ae909c38
-      size: 140572
+      md5: 58f654e221a1b3be00ddcfe183370c38
+      size: 140384
     - path: data/zonereader/1968/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -24888,19 +24888,19 @@ stages:
     outs:
     - path: data/out/1968/districts/districts.fgb
       hash: md5
-      md5: 36f2f9e421cf89809c726f830dae2272
-      size: 10960416
+      md5: 58e97686357ade5d8e460a70caecb3cd
+      size: 10965088
     - path: data/out/1968/districts/parcels.fgb
       hash: md5
-      md5: d989dc5c2f2dd8ff576afdd085d5c9bc
-      size: 71194744
+      md5: e62bb64e2cf941e7655bfbfc3c852ead
+      size: 71207992
     - path: data/out/1968/districts/stats.json
       hash: md5
-      md5: 24a35de0afb1439e5aa40e3d5968852d
+      md5: ccc2afae090e578ce0768559418e0869
       size: 1249
     - path: data/out/1968/districts/stats.json.inputs.json
       hash: md5
-      md5: 8db772e66e16baf585293a15c6bf1fbc
+      md5: b2a07e2d3d0e043c186560f9f00fcc8a
       size: 2244
     - path: data/out/1968/districts/unknown_codes.json
       hash: md5
@@ -24919,12 +24919,12 @@ stages:
       size: 45637038
     - path: data/zonereader/1972/assemble/report.json
       hash: md5
-      md5: a49b3c31ddd3418b0c889d9c64548b50
-      size: 484
+      md5: 5928f8d17b6c03496f24ecf2e982e836
+      size: 488
     - path: data/zonereader/1972/assemble/runs/final.npz
       hash: md5
-      md5: 0a2d9f1aa16dc93cb53fd1baf96373d4
-      size: 142104
+      md5: 116a5583ff91e0eeb2969110f69236fb
+      size: 142177
     - path: data/zonereader/1972/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -25045,19 +25045,19 @@ stages:
     outs:
     - path: data/out/1972/districts/districts.fgb
       hash: md5
-      md5: 350b81d1f81a04dd344d89188f0115f3
-      size: 10793632
+      md5: 2b535ca1a45b85e4355fb8fa5236282b
+      size: 10809424
     - path: data/out/1972/districts/parcels.fgb
       hash: md5
-      md5: 3bc5624c833456f9152d59b5a3b3923d
-      size: 70916992
+      md5: 966b5e879c2b572fb8a7f66c153303b3
+      size: 70924568
     - path: data/out/1972/districts/stats.json
       hash: md5
-      md5: 8b011c1b919f493e6c023df332e54b6d
-      size: 1245
+      md5: f5023bfe5522187259a7fd447ca20072
+      size: 1247
     - path: data/out/1972/districts/stats.json.inputs.json
       hash: md5
-      md5: 6edea892f9a1549d4c63993db815e4b0
+      md5: 1a67ab215cbd06c0e19f77c2ac5d6d7d
       size: 2244
     - path: data/out/1972/districts/unknown_codes.json
       hash: md5
@@ -25076,12 +25076,12 @@ stages:
       size: 45637038
     - path: data/zonereader/1975/assemble/report.json
       hash: md5
-      md5: 735c7baaab19822f0cacc48dea40196b
-      size: 474
+      md5: e061d94605301c9179bcefaec8a1cef6
+      size: 473
     - path: data/zonereader/1975/assemble/runs/final.npz
       hash: md5
-      md5: 012bec3906e2202558a9c2544bdc346a
-      size: 137128
+      md5: 215fc32bec570358686fb6437c1d73bc
+      size: 140724
     - path: data/zonereader/1975/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -25202,19 +25202,19 @@ stages:
     outs:
     - path: data/out/1975/districts/districts.fgb
       hash: md5
-      md5: 2db10f3a56ca221c77cd6b8cd973cf39
-      size: 10666184
+      md5: 5ea5443af86cedc9d4ee02f7535b251a
+      size: 10703504
     - path: data/out/1975/districts/parcels.fgb
       hash: md5
-      md5: b9a29250e432baa4260f11726e906e99
-      size: 71045464
+      md5: 32e199a946c95c49dd554c4ec78d21e1
+      size: 71017232
     - path: data/out/1975/districts/stats.json
       hash: md5
-      md5: fdc598ffaf8560a02f3fa03952876319
-      size: 1247
+      md5: 60ce76a3a9bed11d6f433be9efd81bba
+      size: 1246
     - path: data/out/1975/districts/stats.json.inputs.json
       hash: md5
-      md5: 01c0060a051fa8cbb8bd153e87ab9d66
+      md5: cd2db50981cf01aeb62c2e95371f6124
       size: 2244
     - path: data/out/1975/districts/unknown_codes.json
       hash: md5
@@ -25233,12 +25233,12 @@ stages:
       size: 45637038
     - path: data/zonereader/1980/assemble/report.json
       hash: md5
-      md5: 0f3fcb3ca67480cfa56bd528259bea0a
+      md5: 141604ff104dc3ba1c4d84e62f7ad0b6
       size: 553
     - path: data/zonereader/1980/assemble/runs/final.npz
       hash: md5
-      md5: ada6d7d70de1531bccb973e0159e52ae
-      size: 151794
+      md5: 01723661c8be14d0320f89276b2bbd2d
+      size: 152182
     - path: data/zonereader/1980/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -25359,19 +25359,19 @@ stages:
     outs:
     - path: data/out/1980/districts/districts.fgb
       hash: md5
-      md5: 4edb2cf86a53491f6c0d1eac2026aafe
-      size: 11053496
+      md5: 91a547458339d0b50fcc06fd78e8218b
+      size: 11090208
     - path: data/out/1980/districts/parcels.fgb
       hash: md5
-      md5: 7417ec06d3f8a5503628ea192a201bce
-      size: 70958264
+      md5: d9255530326790a2cc88d66291dd3527
+      size: 71070256
     - path: data/out/1980/districts/stats.json
       hash: md5
-      md5: 876a20b9e509ebc4e39cab8d59f746ff
+      md5: 4d251e259781e28516f432b38ee446cd
       size: 1257
     - path: data/out/1980/districts/stats.json.inputs.json
       hash: md5
-      md5: e690b19a402651dcde6cb10954aca7f8
+      md5: 3fc58d2d1c6a399ebd705ccfde7d9633
       size: 2244
     - path: data/out/1980/districts/unknown_codes.json
       hash: md5
@@ -25390,12 +25390,12 @@ stages:
       size: 45637038
     - path: data/zonereader/1980-1990-height/assemble/report.json
       hash: md5
-      md5: c91e7dfcb1d0cb646e9fa2ec8020aa3e
-      size: 1143
+      md5: d839d00de1dac4e2fa61ebf71bd609b7
+      size: 1132
     - path: data/zonereader/1980-1990-height/assemble/runs/final.npz
       hash: md5
-      md5: c857485a6d88308667225895b11eebc5
-      size: 61170
+      md5: 10685301f7f10616165b3cbeb3ca6577
+      size: 65072
     - path: data/zonereader/1980-1990-height/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -25406,12 +25406,12 @@ stages:
       size: 20801201
     - path: data/zonereader/1980-1990-zoning/assemble/report.json
       hash: md5
-      md5: 01597e2a0867121e6e4665470c7f83e6
-      size: 569
+      md5: 3aaaa91f8b79207c4e5adc96a394e8c6
+      size: 570
     - path: data/zonereader/1980-1990-zoning/assemble/runs/final.npz
       hash: md5
-      md5: 34317f6cf1140a7df8df52e33a840aed
-      size: 146701
+      md5: 73277a92ce707e0db18ccef81bfd7cb7
+      size: 147386
     - path: data/zonereader/1980-1990-zoning/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -25537,19 +25537,19 @@ stages:
     outs:
     - path: data/out/1980-1990-zoning/districts/districts.fgb
       hash: md5
-      md5: ccadf0bade66c3ca290190d316151262
-      size: 11283008
+      md5: f26833d0e233fc294a228a19d3673529
+      size: 11321784
     - path: data/out/1980-1990-zoning/districts/parcels.fgb
       hash: md5
-      md5: 981a65a86658e1d83c406c51602d12a0
-      size: 73204600
+      md5: 2853d20b6f848f82dbea1755a9c8b575
+      size: 73223512
     - path: data/out/1980-1990-zoning/districts/stats.json
       hash: md5
-      md5: 0ae849556734d08238b2e01a27c8786c
+      md5: bba9d5986bf91a1762a5851532bf0867
       size: 1270
     - path: data/out/1980-1990-zoning/districts/stats.json.inputs.json
       hash: md5
-      md5: 781da79920cdeb1df6f3e50ac9395e0c
+      md5: 5f5d8fcb2451820106363e07e01fe07a
       size: 2629
     - path: data/out/1980-1990-zoning/districts/unknown_codes.json
       hash: md5
@@ -25568,12 +25568,12 @@ stages:
       size: 45637038
     - path: data/zonereader/1990-1996-height/assemble/report.json
       hash: md5
-      md5: 45cd953f64325144bc136e5f87701ec7
+      md5: d89a9597bd2eb3b357ea55341f6cb3c8
       size: 1580
     - path: data/zonereader/1990-1996-height/assemble/runs/final.npz
       hash: md5
-      md5: 7767425c482be4fa1ea043ab7f00e4b3
-      size: 66315
+      md5: 59e92d18a89d53c38ed24a41a4039476
+      size: 66321
     - path: data/zonereader/1990-1996-height/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -25584,12 +25584,12 @@ stages:
       size: 20801201
     - path: data/zonereader/1990-1996-zoning/assemble/report.json
       hash: md5
-      md5: e74bfdb5a235facb7ff8c559a17455eb
-      size: 980
+      md5: 222338ba290fe5d9f0d7067e937a7ee4
+      size: 998
     - path: data/zonereader/1990-1996-zoning/assemble/runs/final.npz
       hash: md5
-      md5: ef6736e5394e8006ec03db762af1c628
-      size: 149283
+      md5: 400f8e1b666819d5ad54cd0188bda646
+      size: 151468
     - path: data/zonereader/1990-1996-zoning/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -25715,19 +25715,19 @@ stages:
     outs:
     - path: data/out/1990-1996-zoning/districts/districts.fgb
       hash: md5
-      md5: c65dd39700747f25717c9e224c53b3fb
-      size: 10269792
+      md5: 89c736807ac26ccb1a819d436821c392
+      size: 10322728
     - path: data/out/1990-1996-zoning/districts/parcels.fgb
       hash: md5
-      md5: 74a20574a4de7eeb81e2711d1e5f431e
-      size: 72619576
+      md5: ea5ebb9202111827cdde66a5ab6384fd
+      size: 72907856
     - path: data/out/1990-1996-zoning/districts/stats.json
       hash: md5
-      md5: fcf73e35f02543665b108dac88c348b4
+      md5: ed1162c6d7ec96606b65531892b892ec
       size: 1278
     - path: data/out/1990-1996-zoning/districts/stats.json.inputs.json
       hash: md5
-      md5: 5539e80a27674a3025dc7290a71e0120
+      md5: 49c936d45331ea0739224573e22d8ea4
       size: 2629
     - path: data/out/1990-1996-zoning/districts/unknown_codes.json
       hash: md5
@@ -25746,12 +25746,12 @@ stages:
       size: 45637038
     - path: data/zonereader/1996-2000-height/assemble/report.json
       hash: md5
-      md5: ac8d4cf840819eea3dcd17c737cb7c25
-      size: 1588
+      md5: 7b50c7497be0eca11b9c64056344af65
+      size: 1566
     - path: data/zonereader/1996-2000-height/assemble/runs/final.npz
       hash: md5
-      md5: 437f685bc0bc515389f0f7a10f6ba84d
-      size: 67071
+      md5: f59309bf92c8b7e610817a8d3c61cf12
+      size: 68124
     - path: data/zonereader/1996-2000-height/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -25762,12 +25762,12 @@ stages:
       size: 20801201
     - path: data/zonereader/1996-2000-zoning/assemble/report.json
       hash: md5
-      md5: 6d4f144343ec7a1b99f42d387f9893ac
-      size: 999
+      md5: 4b3bd8e5318b2bd265f6994e9f3ba35c
+      size: 978
     - path: data/zonereader/1996-2000-zoning/assemble/runs/final.npz
       hash: md5
-      md5: 86784f2f2c0a522ecd4396f4d1ae0e9a
-      size: 152449
+      md5: da85dd59134e912283b854e5c84a3efd
+      size: 152138
     - path: data/zonereader/1996-2000-zoning/lots/lots.npz
       hash: md5
       md5: 592a248c6e2a303272545b6df15c90fc
@@ -25893,19 +25893,19 @@ stages:
     outs:
     - path: data/out/1996-2000-zoning/districts/districts.fgb
       hash: md5
-      md5: 05f9ac5e08aa79ac77f5049ed0be9df5
-      size: 10951976
+      md5: bf4749202b9ae68c97ddbd5531a9e7aa
+      size: 10977904
     - path: data/out/1996-2000-zoning/districts/parcels.fgb
       hash: md5
-      md5: 574277cc3d865385fec07342183921dc
-      size: 73118480
+      md5: ffd28793ea13b2dc3fc5e7f8ebad3ff8
+      size: 73172384
     - path: data/out/1996-2000-zoning/districts/stats.json
       hash: md5
-      md5: e11ad6ec0819b835c3eb01eb64d0d0a7
-      size: 1276
+      md5: dbca2feb84188e331825585d7e163550
+      size: 1278
     - path: data/out/1996-2000-zoning/districts/stats.json.inputs.json
       hash: md5
-      md5: 7387d93685ad7564e4615ae932442a7d
+      md5: d9e12e0b68bbc523d9be07b5bc4340db
       size: 2629
     - path: data/out/1996-2000-zoning/districts/unknown_codes.json
       hash: md5
@@ -25924,12 +25924,12 @@ stages:
       size: 45637038
     - path: data/zonereader/2000-digital-height/assemble/report.json
       hash: md5
-      md5: ab8976b9f6fa479bf7883534c74b0a64
-      size: 1603
+      md5: 13423448d49996c346e276b81e4978e7
+      size: 1589
     - path: data/zonereader/2000-digital-height/assemble/runs/final.npz
       hash: md5
-      md5: 4778038afa29ef32fc85b5dae4b7ea94
-      size: 67370
+      md5: 38dad97c85d3ce795f4fa0a9629ad44b
+      size: 68036
     - path: data/zonereader/2000-digital-height/lots/lots.npz
       hash: md5
       md5: 1540a04ae357866a5da2dffa2840db81
@@ -25940,12 +25940,12 @@ stages:
       size: 20915020
     - path: data/zonereader/2000-digital-zoning/assemble/report.json
       hash: md5
-      md5: 03ebd02b902c17e3573d83f895b51122
-      size: 3357
+      md5: 6010c88893ba42c206681bd41c0a7e31
+      size: 3351
     - path: data/zonereader/2000-digital-zoning/assemble/runs/final.npz
       hash: md5
-      md5: ff41a67df6ff150d7aed478896aea21f
-      size: 154163
+      md5: 4bb1541c58f3caf69b73872183f59cc6
+      size: 152854
     - path: data/zonereader/2000-digital-zoning/lots/lots.npz
       hash: md5
       md5: ea29e66ec57cf27f980635d003ad7315
@@ -26070,19 +26070,19 @@ stages:
     outs:
     - path: data/out/2000-digital-zoning/districts/districts.fgb
       hash: md5
-      md5: 2f6f707b86e1009d2ab349cd78e8efbf
-      size: 11260744
+      md5: 090a9177f1b00098e2a080ecfb42529d
+      size: 11289776
     - path: data/out/2000-digital-zoning/districts/parcels.fgb
       hash: md5
-      md5: acce0a0d2a221a2a92f8f9e3a00e376b
-      size: 73494248
+      md5: ae4cee31c8e4bcb9438c431a84fb82f5
+      size: 73525232
     - path: data/out/2000-digital-zoning/districts/stats.json
       hash: md5
-      md5: af33b04334c539d6c65c5201ed9c3d7a
+      md5: dbe5da1ea32f353b93e42e586e902790
       size: 1225
     - path: data/out/2000-digital-zoning/districts/stats.json.inputs.json
       hash: md5
-      md5: 2432170d149da683f82cdd5bb21d7c9b
+      md5: b06b23f91298c30c0e3551da30a779ab
       size: 2629
     - path: data/out/2000-digital-zoning/districts/unknown_codes.json
       hash: md5
@@ -26990,8 +26990,8 @@ stages:
       size: 1362
     - path: data/out/1960/districts
       hash: md5
-      md5: 0530613dcd26021feedaf5567fb9fc9f.dir
-      size: 82279614
+      md5: da35c3e68f9df490a2906576f4c7d972.dir
+      size: 82326670
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -27173,8 +27173,8 @@ stages:
       size: 1362
     - path: data/out/1964/districts
       hash: md5
-      md5: a927627231aa8545b1fd026255dd9bd9.dir
-      size: 82174951
+      md5: a90b14a78e82e05f52a2951fd595046a.dir
+      size: 82170199
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -27388,8 +27388,8 @@ stages:
       size: 1362
     - path: data/out/1968/districts
       hash: md5
-      md5: 00c3af3d31737c4fc146ceb7fb963b81.dir
-      size: 82158655
+      md5: 5a4d9abf34a1a45dea69f011f46fc600.dir
+      size: 82176575
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -27781,8 +27781,8 @@ stages:
       size: 1362
     - path: data/out/1972/districts
       hash: md5
-      md5: f2ac1d6c84f1e8631b7aa687800bac0f.dir
-      size: 81714115
+      md5: fdc6d3183b86d478a9d36ea155b050b8.dir
+      size: 81737485
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -28174,8 +28174,8 @@ stages:
       size: 1362
     - path: data/out/1975/districts
       hash: md5
-      md5: eba7733981b72f81dfc51489d519d516.dir
-      size: 81715141
+      md5: c543e11b66fce0e67d9125ad1fd934d4.dir
+      size: 81724228
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -28393,8 +28393,8 @@ stages:
       size: 1362
     - path: data/out/1980/districts
       hash: md5
-      md5: 3ef99709b029eed0d4e777ed0e7907cd.dir
-      size: 82015263
+      md5: 3a419ab7f154122a64e010d0391b79a3.dir
+      size: 82163967
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -28612,8 +28612,8 @@ stages:
       size: 1362
     - path: data/out/1980-1990-zoning/districts
       hash: md5
-      md5: 9e7722e7df383691e8d7ba5a01e526f8.dir
-      size: 84491509
+      md5: 60164b90b17302ae90379d915b1d5b86.dir
+      size: 84549197
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -29151,8 +29151,8 @@ stages:
       size: 1362
     - path: data/out/1990-1996-zoning/districts
       hash: md5
-      md5: 0068040c9c643201ba4392499aa1c76a.dir
-      size: 82893277
+      md5: 7da938b07c0fa434cb19fc179ef5eaa4.dir
+      size: 83234493
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -29517,8 +29517,8 @@ stages:
       size: 1362
     - path: data/out/1996-2000-zoning/districts
       hash: md5
-      md5: 9620cc6b683b00304a1015f3793df536.dir
-      size: 84074363
+      md5: 4b3edac73be0cbf15a74a0c47e30aba4.dir
+      size: 84154197
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
@@ -30104,53 +30104,53 @@ stages:
       nfiles: 5
     - path: data/out/1960/districts
       hash: md5
-      md5: 0530613dcd26021feedaf5567fb9fc9f.dir
-      size: 82279614
+      md5: da35c3e68f9df490a2906576f4c7d972.dir
+      size: 82326670
       nfiles: 5
     - path: data/out/1964/districts
       hash: md5
-      md5: a927627231aa8545b1fd026255dd9bd9.dir
-      size: 82174951
+      md5: a90b14a78e82e05f52a2951fd595046a.dir
+      size: 82170199
       nfiles: 5
     - path: data/out/1968/districts
       hash: md5
-      md5: 00c3af3d31737c4fc146ceb7fb963b81.dir
-      size: 82158655
+      md5: 5a4d9abf34a1a45dea69f011f46fc600.dir
+      size: 82176575
       nfiles: 5
     - path: data/out/1972/districts
       hash: md5
-      md5: f2ac1d6c84f1e8631b7aa687800bac0f.dir
-      size: 81714115
+      md5: fdc6d3183b86d478a9d36ea155b050b8.dir
+      size: 81737485
       nfiles: 5
     - path: data/out/1975/districts
       hash: md5
-      md5: eba7733981b72f81dfc51489d519d516.dir
-      size: 81715141
+      md5: c543e11b66fce0e67d9125ad1fd934d4.dir
+      size: 81724228
       nfiles: 5
     - path: data/out/1980-1990-zoning/districts
       hash: md5
-      md5: 9e7722e7df383691e8d7ba5a01e526f8.dir
-      size: 84491509
+      md5: 60164b90b17302ae90379d915b1d5b86.dir
+      size: 84549197
       nfiles: 5
     - path: data/out/1980/districts
       hash: md5
-      md5: 3ef99709b029eed0d4e777ed0e7907cd.dir
-      size: 82015263
+      md5: 3a419ab7f154122a64e010d0391b79a3.dir
+      size: 82163967
       nfiles: 5
     - path: data/out/1990-1996-zoning/districts
       hash: md5
-      md5: 0068040c9c643201ba4392499aa1c76a.dir
-      size: 82893277
+      md5: 7da938b07c0fa434cb19fc179ef5eaa4.dir
+      size: 83234493
       nfiles: 5
     - path: data/out/1996-2000-zoning/districts
       hash: md5
-      md5: 9620cc6b683b00304a1015f3793df536.dir
-      size: 84074363
+      md5: 4b3edac73be0cbf15a74a0c47e30aba4.dir
+      size: 84154197
       nfiles: 5
     - path: data/out/2000-digital-zoning/districts
       hash: md5
-      md5: 4f940ccae55e8c6282152e7d44e6f13f.dir
-      size: 84758848
+      md5: 8adb2c71b18e06107f2ed4ebf58951b5.dir
+      size: 84818864
       nfiles: 5
     - path: data/out/today/districts
       hash: md5
@@ -30269,9 +30269,9 @@ stages:
     outs:
     - path: data/out/shared
       hash: md5
-      md5: 96f55e4bc6409fb2f06dd19def7a9cf0.dir
-      size: 51186738
-      nfiles: 9
+      md5: e83f971d119a4229f57d7a60c52f782b.dir
+      size: 76722166
+      nfiles: 13
   publish-2000-digital-zoning:
     cmd: uv run --frozen sfzmaps stage publish-2000-digital-zoning
     deps:
@@ -30285,8 +30285,8 @@ stages:
       size: 1362
     - path: data/out/2000-digital-zoning/districts
       hash: md5
-      md5: 4f940ccae55e8c6282152e7d44e6f13f.dir
-      size: 84758848
+      md5: 8adb2c71b18e06107f2ed4ebf58951b5.dir
+      size: 84818864
       nfiles: 5
     - path: data/ref/parcels.parquet
       hash: md5
