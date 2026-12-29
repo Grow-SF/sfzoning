@@ -2,14 +2,17 @@
   - Pattern maps (`1921`, `1929`, `1935`, `1948`): delegates to `pattern.infer.solve_pattern_series`
     (held-out `PatternNet` posteriors + tightly gated temporal consistency + boundary-aware MRF + reviews).
   - Line zoning & height maps (`1960`..`2000-digital-zoning`, `1980-1990-height`..`2000-digital-height`):
-    **flood-free average-linkage wall-bounded region assembly** (`assemble_quarter_regions`):
-      1. Aggregate calibrated `ZoneSpotter` + `ArrowNet` label votes per parcel.
-      2. Pre-merge guaranteed interior parcel pairs (`odds <= DEFAULT_PREMERGE_ODDS`) without merging conflicting
-         confident anchors.
-      3. Average-linkage priority-queue merging: merge two adjacent regions while the average `WallMapNet`
-         wall log-odds across their shared border is `< DEFAULT_MERGE_CUTOFF` (sealing narrow wall cracks
-         that would otherwise let global graph cuts flood) and respecting conflicting confident district codes.
-      4. Assign each bounded district strictly from its own internal + leader-pointed label votes.  Bounded
+    **cliff-free Bayesian hierarchical wall-bounded region assembly** (`assemble_quarter_regions`):
+      1. Aggregate calibrated `ZoneSpotter` + `ArrowNet` label votes and per-lot negative log-likelihoods
+         (`energy.label_costs`) onto parcels.
+      2. Pure average-linkage priority-queue merging directly from single parcels (no single-linkage pre-merge,
+         which would let one split-parcel wormhole collapse adjacent districts before average-linkage sees the
+         walls around it). Each candidate merge `(u, v)` is scored continuously by combining the mean shared-border
+         `WallMapNet` log-odds with the Heller–Ghahramani Bayesian Hierarchical Clustering log Bayes factor
+         against merging conflicting label evidence:
+           `score(u, v) = (sum_lo / cnt) + bf_weight * max(0, BF_diff_same(u, v)) / sqrt(cnt)`
+         merging while `score(u, v) < DEFAULT_MERGE_CUTOFF`.
+      3. Assign each bounded district strictly from its own internal + leader-pointed label votes.  Bounded
          districts with no supporting prints are marked `UNKNOWN` (and ranked at the top of `review_queue.{json,html}`)
          rather than silently flooded by a neighbor.
 """
@@ -18,6 +21,7 @@ from __future__ import annotations
 import heapq
 import json
 import logging
+import math
 import time
 from collections import Counter
 from pathlib import Path
@@ -25,6 +29,7 @@ from pathlib import Path
 import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
+from scipy.special import logsumexp
 
 from sfzmaps import threads
 from sfzmaps.zonereader import energy as E, lots as lots_mod, paths, reviews, runs, temporal
@@ -37,10 +42,8 @@ _UNSET = object()
 
 UNKNOWN_CODE = "UNKNOWN"
 TRUE_BORDER_ODDS = 6.0
-DEFAULT_PREMERGE_ODDS = -4.0         # p_wall <= 0.018: guaranteed open interior (pre-merges fast before PQ)
-DEFAULT_MERGE_CUTOFF = -1.0          # stop merging when average shared-border wall prob >= sigmoid(-1.0) = 0.27
-DEFAULT_CONFLICT_OVERRIDE_ODDS = -3.5  # never merge two conflicting confident districts unless border is purely open
-DEFAULT_ANCHOR_CONF = 0.55
+DEFAULT_MERGE_CUTOFF = -1.0          # stop merging when effective wall+label log-odds >= -1.0 (p >= 0.27)
+DEFAULT_BF_WEIGHT = 1.0              # weight on the BHC log Bayes factor against merging conflicting labels
 DEFAULT_MIN_REGION_VOTE = 0.35
 
 
@@ -77,24 +80,40 @@ def _blended_wall_odds(q: str, walls_dir: Path | None = None) -> np.ndarray:
     return np.nan_to_num(blended, nan=UNREAD_ODDS)
 
 
-def _collect_lot_votes_with_multi(
+def _print_nll(pi: float, prob: np.ndarray, k: int) -> np.ndarray:
+    """Negative log-likelihood vector `-log(pi * P + (1 - pi) / K)` for one physical print at placement mass `pi`."""
+    return -np.log(pi * prob + (1.0 - pi) / k)
+
+
+def _collect_lot_evidence(
     n_lots: int,
     rd,
     options: dict | None = None,
-) -> tuple[dict[int, np.ndarray], dict[int, np.ndarray], dict[int, list[tuple[int, float, np.ndarray]]]]:
-    """Aggregate out-of-fold calibrated `ZoneSpotter` + `ArrowNet` label votes onto parcels without double-counting
-    street-printed or multi-arrow labels inside any single merged district.
+) -> tuple[
+    dict[int, np.ndarray],
+    dict[int, np.ndarray],
+    dict[int, list[tuple[int, float, np.ndarray]]],
+    dict[int, np.ndarray],
+    dict[int, dict[int, tuple[float, np.ndarray]]],
+]:
+    """Aggregate out-of-fold calibrated `ZoneSpotter` + `ArrowNet` label votes and negative log-likelihoods onto
+    parcels without double-counting street-printed or multi-arrow labels inside any single merged district.
 
-    Returns `(votes_by_lot, peak_by_lot, multi_by_lot)` where `multi_by_lot[lot]` lists `(label, pi, v)` for
-    any physical print placed onto `>= 2` distinct lots so `assemble_quarter_regions` can cap each print's
-    total vote mass within any single region to `<= 1.0 * v` (conserving exact `0.5 + 0.5 = 1.0` for merged
-    street splits while preventing multi-arrow double-counting when two tips fall in the same district)."""
+    Returns `(votes_by_lot, peak_by_lot, multi_by_lot, nll_by_lot, multi_nll_by_lot)`:
+      - `multi_by_lot[lot]` tracks `(label, pi, v)` for prints with `sum(pi) > 1.0` so `reg_votes` caps vote mass
+        at `<= 1.0 * v` per physical print inside any merged region.
+      - `nll_by_lot[lot]` holds the sparse per-lot NLL vector (no dense `(n_lots, K)` allocation), and
+        `multi_nll_by_lot[lot]` tracks `(pi, P)` for EVERY print placed on `>= 2` lots (both multi-arrow prints
+        and 50/50 street splits) so merging two halves of one print replaces their separate terms with a single
+        `-log(min(1.0, pi_sum) * P + (1 - min(1.0, pi_sum)) / K)` term — preventing `K^2` or multi-tip inflation."""
     K = len(rd.names)
     votes_by_lot: dict[int, np.ndarray] = {}
     peak_by_lot: dict[int, np.ndarray] = {}
     multi_by_lot: dict[int, list[tuple[int, float, np.ndarray]]] = {}
+    nll_by_lot: dict[int, np.ndarray] = {}
+    multi_nll_by_lot: dict[int, dict[int, tuple[float, np.ndarray]]] = {}
     if K == 0 or len(rd.lot) == 0:
-        return votes_by_lot, peak_by_lot, multi_by_lot
+        return votes_by_lot, peak_by_lot, multi_by_lot, nll_by_lot, multi_nll_by_lot
 
     by_label: dict[int, tuple[list[int], list[int]]] = {}
     for r in range(len(rd.lot)):
@@ -111,13 +130,21 @@ def _collect_lot_votes_with_multi(
             T[rd.code[r]] = max(T[rd.code[r]], float(rd.trust[r]))
         top = int(np.argmax(T))
         q_cal = float(np.clip(T[top], 1e-3, 1.0 - 1e-3))
+
         v = np.zeros(K, dtype=np.float64)
         v[top] = q_cal
         rest_sum = float(T.sum() - T[top])
         if rest_sum > 1e-9:
-            rest = T.copy()
-            rest[top] = 0.0
-            v += (1.0 - q_cal) * (rest / rest_sum)
+            rest_v = T.copy()
+            rest_v[top] = 0.0
+            v += (1.0 - q_cal) * (rest_v / rest_sum)
+
+        # Full probability distribution `P` matching `energy.label_costs` (smooth uniform floor so no code is 0).
+        rest_p = T.copy()
+        rest_p[top] = 0.0
+        rest_p = (rest_p + 1.0 / K) / (float(rest_p.sum()) + 1.0)
+        P = (1.0 - q_cal) * rest_p
+        P[top] += q_cal
 
         own = int(rd.lot[src_rows[0]])
         where: list[tuple[int, float]] = [(own, 1.0)]
@@ -133,16 +160,35 @@ def _collect_lot_votes_with_multi(
                 where = [(own, 0.5), (opp, 0.5)]
                 is_street_split = True
 
-        valid_where = [(lot_i, pi) for lot_i, pi in where if pi > 1e-4 and 0 <= lot_i < n_lots]
-        track_multi = len(valid_where) >= 2 and sum(pi for _, pi in valid_where) > 1.0 + 1e-6
+        # Deduplicate placements onto the same lot (capping total placement mass on one lot at 1.0).
+        pi_per_lot: dict[int, float] = {}
+        for lot_i, pi in where:
+            if pi > 1e-4 and 0 <= lot_i < n_lots:
+                pi_per_lot[lot_i] = min(1.0, pi_per_lot.get(lot_i, 0.0) + pi)
+        valid_where = list(pi_per_lot.items())
+        if not valid_where:
+            continue
+
+        track_multi_vote = len(valid_where) >= 2 and sum(pi for _, pi in valid_where) > 1.0 + 1e-6
+        track_multi_nll = len(valid_where) >= 2
         for lot_i, pi in valid_where:
             cur = votes_by_lot.get(lot_i)
             if cur is None:
                 votes_by_lot[lot_i] = pi * v
             else:
                 cur += pi * v
-            if track_multi:
+            if track_multi_vote:
                 multi_by_lot.setdefault(lot_i, []).append((int(label), float(pi), v))
+
+            nll = _print_nll(pi, P, K)
+            cur_l = nll_by_lot.get(lot_i)
+            if cur_l is None:
+                nll_by_lot[lot_i] = nll
+            else:
+                cur_l += nll
+            if track_multi_nll:
+                multi_nll_by_lot.setdefault(lot_i, {})[int(label)] = (float(pi), P)
+
             # Street-split labels keep full reading confidence `v` on both facing sides;
             # arrow tips weight peak confidence by `pi * v` so a coin-flip 0.50 tip never becomes a hard anchor.
             if is_street_split or pi >= 0.5:
@@ -152,7 +198,7 @@ def _collect_lot_votes_with_multi(
                     peak_by_lot[lot_i] = pk_val.copy()
                 else:
                     np.maximum(pk, pk_val, out=pk)
-    return votes_by_lot, peak_by_lot, multi_by_lot
+    return votes_by_lot, peak_by_lot, multi_by_lot, nll_by_lot, multi_nll_by_lot
 
 
 def _collect_lot_votes(
@@ -160,8 +206,8 @@ def _collect_lot_votes(
     rd,
     options: dict | None = None,
 ) -> tuple[dict[int, np.ndarray], dict[int, np.ndarray]]:
-    """Aggregate per-lot label votes and peak single-print confidence (see `_collect_lot_votes_with_multi`)."""
-    v_by, pk_by, _ = _collect_lot_votes_with_multi(n_lots, rd, options)
+    """Aggregate per-lot label votes and peak single-print confidence (see `_collect_lot_evidence`)."""
+    v_by, pk_by, _, _, _ = _collect_lot_evidence(n_lots, rd, options)
     return v_by, pk_by
 
 
@@ -173,20 +219,26 @@ def assemble_quarter_regions(
     rd,
     options: dict | None = None,
     *,
-    premerge_odds: float = DEFAULT_PREMERGE_ODDS,
     merge_cutoff: float = DEFAULT_MERGE_CUTOFF,
-    conflict_override_odds: float = DEFAULT_CONFLICT_OVERRIDE_ODDS,
-    anchor_conf: float = DEFAULT_ANCHOR_CONF,
+    bf_weight: float = DEFAULT_BF_WEIGHT,
     min_region_vote: float = DEFAULT_MIN_REGION_VOTE,
     lot_mapped: np.ndarray | None = None,
     log=print,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
-    """Flood-free average-linkage wall-bounded region assembly.
+    """Cliff-free Bayesian hierarchical wall-bounded region assembly.
+
+    Merges adjacent parcel regions in priority order by combining mean shared-border `WallMapNet` log-odds with
+    the Heller–Ghahramani log Bayes factor against merging conflicting label log-likelihoods (`sqrt(cnt)` reflects
+    sublinear effective degrees of freedom along spatially correlated parcel borders):
+
+        score(u, v) = (sum_lo / cnt) + bf_weight * max(0, BF_diff_same(u, v)) / sqrt(cnt)
 
     Returns `(pred_idx, posterior, region_id, names)` where `names[-1] == UNKNOWN_CODE` marks bounded districts
     that have no supporting printed label (never flooded from outside their walls) as well as any unmapped
     parcels (`lot_mapped[i] == False`, e.g. from a missing sheet — never allowed to conduct floods)."""
-    t0 = time.perf_counter()
+    if bf_weight < 0.0:
+        raise ValueError(f"bf_weight must be >= 0, got {bf_weight}")
+
     K = len(rd.names)
     names = list(rd.names) + [UNKNOWN_CODE]
     unk_idx = K
@@ -202,43 +254,17 @@ def assemble_quarter_regions(
     if mapped_mask is not None and len(mapped_mask) != n_lots:
         raise ValueError(f"lot_mapped length {len(mapped_mask)} != n_lots {n_lots}")
 
-    votes_by_lot, peak_by_lot, multi_by_lot = _collect_lot_votes_with_multi(n_lots, rd, options)
+    votes_by_lot, peak_by_lot, multi_by_lot, nll_by_lot, multi_nll_by_lot = _collect_lot_evidence(n_lots, rd, options)
     if mapped_mask is not None:
-        for d in (votes_by_lot, peak_by_lot, multi_by_lot):
+        for d in (votes_by_lot, peak_by_lot, multi_by_lot, nll_by_lot, multi_nll_by_lot):
             for li in [k for k in d if not mapped_mask[k]]:
                 del d[li]
 
-    # Fast pre-merge of guaranteed interior edges (`odds <= min(premerge_odds, conflict_override_odds)`),
-    # skipping any edge touching a labeled parcel or unmapped missing-sheet parcel!
-    eff_pre = min(float(premerge_odds), float(conflict_override_odds))
-    if len(a):
-        has_lbl = np.zeros(n_lots, dtype=bool)
-        if votes_by_lot:
-            has_lbl[np.fromiter(votes_by_lot.keys(), dtype=np.int64)] = True
-        pair_ok = (mapped_mask[a] & mapped_mask[b]) if mapped_mask is not None else np.ones(len(a), dtype=bool)
-        pre = pair_ok & (odds <= eff_pre) & (~has_lbl[a]) & (~has_lbl[b])
-        _, init_reg = connected_components(
-            coo_matrix((np.ones(int(pre.sum()), dtype=np.int8), (a[pre], b[pre])), shape=(n_lots, n_lots)),
-            directed=False,
-        )
-    else:
-        init_reg = np.arange(n_lots, dtype=np.int32)
-    R = int(init_reg.max()) + 1
-
-    # Aggregate votes and peak single-print confidence onto initial super-parcels (capping multi-arrow mass <= 1.0)
-    reg_votes: dict[int, np.ndarray] = {}
-    reg_peak: dict[int, np.ndarray] = {}
+    reg_votes: dict[int, np.ndarray] = {li: v.copy() for li, v in votes_by_lot.items()}
+    reg_peak: dict[int, np.ndarray] = {li: pk.copy() for li, pk in peak_by_lot.items()}
     reg_multi: dict[int, dict[int, tuple[float, np.ndarray]]] = {}
-    for lot_i, v in votes_by_lot.items():
-        r = int(init_reg[lot_i])
-        cur = reg_votes.get(r)
-        if cur is None:
-            reg_votes[r] = v.copy()
-        else:
-            cur += v
     for lot_i, entries in multi_by_lot.items():
-        r = int(init_reg[lot_i])
-        rm = reg_multi.setdefault(r, {})
+        rm = reg_multi.setdefault(lot_i, {})
         for lbl_i, pi_i, v_i in entries:
             prev = rm.get(lbl_i)
             if prev is None:
@@ -247,38 +273,50 @@ def assemble_quarter_regions(
                 new_pi = min(1.0, prev[0] + pi_i)
                 excess = (prev[0] + pi_i) - new_pi
                 if excess > 1e-9:
-                    reg_votes[r] -= excess * v_i
+                    reg_votes[lot_i] -= excess * v_i
                 rm[lbl_i] = (new_pi, v_i)
-    for lot_i, pk in peak_by_lot.items():
-        r = int(init_reg[lot_i])
-        cur = reg_peak.get(r)
-        if cur is None:
-            reg_peak[r] = pk.copy()
-        else:
-            np.maximum(cur, pk, out=cur)
 
-    def region_anchor(r: int) -> int:
-        v = reg_votes.get(r)
-        if v is None:
-            return -1
-        s = float(v.sum())
-        if s <= 1e-9:
-            return -1
-        bi = int(np.argmax(v))
-        pk = reg_peak.get(r)
-        eff = max(float(v[bi]), float(pk[bi]) if pk is not None else 0.0)
-        return bi if (eff >= anchor_conf and float(v[bi]) / s >= 0.55) else -1
+    # Sparse per-region NLL vectors + multi-lot print deduplication for the continuous BHC conflict Bayes factor.
+    reg_L: dict[int, np.ndarray] = {}
+    reg_lse: dict[int, float] = {}
+    reg_multi_L: dict[int, dict[int, tuple[float, np.ndarray]]] = {}
+    log_k = math.log(K)
+    if bf_weight > 0.0:
+        for li, vec in nll_by_lot.items():
+            v_min = float(vec.min())
+            if float(vec.max()) - v_min > 1e-9:
+                shifted = vec - v_min
+                reg_L[li] = shifted
+                reg_lse[li] = float(logsumexp(-shifted))
+                if li in multi_nll_by_lot:
+                    reg_multi_L[li] = dict(multi_nll_by_lot[li])
 
-    # Build region adjacency graph: per pair (u, v), track [sum_odds, edge_count]
+    def merge_score(u: int, v: int, s_lo: float, c: int) -> float:
+        m_lo = s_lo / c
+        # Fast path: since the conflict Bayes factor penalty is >= 0, a border already >= merge_cutoff can never pass.
+        if bf_weight <= 0.0 or m_lo >= merge_cutoff:
+            return m_lo
+        lu = reg_L.get(u)
+        if lu is None:
+            return m_lo
+        lv = reg_L.get(v)
+        if lv is None:
+            return m_lo
+        bf = reg_lse[u] + reg_lse[v] - float(logsumexp(-(lu + lv))) - log_k
+        return m_lo + (bf_weight * bf / math.sqrt(c)) if bf > 0.0 else m_lo
+
+    # Build parcel adjacency graph: per pair (u, v), track [sum_odds, edge_count]
+    R = n_lots
     adj: list[dict[int, list]] = [{} for _ in range(R)]
-    heap: list[tuple[float, int, int, int]] = []
+    lbl_ver = [0] * R
+    heap: list[tuple[float, int, int, int, int, int]] = []
     if len(a):
-        ra, rb = init_reg[a], init_reg[b]
-        diff = (ra != rb) & pair_ok
+        pair_ok = (mapped_mask[a] & mapped_mask[b]) if mapped_mask is not None else np.ones(len(a), dtype=bool)
+        diff = (a != b) & pair_ok
         if diff.any():
-            ra_d, rb_d, lo_d = ra[diff], rb[diff], odds[diff].astype(np.float64)
-            lo_r = np.minimum(ra_d, rb_d)
-            hi_r = np.maximum(ra_d, rb_d)
+            a_d, b_d, lo_d = a[diff], b[diff], odds[diff].astype(np.float64)
+            lo_r = np.minimum(a_d, b_d)
+            hi_r = np.maximum(a_d, b_d)
             keys = lo_r.astype(np.int64) * R + hi_r.astype(np.int64)
             uk, inv = np.unique(keys, return_inverse=True)
             sum_lo = np.bincount(inv, weights=lo_d)
@@ -289,9 +327,9 @@ def assemble_quarter_regions(
                 entry = [s_lo, c]
                 adj[u][v] = entry
                 adj[v][u] = entry
-                m_lo = s_lo / c
-                if m_lo < merge_cutoff:
-                    heapq.heappush(heap, (m_lo, u, v, c))
+                sc_val = merge_score(u, v, s_lo, c)
+                if sc_val < merge_cutoff:
+                    heapq.heappush(heap, (sc_val, u, v, c, 0, 0))
 
     parent = list(range(R))
     alive = [True] * R
@@ -302,31 +340,67 @@ def assemble_quarter_regions(
             x = parent[x]
         return x
 
-    # Average-linkage priority-queue merging with wall & conflicting-label barriers
+    def push_edge(x: int, y: int, entry: list) -> None:
+        if x > y:
+            x, y = y, x
+        sc_val = merge_score(x, y, entry[0], entry[1])
+        if sc_val < merge_cutoff:
+            heapq.heappush(heap, (sc_val, x, y, entry[1], lbl_ver[x], lbl_ver[y]))
+
+    # Priority-queue Bayesian average-linkage merging from single parcels
     n_merges = 0
     while heap:
-        m_lo, u, v, c_push = heapq.heappop(heap)
-        if m_lo >= merge_cutoff:
+        sc_push, u, v, c_push, vu_push, vv_push = heapq.heappop(heap)
+        if sc_push >= merge_cutoff:
             break
-        ru, rv = find(u), find(v)
-        if ru == rv or not alive[ru] or not alive[rv]:
+        if not alive[u] or not alive[v]:
             continue
-        cur = adj[ru].get(rv)
+        cur = adj[u].get(v)
         if cur is None or cur[1] != c_push:
             continue
-        real_m = cur[0] / cur[1]
-        if real_m >= merge_cutoff:
+        if lbl_ver[u] != vu_push or lbl_ver[v] != vv_push:
+            push_edge(u, v, cur)
             continue
 
-        au, av = region_anchor(ru), region_anchor(rv)
-        if au >= 0 and av >= 0 and au != av and real_m > conflict_override_odds:
-            continue
-
+        ru, rv = u, v
         if len(adj[ru]) < len(adj[rv]):
             ru, rv = rv, ru
         parent[rv] = ru
         alive[rv] = False
         n_merges += 1
+
+        lv = reg_L.pop(rv, None)
+        reg_lse.pop(rv, None)
+        mlv = reg_multi_L.pop(rv, None)
+        lbl_changed = lv is not None
+        if lv is not None:
+            lu = reg_L.get(ru)
+            if lu is None:
+                reg_L[ru] = lv
+                if mlv is not None:
+                    reg_multi_L[ru] = mlv
+            else:
+                lu += lv
+                if mlv is not None:
+                    mlu = reg_multi_L.get(ru)
+                    if mlu is None:
+                        reg_multi_L[ru] = mlv
+                    else:
+                        # Replace duplicate physical-print NLL terms (merged street splits or multi-arrow tips)
+                        # with a single capped term at `min(1.0, old_pi + pi_v)`.
+                        for lbl_i, (pi_v, p_vec) in mlv.items():
+                            prev = mlu.get(lbl_i)
+                            if prev is None:
+                                mlu[lbl_i] = (pi_v, p_vec)
+                            else:
+                                old_pi = prev[0]
+                                new_pi = min(1.0, old_pi + pi_v)
+                                lu -= _print_nll(old_pi, p_vec, K) + _print_nll(pi_v, p_vec, K)
+                                lu += _print_nll(new_pi, p_vec, K)
+                                mlu[lbl_i] = (new_pi, p_vec)
+                lu -= float(lu.min())
+            reg_lse[ru] = float(logsumexp(-reg_L[ru]))
+            lbl_ver[ru] += 1
 
         vv = reg_votes.pop(rv, None)
         if vv is not None:
@@ -362,6 +436,7 @@ def assemble_quarter_regions(
         adj[ru].pop(rv, None)
         nbrs_v = adj[rv]
         adj[rv] = {}
+        updated_nbrs: set[int] = set()
         for nb, sc in nbrs_v.items():
             if nb == ru or not alive[nb]:
                 continue
@@ -376,13 +451,17 @@ def assemble_quarter_regions(
                 ex[1] += sc[1]
                 new_sc = ex
                 adj[nb][ru] = new_sc
-            nm = new_sc[0] / new_sc[1]
-            if nm < merge_cutoff:
-                heapq.heappush(heap, (nm, ru, nb, new_sc[1]))
+            push_edge(ru, nb, new_sc)
+            updated_nbrs.add(nb)
+
+        # If `ru`'s label likelihood changed, refresh existing labeled neighbors whose border is below cutoff.
+        if lbl_changed:
+            for nb, sc in adj[ru].items():
+                if nb not in updated_nbrs and nb in reg_L and alive[nb] and (sc[0] / sc[1]) < merge_cutoff:
+                    push_edge(ru, nb, sc)
 
     roots = np.array([find(r) for r in range(R)], dtype=np.int32)
-    lot_root = roots[init_reg]
-    uniq_roots, reg_id = np.unique(lot_root, return_inverse=True)
+    uniq_roots, reg_id = np.unique(roots, return_inverse=True)
     n_final = len(uniq_roots)
 
     reg_pred = np.full(n_final, unk_idx, dtype=np.int32)

@@ -58,6 +58,7 @@ def label_costs(n_lots, n_codes, rd, options=None, weight=1.0):
             if opp != own:
                 where = [(own, 0.5), (opp, 0.5)]
         for lot, pi in where:
-            U[lot] -= weight * np.log(pi * P + (1 - pi) / K)
-            terms += 1
+            if 0 <= lot < n_lots:
+                U[lot] -= weight * np.log(pi * P + (1 - pi) / K)
+                terms += 1
     return U, len(by_label), terms

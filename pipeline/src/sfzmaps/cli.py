@@ -931,7 +931,7 @@ def zonereader_assemble(
                                       help="The ceiling check: the table's own borders as walls (not for 'final')."),
 ) -> None:
     """Assemble the series into `runs/final.npz`, `report.json`, and `review_queue.{json,html}` (`PatternNet` for
-    1921-1948 pattern maps; flood-free wall-bounded `WallMapNet` + `ZoneSpotter` region assembly for line maps)."""
+    1921-1948 pattern maps; Bayesian hierarchical `WallMapNet` + `ZoneSpotter` region assembly for line maps)."""
     from sfzmaps.zonereader import assemble, paths, report, runs
     try:
         assemble.check_run(run, walls, true_borders)
