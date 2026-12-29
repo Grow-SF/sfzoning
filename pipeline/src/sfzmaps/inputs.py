@@ -76,3 +76,12 @@ def map_types(series: str) -> dict[str, str]:
                 if mt:
                     out[r["sheet"]] = mt
     return out
+
+
+def duplicate_scan_sheets(series: str) -> set[str]:
+    """Set of duplicate sheet IDs from `inputs/<series>/duplicate_scans.csv` (empty if file absent)."""
+    p = series_dir(series) / "duplicate_scans.csv"
+    if not p.is_file():
+        return set()
+    with open(p, newline="") as f:
+        return {r["sheet"].strip() for r in csv.DictReader(f) if (r.get("sheet") or "").strip()}

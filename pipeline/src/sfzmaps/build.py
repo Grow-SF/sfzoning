@@ -229,7 +229,8 @@ def _zonereader_stages() -> dict[str, Stage]:
             f"zonereader-page-{s}",
             command=("zonereader", "--series", s, "page"),
             upstream=("frame", f"warp-{s}"),
-            reads=(f"data/warp/{s}", f"data/work/{s}", f"data/frame/{s}"),
+            reads=(f"data/warp/{s}", f"data/work/{s}", f"data/frame/{s}",
+                   "inputs/page_kinds.csv", *_present(f"inputs/{s}/duplicate_scans.csv")),
             writes=(f"{root}/page",),
             code=("sfzmaps.zonereader.page",),
         )
@@ -337,6 +338,7 @@ def _zonereader_stages() -> dict[str, Stage]:
             upstream=("zonereader-inknet", "zonereader-codenet", f"zonereader-lots-{s}", "frame"),
             reads=("data/zonereader/inknet", "data/zonereader/codenet",
                    f"{root}/lots", f"{root}/page", f"data/work/{s}", f"data/warp/{s}", f"data/frame/{s}",
+                   "inputs/page_kinds.csv", *_present(f"inputs/{s}/duplicate_scans.csv"),
                    "../docs/research/zoning-districts.csv"),
             writes=(f"{root}/prints", f"{root}/codenet"),
             code=("sfzmaps.zonereader.codenet.spotter",),
@@ -351,7 +353,8 @@ def _zonereader_stages() -> dict[str, Stage]:
         w_reads = (
             ("data/zonereader/inknet", "data/zonereader/boundary",
              *((f"{r2000}/walls/weights.npz",) if s != s2000 else ()),
-             f"{root}/lots", f"data/work/{s}", f"data/warp/{s}", f"data/frame/{s}")
+             f"{root}/lots", f"data/work/{s}", f"data/warp/{s}", f"data/frame/{s}",
+             "inputs/page_kinds.csv", *_present(f"inputs/{s}/duplicate_scans.csv"))
         )
         out[f"zonereader-walls-{s}"] = Stage(
             f"zonereader-walls-{s}",

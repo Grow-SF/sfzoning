@@ -21,6 +21,37 @@ def test_no_sheets_when_the_series_was_not_warped(tmp_path, monkeypatch):
     assert paths.sheet_names() == []
 
 
+def test_sheet_names_filters_by_map_type_and_duplicate_scans(tmp_path, monkeypatch):
+    """Zoning series must exclude height/su/ssd sheets and duplicate scans; height series must keep only height."""
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(config, "INPUTS_DIR", tmp_path / "inputs")
+    (tmp_path / "inputs").mkdir(parents=True)
+    (tmp_path / "inputs" / "page_kinds.csv").write_text(
+        "series,sheet,kind,map_type\n"
+        "1972,p01,map,zoning\n"
+        "1972,p02,map,zoning\n"
+        "1972,p15,map,su\n"
+        "1972,p16,map,ssd\n"
+        "1972,p17,map,height\n"
+        "1980-1990-height,h01,map,height\n"
+        "1980-1990-height,h02,map,zoning\n"
+        "1980-1990-height,h03,map,su\n"
+    )
+    (tmp_path / "inputs" / "1972").mkdir()
+    (tmp_path / "inputs" / "1972" / "duplicate_scans.csv").write_text("sheet,kept,reason\np02,p01,dup\n")
+
+    for ser, sheets in [("1972", ["p01", "p02", "p15", "p16", "p17", "p99"]),
+                        ("1980-1990-height", ["h01", "h02", "h03"])]:
+        for sh in sheets:
+            d = tmp_path / "data" / "warp" / ser / sh
+            d.mkdir(parents=True)
+            (d / "transform.json").write_text("{}")
+
+    # `p02` dropped as duplicate, `p15/p16/p17` dropped as su/ssd/height; `p99` (unlisted) defaults to primary
+    assert paths.sheet_names("1972") == ["p01", "p99"]
+    assert paths.sheet_names("1980-1990-height") == ["h01"]
+
+
 def _warp(root, names) -> None:
     for name in names:
         (root / "warp" / paths.SERIES / name).mkdir(parents=True, exist_ok=True)

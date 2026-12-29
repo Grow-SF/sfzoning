@@ -9,7 +9,7 @@ another (`sfzmaps zonereader --series S` sets it and re-execs so every module an
 import os
 from pathlib import Path
 
-from sfzmaps import config
+from sfzmaps import config, inputs
 
 SERIES_ENV = "SFZMAPS_ZONEREADER_SERIES"
 SERIES_2000 = "2000-digital-zoning"
@@ -108,12 +108,19 @@ REVIEWS_DIR = config.INPUTS_DIR / "zonereader-reviews"
 
 
 def sheet_names(series: str | None = None) -> list[str]:
-    """The sheets of `series` (default SERIES) the warp placed: folders of data/warp/<series> with transform.json,
-    sorted by name."""
-    root = config.DATA_DIR / "warp" / (series or SERIES)
+    """Placed sheets of `series` (default SERIES) belonging to its map family (`height` for height series,
+    `zoning` for zoning series), filtered via `inputs/page_kinds.csv` and excluding `duplicate_scans.csv`."""
+    ser = series or SERIES
+    root = config.DATA_DIR / "warp" / ser
     if not root.is_dir():
         return []
-    return sorted(d.name for d in root.iterdir() if (d / "transform.json").is_file())
+    placed = sorted(d.name for d in root.iterdir() if (d / "transform.json").is_file())
+    if not placed:
+        return []
+    dups = inputs.duplicate_scan_sheets(ser)
+    mt = inputs.map_types(ser)
+    want = "height" if is_height(ser) else "zoning"
+    return [sh for sh in placed if sh not in dups and mt.get(sh, want) == want]
 
 
 def check_sheets() -> list[str]:
