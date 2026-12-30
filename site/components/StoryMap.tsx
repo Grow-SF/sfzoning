@@ -12,7 +12,7 @@ import { BASEMAP, scanPath, scanSource, tileUrl, tilesHttpUrl } from "@/lib/tile
 import { preload, RecentDestinations, tilesCovering } from "@/lib/preload";
 import { INK_ZOOM, MAP_COLORS, inkByZoom } from "@/lib/theme";
 import { ALLOWED_FILL_OPACITY, BOTH_SCAN_WEIGHT, districtFillOpacity } from "@/lib/palette";
-import { loadLotCards, loadSharedDistricts, lotCard, lotCategory, SHARED_SOURCE, type SharedDistricts } from "@/lib/shared";
+import { loadLotCards, loadSharedDistricts, lotCard, lotCategory, outlineFeatures, outlineLots, SHARED_SOURCE, type SharedDistricts } from "@/lib/shared";
 import { heldScans, nextHeld, COLOURS, type Hold } from "@/lib/scanHold";
 import { addLookupLayer, LOTS_LAYER } from "@/lib/lookupLayer";
 import { useDistrictAvailability, type Availability } from "@/lib/districts";
@@ -186,8 +186,8 @@ const StoryMap = forwardRef<StoryMapHandle, Props>(function StoryMap(
   /** The one set of shapes for every era, and the table saying how each looks. */
   const sharedRef = useRef<SharedDistricts | null>(null);
   const lookupRef = useRef<ReturnType<typeof addLookupLayer> | null>(null);
-  /** The lot number behind selectedBlklot, in the shared shapes. */
-  const selectedLot = useRef<number | null>(null);
+  /** The lot number(s) behind selectedBlklot, in the shared shapes (multiple when outlining a full unsplit-in-era blklot). */
+  const selectedLots = useRef<number[]>([]);
   const clicks = useRef(0);
   /** Story only: scans kept visible under a new one until it has arrived. */
   const holdRef = useRef<Hold | null>(null);
@@ -438,21 +438,30 @@ const StoryMap = forwardRef<StoryMapHandle, Props>(function StoryMap(
     });
   }, [sharedIndex, lotAt]);
 
-  // The selected lot is outlined from its own GeoJSON source. (A filtered line layer on the
-  // district source made MapLibre drop that lot's fill when the filter changed.)
-  useEffect(() => {
+  const updateSelectedOutline = useCallback((ids: number[]) => {
     const map = mapRef.current;
     if (!map || !readyRef.current) return;
     const src = map.getSource("selected") as Ml.GeoJSONSource | undefined;
-    const features =
-      selectedBlklot && map.getSource(SHARED_SOURCE)
-        ? map.querySourceFeatures(SHARED_SOURCE, { sourceLayer: "parcels", filter: ["==", ["get", "i"], selectedLot.current ?? -1] })
-        : [];
-    src?.setData({
-      type: "FeatureCollection",
-      features: features.map((f) => ({ type: "Feature", properties: {}, geometry: f.geometry })),
-    });
-  }, [selectedBlklot]);
+    if (!ids.length || !map.getSource(SHARED_SOURCE)) {
+      src?.setData({ type: "FeatureCollection", features: [] });
+      return;
+    }
+    const filter: Ml.FilterSpecification =
+      ids.length === 1 ? ["==", ["get", "i"], ids[0]] : ["in", ["get", "i"], ["literal", ids]];
+    const raw = map.querySourceFeatures(SHARED_SOURCE, { sourceLayer: "parcels", filter });
+    const features = outlineFeatures(raw.map((f) => ({ id: Number(f.properties?.i), geometry: f.geometry })));
+    src?.setData({ type: "FeatureCollection", features });
+  }, []);
+
+  // The selected lot is outlined from its own GeoJSON source. (A filtered line layer on the
+  // district source made MapLibre drop that lot's fill when the filter changed.)
+  useEffect(() => {
+    if (!selectedBlklot) {
+      clicks.current += 1;
+      selectedLots.current = [];
+    }
+    updateSelectedOutline(selectedBlklot ? selectedLots.current : []);
+  }, [selectedBlklot, updateSelectedOutline]);
 
   useEffect(() => {
     availRef.current = avail;
@@ -572,8 +581,10 @@ const StoryMap = forwardRef<StoryMapHandle, Props>(function StoryMap(
         // A later click, or a slow download overtaken by one, wins.
         loadLotCards(shared.cards).then(
           (cards) => {
-            if (click !== clicks.current) return;
-            selectedLot.current = lot;
+            if (click !== clicks.current || stateRef.current.era !== s.era || stateRef.current.view === "scan") return;
+            const ids = outlineLots(shared, cards, index, lot);
+            selectedLots.current = ids;
+            updateSelectedOutline(ids);
             clickRef.current?.({ era: s.era, category, ...lotCard(cards, shared.eras[index], lot) });
           },
           (err) => {
