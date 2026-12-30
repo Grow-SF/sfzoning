@@ -9,14 +9,16 @@ so tests inject them.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Callable
 from zoneinfo import ZoneInfo
 
-from sfzmaps import config, ship
+from sfzmaps import config
 
 MANIFESTS = ["site/lib/published.json", "site/lib/downloads.json",
              "site/lib/download-versions.json", "site/lib/download-releases.json",
@@ -28,6 +30,32 @@ DVC_STATUS = ["uv", "tool", "run", "--from", "dvc==3.67.1", "dvc", "status", "--
 
 class ReleaseError(Exception):
     pass
+
+
+def _repo_root() -> Path:
+    return config.PIPELINE_DIR.parent
+
+
+def _git(*args: str) -> str:
+    p = subprocess.run(["git", *args], cwd=_repo_root(), capture_output=True, text=True, check=True)
+    return p.stdout
+
+
+def env_file_path() -> Path:
+    """The env file holding BLOB_READ_WRITE_TOKEN: SFZMAPS_ENV_FILE, else site/.env.local."""
+    env_file = Path(os.environ.get("SFZMAPS_ENV_FILE") or _repo_root() / "site" / ".env.local")
+    if not env_file.exists():
+        raise ReleaseError(f"{env_file} is missing (BLOB_READ_WRITE_TOKEN, from `vercel env pull`); "
+                           "SFZMAPS_ENV_FILE may name another")
+    return env_file
+
+
+def _node(script: str, args: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
+    """Run a site release script with node reading BLOB_READ_WRITE_TOKEN from env_file_path."""
+    site = _repo_root() / "site"
+    env_file = env_file_path()
+    return subprocess.run(["node", f"--env-file={env_file}", f"scripts/{script}", *args], cwd=site,
+                          input=stdin, capture_output=True, text=True)
 
 
 def _run(cmd: list[str], cwd=None) -> subprocess.CompletedProcess:
@@ -51,12 +79,12 @@ def _today() -> str:
 
 @dataclass
 class Deps:
-    git: Callable[..., str] = ship._git                              # git(*args) -> stdout
-    node: Callable[..., subprocess.CompletedProcess] = ship._node    # node(script, args); reads the env file
+    git: Callable[..., str] = _git                                   # git(*args) -> stdout
+    node: Callable[..., subprocess.CompletedProcess] = _node         # node(script, args); reads the env file
     run: Callable[..., subprocess.CompletedProcess] = _run           # run(cmd, cwd=None)
     downloads: Callable[[Callable[[str], None]], dict] = _downloads_run  # downloads(log)
-    toolchain: Callable[[], list[str]] = _tools_outside_pixi           # tools outside pixi
-    env_file: Callable[[], object] = ship.env_file_path              # raises ShipError when missing
+    toolchain: Callable[[], list[str]] = _tools_outside_pixi         # tools outside pixi
+    env_file: Callable[[], object] = env_file_path                   # raises ReleaseError when missing
     today: Callable[[], str] = _today
     echo: Callable[[str], None] = print
 
@@ -97,7 +125,7 @@ def checks(d: Deps | None = None) -> list[str]:
                         "; release inside `pixi shell` (pipeline/README.md, Toolchain)")
     try:
         d.env_file()
-    except ship.ShipError as e:
+    except ReleaseError as e:
         problems.append(str(e))
     st = d.run(DVC_STATUS, cwd=config.PIPELINE_DIR)
     if st.returncode != 0 or (st.stdout or "").strip() not in ("", "{}"):
@@ -144,7 +172,7 @@ def release(dry_run: bool = False, no_pr: bool = False, d: Deps | None = None) -
     for script in SCRIPTS:
         try:
             r = d.node(script, ["--dry-run"] if dry_run else [])
-        except (ship.ShipError, OSError) as e:
+        except (ReleaseError, OSError) as e:
             _restore(d)
             raise ReleaseError(f"{script} couldn't run: {e}{SAFE}")
         d.echo((r.stdout or "").rstrip())

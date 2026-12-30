@@ -34,7 +34,7 @@ from sfzmaps.frame import blocks as blk
 from sfzmaps.frame import calibrate, corners, data, decide, layout, learned, scores, shape, sumrect
 from sfzmaps.frame.data import OUT, SheetId
 from sfzmaps.frame.geometry import CORNERS, SIDES
-from sfzmaps.solver import threads
+from sfzmaps import threads
 
 log = logging.getLogger(__name__)
 
@@ -777,8 +777,7 @@ def _remove_left_out(out: Path, series: Sequence[str], pages: Sequence[SheetId],
                 log.info("%s: removed %s (no longer a page of the model's)", s, f)
 
 
-STALE_FOR_THE_STAGE = ("pull the shipped data (`sfzmaps pull`) or refit the model (`sfzmaps frame`), then record it "
-                       "(`sfzmaps build --force frame-model`)")
+STALE_FOR_THE_STAGE = "refit the model (`sfzmaps frame --train-only` or `sfzmaps build --force frame-model`)"
 
 
 def predict_series(device: str, series: Sequence[str], out: Path = OUT,

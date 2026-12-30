@@ -22,14 +22,14 @@ from scipy.ndimage import map_coordinates
 
 from sfzmaps.find import lotlabels, pagegrid
 from sfzmaps.find.pages import SheetId
-from sfzmaps.solver import grid
+from sfzmaps.zonereader import grid
 
 REACH_SIGMAS = 4.0                  # a cut runs this many sigma past where the line can be: numerics only, the prior
                                     # there is 3e-4 of its peak
 MEDIAN_RADIUS = 1.1774              # the median distance from the centre of a 2-D normal, in sigma
 LATTICE = pagegrid.LATTICE          # grid px between the points where the placement itself is evaluated (as
                                     # pagegrid.PageWorld reads a sheet the other way)
-MISS = {"warp": None, "work": "today"}   # whose control-point miss (scores.json) is a placement's: the warp's is the
+MISS = {"warp": None, "work": "today", "boot": None}   # whose control-point miss (scores.json) is a placement's: the warp's is the
                                          # one it chose; the work placement is the warp's uncorrected starting point
 
 
@@ -72,14 +72,15 @@ class Cuts:
 
 
 def spread_px(sid: SheetId, which: str = "warp") -> float:
-    """The sheet's placement spread in page px: the median placement miss (from `data/warp/<series>/<sheet>/scores.json`)
+    """The sheet's placement spread in page px: the median placement miss (from `scores.json`)
     over `MEDIAN_RADIUS`, combined in quadrature with the solver grid's own 4 ft / sqrt(12) in the sheet's page px."""
-    scores = json.loads((lotlabels.PLACEMENTS["warp"] / sid[0] / sid[1] / "scores.json").read_text())
+    scores_root = lotlabels.PLACEMENTS["boot"] if which == "boot" else lotlabels.PLACEMENTS["warp"]
+    scores = json.loads((scores_root / sid[0] / sid[1] / "scores.json").read_text())
     ft_per_px = lotlabels.placement(sid, which).median_scale_ft_per_px(lotlabels.page_shape(sid))
     key = f"control_miss_p50_{MISS[which] or scores.get('chosen', '')}"
     if key in scores:
         miss = float(scores[key])
-    elif which == "warp":
+    elif which in ("warp", "boot"):
         world_med_ft = (scores.get("sheet") or {}).get("world_med_ft")
         if world_med_ft is None:
             world_med_ft = (scores.get("coupled_warp") or {}).get("world_med_ft")

@@ -2,9 +2,8 @@
 
 The tools are declared in the repository's pixi.toml and locked in pixi.lock (conda-forge):
 GDAL, poppler, uv, git. `sfzmaps doctor` reports each tool's path and version, and whether it
-comes from that pixi environment; with --renders it re-renders sample pages into a temporary folder and compares them
-with the page_sha256 their page.json recorded. A different render means the vision-answer
-cache misses for that page (paid re-reads), so check renders before changing the toolchain.
+comes from that pixi environment; with --renders it re-renders sample pages into a temporary folder
+and compares them byte-for-byte with the rendered `page.png` files under `data/work/`.
 
 `sfzmaps build` refuses to run unless every tool comes from the pixi environment (`pixi shell`
 or `pixi run`), so a build records one known toolchain. --system-tools overrides that, loudly.
@@ -104,22 +103,17 @@ def _sha256(p: Path) -> str:
 
 
 def check_renders(per_series: int = 3, seed: int = 0) -> tuple[int, list[str]]:
-    """Re-render up to per_series PDF pages of each series (those whose page.json records a
-    page_sha256) into a temporary folder; (pages checked, the ones that render differently).
-    Writes nothing under data/."""
+    """Re-render up to per_series PDF pages of each series (those already rendered in work/<series>/<sheet>/page.png)
+    into a temporary folder; (pages checked, the ones that render differently). Writes nothing under data/."""
     from sfzmaps import pages
 
     by_series: dict[str, list] = {}
     for page in pages.discover(config.RAW_DIR):
         if page.source.suffix.lower() != ".pdf":
             continue
-        pj = config.WORK_DIR / page.series / page.sheet_id / "page.json"
-        try:
-            sha = json.loads(pj.read_text()).get("page_sha256")
-        except (OSError, ValueError):
-            continue
-        if sha:
-            by_series.setdefault(page.series, []).append((page, sha))
+        png = config.WORK_DIR / page.series / page.sheet_id / "page.png"
+        if png.is_file():
+            by_series.setdefault(page.series, []).append((page, _sha256(png)))
     rng = random.Random(seed)
     checked, differ = 0, []
     with tempfile.TemporaryDirectory(prefix="sfzmaps-doctor-") as tmp:

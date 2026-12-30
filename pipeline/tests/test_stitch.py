@@ -94,6 +94,23 @@ def test_vrt_skips_sheets_without_warp(work):
     assert names == ["a"]
 
 
+def test_load_scores_uses_coupled_warp_scores_when_work_score_json_absent(work):
+    """On a fresh clone, render-<S> writes no legacy work/<S>/<sh>/score.json; load_scores
+    must read data/warp/<S>/<sh>/scores.json so draw ordering stays registration-quality based."""
+    p = config.DATA_DIR / "warp" / "1960"
+    for i, (sid, med) in enumerate([("a", 6.5), ("b", 2.1), ("c", 4.0)]):
+        _tif(p / sid / "warped.tif", 6_000_000 + 45 * i, 100)
+        (p / sid / "scores.json").write_text(json.dumps({
+            "sheet": {"n_world_ties": 20, "world_med_ft": med, "world_p90_ft": med * 1.8},
+        }))
+    scores = stitch.load_scores("1960")
+    assert all(scores[s].passed and scores[s].reason is None for s in ("a", "b", "c"))
+    assert scores["b"].holdout_p50_ft == 2.1
+    # Worst first (bottom), best last (top)
+    names = [_sid(s) for s in _sources(stitch.build_vrt("1960"))]
+    assert names == ["a", "c", "b"]
+
+
 def test_vrt_no_sheets_raises(work):
     with pytest.raises(RuntimeError, match="no warped sheets for series 1921; run `sfzmaps build warp-1921`"):
         stitch.build_vrt("1921")
@@ -173,33 +190,35 @@ def test_black_ink_is_not_nodata(work):
         assert ds.read(4).min() == 255 and ds.read(1).max() == 0
 
 
-def _page(sheet_dir, number):
-    (sheet_dir / "page.json").write_text(json.dumps({"kind": "map", "sheet_number": number}))
+def _write_page_kinds(inputs_dir, rows):
+    inputs_dir.mkdir(parents=True, exist_ok=True)
+    lines = ["series,sheet,kind,checked,maps,district,district_checked,way_up,way_up_checked,map_type"]
+    lines.extend(f"{series},{sid},map,,,,,,0,{mt}" for series, sid, mt in rows)
+    (inputs_dir / "page_kinds.csv").write_text("\n".join(lines) + "\n")
 
 
-def test_zoning_layer_leaves_out_height_su_and_sign_sheets(work):
-    # mixed books (1964-1980) bind 1..13 with 1H..13H, SH, SU and SSD sheets; only zoning
-    # sheets belong in a zoning edition's map layers
+def test_zoning_layer_leaves_out_height_su_and_sign_sheets(work, monkeypatch):
+    # mixed books (1964-1980) bind zoning with height, su and ssd sheets; only zoning
+    # sheets belong in a zoning edition's main map layer
+    monkeypatch.setattr(config, "INPUTS_DIR", work / "inputs")
     w, p = config.WORK_DIR / "1972", config.DATA_DIR / "warp" / "1972"
-    nums = {"z1": "1", "z5a": "5A", "unread": None, "h": "10H", "sh": "13SH", "su": "1SUa",
-            "su2": "2SU", "ssd": "SSD"}
-    for i, (sid, num) in enumerate(nums.items()):
+    kinds = {"z1": "zoning", "z5a": "zoning", "unread": "", "h": "height", "sh": "height",
+             "su": "su", "su2": "su", "ssd": "ssd"}
+    _write_page_kinds(work / "inputs", [("1972", sid, mt) for sid, mt in kinds.items()])
+    for i, sid in enumerate(kinds):
         _tif(p / sid / "warped.tif", 6_000_000 + 45 * i, 100)
-        _tif(w / sid / "warped.tif", 6_000_000 + 45 * i, 100)
         _score(w / sid, True, 3.0 + i)
-        _page(w / sid, num)
     names = sorted(_sid(s) for s in _sources(stitch.build_vrt("1972")))
     assert names == ["unread", "z1", "z5a"]
-    from sfzmaps.districts import sampling
-    assert len(sampling.sheet_order("1972")) == len(nums)   # districts still see every sheet
 
 
-def test_height_series_keeps_its_height_sheets(work):
+def test_height_series_keeps_its_height_sheets(work, monkeypatch):
+    monkeypatch.setattr(config, "INPUTS_DIR", work / "inputs")
     w, p = config.WORK_DIR / "1980-1990-height", config.DATA_DIR / "warp" / "1980-1990-height"
-    for i, (sid, num) in enumerate([("a", "1H"), ("b", "2H")]):
+    _write_page_kinds(work / "inputs", [("1980-1990-height", "a", "height"), ("1980-1990-height", "b", "height")])
+    for i, sid in enumerate(("a", "b")):
         _tif(p / sid / "warped.tif", 6_000_000 + 45 * i, 100)
         _score(w / sid, True, 3.0)
-        _page(w / sid, num)
     assert sorted(_sid(s) for s in _sources(stitch.build_vrt("1980-1990-height"))) == ["a", "b"]
 
 

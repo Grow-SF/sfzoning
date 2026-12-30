@@ -2,12 +2,15 @@
 
 1. Validate every active-`map_type` sheet's inputs (page image, frame cut, street crossings,
    `way_up`, `data/placeref/today.npz`, and `inputs/sheet_neighbours.csv`).
-2. Run `sfzmaps.place.join.join_series` (previews off) for citywide rigid placements.
+2. Run `sfzmaps.place.join.join_series` (previews off) for whole-group stitched placements
+   (rigid + global 6-DOF mosaic affine).
 3. Fit coupled per-sheet warps on street crossings (`fit_series` -> `fit_coupled`, CPU, ~1-2 s):
-   - Per-sheet anisotropic un-stretch (`_unstretch_sheet`) when rigid misfit > `0.18 * d_block`.
-   - Joint Huber-IRLS affine across all sheets (`_solve_coupled_affine`, match radius < `0.48 * d_block`).
+   - Bounded anisotropic un-stretch (`_unstretch_sheet`, disabled on sparse sheets `< 40` crossings,
+     bidirectional F1 guarded) when mosaic misfit > `0.18 * d_block`.
+   - Joint Huber-IRLS affine across all sheets (`_solve_coupled_affine`, match radius < `0.48 * d_block`)
+     with stitched-mosaic virtual border ties on abutting/sparse seams (`< 5` crossing ties).
    - One sparse discrete thin-plate spline solve (`_solve_coupled_tps`, exact discrete bending energy
-     with Tukey-weighted world ties and strongly weighted seam ties).
+     with Tukey-weighted world ties and strongly weighted seam + virtual border ties).
 4. Export each sheet's affine base + 50-px `Correction` grid (`sheet_correction`, `write_sheet`)
    and write `data/warp/<series>/<sheet>/` + `data/stitch/<series>/` atomically (`place_series`).
 """
@@ -265,22 +268,70 @@ def _sim_to_affine(sim: Similarity, shape: tuple[int, int]) -> np.ndarray:
     return np.linalg.lstsq(np.c_[corners, np.ones(4)], sim.to_world(corners), rcond=None)[0]
 
 
-# ---------------------------------------------------------------- stages 0-2: unstretch, affine, TPS
+# ---------------------------------------------------------------- stages 0-2: coupled pre-solve, affine, TPS
+
+def _virtual_seam_ties(
+    A_a: np.ndarray, A_b: np.ndarray, shape_a: tuple[int, int], shape_b: tuple[int, int], n_pts: int = 9,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Sample up to `n_pts` virtual border ties `(px_a, px_b)` where sheets A and B meet under `(A_a, A_b)`.
+    Restricted to within 2% of both pages' rectangles so every tie lies strictly inside both padded TPS grids."""
+    empty = np.empty((0, 2), dtype=np.float64)
+
+    def _sample_one(A_src, A_dst, shp_src, shp_dst):
+        hs, ws = shp_src
+        hd, wd = shp_dst
+        if abs(float(A_dst[0, 0] * A_dst[1, 1] - A_dst[0, 1] * A_dst[1, 0])) < 1e-12:
+            return empty, empty
+        inv_dst = np.linalg.inv(A_dst[:2, :])
+        t = np.linspace(0.05, 0.95, 25)
+        borders = np.vstack([
+            np.c_[t * (ws - 1.0), np.zeros_like(t)],
+            np.c_[t * (ws - 1.0), np.full_like(t, float(hs - 1))],
+            np.c_[np.zeros_like(t), t * (hs - 1.0)],
+            np.c_[np.full_like(t, float(ws - 1)), t * (hs - 1.0)],
+        ])
+        w_src = borders @ A_src[:2, :] + A_src[2, :]
+        p_dst = (w_src - A_dst[2, :]) @ inv_dst
+        dx = np.maximum(0.0, np.maximum(-p_dst[:, 0], p_dst[:, 0] - (wd - 1.0))) / max(float(wd), 1.0)
+        dy = np.maximum(0.0, np.maximum(-p_dst[:, 1], p_dst[:, 1] - (hd - 1.0))) / max(float(hd), 1.0)
+        near = (dx <= 0.02) & (dy <= 0.02)
+        if not near.any():
+            return empty, empty
+        return borders[near], p_dst[near]
+
+    pa, pb = _sample_one(A_a, A_b, shape_a, shape_b)
+    if not len(pa):
+        pb, pa = _sample_one(A_b, A_a, shape_b, shape_a)
+    if not len(pa):
+        return empty, empty
+    if len(pa) > n_pts:
+        idx = np.linspace(0, len(pa) - 1, n_pts).round().astype(int)
+        pa, pb = pa[idx], pb[idx]
+    return pa, pb
+
 
 def _unstretch_sheet(
-    px: np.ndarray, sim0: Similarity, shape: tuple[int, int],
-    city_xy: np.ndarray, city_tree: cKDTree, d_block: float,
+    px: np.ndarray,
+    A0: np.ndarray,
+    city_xy: np.ndarray,
+    city_tree: cKDTree,
+    d_block: float,
 ) -> tuple[np.ndarray, bool]:
-    """Detect anisotropic paper/photocopy stretch (±6% X, ±4% Y) + shift around `sim0`."""
-    A_sim = _sim_to_affine(sim0, shape)
-    if len(px) < 20:
-        return A_sim, False
-    w0 = sim0.to_world(px)
+    """Bounded anisotropic unstretch (±6% X, ±4% Y) around `A0` with bidirectional F1 guard.
+    Disabled on sparse sheets (`< 40` crossings) so coastal/park sheets stay strictly locked to their
+    stitched mosaic; dense sheets (`>= 80` crossings) can absorb up to `1.5 * d_block` of mosaic bow
+    and 4-5% photocopy stretch only if both forward chamfer (+25%) and bidirectional F1 improve."""
+    if len(px) < 40:
+        return A0.copy(), False
+    w0 = px @ A0[:2, :] + A0[2, :]
     d0 = city_tree.query(w0)[0]
     if float(np.median(d0)) < 0.18 * d_block:
-        return A_sim, False
+        return A0.copy(), False
 
-    max_shift = 2.5 * d_block
+    # Scale shift budget to crossing density: dense sheets (>= 80 crossings) can absorb up to 1.5 blocks
+    # of cumulative mosaic bow + 4-5% photocopy stretch (guarded by bidirectional F1 below); sparse sheets
+    # (< 40) stay strictly locked to their stitched mosaic.
+    max_shift = (1.5 * d_block) if len(px) >= 80 else (0.75 * d_block)
     bin_ft = d_block / 8.5
     span = w0.max(axis=0) - w0.min(axis=0)
     pad_xy = 0.06 * span + max_shift + d_block
@@ -289,24 +340,22 @@ def _unstretch_sheet(
             & (city_xy[:, 1] >= lo[1]) & (city_xy[:, 1] <= hi[1]))
     cl = city_xy[in_b]
     if len(cl) < 20:
-        return A_sim, False
+        return A0.copy(), False
 
     nx = int(math.ceil((hi[0] - lo[0]) / bin_ft)) + 1
     ny = int(math.ceil((hi[1] - lo[1]) / bin_ft)) + 1
-    rmax = int(math.ceil(max_shift / bin_ft))
+    rmax = max(1, int(math.ceil(max_shift / bin_ft)))
     grid = np.zeros((ny, nx), dtype=np.float32)
     grid[np.clip(((cl[:, 1] - lo[1]) / bin_ft).astype(int), 0, ny - 1),
          np.clip(((cl[:, 0] - lo[0]) / bin_ft).astype(int), 0, nx - 1)] = 1.0
     chamf = gaussian_filter(grid, sigma=1.2)
-    # Zero-pad by rmax so circular FFT shifts in [-rmax, +rmax] never wrap onto the opposite side
     fny, fnx = sfft.next_fast_len(ny + rmax), sfft.next_fast_len(nx + rmax)
     Fc = sfft.rfft2(chamf, (fny, fnx))
 
     sy, sx = np.arange(-rmax, rmax + 1), np.arange(-rmax, rmax + 1)
     yy, xx = np.meshgrid(sy, sx, indexing="ij")
     r2_ft = (xx * bin_ft) ** 2 + (yy * bin_ft) ** 2
-    sigma_prior = 3.6 * d_block
-    prior = np.where(r2_ft <= max_shift ** 2, np.exp(-0.5 * r2_ft / (sigma_prior ** 2)), 0.0)
+    prior = np.where(r2_ft <= max_shift ** 2, np.exp(-0.5 * r2_ft / ((3.0 * d_block) ** 2)), 0.0)
 
     q0 = np.zeros((ny, nx), dtype=np.float32)
     q0[np.clip(((w0[:, 1] - lo[1]) / bin_ft).astype(int), 0, ny - 1),
@@ -318,7 +367,8 @@ def _unstretch_sheet(
     best_val, best_w = base_val, w0
     for ax in (0.94, 0.96, 0.98, 1.00, 1.02, 1.04, 1.06):
         for ay in (0.96, 0.98, 1.00, 1.02, 1.04):
-            ws = sim0.to_world(cen_px + np.c_[dpx[:, 0] * ax, dpx[:, 1] * ay])
+            p_s = cen_px + np.c_[dpx[:, 0] * ax, dpx[:, 1] * ay]
+            ws = p_s @ A0[:2, :] + A0[2, :]
             q = np.zeros((ny, nx), dtype=np.float32)
             q[np.clip(((ws[:, 1] - lo[1]) / bin_ft).astype(int), 0, ny - 1),
               np.clip(((ws[:, 0] - lo[0]) / bin_ft).astype(int), 0, nx - 1)] = 1.0
@@ -330,11 +380,28 @@ def _unstretch_sheet(
                 dt = np.array([sx[ix] * bin_ft, sy[iy] * bin_ft])
                 best_val, best_w = val, ws + dt
 
-    if best_val >= 1.35 * max(base_val, 1e-6):
+    if best_val >= 1.25 * max(base_val, 1e-6):
         A_new = np.linalg.lstsq(np.c_[px, np.ones(len(px))], best_w, rcond=None)[0]
         if abs(float(A_new[0, 0] * A_new[1, 1] - A_new[0, 1] * A_new[1, 0])) > 1e-12:
-            return A_new, True
-    return A_sim, False
+            # Verify bidirectional improvement (reverse coverage of modern crossings inside the sheet's bbox)
+            # so a sparse/coastal sheet can never improve forward chamfer by sliding onto a denser interior grid.
+            r_in = d_block / 3.0
+
+            def _bidir_f1(w_pts: np.ndarray) -> float:
+                df = city_tree.query(w_pts)[0]
+                hf = float((df < r_in).mean())
+                lo_w, hi_w = w_pts.min(axis=0), w_pts.max(axis=0)
+                in_w = ((city_xy[:, 0] >= lo_w[0]) & (city_xy[:, 0] <= hi_w[0])
+                        & (city_xy[:, 1] >= lo_w[1]) & (city_xy[:, 1] <= hi_w[1]))
+                cw = city_xy[in_w]
+                if len(cw) == 0:
+                    return hf
+                hr = float((cKDTree(w_pts).query(cw)[0] < r_in).mean())
+                return (2.0 * hf * hr) / max(hf + hr, 1e-9)
+
+            if _bidir_f1(best_w) >= _bidir_f1(w0):
+                return A_new, True
+    return A0.copy(), False
 
 
 def _solve_coupled_affine(
@@ -347,6 +414,8 @@ def _solve_coupled_affine(
     shapes: dict[str, tuple[int, int]],
     d_block: float,
     seam_weight: float = 3.0,
+    virtual_ties: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] | None = None,
+    virtual_weight: float = 1.5,
 ) -> dict[str, np.ndarray]:
     """Joint Huber-IRLS per-sheet affine `(3, 2)` across all sheets, capped below `0.48 * d_block`."""
     idx_s = {s: i for i, s in enumerate(sheets)}
@@ -360,6 +429,14 @@ def _solve_coupled_affine(
         px_n[s] = (px_by[s] - c0) / sc
         An[s] = np.array([[sc, 0.0, 0.0], [0.0, sc, 0.0], [c0[0], c0[1], 1.0]]) @ A0_by[s]
     An0 = {s: An[s].copy() for s in sheets}
+
+    vt_n: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}
+    if virtual_ties:
+        for (a, b), (pa, pb) in virtual_ties.items():
+            if len(pa) and a in norm and b in norm:
+                ca, sa = norm[a]
+                cb, sb = norm[b]
+                vt_n[(a, b)] = ((pa - ca) / sa, (pb - cb) / sb)
 
     schedule = (
         (0.48 * d_block, 0.50 * d_block, 0.115 * d_block),
@@ -393,18 +470,30 @@ def _solve_coupled_affine(
                 H[k:k + 3, k:k + 3] += Xw.T @ X
                 rhs[k:k + 3] += Xw.T @ city_xy[j_c]
             for (a, b), (ia, ib) in seam_m.items():
-                if len(ia) == 0:
-                    continue
-                wt = seam_weight * _huber(np.hypot(*(cur_w[a][ia] - cur_w[b][ib]).T), delta)
-                Xa = np.c_[px_n[a][ia], np.ones(len(ia))]
-                Xb = np.c_[px_n[b][ib], np.ones(len(ib))]
-                ka, kb = 3 * idx_s[a], 3 * idx_s[b]
-                Xaw, Xbw = Xa * wt[:, None], Xb * wt[:, None]
-                H[ka:ka + 3, ka:ka + 3] += Xaw.T @ Xa
-                H[kb:kb + 3, kb:kb + 3] += Xbw.T @ Xb
-                Sab = Xaw.T @ Xb
-                H[ka:ka + 3, kb:kb + 3] -= Sab
-                H[kb:kb + 3, ka:ka + 3] -= Sab.T
+                if len(ia) > 0:
+                    wt = seam_weight * _huber(np.hypot(*(cur_w[a][ia] - cur_w[b][ib]).T), delta)
+                    Xa = np.c_[px_n[a][ia], np.ones(len(ia))]
+                    Xb = np.c_[px_n[b][ib], np.ones(len(ib))]
+                    ka, kb = 3 * idx_s[a], 3 * idx_s[b]
+                    Xaw, Xbw = Xa * wt[:, None], Xb * wt[:, None]
+                    H[ka:ka + 3, ka:ka + 3] += Xaw.T @ Xa
+                    H[kb:kb + 3, kb:kb + 3] += Xbw.T @ Xb
+                    Sab = Xaw.T @ Xb
+                    H[ka:ka + 3, kb:kb + 3] -= Sab
+                    H[kb:kb + 3, ka:ka + 3] -= Sab.T
+                # Taper virtual border ties linearly as real crossing ties grow from 0 to 5
+                if len(ia) < 5 and (a, b) in vt_n:
+                    va, vb = vt_n[(a, b)]
+                    vw = virtual_weight * ((5 - len(ia)) / 5.0)
+                    Xa = np.c_[va, np.ones(len(va))]
+                    Xb = np.c_[vb, np.ones(len(vb))]
+                    ka, kb = 3 * idx_s[a], 3 * idx_s[b]
+                    Xaw, Xbw = Xa * vw, Xb * vw
+                    H[ka:ka + 3, ka:ka + 3] += Xaw.T @ Xa
+                    H[kb:kb + 3, kb:kb + 3] += Xbw.T @ Xb
+                    Sab = Xaw.T @ Xb
+                    H[ka:ka + 3, kb:kb + 3] -= Sab
+                    H[kb:kb + 3, ka:ka + 3] -= Sab.T
             sol = np.linalg.solve(H, rhs)
             for s in sheets:
                 An[s] = sol[3 * idx_s[s]:3 * idx_s[s] + 3]
@@ -428,6 +517,7 @@ def _solve_coupled_tps(
     d_block: float,
     lam_bend: float = 2.0,
     seam_weight: float = 4.0,
+    virtual_ties: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] | None = None,
 ) -> tuple[dict[str, SheetWarp], dict[str, object]]:
     """Coupled sparse discrete thin-plate spline across all sheets simultaneously."""
     cell_ft = 3.0 * d_block
@@ -446,6 +536,14 @@ def _solve_coupled_tps(
     BtB = (B.T @ B).tocsc()
     Phi_c = {s: grids[s].interp_matrix(px_by[s], offsets[s], total) for s in sheets}
     aff_w = {s: np.c_[px_by[s], np.ones(len(px_by[s]))] @ A_by[s] for s in sheets}
+
+    vt_ops: dict[tuple[str, str], tuple[sparse.csr_matrix, np.ndarray]] = {}
+    if virtual_ties:
+        for (a, b), (pa, pb) in virtual_ties.items():
+            if len(pa) and a in grids and b in grids:
+                D_v = grids[a].interp_matrix(pa, offsets[a], total) - grids[b].interp_matrix(pb, offsets[b], total)
+                rhs_v = (np.c_[pb, np.ones(len(pb))] @ A_by[b]) - (np.c_[pa, np.ones(len(pa))] @ A_by[a])
+                vt_ops[(a, b)] = (D_v, rhs_v)
 
     delta_all = np.zeros((total, 2), dtype=np.float64)
     schedule = (
@@ -480,12 +578,16 @@ def _solve_coupled_tps(
                 rhs += P_sub.T @ (wt[keep, None] * (city_xy[j_c[keep]] - aff_w[s][i_s[keep]]))
 
             for (a, b), (ia, ib) in seam_m.items():
-                if len(ia) == 0:
-                    continue
-                wt = seam_weight * _huber(np.hypot(*(cur_w[a][ia] - cur_w[b][ib]).T), huber_seam)
-                D_ab = Phi_c[a][ia] - Phi_c[b][ib]
-                H = H + (D_ab.T @ sparse.diags(wt) @ D_ab).tocsc()
-                rhs += D_ab.T @ (wt[:, None] * (aff_w[b][ib] - aff_w[a][ia]))
+                if len(ia) > 0:
+                    wt = seam_weight * _huber(np.hypot(*(cur_w[a][ia] - cur_w[b][ib]).T), huber_seam)
+                    D_ab = Phi_c[a][ia] - Phi_c[b][ib]
+                    H = H + (D_ab.T @ sparse.diags(wt) @ D_ab).tocsc()
+                    rhs += D_ab.T @ (wt[:, None] * (aff_w[b][ib] - aff_w[a][ia]))
+                if len(ia) < 5 and (a, b) in vt_ops:
+                    D_v, rhs_v = vt_ops[(a, b)]
+                    vw_tps = 2.0 * ((5 - len(ia)) / 5.0)
+                    H = H + (vw_tps * (D_v.T @ D_v)).tocsc()
+                    rhs += vw_tps * (D_v.T @ rhs_v)
 
             lu = splu(H.tocsc())
             delta_all[:, 0] = lu.solve(rhs[:, 0])
@@ -539,8 +641,9 @@ def fit_coupled(
     shapes: dict[str, tuple[int, int]],
     city_xy: np.ndarray,
     lam_bend: float = 2.0,
+    affine_by: dict[str, np.ndarray] | None = None,
 ) -> CoupledFit:
-    """Fit coupled crossing-TPS warps for all `sheets` starting from rigid similarities `sim_by`."""
+    """Fit coupled crossing-TPS warps for all `sheets` starting from stitched mosaic affines or `sim_by`."""
     if not sheets:
         raise ValueError("fit_coupled requires at least one sheet")
     city_xy = np.asarray(city_xy, dtype=np.float64).reshape(-1, 2)
@@ -549,15 +652,34 @@ def fit_coupled(
     city_tree = cKDTree(city_xy)
     d_block = max(float(np.median(city_tree.query(city_xy, k=2)[0][:, 1])), 1.0)
 
+    A_init = {
+        s: (np.asarray(affine_by[s], dtype=np.float64).copy()
+            if (affine_by is not None and s in affine_by) else _sim_to_affine(sim_by[s], shapes[s]))
+        for s in sheets
+    }
+    # Bounded anisotropic unstretch (disabled on sparse sheets < 40 crossings; bidirectional F1 guard)
     A0_by, unstretched = {}, []
     for s in sheets:
-        A0_by[s], changed = _unstretch_sheet(px_by[s], sim_by[s], shapes[s], city_xy, city_tree, d_block)
+        A0_by[s], changed = _unstretch_sheet(px_by[s], A_init[s], city_xy, city_tree, d_block)
         if changed:
             unstretched.append(s)
 
-    A_by = _solve_coupled_affine(sheets, edges, px_by, A0_by, city_xy, city_tree, shapes, d_block)
+    # Precompute virtual border ties ONLY for edges where neither sheet jumped significantly in unstretch
+    # (keeps abutting/sparse stitched seams locked without dragging unstretched sheets back onto mosaic bow).
+    unstretched_set = set(unstretched)
+    virtual_ties: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}
+    for a, b in edges:
+        if a in A0_by and b in A0_by and a not in unstretched_set and b not in unstretched_set:
+            pa, pb = _virtual_seam_ties(A0_by[a], A0_by[b], shapes[a], shapes[b])
+            if len(pa):
+                virtual_ties[(a, b)] = (pa, pb)
+
+    A_by = _solve_coupled_affine(
+        sheets, edges, px_by, A0_by, city_xy, city_tree, shapes, d_block, virtual_ties=virtual_ties,
+    )
     warps, stats = _solve_coupled_tps(
-        sheets, edges, px_by, A_by, city_xy, city_tree, shapes, d_block, lam_bend=lam_bend,
+        sheets, edges, px_by, A_by, city_xy, city_tree, shapes, d_block,
+        lam_bend=lam_bend, virtual_ties=virtual_ties,
     )
     stats["unstretched"] = unstretched
     return CoupledFit(warps=warps, stats=stats)
@@ -687,6 +809,8 @@ def write_sheet(
     warp: SheetWarp,
     keep: np.ndarray,
     series_stats: dict[str, object],
+    *,
+    write_rasters: bool = True,
 ) -> dict[str, object]:
     """Write one sheet's `data/warp/<series>/<sheet>/` folder in the standard per-sheet format."""
     t0 = time.perf_counter()
@@ -694,9 +818,10 @@ def write_sheet(
     if out_dir.exists() and any(out_dir.iterdir()):
         raise ValueError(f"{series}/{sheet}: {out_dir.name} is not a fresh folder")
     base, corr, pad, shifts = sheet_correction(warp, keep)
-    scan = Sheet(series, sheet)
-    if tuple(scan.page.shape[:2]) != warp.shape:
-        raise ValueError(f"{series}/{sheet}: page shape {scan.page.shape[:2]} != keep shape {warp.shape}")
+    if write_rasters:
+        scan = Sheet(series, sheet)
+        if tuple(scan.page.shape[:2]) != warp.shape:
+            raise ValueError(f"{series}/{sheet}: page shape {scan.page.shape[:2]} != keep shape {warp.shape}")
     raster_warp._require_covers(corr, warp.shape, pad)
     out_dir.mkdir(parents=True, exist_ok=True)
     save_npz(out_dir / "correction.npz", compressed=True, Gc=corr.grid,
@@ -715,7 +840,8 @@ def write_sheet(
         ) if k in series_stats},
     }
     (out_dir / "scores.json").write_text(json.dumps(scores, indent=1, sort_keys=True, allow_nan=False) + "\n")
-    raster_warp.warp_with_correction(scan, corr, out_dir, ~keep, base=base, pad=pad)
+    if write_rasters:
+        raster_warp.warp_with_correction(scan, corr, out_dir, ~keep, base=base, pad=pad)
     (out_dir / "transform.json").write_text(json.dumps(
         {**base.to_json(), "correction": {"file": "correction.npz"}, "placement": KIND},
         allow_nan=False,
@@ -729,22 +855,27 @@ def write_sheet(
     }
 
 
-def fit_series(series: str, placed: dict[str, Similarity] | None = None) -> tuple[CoupledFit, dict[str, np.ndarray]]:
+def fit_series(series: str, placed: dict[str, Similarity] | None = None,
+               streets_root: Path | None = None,
+               affines: dict[str, np.ndarray] | None = None) -> tuple[CoupledFit, dict[str, np.ndarray]]:
     """Load crossings, frame cuts, neighbours, and `today.npz` for `series` and run `fit_coupled`."""
+    sroot = Path(streets_root) if streets_root is not None else config.DATA_DIR / "streets"
     sim_by = placed if placed is not None else join.load_placement(series)
+    if affines is None and placed is None:
+        affines = join.load_placement_affines(series) or None
     sheets = sorted(sim_by, key=join.nat)
     edges_raw = join.neighbour_edges(series, sheets)
     edges = [(a, b) for a, b, _, _ in edges_raw if a in sim_by and b in sim_by]
     px_by, width_by, keeps, shapes = {}, {}, {}, {}
     for s in sheets:
-        cr = place_data.load_crossings(place_data.crossings_path(config.DATA_DIR / "streets", series, s))
+        cr = place_data.load_crossings(place_data.crossings_path(sroot, series, s))
         px_by[s] = np.asarray(cr.xy, dtype=np.float64)
         width_by[s] = np.asarray(cr.width_px, dtype=np.float64)
         kp = place_data.frame_cut(series, s)
         keeps[s] = kp
         shapes[s] = (int(kp.shape[0]), int(kp.shape[1]))
     city = place_data.load_city(config.DATA_DIR / "placeref")
-    fit = fit_coupled(sheets, edges, px_by, sim_by, shapes, np.asarray(city.xy, dtype=np.float64))
+    fit = fit_coupled(sheets, edges, px_by, sim_by, shapes, np.asarray(city.xy, dtype=np.float64), affine_by=affines)
     widths_ft = []
     for s in sheets:
         A = fit.warps[s].affine[:2, :]
@@ -764,14 +895,15 @@ def _streets_stage(series: str) -> str:
     return f"run `sfzmaps build streets-{series}`"
 
 
-def require_inputs(series: str, sheets: list[str]) -> None:
+def require_inputs(series: str, sheets: list[str], streets_root: Path | None = None) -> None:
     """Refuse (ValueError, one line per sheet, naming the stage to run) any missing or stale input."""
+    sroot = Path(streets_root) if streets_root is not None else config.DATA_DIR / "streets"
     bad = []
     for sheet in sheets:
         sid = f"{series}/{sheet}"
         page = config.WORK_DIR / series / sheet / "page.png"
         cut = frame_cut_path(series, sheet)
-        f = place_data.crossings_path(config.DATA_DIR / "streets", series, sheet)
+        f = place_data.crossings_path(sroot, series, sheet)
         if not page.is_file():
             bad.append(f"{sid}: no page image ({page}); {_streets_stage(series)} (its upstreams make the page)")
         elif not cut.is_file():
@@ -793,12 +925,12 @@ def require_reference() -> Path:
     return root
 
 
-def _checked_sheets(series: str) -> list[str]:
+def _checked_sheets(series: str, streets_root: Path | None = None) -> list[str]:
     """The series' active-`map_type` sheets, refused by name before anything is read or written."""
     sheets = series_sheets(series)
     if not sheets:
         raise ValueError(f"{series}: no map sheet in inputs/page_kinds.csv (less its duplicate scans); nothing placed")
-    require_inputs(series, sheets)
+    require_inputs(series, sheets, streets_root=streets_root)
     for sid in (f"{series}/{s}" for s in sheets):
         place_data.way_up(sid)                                    # MissingWayUp names page_kinds.csv `way_up`
     return sheets
@@ -868,6 +1000,8 @@ def write_sheets(
     keeps: dict,
     warp_dir: Path,
     workers: int,
+    *,
+    write_rasters: bool = True,
 ) -> dict[str, dict]:
     """Write every sheet's warped folder under `warp_dir`, collecting and naming every failure."""
     out, failed = {}, {}
@@ -882,10 +1016,12 @@ def write_sheets(
             failed[sid] = str(e) if str(e).startswith(sid) else f"{sid}: {type(e).__name__}: {e}"
             log.error("%s failed", sid, exc_info=e)
 
-    if workers <= 1:
+    if workers <= 1 or not write_rasters:
         for s in sheets:
-            _finish(s, lambda s=s: write_sheet(
-                warp_dir / s, series, s, fit.warps[s], keeps[s], fit.stats,
+            _finish(s, lambda s=s: (
+                write_sheet(warp_dir / s, series, s, fit.warps[s], keeps[s], fit.stats)
+                if write_rasters else
+                write_sheet(warp_dir / s, series, s, fit.warps[s], keeps[s], fit.stats, write_rasters=False)
             ))
     else:
         with _worker_pool(workers) as pool:
@@ -902,7 +1038,8 @@ def write_sheets(
     return {f"{series}/{s}": out[f"{series}/{s}"] for s in sheets}
 
 
-def place_series(series: str, out_root: Path = config.DATA_DIR, workers: int | None = None) -> dict:
+def place_series(series: str, out_root: Path = config.DATA_DIR, workers: int | None = None, *,
+                 streets_root: Path | None = None, write_rasters: bool = True) -> dict:
     """Stage `warp-<series>`: writes `out_root/warp/<series>/` and `out_root/stitch/<series>/`."""
     seconds: dict[str, float] = {}
     t = time.perf_counter()
@@ -913,7 +1050,7 @@ def place_series(series: str, out_root: Path = config.DATA_DIR, workers: int | N
         log.info("%s: %s in %.1f s", series, name, seconds[name])
         t = time.perf_counter()
 
-    sheets = _checked_sheets(series)
+    sheets = _checked_sheets(series, streets_root=streets_root)
     require_reference()
     try:
         edges = join.neighbour_edges(series, sheets)
@@ -931,7 +1068,11 @@ def place_series(series: str, out_root: Path = config.DATA_DIR, workers: int | N
         _remove(rec_new)
         rec_new.mkdir(parents=True)
         try:
-            joined = join.join_series(series, out=rec_new / "join", previews=False)
+            joined = (
+                join.join_series(series, out=rec_new / "join", previews=False)
+                if streets_root is None else
+                join.join_series(series, out=rec_new / "join", previews=False, streets_root=streets_root)
+            )
         except join.Stop as e:
             raise ValueError(f"{e}; nothing placed") from None
         in_table = {s for a, b, _, _ in edges for s in (a, b)}
@@ -948,14 +1089,20 @@ def place_series(series: str, out_root: Path = config.DATA_DIR, workers: int | N
             raise ValueError("\n".join(lines) + "\nnothing placed")
         lap("join")
 
-        fit, keeps = fit_series(series, placed=placed)
+        affines = {s: joined["affines"][s] for s in placed if s in (joined.get("affines") or {})} or None
+        fit_kw: dict = {"placed": placed}
+        if streets_root is not None:
+            fit_kw["streets_root"] = streets_root
+        if affines is not None:
+            fit_kw["affines"] = affines
+        fit, keeps = fit_series(series, **fit_kw)
         _json(rec_new / "warp.json", {"series": series, **fit.stats})
         lap("coupled warp")
 
         placed_sheets = sorted(fit.warps, key=join.nat)
         warp_new.mkdir(parents=True)
         n_workers = workers if workers is not None else min(len(placed_sheets), os.cpu_count() or 1)
-        made = write_sheets(series, placed_sheets, fit, keeps, warp_new, n_workers)
+        made = write_sheets(series, placed_sheets, fit, keeps, warp_new, n_workers, write_rasters=write_rasters)
         _swap_in(warp_new, warp_dir)
         _swap_in(rec_new, rec_dir)
     except BaseException:

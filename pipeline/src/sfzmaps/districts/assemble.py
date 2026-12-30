@@ -1,35 +1,23 @@
-"""Assembly: read a series (reader A / B / DataSF today), overrides, height join, rules join ->
-story category, then the published outputs under out/<series>/districts/:
+"""Assembly: publish per-parcel zoning and height districts under out/<series>/districts/:
 
   parcels.fgb      one row per mapped parcel: blklot, code, height_code, category, confidence,
                    source_sheet, note (why a park lot shows as public; apply_parks) (EPSG:2227)
   districts.fgb    parcels dissolved by code (code, category)
   stats.json       {category: {parcels, area_sqft}, unknown_share, mapped_area_sqft,
                    unmapped_parcels, parks: {count, acres} (park_tally),
-                   provenance: {use, height}} (today: also notes)
+                   provenance: {use, height, codes}} (today: also notes)
   unknown_codes.json   codes read but absent from the research table -> parcel count
 
 and, only for the review page (`sfzmaps review`, review_tiles), <series>-districts.pmtiles:
 vector tiles, layers `parcels` and `districts` (EPSG:3857, z11-16). The site reads the shared
 archive instead (districts/shared.py).
 
-A height series (role "height") instead writes out/<zoning series>/districts/height.parquet,
-joined by blklot into its period's zoning output (republished if that already exists).
+Historic zoning series are published from their zone-reader solve (`sfzmaps zonereader publish --series S`,
+`districts/solved.py`), with period height series joined from their height solve. `today` is published
+from DataSF's current zoning polygons (`districts/today.py`).
 
-Provenance: every read writes {reader, region_read, git, read_at} next to its output
-(work/<series>/districts_raw.json, out/<zoning series>/districts/height.json); publish copies
-both into stats.json.  A --sheet read is partial: it goes to districts_raw.partial.* and
-out/<series>/districts-partial/ and never touches the full-series outputs.
-
-Freshness (sfzmaps.fresh): a full read is skipped when its output's fingerprint still matches
-read_inputs() (the series' sheet files, its hand-made inputs, the parcels and the code the read
-runs), and publishing is skipped when the outputs' fingerprint still matches publish_inputs()
-(the read, heights, overrides, rules and the code that joins them). So a build with nothing
-changed for a series rewrites nothing, and an overrides edit republishes without reading again.
-
-A series of districts.solved.SOLVED (the 2000 map first) is published from its solver's solve, not its read
-(`published_read`), by its own stage after the solve (`sfzmaps solver publish --series S`): reading it leaves its
-published files alone.
+Freshness (sfzmaps.fresh): publishing is skipped when the outputs' fingerprint still matches
+publish_inputs() (the solve files, height solve, overrides, parks, rules, and publishing code).
 """
 from __future__ import annotations
 
@@ -47,9 +35,7 @@ import pandas as pd
 
 from sfzmaps import config, fresh, inputs
 from sfzmaps.districts.categories import CATEGORIES, category_for
-# the reading half lives in districts.read, so publishing code can change without a new read
-from sfzmaps.districts.read import (COLUMNS, MEDIUM, cap_confidence, load_parcels,  # noqa: F401
-                                    merge_use_height, read_raw, sheet_statuses)
+from sfzmaps.districts.read import COLUMNS, MEDIUM, load_parcels, series_year  # noqa: F401
 from sfzmaps.districts.series import SERIES
 from sfzmaps.districts import solved
 
@@ -105,19 +91,10 @@ def git_rev() -> str:
     return sha + ("-dirty" if dirty else "")
 
 
-def provenance(series: str, *, cache_only: bool = False, region_misses: int = 0) -> dict:
-    """How a read was made: reader, whether per-region reads were on (regionread.ENABLED),
-    the code version and when.  A cache-only read also records how many region mosaics were
-    not cached (those regions fell back to inheritance)."""
-    from sfzmaps.districts import regionread
-
-    info = SERIES.get(series)
-    out = {"reader": info.reader if info else "datasf", "region_read": bool(regionread.ENABLED),
-           "git": git_rev(), "read_at": datetime.now().astimezone().isoformat(timespec="seconds")}
-    if cache_only:
-        out["cache_only"] = True
-        out["region_misses"] = int(region_misses)
-    return out
+def provenance(series: str) -> dict:
+    """Provenance record for a published district series."""
+    return {"reader": "datasf" if series == "today" else "zonereader",
+            "git": git_rev(), "read_at": datetime.now().astimezone().isoformat(timespec="seconds")}
 
 
 def _write_json(path: Path, obj) -> None:
@@ -134,11 +111,15 @@ def _read_json(path: Path):
         return None
 
 
+def _today_prov_path() -> Path:
+    return out_dir("today") / "today.json"
+
+
 def read_provenance(series: str, *, partial: bool = False) -> dict:
     """{"use": ..., "height": ...} provenance of the reads behind a series' output (None where
     there is no such read or record)."""
     if series == "today":
-        return {"use": _read_json(_prov_path("today")), "height": None}
+        return {"use": _read_json(_today_prov_path()), "height": None}
     height = _read_json(_height_prov_path(series, partial=True)) if partial else None
     return {"use": _read_json(_prov_path(series, partial=partial)),
             "height": height or _read_json(_height_prov_path(series))}
@@ -152,18 +133,14 @@ def zoning_series_of(series: str) -> str:
 
 # ---------------------------------------------------------------- freshness
 
-# Modules that make the per-sheet files a read fingerprints by content (warps, fits, scores, the
-# stitched tiles): their code reaches a read only through those files, so a change there reruns
-# the read only when it changes the files.
-SHEET_PRODUCERS = frozenset({"sfzmaps.runner", "sfzmaps.warp", "sfzmaps.tiles"})
-# The code publish() runs: the joins, the rules and the categories (not the readers).
+# The code publish() runs: the joins, the rules and the categories.
 PUBLISH_MODULES = ("sfzmaps.districts.assemble", "sfzmaps.districts.categories",
                    "sfzmaps.districts.rules", "sfzmaps.districts.series", "sfzmaps.inputs",
                    "sfzmaps.config", "sfzmaps.fresh", "sfzmaps.parks")
 PUBLISHED = ("parcels.fgb", "districts.fgb", "stats.json", "unknown_codes.json")
 # What else publishing a series from its solve runs (solved.is_solved): its codes come from the series' solve.
-SOLVED_MODULES = ("sfzmaps.districts.solved", "sfzmaps.districts.read", "sfzmaps.solver.codes",
-                  "sfzmaps.solver.paths", "sfzmaps.solver.runs")
+SOLVED_MODULES = ("sfzmaps.districts.solved", "sfzmaps.districts.read", "sfzmaps.zonereader.codes",
+                  "sfzmaps.zonereader.paths", "sfzmaps.zonereader.runs", "sfzmaps.zonereader.pattern.split")
 
 
 def _rules_csv() -> Path:
@@ -172,51 +149,9 @@ def _rules_csv() -> Path:
     return rules.RULES_CSV
 
 
-def _read_by_districts(p: Path) -> bool:
-    """A sheet file the reads may use: not another step's fingerprint, nor the paper layer."""
-    n = p.name
-    return not (n.endswith(".inputs.json") or n.startswith("warped_paper") or ".tmp" in n)
-
-
-def read_inputs(series: str) -> list[Path]:
-    """Everything a full read of a series is made from: its sheets' files (work/<series>/<sheet>/),
-    its hand-made inputs except the overrides (applied when publishing), the label scale, the
-    parcels, the legend boxes and the code the read runs (districts.read and what it imports);
-    for the legend-pattern reader (A), also the research table, whose codes it matches; for a series
-    whose sheets join their twin scan's lines (labels.TWIN_SERIES), the twin's pages, label reads and
-    label_fixes.csv too."""
-    from sfzmaps.districts import pattern
-
-    root = config.WORK_DIR / series
-    sheets = sorted(p for p in root.rglob("*") if p.parent != root and p.is_file()
-                    and _read_by_districts(p)) if root.is_dir() else []
-    hand = inputs.series_dir(series)
-    made = sorted(p for p in hand.rglob("*") if p.is_file() and p != inputs.overrides_path(series)) \
-        if hand.is_dir() else []
-    info = SERIES.get(series)
-    from sfzmaps.districts import labels
-    if series in labels.TWIN_SERIES and labels.TWIN_FUSE:     # each sheet joins its twin's lines
-        twin = labels.TWIN_SERIES[1 - labels.TWIN_SERIES.index(series)]
-        sheets += sorted(p for n in ("page.png", "district_labels.json")
-                         for p in (config.WORK_DIR / twin).glob(f"*/{n}"))
-        # the twin's labels register its lines onto this sheet, read with the twin's label_fixes.csv applied
-        made.append(inputs.label_fixes_path(twin))
-    files = [*sheets, *made, inputs.label_scale_path(), config.REF_DIR / "parcels.parquet",
-             *([_rules_csv()] if info is None or info.reader == "A" else []), pattern.LEGENDS_JSON,
-             *fresh.code_files(["sfzmaps.districts.read"], cut=SHEET_PRODUCERS | _OTHER_READER[
-                 "A" if info is None else info.reader])]
-    return [p for p in files if p.exists()]
-
-
-# read.py runs one reader per series; the other reader's code (and what only it imports) doesn't
-# reach the read, so a change there must not re-read the series (a reader B change used to re-read
-# 1921-1948 too, ~10 minutes of every build).
-_OTHER_READER = {"A": frozenset({"sfzmaps.districts.labels"}),
-                 "B": frozenset({"sfzmaps.districts.pattern"})}
-
-
 def publish_inputs(series: str) -> list[Path]:
-    """Everything publish() makes a series' outputs from (today: the DataSF zoning it reads)."""
+    """Everything publish() makes a series' outputs from (today: the DataSF zoning it reads;
+    historic zoning maps: the zone reader's solve, optional height solve, overrides, parks, and rules)."""
     from sfzmaps.districts import today
 
     if series == "today":
@@ -227,21 +162,13 @@ def publish_inputs(series: str) -> list[Path]:
         hs = height_series_of(series)
         if hs:
             files.append(inputs.overrides_path(hs))
+            files += solved.inputs(hs)
         if solved.is_solved(series):     # its codes: the solve's, and the code that maps and spells them
             files += [*solved.inputs(series), *(fresh.module_file(m) for m in SOLVED_MODULES)]
     files += [config.REF_DIR / "parcels.parquet", _rules_csv(),
               inputs.parks_path(), inputs.park_maps_path(),     # apply_parks, park_tally
               *(fresh.module_file(m) for m in PUBLISH_MODULES)]
     return [p for p in files if p is not None and p.exists()]
-
-
-def _read_current(series: str, out: Path, prov_path: Path) -> bool:
-    """A full read's output still matches what it was read from. A cache-only read that fell back
-    on uncached regions never counts: a later paid read may have filled them."""
-    prov = _read_json(prov_path)
-    if not prov or (prov.get("cache_only") and int(prov.get("region_misses") or 0) > 0):
-        return False
-    return fresh.is_fresh(out, read_inputs(series))
 
 
 def publish_current(series: str) -> bool:
@@ -592,12 +519,14 @@ def publish(series: str, df: pd.DataFrame, year: int, *, partial: bool = False) 
     from sfzmaps.districts import lots
     remap = lots.era_lot_of(yr) if yr is not None else None
     df = apply_overrides(mask_unzoned(df, year, blocks=blocks), series, blocks=blocks, remap=remap)
+    hs = height_series_of(series)
     hp = out_dir(series) / "height.parquet"
     if partial and (out_dir(series, partial=True) / "height.parquet").exists():
         hp = out_dir(series, partial=True) / "height.parquet"
-    if hp.exists():
+    if hs and solved.solve_of(hs).run_file().is_file():
+        df = join_height(df, solved.solved_height_frame(parcels, hs))
+    elif hp.exists():
         df = join_height(df, pd.read_parquet(hp))
-    hs = height_series_of(series)
     if hs:
         df = apply_overrides(df, hs, column="height_code", blocks=blocks, remap=remap)
     df = add_override_notes(apply_parks(categorise(df, year), parcels, year, remap=remap))
@@ -609,7 +538,8 @@ def publish(series: str, df: pd.DataFrame, year: int, *, partial: bool = False) 
     d = out_dir(series, partial=partial)
     d.mkdir(parents=True, exist_ok=True)
     g.to_file(d / "parcels.fgb", driver="FlatGeobuf")
-    districts = dissolve(g)
+    dissolve_src = solved.split_multi_zone(g, series, year) if solved.is_solved(series) and not partial else g
+    districts = dissolve(dissolve_src)
     districts.to_file(d / "districts.fgb", driver="FlatGeobuf")
     tiles = review_tiles_path(series, partial=partial)    # made again on demand (review_tiles)
     for p in (tiles, fresh.sidecar(tiles)):
@@ -664,7 +594,7 @@ def _publish_full(series: str, *, force: bool = False, today_provenance: bool = 
         return d
     if series == "today":
         if today_provenance:
-            _write_json(_prov_path("today"), provenance("today"))
+            _write_json(_today_prov_path(), provenance("today"))
         publish("today", read_today(), date.today().year)
     else:
         publish(series, published_read(series), SERIES[series].year)
@@ -673,178 +603,81 @@ def _publish_full(series: str, *, force: bool = False, today_provenance: bool = 
 
 
 def published_read(series: str) -> pd.DataFrame:
-    """What a series is published from: its saved read; for a series published from its solve (solved.is_solved),
-    the read's lots with the solve's codes (solved.solved_read)."""
-    from sfzmaps.districts.read import series_year
-
-    raw = pd.read_parquet(_raw_path(series))
+    """What a series is published from: the era's parcels with the zone reader's solved codes (`solved.solved_read`),
+    requiring zero legacy `districts_raw.parquet` (if a legacy raw parquet exists, its `source_sheet` is preserved)."""
+    parcels = load_parcels(series_year(series))
+    raw_p = _raw_path(series)
+    if raw_p.exists():
+        raw = pd.read_parquet(raw_p)
+    else:
+        blklots = parcels["blklot"].astype(str).drop_duplicates().reset_index(drop=True)
+        raw = pd.DataFrame({
+            "blklot": blklots,
+            "code": pd.Series([None] * len(blklots), dtype=object),
+            "height_code": pd.Series([None] * len(blklots), dtype=object),
+            "confidence": 0.0,
+            "source_sheet": pd.Series(["zonereader"] * len(blklots), dtype=object),
+        })
     if not solved.is_solved(series):
         return raw
-    return solved.solved_read(raw, load_parcels(series_year(series)), SERIES[series].year, series)
+    return solved.solved_read(raw, parcels, SERIES[series].year, series)
 
 
-def run_series(series: str, *, sheets: list[str] | None = None, client=None,
-               cache_only: bool = False, force: bool = False) -> Path:
-    """Read, assign, join and publish one series (or `today`); returns its districts dir.
-    sheets: a partial read (districts_raw.partial.*, out/<series>/districts-partial/), which
-    leaves the full-series outputs alone.  cache_only: vision answers from the disk cache only
-    (region reads skip uncached mosaics; any other miss raises llm.LLMCacheMiss).  A full read
-    whose inputs haven't changed is not read again, nor republished when its outputs are current
-    (read_inputs, publish_inputs); force: read and publish anyway."""
-    from sfzmaps import llm
-    from sfzmaps.districts import regionread
-
+def run_series(series: str, *, force: bool = False) -> Path:
+    """Publish `today` from DataSF or a historic zoning series from its zone-reader solve."""
     if series == "today":
         return _publish_full("today", force=force, today_provenance=True)
     info = SERIES[series]
     if info.role == "skip":
         raise ValueError(f"{series}: special-use series are out of scope")
-    partial = bool(sheets)
     if info.role == "height":
         zs = zoning_series_of(series)
-        out, prov_path = out_dir(zs, partial=partial) / "height.parquet", _height_prov_path(zs, partial=partial)
-    else:
-        out, prov_path = _raw_path(series, partial=partial), _prov_path(series, partial=partial)
-    if not partial and not force and _read_current(series, out, prov_path):
-        log.info("%s: read is current; not read again", series)
-    else:
-        _read_and_save(series, out, prov_path, sheets=sheets, client=client, cache_only=cache_only)
-        if not partial:
-            fresh.record(out, read_inputs(series))
-    if info.role == "height":
-        if partial:
-            return out.parent
-        if _raw_path(zs).exists() and zs not in solved.SOLVED:
-            _publish_full(zs, force=force)
-        return out.parent
-    if partial:
-        return publish(series, pd.read_parquet(out), info.year, partial=True)
-    if series in solved.SOLVED:
-        # published from its solver's solve by its own stage, after the solve (`sfzmaps solver publish --series S`,
-        # or `districts --republish`): the read's stage makes the sheets the solve reads
-        log.info("%s: read; published from the solve by `sfzmaps solver publish`", series)
-        return out_dir(series)
+        return _publish_full(zs, force=force)
     return _publish_full(series, force=force)
 
 
-def _read_and_save(series: str, out: Path, prov_path: Path, *, sheets, client, cache_only: bool) -> None:
-    """Read a series and save the read (`out`, its answers sidecar and its provenance)."""
-    from sfzmaps import answers, llm
-    from sfzmaps.districts import regionread
-
-    skipped0 = regionread.Stats.skipped
-    # everything the read was made from: pattern / region reads, plus the answers of the legend
-    # and district-label artifacts it consumed (answers.consume), fresh or not
-    with llm.cache_only(cache_only or llm.CACHE_ONLY), llm.recording() as keys:
-        raw = read_raw(series, sheets=sheets, client=client)
-    prov = provenance(series, cache_only=cache_only or llm.CACHE_ONLY,
-                      region_misses=regionread.Stats.skipped - skipped0)
-    if sheets:
-        prov["sheets"] = list(sheets)
-    if SERIES[series].role == "height":
-        raw = raw[["blklot", "height_code", "confidence", "source_sheet"]]
-    out.parent.mkdir(parents=True, exist_ok=True)
-    answers.write(out, keys)                               # sidecar first
-    raw.to_parquet(out)
-    _write_json(prov_path, prov)
-
-
 def republish(series: str, *, force: bool = False) -> Path:
-    """Re-apply overrides / height / rules to the last read without reading again (no vision
-    calls), unless the outputs are current.  A height series republishes its period's zoning
-    series."""
-    if series != "today" and SERIES[series].role == "height":
+    """Re-apply overrides / height / rules and publish `out/<series>/districts/`."""
+    if series == "today":
+        return _publish_full("today", force=force, today_provenance=True)
+    if SERIES[series].role == "height":
         series = zoning_series_of(series)
     return _publish_full(series, force=force)
 
 
-# ---------------------------------------------------------------- backfill
-
-def _git_at(ts: float) -> str:
-    """Short sha of the last commit made before a timestamp ("unknown" outside git)."""
-    when = datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds")
-    try:
-        sha = subprocess.run(["git", "log", "-1", f"--before={when}", "--format=%h"],
-                             cwd=config.PIPELINE_DIR, capture_output=True, text=True,
-                             check=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return "unknown"
-    return sha or "unknown"
-
-
-def backfill_provenance(region_read: dict[str, bool], notes: dict[str, str] | None = None) -> list[Path]:
-    """Write provenance for reads made before it was recorded, from the read files' mtimes:
-    read_at = mtime, git = last commit before it (work-tree state unknown), region_read from
-    `region_read` (series -> bool; height series name their height read).  Existing
-    provenance files are never overwritten.  Returns the files written."""
-    notes = notes or {}
-    written = []
-    for s, info in [*SERIES.items(), ("today", None)]:
-        if info is not None and info.role == "skip":
-            continue
-        if info is not None and info.role == "height":
-            zs = zoning_series_of(s)
-            src, dst = out_dir(zs) / "height.parquet", _height_prov_path(zs)
-        elif s == "today":
-            src, dst = out_dir("today") / "stats.json", _prov_path("today")
-        else:
-            src, dst = _raw_path(s), _prov_path(s)
-        if dst.exists() or not src.exists():
-            continue
-        ts = src.stat().st_mtime
-        prov = {"reader": info.reader if info else "datasf",
-                "region_read": bool(region_read.get(s, False)), "git": _git_at(ts),
-                "read_at": datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds"),
-                "backfilled": True}
-        if s in notes:
-            prov["note"] = notes[s]
-        _write_json(dst, prov)
-        written.append(dst)
-    return written
-
-
 # ---------------------------------------------------------------- status
 
-def needs_rerun(prov: dict | None, reader: str) -> bool:
-    """A reader-B read made without per-region reads (or cache-only with uncached regions),
-    or no recorded read at all, is not the current method's answer."""
-    if prov is None:
-        return True
-    if reader != "B":
-        return False
-    return not prov.get("region_read") or int(prov.get("region_misses", 0) or 0) > 0
-
-
 def status_rows() -> list[dict]:
-    """One row per published (non-height, non-skip) series and today: use and height
-    provenance and whether either read needs rerunning with the current method."""
+    """One row per published (non-height, non-skip) series and today: publish status and provenance."""
     rows = []
     for s, info in [*[(s, i) for s, i in SERIES.items() if i.role == "use"], ("today", None)]:
-        prov = read_provenance(s)
+        st = _read_json(out_dir(s) / "stats.json")
         hs = height_series_of(s) if info else None
-        use_rr = needs_rerun(prov["use"], info.reader if info else "datasf")
-        h_rr = needs_rerun(prov["height"], "B") if hs else False
-        rows.append({"series": s, "use": prov["use"], "height": prov["height"] if hs else None,
-                     "has_height": bool(hs), "needs_rerun": use_rr or h_rr,
-                     "rerun": [k for k, v in (("use", use_rr), ("height", h_rr)) if v]})
+        has_height = bool(hs)
+        height_ok = bool(hs and solved.solve_of(hs).run_file().is_file())
+        published = st is not None
+        codes_prov = (st or {}).get("provenance", {}).get("codes") if s != "today" else (st or {}).get("provenance", {}).get("use")
+        rows.append({"series": s, "published": published, "codes": codes_prov,
+                     "has_height": has_height, "height_solved": height_ok,
+                     "current": publish_current(s) if published else False})
     return rows
 
 
-def _fmt_prov(p: dict | None) -> str:
-    if p is None:
-        return "none"
-    reader = p.get("reader", "?")
-    rr = {"A": "pattern", "datasf": "datasf"}.get(reader) or \
-        ("region-read" if p.get("region_read") else "inherit")
-    extra = " cache-only" if p.get("cache_only") else ""
-    extra += " backfilled" if p.get("backfilled") else ""
-    return f"{rr} {p.get('git', '?')} {str(p.get('read_at', '?'))[:16]}{extra}"
+def _fmt_prov(r: dict) -> str:
+    if not r.get("published"):
+        return "not published"
+    c = r.get("codes") or {}
+    if r["series"] == "today":
+        return f"datasf {c.get('git', '?')} {str(c.get('read_at', '?'))[:16]}"
+    sha = str(c.get("run_sha256", ""))[:8]
+    conf = c.get("confidence", c.get("mean_confidence"))
+    return f"zonereader {sha or '?'} (conf {conf})" if conf is not None else f"zonereader {sha or '?'}"
 
 
 def format_status(rows: list[dict]) -> str:
-    table = [("series", "use", "height", "needs_rerun")]
+    table = [("series", "source", "height", "current")]
     for r in rows:
-        table.append((r["series"], _fmt_prov(r["use"]), _fmt_prov(r["height"]) if r["has_height"] else "-",
-                      ("yes (" + ", ".join(r["rerun"]) + ")") if r["needs_rerun"] else "no"))
+        h = "-" if not r.get("has_height") else ("solved" if r.get("height_solved") else "missing")
+        table.append((r["series"], _fmt_prov(r), h, "yes" if r.get("current") else "no"))
     w = [max(len(t[i]) for t in table) for i in range(4)]
     return "\n".join("  ".join(c.ljust(w[i]) for i, c in enumerate(t)).rstrip() for t in table)

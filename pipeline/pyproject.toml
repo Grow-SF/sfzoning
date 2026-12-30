@@ -12,7 +12,6 @@ dependencies = [
     "geopandas>=1.2.0",
     "httpx>=0.28.1",
     "numpy>=2.5.4",
-    "openai>=3.41.0",
     "pillow>=10",
     "opencv-python-headless>=5.0.0.93",
     "pyarrow>=26.0.0",

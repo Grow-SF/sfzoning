@@ -268,3 +268,72 @@ def test_join_prior_guards_blame_weaker_anchor_and_protect_windowed_sheets():
         {("a", "b"): 1.0, ("b", "c"): 0.0}, picked_win, {k: 1.0 for k in picked_win}, rs, blur_sigma=1.5,
     )
     assert moved_win == [] and all(np.allclose(w_win[s][2], world_bad[s][2]) for s in world_bad)
+
+    # Partially windowed ('a'-'b' and 'b'-'c' windowed with 'c' conflicted on unwindowed 'a'-'c'):
+    # `_consensus_2d` rescues 'c' when its windowed edge is an outlier, and refuses to move 'c' if it would break an inlier windowed edge.
+    sc_ac = np.full((35, 35), 0.1, np.float32)
+    sc_ac[17, 32] = 50.0  # shift (+15, 0) for c on a
+    res_part = {
+        ("a", "b"): dict(picked_win[("a", "b")]),
+        ("b", "c"): dict(picked_win[("b", "c")]),  # windowed peak at (+10, 0) -> c at (20, 0)
+        ("a", "c"): {
+            "ratio": 1.0, "turn": 0.0, "cb": np.zeros(2), "allowed_n": 35 * 35,
+            "sim": (1.0, 0.0, np.array([15.0, 0.0])),
+            "peaks": [{"sim": (1.0, 0.0, np.array([15.0, 0.0])), "score": 50.0, "agree": 0.9, "centre": np.zeros(2)}],
+            "map": {"score": sc_ac, "hp": np.ones((35, 35), bool), "off": np.array([17, 17]), "o": np.zeros(2)},
+        },
+    }
+    w_part_ok = {"a": (1.0, 0.0, np.zeros(2)), "b": (1.0, 0.0, np.array([10.0, 0.0])), "c": (1.0, 0.0, np.array([20.0, 0.0]))}
+    # Windowed ('b','c') is an inlier (w=1.0); unwindowed ('a','c') disagrees -> must NOT break inlier windowed edge
+    w_hold, moved_hold = solve._consensus_2d(
+        ["a", "b", "c"], list(res_part), dict(w_part_ok),
+        {("a", "b"): 1.0, ("b", "c"): 1.0, ("a", "c"): 0.0}, res_part, {k: 1.0 for k in res_part}, rs, blur_sigma=1.5,
+    )
+    assert moved_hold == [] and np.allclose(w_hold["c"][2], [20.0, 0.0])
+
+
+def test_sparse_abutting_sheet_stays_locked_and_affine_by_passthrough():
+    """A sparse abutting sheet (`< 40` crossings) stays locked via virtual seam ties and never slides onto a dense grid."""
+    city = _synth_city_grid(18, 18, d_block=220.0)
+    shape = (1000, 1000)
+    # Sheet A (north, dense) sits on rows y = 2_101_980..2_103_960; Sheet B (south, abutting, sparse) sits on
+    # y = 2_100_000..2_101_980 with only 15 crossings along its top edge.
+    A_true = np.array([[2.0, 0.0], [0.0, -2.0], [6_000_200.0, 2_103_960.0]])
+    B_true = np.array([[2.0, 0.0], [0.0, -2.0], [6_000_200.0, 2_101_960.0]])
+
+    def _px_in(A_mat, limit=None):
+        p = (city - A_mat[2, :]) @ np.linalg.inv(A_mat[:2, :])
+        m = (p[:, 0] >= 20) & (p[:, 0] <= 980) & (p[:, 1] >= 20) & (p[:, 1] <= 980)
+        pts = p[m]
+        if limit is not None and len(pts) > limit:
+            pts = pts[np.argsort(pts[:, 1])[:limit]]
+        return pts
+
+    px_A = _px_in(A_true)
+    px_B = _px_in(B_true, limit=15)
+    assert len(px_A) >= 60 and len(px_B) == 15
+
+    # Give both sheets a small common shift error (30 ft) via `affine_by`
+    A_init = A_true.copy()
+    B_init = B_true.copy()
+    A_init[2, :] += np.array([30.0, -20.0])
+    B_init[2, :] += np.array([30.0, -20.0])
+    dummy_sim = Similarity(2.0, 0.0, np.zeros(2))
+
+    fit = cw.fit_coupled(
+        sheets=["A", "B"],
+        edges=[("A", "B")],
+        px_by={"A": px_A, "B": px_B},
+        sim_by={"A": dummy_sim, "B": dummy_sim},
+        shapes={"A": shape, "B": shape},
+        city_xy=city,
+        affine_by={"A": A_init, "B": B_init},
+    )
+    assert "B" not in fit.stats["unstretched"]
+    # Shared border y_A = 999 vs y_B = 0 must stay continuous (< 15 ft) and B's far bottom edge stays accurate
+    seam_a = fit.warps["A"].to_world(np.c_[np.linspace(100, 900, 9), np.full(9, 999.0)])
+    seam_b = fit.warps["B"].to_world(np.c_[np.linspace(100, 900, 9), np.zeros(9)])
+    assert float(np.median(np.hypot(*(seam_a - seam_b).T))) < 15.0
+    probe_b = np.array([[500.0, 100.0], [500.0, 500.0], [500.0, 900.0]])
+    err_b = np.hypot(*(fit.warps["B"].to_world(probe_b) - (probe_b @ B_true[:2, :] + B_true[2, :])).T)
+    assert float(np.median(err_b)) < 25.0

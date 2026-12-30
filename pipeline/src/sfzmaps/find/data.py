@@ -45,6 +45,24 @@ from sfzmaps.find.pages import SheetId
 NONE = 255                  # no label
 log = logging.getLogger(__name__)
 
+# Lot-labelled training sheets for the production street-and-block finder (`all-pieces`).
+TRAIN_SHEETS: tuple[tuple[str, str], ...] = (
+    ("2000-digital-zoning", "2000-digital-zoning-p01"),
+    ("2000-digital-zoning", "2000-digital-zoning-p05"),
+    ("2000-digital-zoning", "2000-digital-zoning-p07"),
+    ("2000-digital-zoning", "2000-digital-zoning-p11"),
+    ("2000-digital-height", "2000-digital-height-p07"),
+    ("2000-digital-su", "2000-digital-su-p10"),
+    ("1980-1990-zoning", "1980-1990-zoning-p07"),
+)
+
+# Series needing Pass-1 boot placement (all 14 series with train/choose/test hand crops + 2000-digital-su).
+BOOT_SERIES: tuple[str, ...] = (
+    "1921", "1929", "1935", "1948", "1960", "1964", "1968", "1972", "1975", "1980",
+    "1980-1990-zoning", "1990-1996-zoning",
+    "2000-digital-height", "2000-digital-su", "2000-digital-zoning",
+)
+
 
 @dataclass(frozen=True)
 class Labelled:
@@ -113,11 +131,12 @@ def crop_name(crop: handlabels.Crop) -> str:
     return f"{crop.set}/{crop.series}/{crop.path.stem}"
 
 
-def crop_labelled(crop: handlabels.Crop) -> Labelled:
+def crop_labelled(crop: handlabels.Crop, *, require_placement: bool = True, which: str = "warp") -> Labelled:
     """A hand crop's labels as a `Labelled` (see the module): the crop grown by `model.REACH` px where the page
     allows (`grown`).  For a `train` crop, the px on reserved ground are left without a label, and one line is logged
     naming the crop and the share of its px left out; a `choose` or `test` crop is the reserved ground and is never
-    masked."""
+    masked.  When `require_placement=False` (Pass-1 boot before any placement exists), skips `ft_per_px` lookup
+    and masks held-out crops on the same sheet in page pixels."""
     sid = (crop.series, crop.sheet)
     page = pages.load_scan(sid)
     lab = handlabels.make_labels(handlabels.crop_scan(page, crop), crop)
@@ -129,7 +148,9 @@ def crop_labelled(crop: handlabels.Crop) -> Labelled:
     edge[inner] = lab.edge
     left_out = 0.0
     if crop.set not in handlabels.HELD_OUT:
-        held = handlabels.reserved(sid, page.shape, model.REACH)[gy0:gy1, gx0:gx1]
+        held = handlabels.reserved(
+            sid, page.shape, model.REACH, which=which, allow_unplaced=not require_placement,
+        )[gy0:gy1, gx0:gx1]
         left_out = float(held[inner].mean())
         for a in (street, edge):
             a[held] = NONE
@@ -137,7 +158,7 @@ def crop_labelled(crop: handlabels.Crop) -> Labelled:
             log.info("%s: %.3f of its px lie on reserved ground and are left without a label", crop_name(crop),
                      left_out)
     street_w = (street != NONE).astype(np.float32)
-    scale = lotlabels.ft_per_px(lotlabels.placement(sid), crop.box)
+    scale = lotlabels.ft_per_px(lotlabels.placement(sid, which), crop.box) if require_placement else math.nan
     return Labelled(crop_name(crop), pages.source(crop.series).era, np.ascontiguousarray(page[gy0:gy1, gx0:gx1]),
                     street, street_w, edge, None, left_out, crop.set, ft_per_px=scale)
 
@@ -157,7 +178,7 @@ def print_sizes(which: str = "warp") -> tuple[dict[str, list[float]], list[str],
                 tr = lotlabels.placement(sid, which)
             except FileNotFoundError:
                 continue
-            check = lotlabels.placement_check(sid)
+            check = lotlabels.placement_check(sid, which)
             if check is not None and check.get("passed") is False:
                 failed[f"{sid[0]}/{sid[1]}"] = check.get("reason")
                 continue

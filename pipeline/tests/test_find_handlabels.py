@@ -347,7 +347,7 @@ class _Blind:
 def test_reserved_ground_the_placement_cannot_place_in_part_is_warned(tmp_path, caplog):
     import logging
 
-    from sfzmaps.solver import grid
+    from sfzmaps.zonereader import grid
     _write(tmp_path, "test", "A", (200, 300, 80, 40))
     a, b = Flat(4.0), Flat(4.0, dx=100)                # A's px (x, y) is B's (x + 100, y)
     blind = _Blind(b, grid.X0 + 4.0 * 240)             # B cannot place A's px east of x = 240 (B's 340)
@@ -579,7 +579,7 @@ def test_the_crops_command_prints_a_choosing_crop_on_test_ground(tmp_path, monke
 def test_a_choosing_crop_the_other_placement_cannot_place_in_part_is_warned(tmp_path, caplog):
     import logging
 
-    from sfzmaps.solver import grid
+    from sfzmaps.zonereader import grid
     a = handlabels.read_crop(_write(tmp_path, "choose", "A", (200, 300, 80, 40)), "choose")
     b = handlabels.read_crop(_write(tmp_path, "test", "B", (300, 300, 50, 40)), "test")
     blind = _Blind(Flat(4.0, dx=100), grid.X0 + 4.0 * 240)    # B cannot place A's px east of x = 240

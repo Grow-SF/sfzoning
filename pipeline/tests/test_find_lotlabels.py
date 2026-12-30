@@ -8,7 +8,7 @@ import pytest
 
 from find_fixtures import EAST, ROWS, SHAPE, STREET, WEST, Flat, lines_world, lots_world
 from sfzmaps.find import lotlabels, pages
-from sfzmaps.solver import grid
+from sfzmaps.zonereader import grid
 
 CHECKED_IN = Path(__file__).parents[1] / "inputs" / "find" / "label_sources.csv"
 FT_PER_PX = 2.0                                     # two page px to a grid px each way

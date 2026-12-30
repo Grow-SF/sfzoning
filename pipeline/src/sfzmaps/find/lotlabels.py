@@ -37,12 +37,12 @@ from sfzmaps.find import pagegrid, pages
 from sfzmaps.find.pages import SheetId
 from sfzmaps.find.streetlabels import STREET, UNKNOWN, Lines, lines_from, street_grid
 from sfzmaps.frame import data as frame_data
-from sfzmaps.solver.lots import lot_rasters
-from sfzmaps.solver.table import load_table
-from sfzmaps.solver.textread.store import save_npz
+from sfzmaps.zonereader.lots import lot_rasters
+from sfzmaps.zonereader.table import load_table
+from sfzmaps.find.store import save_npz
 from sfzmaps.transform import SheetTransform
 
-PLACEMENTS = {"warp": config.DATA_DIR / "warp", "work": config.WORK_DIR}
+PLACEMENTS = {"warp": config.DATA_DIR / "warp", "work": config.WORK_DIR, "boot": config.DATA_DIR / "find" / "boot" / "warp"}
 UNLABELLED = config.INPUTS_DIR / "find" / "unlabelled_lots.csv"
 GRID = "grid.npz"
 
@@ -180,10 +180,11 @@ def ft_per_px(tr, box: tuple[int, int, int, int]) -> float:
     return float(np.mean(feet / np.array([w, h, w, h], float)))
 
 
-def placement_check(sid: SheetId) -> dict | None:
+def placement_check(sid: SheetId, which: str = "warp") -> dict | None:
     """The warp's own verdict on the sheet's placement, as it records it (`placement_check` in
-    data/warp/<series>/<sheet>/scores.json: `passed`, `reason`); None when it recorded none."""
-    f = PLACEMENTS["warp"] / sid[0] / sid[1] / "scores.json"
+    scores.json: `passed`, `reason`); None when it recorded none."""
+    root = PLACEMENTS["boot"] if which == "boot" else PLACEMENTS["warp"]
+    f = root / sid[0] / sid[1] / "scores.json"
     if not f.is_file():
         return None
     return json.loads(f.read_text()).get("placement_check")

@@ -113,23 +113,32 @@ def module_file(module: str) -> Path | None:
     return p.with_suffix(".py") if p.with_suffix(".py").is_file() else None
 
 
+_import_memo: dict[tuple, tuple[str, ...]] = {}
+
+
 def _imports(module: str, path: Path) -> set[str]:
     """sfzmaps modules a module imports anywhere in its source (function-level imports too)."""
     import ast
 
-    pkg = module if path.name == "__init__.py" else module.rpartition(".")[0]
-    found: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text())):
-        if isinstance(node, ast.Import):
-            found.update(a.name for a in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            base = node.module or ""
-            if node.level:
-                up = pkg.split(".")[: len(pkg.split(".")) - node.level + 1]
-                base = ".".join(up + ([node.module] if node.module else []))
-            found.add(base)
-            found.update(f"{base}.{a.name}" for a in node.names)
-    return {m for m in found if module_file(m) is not None}
+    st = path.stat()
+    key = (module, str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    raw = _import_memo.get(key)
+    if raw is None:
+        pkg = module if path.name == "__init__.py" else module.rpartition(".")[0]
+        found: set[str] = set()
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Import):
+                found.update(a.name for a in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                if node.level:
+                    up = pkg.split(".")[: len(pkg.split(".")) - node.level + 1]
+                    base = ".".join(up + ([node.module] if node.module else []))
+                found.add(base)
+                found.update(f"{base}.{a.name}" for a in node.names)
+        raw = tuple(found)
+        _import_memo[key] = raw
+    return {m for m in raw if module_file(m) is not None}
 
 
 def code_files(modules: list[str], *, cut: frozenset[str] = frozenset()) -> list[Path]:

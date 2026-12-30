@@ -40,16 +40,50 @@ def _sheet_folder(series: str, sheet_id: str) -> Path:
     return _warp_root(series) / series / sheet_id
 
 
+def _score_from_coupled(path: Path) -> SheetScore | None:
+    """Build a `SheetScore` from coupled-warp `data/warp/<S>/<sh>/scores.json`."""
+    try:
+        d = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    sh = d.get("sheet") if isinstance(d, dict) else None
+    if not isinstance(sh, dict):
+        return None
+    med = sh.get("world_med_ft")
+    if med is None:
+        return None
+    med_f = float(med)
+    p90 = sh.get("world_p90_ft")
+    p90_f = float(p90) if p90 is not None else med_f
+    n_ties = int(sh.get("n_world_ties") or 0)
+    return SheetScore(
+        n_scored=n_ties, insample_frac_within=1.0, insample_p50_ft=med_f,
+        insample_p95_ft=p90_f, insample_max_ft=p90_f, n_real_change=0,
+        n_no_equivalent=0, passed=True, reason=None,
+        holdout_p50_ft=med_f, holdout_p95_ft=p90_f, n_holdout=n_ties,
+    )
+
+
 def load_scores(series: str) -> dict[str, SheetScore]:
-    """Scores from each sheet dir's score.json (SheetScore.empty('no_score') when missing)."""
+    """Per-sheet registration scores: prefer `data/work/<S>/<sh>/score.json` when present,
+    otherwise read coupled-warp metrics from `data/warp/<S>/<sh>/scores.json`."""
     scores: dict[str, SheetScore] = {}
-    base = config.WORK_DIR / series
-    for d in sorted(p for p in base.iterdir() if p.is_dir()) if base.exists() else []:
-        sj = d / "score.json"
-        try:
-            scores[d.name] = load_score(json.loads(sj.read_text()))
-        except (OSError, ValueError, KeyError):
-            scores[d.name] = SheetScore.empty("no_score")
+    work_base = config.WORK_DIR / series
+    warp_base = _warp_root(series) / series
+    sheet_ids: set[str] = set()
+    for base in (work_base, warp_base):
+        if base.exists():
+            sheet_ids.update(p.name for p in base.iterdir() if p.is_dir())
+    for sid in sorted(sheet_ids):
+        sj = work_base / sid / "score.json"
+        if sj.is_file():
+            try:
+                scores[sid] = load_score(json.loads(sj.read_text()))
+                continue
+            except (OSError, ValueError, KeyError):
+                pass
+        coupled = _score_from_coupled(warp_base / sid / "scores.json")
+        scores[sid] = coupled if coupled is not None else SheetScore.empty("no_score")
     return scores
 
 
@@ -278,8 +312,7 @@ def extra_layers(series: str, inputs_dir: Path | None = None) -> list[str]:
 
 def layer_sheets(series: str, order: list[str], map_type: str | None = None) -> list[str]:
     """`order` filtered to `map_type` (or the series' primary edition role when `map_type` is None)
-    using `inputs/page_kinds.csv`'s `map_type` column, falling back to `page.json`'s `sheet_number`
-    for legacy use editions when a sheet has no `map_type` recorded."""
+    using `inputs/page_kinds.csv`'s `map_type` column."""
     mt = inputs.map_types(series)
     if map_type is not None:
         return [s for s in order if mt.get(s) == map_type]
@@ -288,16 +321,9 @@ def layer_sheets(series: str, order: list[str], map_type: str | None = None) -> 
     if primary is None:
         return order
 
-    def number(sid: str) -> str:
-        try:
-            n = inputs.page_dict(config.WORK_DIR / series / sid / "page.json").get("sheet_number")
-        except (OSError, ValueError):
-            return ""
-        return str(n or "").strip()
-
     if primary in ("height", "su"):
         return [s for s in order if mt.get(s, primary) == primary]
-    return [s for s in order if (mt[s] == "zoning" if s in mt else not _NON_ZONING_SHEET.fullmatch(number(s)))]
+    return [s for s in order if mt.get(s, "zoning") == "zoning"]
 
 
 def build_vrt(series: str, scores: dict[str, SheetScore] | None = None, paper: bool = False,

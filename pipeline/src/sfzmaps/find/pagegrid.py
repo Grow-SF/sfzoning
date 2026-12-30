@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 from scipy.ndimage import map_coordinates
 
-from sfzmaps.solver import grid, page
+from sfzmaps.zonereader import grid, page
 
 LATTICE = page.STEP                       # page px between the points where a placement is evaluated
 

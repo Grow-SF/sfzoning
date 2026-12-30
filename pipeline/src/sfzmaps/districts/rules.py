@@ -111,6 +111,16 @@ def normalise_code(raw: str, year: int) -> str | None:
     return code + "(SD)" if sd and code == "C-3-O" else code
 
 
+@lru_cache(maxsize=1)
+def _known_csv_codes() -> frozenset[str]:
+    return frozenset(_default_rules()["code"])
+
+
+def is_known_code(norm: str) -> bool:
+    """Whether a normalised code `norm` maps to a row of `zoning-districts.csv` (in any era)."""
+    return _CSV_KEY.get(norm, norm) in _known_csv_codes()
+
+
 def rule_for(code: str, year: int, rules: pd.DataFrame | None = None) -> dict | None:
     """The CSV row for `code` whose era range contains `year` (latest start wins an overlap)."""
     rules = _default_rules() if rules is None else rules
