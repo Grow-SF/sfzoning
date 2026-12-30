@@ -432,24 +432,44 @@ def publish_stage(series: str, table: dict[str, Stage]) -> Stage:
     )
 
 
+def seam_model_stage() -> Stage:
+    """`seam-model`: train the learned pairwise conditional-logit + MRF seam model on CPU."""
+    from sfzmaps import seam
+
+    train_series = (seam.TRAIN_LABEL_SERIES, seam.TRAIN_BOUNDARY_SERIES)
+    return Stage(
+        "seam-model",
+        command=("seam-model",),
+        upstream=tuple(f"warp-{s}" for s in train_series),
+        reads=(
+            *(f"data/warp/{s}" for s in train_series),
+            "inputs/page_kinds.csv",
+            *(p for s in train_series for p in _present(f"inputs/{s}/duplicate_scans.csv")),
+        ),
+        writes=("data/stitch/seam_model.json",),
+        code=("sfzmaps.seam",),
+        all_cpus=True,
+    )
+
+
 def publish_tiles_stage(s: str) -> Stage:
     """`publish-<S>`: stitched ink & paper PMTiles, manifest, and review page from `data/warp/<S>`."""
     from sfzmaps.districts import solved
     from sfzmaps.districts.series import SERIES
 
     has_districts = SERIES[s].role == "use"
-    upstream = (f"warp-{s}", f"render-{s}", *((solved.stage_name(s),) if s in solved.SOLVED else ()), "refdata")
+    upstream = (f"warp-{s}", f"render-{s}", "seam-model", *((solved.stage_name(s),) if s in solved.SOLVED else ()), "refdata")
     return Stage(
         f"publish-{s}",
         command=("tiles", "--year", s, "--with-paper"),
         upstream=upstream,
-        reads=(f"data/warp/{s}", f"data/work/{s}", "inputs/page_kinds.csv",
+        reads=(f"data/warp/{s}", f"data/work/{s}", "data/stitch/seam_model.json", "inputs/page_kinds.csv",
                *_present(f"inputs/{s}/duplicate_scans.csv", f"inputs/{s}/reviews", f"inputs/{s}/pages"),
                *((f"data/out/{s}/districts",) if has_districts else ()),
                "data/ref/parcels.parquet", "src/sfzmaps/templates/review.html",
                "../pixi.toml", "../pixi.lock"),
         writes=tuple(f"data/out/{s}/{f}" for f in _tile_files(s)),
-        code=("sfzmaps.stitch", "sfzmaps.manifest", "sfzmaps.reviewpage", "sfzmaps.tiles"),
+        code=("sfzmaps.stitch", "sfzmaps.seam", "sfzmaps.manifest", "sfzmaps.reviewpage", "sfzmaps.tiles"),
     )
 
 
@@ -496,6 +516,8 @@ def stages() -> dict[str, Stage]:
         writes=("data/out/today/districts",),
         code=("sfzmaps.districts.today", "sfzmaps.districts.assemble"),
     )
+
+    out["seam-model"] = seam_model_stage()
 
     for s in all_series:
         out[f"publish-{s}"] = publish_tiles_stage(s)

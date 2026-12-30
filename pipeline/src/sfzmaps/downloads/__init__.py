@@ -83,16 +83,27 @@ def resolve_scan_layer(download_series: str) -> tuple[str, str | None]:
 
 def citywide_sources(series: str, map_type: str | None = None) -> list[Path]:
     """Every placed sheet's `data/warp/<series>/<sheet>/warped_paper.tif` and footprint for `map_type`
-    (or the series' primary layer when None), plus the stitching code."""
+    (or the series' primary layer when None), plus the stitching code and fitted seam model."""
+    from sfzmaps import seam
+
     warp_dir = config.DATA_DIR / "warp" / series
     all_tifs = sorted(warp_dir.glob("*/warped_paper.tif"))
     keep = set(stitch.layer_sheets(series, [t.parent.name for t in all_tifs], map_type=map_type))
     tifs = [t for t in all_tifs if t.parent.name in keep]
     out: list[Path] = []
     for t in tifs:
-        fp = t.with_name("warped_paper.footprint.geojson")
-        out += [t, fp] if fp.exists() else [t]
-    return out + [Path(stitch.__file__)] if tifs else []
+        out.append(t)
+        for sibling in ("warped_paper.footprint.geojson", "warped.tif"):
+            p = t.with_name(sibling)
+            if p.exists():
+                out.append(p)
+    if not tifs:
+        return []
+    extra = [Path(stitch.__file__), Path(seam.__file__)]
+    sm = seam.model_path()
+    if sm.is_file():
+        extra.append(sm)
+    return out + extra
 
 
 def catalog() -> list[Item]:

@@ -280,7 +280,7 @@ def test_order_params_force_and_paper_each_rebuild(layer):
     more = {**scores, "c": SheetScore.empty("no_score")}
     assert stitch.publish_layer("1948", more, max_zoom=17)[2] is True         # a new sheet
     fp = stitch.layer_inputs("1948", more, False, {})
-    assert set(fp["code"]) == {"stitch.py", "tiles.py"}
+    assert set(fp["code"]) == {"stitch.py", "seam.py", "tiles.py"}
 
 
 def test_a_failed_tiling_leaves_no_stamp_to_vouch_for_it(layer, monkeypatch):
@@ -292,3 +292,316 @@ def test_a_failed_tiling_leaves_no_stamp_to_vouch_for_it(layer, monkeypatch):
     with pytest.raises(ZeroDivisionError):
         stitch.publish_layer("1948", scores)
     assert not stitch.stamp_path(out).exists()
+
+
+# --- learned content-aware seam cutting (`sfzmaps.seam`) --------------------------------------
+
+
+def _write_rgba_tif(path, x0, rgba, res_ft=2.0):
+    """Write a synthetic RGBA GeoTIFF at `res_ft` ft/px with top-left `(x0, 2_100_000)`."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    h, w = rgba.shape[:2]
+    with rasterio.open(path, "w", driver="GTiff", width=w, height=h, count=4, dtype="uint8",
+                       crs="EPSG:2227", transform=from_origin(x0, 2_100_000, res_ft, res_ft)) as ds:
+        ds.write(np.moveaxis(rgba, 2, 0))
+        ds.colorinterp = [rasterio.enums.ColorInterp.red, rasterio.enums.ColorInterp.green,
+                          rasterio.enums.ColorInterp.blue, rasterio.enums.ColorInterp.alpha]
+
+
+def test_seam_model_roundtrip_and_version_check(tmp_path):
+    from sfzmaps import seam
+
+    n_ch = 2 + len(seam.HW_BASIS_FT)
+    m = seam.SeamModel(
+        version=seam.SEAM_MODEL_VERSION,
+        grid_ft=16.0,
+        hw_basis_ft=seam.HW_BASIS_FT,
+        w_unary=tuple([0.5] * n_ch),
+        w_shared=tuple([1.0] * n_ch),
+        lam_base=8.0,
+        lam_min_ratio=0.02,
+        metrics={"oof_mrf_acc": 0.98},
+    )
+    p = seam.save_model(m, tmp_path / "seam_model.json")
+    assert seam.load_model(p) == m
+    bad = m.to_json()
+    bad["version"] = 999
+    with pytest.raises(ValueError, match="seam model version"):
+        seam.SeamModel.from_json(bad)
+
+
+@pytest.mark.parametrize("paper", [False, True])
+def test_unzoned_context_never_overwrites_zoning_borders(work, paper):
+    """Two overlapping sheets meet at x=6000800 (shared thick section boundary):
+      - West sheet (`west`, LOWER priority p50=6.0) has thick zoning borders west of x=6000800
+        and thin unzoned street lines east of x=6000800.
+      - East sheet (`east`, HIGHER priority p50=2.0) has thin unzoned street lines west of
+        x=6000800 and thick zoning borders east of x=6000800.
+    Even though `east` ranks higher in `draw_order`, the learned seam model must snap the seam
+    to x=6000800 so neither sheet's unzoned context overwrites the other's zoning borders."""
+    from sfzmaps import seam
+
+    w, p = config.WORK_DIR / "1960", config.DATA_DIR / "warp" / "1960"
+    res = 4.0
+    h, width = 200, 300   # 800 ft tall x 1200 ft wide per sheet
+    # West sheet spans x=6000000..6001200 (section boundary at local col 200 -> x=6000800)
+    # East sheet spans x=6000400..6001600 (section boundary at local col 100 -> x=6000800)
+    # Overlap is x=6000400..6001200 (800 ft wide: 400 ft zoned west, 400 ft zoned east)
+
+    def _make_sheet(zoned_left: bool, border_col: int, ink_rgb: tuple[int, int, int]):
+        if paper:
+            rgba = np.zeros((h, width, 4), np.uint8)
+            rgba[..., :3] = (245, 240, 229)
+            rgba[..., 3] = 255
+        else:
+            rgba = np.zeros((h, width, 4), np.uint8)
+
+        def draw_ink(ys, xs):
+            rgba[ys, xs, :3] = ink_rgb
+            rgba[ys, xs, 3] = 255
+
+        # Thin street grid everywhere (2 px = 8 ft wide, half-width 4 ft)
+        for r in range(20, h - 10, 40):
+            draw_ink(slice(r, r + 2), slice(10, width - 10))
+        for c in range(20, width - 10, 40):
+            draw_ink(slice(10, h - 10), slice(c, c + 2))
+        # Shared thick section boundary at border_col (8 px = 32 ft wide, half-width 16 ft)
+        draw_ink(slice(10, h - 10), slice(border_col - 4, border_col + 4))
+        # Thick internal zoning borders ONLY on the sheet's zoned side (6 px = 24 ft wide)
+        c0, c1 = (16, border_col - 10) if zoned_left else (border_col + 10, width - 16)
+        for r in (45, 105, 155):
+            draw_ink(slice(r, r + 6), slice(c0, c1))
+        for c in range(c0 + 30, c1 - 10, 60):
+            draw_ink(slice(25, h - 25), slice(c, c + 6))
+        return rgba
+
+    # Give west and east distinct dark ink colors (both clearly ink) so we can verify exact ownership
+    west_rgb = (10, 20, 30)
+    east_rgb = (30, 10, 20)
+    rname = stitch.raster_name(paper)
+    _write_rgba_tif(p / "west" / rname, 6_000_000, _make_sheet(True, 200, west_rgb), res_ft=res)
+    _write_rgba_tif(p / "east" / rname, 6_000_400, _make_sheet(False, 100, east_rgb), res_ft=res)
+    _score(w / "west", True, 6.0)
+    _score(w / "east", True, 2.0)   # higher registration priority!
+
+    # Install a fitted-shape SeamModel where thick strokes (>7 ft) are rewarded and shared thick strokes lower seam cost
+    n_ch = 2 + len(seam.HW_BASIS_FT)
+    w_u = [0.0] * n_ch
+    for idx in (3, 4, 5, 6):
+        w_u[idx] = 4.0
+    w_s = [0.0, 0.0, 0.0, 0.0, 0.5, 2.5, 1.5]
+    seam.save_model(seam.SeamModel(
+        version=seam.SEAM_MODEL_VERSION, grid_ft=16.0,
+        hw_basis_ft=seam.HW_BASIS_FT,
+        w_unary=tuple(w_u), w_shared=tuple(w_s), lam_base=8.0, lam_min_ratio=0.02, metrics={},
+    ))
+
+    vrt = stitch.build_vrt("1960", paper=paper)
+    # Check thick horizontal zoning border at r=48 (y = 2_100_000 - 48*4 = 2_099_808)
+    # West side of overlap (x = 6_000_600): MUST come from `west` (lower priority, zoned here!)
+    # East side of overlap (x = 6_001_000): MUST come from `east` (zoned here!)
+    px_west = list(_px(vrt, 6_000_600, 2_100_000 - 48 * 4))
+    px_east = list(_px(vrt, 6_001_000, 2_100_000 - 48 * 4))
+    assert px_west[:3] == list(west_rgb) and px_west[3] == 255
+    assert px_east[:3] == list(east_rgb) and px_east[3] == 255
+
+
+def test_seam_model_change_invalidates_layer_inputs(layer):
+    from sfzmaps import seam
+
+    stitch_mod, scores, built, _ = layer
+    out, _, rebuilt = stitch_mod.publish_layer("1948", scores)
+    assert rebuilt
+    assert stitch_mod.publish_layer("1948", scores)[2] is False
+    # Writing/updating seam_model.json must trigger a rebuild
+    n_ch = 2 + len(seam.HW_BASIS_FT)
+    m = seam.SeamModel(
+        version=seam.SEAM_MODEL_VERSION, grid_ft=16.0,
+        hw_basis_ft=seam.HW_BASIS_FT,
+        w_unary=tuple([0.0] * n_ch),
+        w_shared=tuple([1.0] * n_ch),
+        lam_base=8.0, lam_min_ratio=0.02, metrics={},
+    )
+    seam.save_model(m)
+    assert stitch_mod.publish_layer("1948", scores)[2] is True
+    assert stitch_mod.publish_layer("1948", scores)[2] is False
+
+
+def test_seam_model_validation_rejects_bad_weights_and_bounds():
+    from sfzmaps import seam
+
+    n_ch = 2 + len(seam.HW_BASIS_FT)
+    good = dict(
+        version=seam.SEAM_MODEL_VERSION, grid_ft=16.0,
+        hw_basis_ft=seam.HW_BASIS_FT,
+        w_unary=tuple([0.0] * n_ch), w_shared=tuple([1.0] * n_ch),
+        lam_base=8.0, lam_min_ratio=0.05, metrics={},
+    )
+    seam.SeamModel(**good)  # valid baseline
+    for patch in (
+        {"w_unary": (0.0,)},
+        {"w_shared": (1.0,)},
+        {"w_unary": tuple([float("nan")] + [0.0] * (n_ch - 1))},
+        {"w_shared": tuple([float("inf")] + [0.0] * (n_ch - 1))},
+        {"grid_ft": 0.0},
+        {"lam_base": -1.0},
+        {"lam_min_ratio": 1.5},
+        {"lam_min_ratio": -0.1},
+    ):
+        with pytest.raises(ValueError):
+            seam.SeamModel(**{**good, **patch})
+
+
+def _mrf_energy(data, labels, w_u, w_s, lam_base, lam_min_ratio):
+    """Exact Potts MRF energy matching `seam.run_mrf` for brute-force optimality verification."""
+    oy, ox = data["oy"], data["ox"]
+    scores_ov = np.tensordot(data["feats"], w_u, axes=([2], [0]))
+    e = float(-scores_ov[labels[oy, ox], np.arange(len(oy))].sum())
+    sb = np.maximum(np.tensordot(w_s, data["shared"], axes=([0], [0])), 0.0)
+    lam_min = lam_base * lam_min_ratio
+    w_h = lam_min + (lam_base - lam_min) * np.exp(-np.maximum(sb[:, :-1], sb[:, 1:]))
+    w_v = lam_min + (lam_base - lam_min) * np.exp(-np.maximum(sb[:-1, :], sb[1:, :]))
+    valid_h = (labels[:, :-1] >= 0) & (labels[:, 1:] >= 0) & (labels[:, :-1] != labels[:, 1:])
+    valid_v = (labels[:-1, :] >= 0) & (labels[1:, :] >= 0) & (labels[:-1, :] != labels[1:, :])
+    e += float(w_h[valid_h].sum() + w_v[valid_v].sum())
+    return e
+
+
+def test_run_mrf_all_keep_tied_and_exact_optimality():
+    """Regression test for OR-Tools empty-sink-arcs bug (P0) and exact 2/3-label optimality."""
+    from itertools import product
+
+    from sfzmaps import seam
+
+    h, w = 2, 3
+    oy, ox = np.nonzero(np.ones((h, w), dtype=bool))
+    n_ov = h * w
+
+    def _make_data(k, feats, shared):
+        cover = np.ones((k, h, w), dtype=bool)
+        return {
+            "series": "syn", "order": [f"s{i}" for i in range(k)],
+            "H": h, "W": w, "cover": cover, "overlap": np.ones((h, w), dtype=bool),
+            "oy": oy, "ox": ox, "cov_ov": np.ones((k, n_ov), dtype=bool),
+            "feats": feats.astype(np.float32), "shared": shared.astype(np.float32),
+        }
+
+    # 1. All-keep case: sheet 0 beats sheet 1 by +5.0 everywhere (zero arcs into sink for alpha=1)
+    feats = np.zeros((2, n_ov, 1), dtype=np.float32)
+    feats[0, :, 0] = 5.0
+    lbl = seam.run_mrf(_make_data(2, feats, np.zeros((1, h, w))), [1.0], [1.0], 2.0, 0.1)
+    assert np.all(lbl == 0)
+
+    # 2. All-tied case: zero unary difference must not flip initial labels gratuitously
+    lbl_tie = seam.run_mrf(_make_data(2, np.zeros((2, n_ov, 1)), np.zeros((1, h, w))), [1.0], [1.0], 2.0, 0.1)
+    assert np.all(lbl_tie == 1)  # initialized to highest draw_order (1) and stays 1
+
+    # 3. Brute-force exact global optimum on 10 random 2-sheet problems
+    rng = np.random.default_rng(42)
+    for _ in range(10):
+        f2 = rng.normal(0.0, 2.0, size=(2, n_ov, 2)).astype(np.float32)
+        sh = rng.uniform(0.0, 2.0, size=(1, h, w)).astype(np.float32)
+        w_u, w_s = np.array([1.0, -0.5], dtype=np.float32), np.array([1.2], dtype=np.float32)
+        d2 = _make_data(2, f2, sh)
+        got = seam.run_mrf(d2, w_u, w_s, 3.0, 0.05)
+        e_got = _mrf_energy(d2, got, w_u, w_s, 3.0, 0.05)
+        best_e = min(
+            _mrf_energy(d2, np.array(comb, dtype=np.int32).reshape(h, w), w_u, w_s, 3.0, 0.05)
+            for comb in product((0, 1), repeat=n_ov)
+        )
+        assert e_got <= best_e + 1e-2
+
+    # 4. Zero strictly improving alpha-expansion moves on 8 random 3-sheet problems
+    for _ in range(8):
+        f3 = rng.normal(0.0, 2.0, size=(3, n_ov, 2)).astype(np.float32)
+        sh = rng.uniform(0.0, 2.0, size=(1, h, w)).astype(np.float32)
+        w_u, w_s = np.array([1.0, 0.7], dtype=np.float32), np.array([1.0], dtype=np.float32)
+        d3 = _make_data(3, f3, sh)
+        got = seam.run_mrf(d3, w_u, w_s, 2.5, 0.1)
+        e_got = _mrf_energy(d3, got, w_u, w_s, 2.5, 0.1)
+        for alpha in range(3):
+            for mask in product((False, True), repeat=n_ov):
+                cand = got.copy()
+                cand.reshape(-1)[list(mask)] = alpha
+                assert _mrf_energy(d3, cand, w_u, w_s, 2.5, 0.1) >= e_got - 1e-2
+
+
+def test_fit_unary_regularization_and_fit_shared_boundary():
+    """Verify `_fit_unary` applies L2 properly (not divided by sample count) and `_fit_shared_boundary`
+    assigns non-negative weight to the true seam-edge channel."""
+    from sfzmaps import seam
+
+    rng = np.random.default_rng(7)
+    n_ov = 400
+    f = rng.normal(0.0, 1.0, size=(2, n_ov, 3)).astype(np.float32)
+    gt = (f[1, :, 0] > f[0, :, 0]).astype(np.int32)
+    data_b = {
+        "feats": f,
+        "cov_ov": np.ones((2, n_ov), dtype=bool),
+        "order": ["a", "b"],
+        "oy": np.arange(n_ov),
+        "ox": np.zeros(n_ov, dtype=np.int64),
+    }
+    w_weak, _ = seam._fit_unary(data_b, gt, np.ones(n_ov, dtype=bool), l2=1e-3)
+    w_strong, _ = seam._fit_unary(data_b, gt, np.ones(n_ov, dtype=bool), l2=1.0)
+    assert w_weak[0] > 1.0 and abs(w_weak[1]) < 0.5
+    # With proper L2 scaling, l2=1.0 must shrink ||w|| by >3x relative to l2=1e-3
+    assert np.linalg.norm(w_strong) < np.linalg.norm(w_weak) / 3.0
+
+    # Shared boundary: channel 1 is high on seam edges, channel 0 is noise
+    h, w = 20, 20
+    gt_grid = np.zeros((h, w), dtype=np.int32)
+    gt_grid[:, 10:] = 1
+    shared = np.zeros((2, h, w), dtype=np.float32)
+    shared[0] = rng.uniform(0.0, 0.2, size=(h, w))
+    shared[1, :, 9:11] = 1.0
+    w_s = seam._fit_shared_boundary({"shared": shared}, gt_grid, np.ones((h, w), dtype=bool))
+    assert np.all(w_s >= 0.0) and w_s[1] > w_s[0] + 0.5
+
+
+def test_paper_uses_sibling_ink_for_identical_seams(work):
+    """When both `warped.tif` and `warped_paper.tif` exist, ink and paper layers solve on the
+    exact same ink signal (disjoint, identical polygons) and `layer_inputs` hashes sibling `warped.tif`."""
+    from sfzmaps import seam
+    from sfzmaps.score import SheetScore
+
+    p = config.DATA_DIR / "warp" / "1960"
+    res = 4.0
+    h, width = 120, 200
+    for sid, x0, zoned_left in (("west", 6_000_000, True), ("east", 6_000_250, False)):
+        ink = np.zeros((h, width, 4), np.uint8)
+        c0, c1 = (10, 90) if zoned_left else (110, 190)
+        ink[20:100, c0:c1, :3] = 20
+        ink[20:100, c0:c1, 3] = 255
+        _write_rgba_tif(p / sid / "warped.tif", x0, ink, res_ft=res)
+        # Paper raster with cream tint + slightly anti-aliased gray (would diverge under color Otsu)
+        pap = np.zeros((h, width, 4), np.uint8)
+        pap[..., :3] = (245, 240, 229)
+        pap[..., 3] = 255
+        pap[20:100, c0:c1, :3] = 175
+        _write_rgba_tif(p / sid / "warped_paper.tif", x0, pap, res_ft=res)
+
+    n_ch = 2 + len(seam.HW_BASIS_FT)
+    w_u = [0.0] * n_ch
+    for idx in (3, 4, 5, 6):
+        w_u[idx] = 4.0
+    model = seam.SeamModel(
+        version=seam.SEAM_MODEL_VERSION, grid_ft=16.0,
+        hw_basis_ft=seam.HW_BASIS_FT,
+        w_unary=tuple(w_u), w_shared=tuple([1.0] * n_ch),
+        lam_base=4.0, lam_min_ratio=0.05, metrics={},
+    )
+    scores = {
+        "west": SheetScore(10, 1.0, 6.0, 8.0, 9.0, 0, 0, True, None, 6.0, 8.0, 10),
+        "east": SheetScore(10, 1.0, 2.0, 4.0, 5.0, 0, 0, True, None, 2.0, 4.0, 10),
+    }
+    fps_ink = {s: stitch.footprint("1960", s, False, root=p.parent) for s in ("west", "east")}
+    fps_pap = {s: stitch.footprint("1960", s, True, root=p.parent) for s in ("west", "east")}
+    own_ink = seam.solve_owned_regions("1960", ["west", "east"], fps_ink, False, model=model)
+    own_pap = seam.solve_owned_regions("1960", ["west", "east"], fps_pap, True, model=model)
+    assert own_ink["west"].intersection(own_ink["east"]).area < 1e-3
+    assert own_ink["west"].symmetric_difference(own_pap["west"]).area < 1e-3
+    assert own_ink["east"].symmetric_difference(own_pap["east"]).area < 1e-3
+
+    fp = stitch.layer_inputs("1960", scores, True, {})
+    assert "warp/1960/west/warped.tif" in fp["files"]

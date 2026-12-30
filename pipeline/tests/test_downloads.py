@@ -42,7 +42,7 @@ def test_catalog_lists_three_formats_per_vector_layer(tmp_data):
     assert by["1948/lots.gpkg"].sources == [tmp_data / "out/1948/districts/parcels.fgb"]
     assert by["1948/districts.gpkg"].sources == [tmp_data / "out/1948/districts/districts.fgb"]
     names = {p.name for p in by["1948/citywide.cog"].sources}
-    assert names == {"warped_paper.tif", "warped_paper.footprint.geojson", "stitch.py"}
+    assert names == {"warped_paper.tif", "warped_paper.footprint.geojson", "stitch.py", "seam.py"}
 
 
 def test_today_gets_vectors_when_built(tmp_data):
@@ -876,12 +876,12 @@ def _citywide(series):
 
 
 def test_downloads_come_from_data_warp_without_duplicates_and_invalidate_old_work_cache(placed_warp):
-    from sfzmaps import stitch
+    from sfzmaps import seam, stitch
     from sfzmaps.downloads import sheets
     w = placed_warp / "warp/1921"
     assert downloads.citywide_sources("1921") == [w / "a/warped_paper.tif", w / "a/warped_paper.footprint.geojson",
                                                   w / "b/warped_paper.tif", w / "b/warped_paper.footprint.geojson",
-                                                  Path(stitch.__file__)]
+                                                  Path(stitch.__file__), Path(seam.__file__)]
     es = sheets.sheet_entries("1921")
     assert [(e["sheet"], e["root"], e["sha256"]) for e in es] == [
         (s, "warp", hashlib.sha256(f"new {s}".encode()).hexdigest()) for s in ("a", "b")]

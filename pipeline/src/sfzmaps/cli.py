@@ -216,6 +216,26 @@ def _published_by_its_stage(series: str) -> str | None:
             f"(`sfzmaps tiles --year {series} --with-paper`)")
 
 
+@app.command("seam-model")
+def seam_model_cmd(
+    out: Path = typer.Option(None, "--out", help="Output path (default: data/stitch/seam_model.json)."),
+) -> None:
+    """Train and cross-validate the learned pairwise MRF seam model used by sheet stitching."""
+    from sfzmaps import seam
+
+    try:
+        model = seam.fit_seam_model(out)
+    except Exception as e:  # noqa: BLE001
+        typer.echo(f"error: {type(e).__name__}: {e}", err=True)
+        raise typer.Exit(1)
+    m = model.metrics
+    typer.echo(
+        f"seam model written ({seam.model_path() if out is None else out}): "
+        f"baseline={m.get('baseline_draw_order_acc', 0):.4f} -> oof={m.get('oof_mrf_acc', 0):.4f} "
+        f"(lam={model.lam_base:g}, ratio={model.lam_min_ratio:g}, {m.get('seconds', 0):.1f}s)"
+    )
+
+
 @app.command()
 def tiles(
     year: str = typer.Option(..., "--year", help="Series, e.g. 1948."),
