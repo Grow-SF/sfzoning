@@ -96,6 +96,12 @@ LOTS_DIR = ZONEREADER_DIR / "lots"
 PRINTS_DIR = ZONEREADER_DIR / "prints"
 CODENET_DIR = ZONEREADER_DIR / "codenet"
 PATTERN_DIR = ZONEREADER_DIR / "pattern"
+WALLGRID_DIR = ZONEREADER_DIR / "wallgrid"
+
+
+def wallgrid_dir(series: str | None = None) -> Path:
+    """Persisted `WallMapNet` 2D wall-grid folder for `series` (default `SERIES`)."""
+    return zonereader_dir(series or SERIES) / "wallgrid"
 
 # Shared cross-series learned model directories under ZONEREADER_ROOT.
 BOUNDARY_MODEL_DIR = ZONEREADER_ROOT / "boundary"

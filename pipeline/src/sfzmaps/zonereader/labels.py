@@ -82,8 +82,33 @@ def _load_prints_and_scores(source: Source) -> tuple[pd.DataFrame, dict[str, np.
     return df, scores
 
 
-def _opposite_street_lots(df: pd.DataFrame, lots_: lots_mod.Lots, max_ft: float = FAR_SIDE_MAX_FT) -> np.ndarray:
-    """For each print sitting in a street (`street == True`), find the nearest lot distinct from `lab_lot`
+def _print_lots_on_raster(df: pd.DataFrame, lots_: lots_mod.Lots | None) -> np.ndarray:
+    """Resolve each print's own (sub-)lot index: when `lots_` is supplied and `df` has `(x, y)`, re-project
+    world coordinates onto `lots_.grown` (preserving `-1` for unmapped prints); otherwise use `df['lab_lot']`."""
+    base_under = df["lab_lot"].to_numpy(dtype=np.int64)
+    if lots_ is None or "x" not in df.columns or "y" not in df.columns or len(df) == 0:
+        return base_under
+    xy = df[["x", "y"]].to_numpy(dtype=np.float64)
+    fin = np.isfinite(xy).all(axis=1) & (base_under >= 0)
+    out = np.full(len(df), -1, dtype=np.int64)
+    if not fin.any():
+        return out
+    cr = np.floor(grid.to_grid(xy[fin])).astype(np.int64)
+    c, r = cr[:, 0], cr[:, 1]
+    gh, gw = lots_.grown.shape
+    in_b = (r >= 0) & (r < gh) & (c >= 0) & (c < gw)
+    fin_idx = np.flatnonzero(fin)
+    out[fin_idx[in_b]] = lots_.grown[r[in_b], c[in_b]]
+    return out
+
+
+def _opposite_street_lots(
+    df: pd.DataFrame,
+    lots_: lots_mod.Lots,
+    max_ft: float = FAR_SIDE_MAX_FT,
+    own_lots: np.ndarray | None = None,
+) -> np.ndarray:
+    """For each print sitting in a street (`street == True`), find the nearest lot distinct from `own_lots`
     within `max_ft` feet on the parcel raster (`lots_.lot`); `-1` if none."""
     n = len(df)
     out = np.full(n, -1, dtype=np.int64)
@@ -97,16 +122,25 @@ def _opposite_street_lots(df: pd.DataFrame, lots_: lots_mod.Lots, max_ft: float 
     rad_px = int(np.ceil(max_ft / grid.FT_PER_PX))
     xy = df.iloc[on_st][["x", "y"]].to_numpy(dtype=np.float64)
     cr = grid.to_grid(xy)
-    own = df.iloc[on_st]["lab_lot"].to_numpy(dtype=np.int64)
+    own_all = own_lots if own_lots is not None else df["lab_lot"].to_numpy(dtype=np.int64)
+    own = own_all[on_st]
 
+    parent = getattr(lots_, "parent", None)
     for k, idx in enumerate(on_st):
+        if not (math.isfinite(float(cr[k, 0])) and math.isfinite(float(cr[k, 1]))):
+            continue
         cx, cy = int(math.floor(float(cr[k, 0]))), int(math.floor(float(cr[k, 1])))
         r0, r1 = max(0, cy - rad_px), min(gh, cy + rad_px + 1)
         c0, c1 = max(0, cx - rad_px), min(gw, cx + rad_px + 1)
         if r1 <= r0 or c1 <= c0:
             continue
         sub = lot_r[r0:r1, c0:c1]
-        cand = (sub >= 0) & (sub != own[k])
+        if parent is not None and own[k] >= 0 and own[k] < len(parent):
+            # Exclude sibling sub-lots sharing the same parent parcel so street copies never jump an interior split wall
+            own_p = int(parent[own[k]])
+            cand = (sub >= 0) & (parent[np.maximum(sub, 0)] != own_p)
+        else:
+            cand = (sub >= 0) & (sub != own[k])
         if not cand.any():
             continue
         ys, xs = np.nonzero(cand)
@@ -122,6 +156,8 @@ def readings(
     vocabulary=None,
     source: Source | None = None,
     series: str | None = None,
+    *,
+    lots_: lots_mod.Lots | None = None,
 ) -> Readings:
     """Build all CodeNet label readings (plus far-side street copies) for `series` (default `paths.SERIES`)."""
     del q  # CodeNet scores.npz is already strictly held-out per quarter!
@@ -133,7 +169,7 @@ def readings(
         e_i = np.empty(0, dtype=np.int64)
         return Readings(e_i, e_i, np.empty(0, dtype=np.float64), e_i, np.empty(0, dtype=bool), [])
 
-    under = df["lab_lot"].to_numpy(dtype=np.int64)
+    under = _print_lots_on_raster(df, lots_)
     p_ldr = sc["p_leader"].astype(np.float64)
     keep_p = keep_print_mask(df, sc, s)
     if "top3_code" in sc and "top3_prob" in sc:
@@ -185,8 +221,8 @@ def readings(
 
     # Opposite-side copy for street-printed labels without an active leader arrow
     p_ldr_eff = sc["arrow_tips_p"].astype(np.float64).max(axis=1) if "arrow_tips_p" in sc else p_ldr
-    lots_ = lots_mod.load_lots(series)
-    opp = _opposite_street_lots(df, lots_)
+    lots_ref = lots_ if lots_ is not None else lots_mod.load_lots(series)
+    opp = _opposite_street_lots(df, lots_ref, own_lots=under)
     add_far = np.flatnonzero((opp[label] >= 0) & (p_ldr_eff[label] < LEADER_PROB_MIN))
     if len(add_far):
         lot = np.r_[lot, opp[label[add_far]]]
@@ -202,6 +238,8 @@ def arrow_options(
     q: str,
     source: Source | None = None,
     series: str | None = None,
+    *,
+    lots_: lots_mod.Lots | None = None,
 ) -> dict[int, list[tuple[int, float, bool]]]:
     """Leader-arrow placement options `{print_idx: [(target_lot_1, p_1, False), ..., (own_lot, stay_p, True)]}`
     directly from `ArrowNet` (`codenet/scores.npz`) mapped onto `lots_.grown`.
@@ -222,7 +260,8 @@ def arrow_options(
     else:
         tips_ft = aft[:, None, :]
         tips_p = p_ldr[:, None]
-    under = df["lab_lot"].to_numpy(dtype=np.int64)
+    lots_ref = lots_ if lots_ is not None else lots_mod.load_lots(series)
+    under = _print_lots_on_raster(df, lots_)
     xy = df[["x", "y"]].to_numpy(dtype=np.float64)
     keep_p = keep_print_mask(df, sc, s)
 
@@ -230,8 +269,7 @@ def arrow_options(
     if not len(cand):
         return {}
 
-    lots_ = lots_mod.load_lots(series)
-    grown = lots_.grown
+    grown = lots_ref.grown
     gh, gw = grown.shape
 
     opts: dict[int, list[tuple[int, float, bool]]] = {}

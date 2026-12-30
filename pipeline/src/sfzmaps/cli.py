@@ -900,9 +900,21 @@ def _in_one_thread(argv: list[str]) -> None:
         raise typer.Exit(threads.run_pinned(argv))
 
 
+@zonereader_app.command("wallgrid")
+def zonereader_wallgrid(device: str = _DEVICE_OPTION) -> None:
+    """Infer held-out 4-quarter `WallMapNet` 2D wall grids: data/zonereader/<series>/wallgrid/."""
+    import logging
+
+    from sfzmaps.zonereader import wallgrid
+    _check_device(device)
+    _in_one_thread(["zonereader", "wallgrid", *(["--device", device] if device is not None else [])])
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    typer.echo(json.dumps(wallgrid.build_wallgrid(device=device), indent=1))
+
+
 @zonereader_app.command("walls")
 def zonereader_walls(device: str = _DEVICE_OPTION) -> None:
-    """Build held-out `WallMapNet` wall log-odds for the series: data/zonereader/<series>/walls/."""
+    """Build wall-split sub-parcels and held-out `WallMapNet` wall log-odds: data/zonereader/<series>/walls/."""
     import logging
 
     from sfzmaps.zonereader import walls

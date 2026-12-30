@@ -1,14 +1,12 @@
-"""Parcel-pair wall log-odds (`sfzmaps zonereader walls`) from `WallMapNet` 2D wall maps.
+"""Parcel-pair and wall-split sub-parcel wall log-odds (`sfzmaps zonereader walls`) from `WallMapNet` 2D wall maps.
 
-Clean 3-step readout directly from `WallMapNet`'s single 2D wall probability grid:
-  1. Run held-out `WallMapNet` (`boundary_{q}.pt`) over every sheet and project onto the `4 ft/px` city grid
-     (weighted across overlapping sheets by `local_ink_density^4`, no dilation bloat).
-  2. Read each neighbor pair's wall signal directly from the 2D wall grid:
-       - Tight straight crossings (`touch_ext=6 ft`, `street_ext=12 ft`): mean & median (`q50`) of `max` and
-         `top3_mean` across up to 8 crossings (median kills T-junction corner clips!) plus `frac > 0.5`.
-       - 2D connected-component enclosure (`city_limit | (wall >= thr)` at `thr=(0.12, 0.25, 0.45)` x `close=(0, 2)`).
-  3. Calibrate those 13 signals x `{touching, across-street}` (26 scalars total) strictly on the other 3 quarters
-     on `2000-digital-zoning`, and apply directly on every transfer series (`height`, `1960`..`1996`).
+Clean 3-step readout directly from `WallMapNet`'s 2D wall probability grids (`wallgrid.py`):
+  1. Load held-out 4-quarter `WallMapNet` 2D grids from `wallgrid/` (falling back to `infer_wall_grid` if absent).
+  2. On `2000-digital-zoning`, calibrate the 26-feature Ridge logistic model (`weights.npz`) strictly on unsplit
+     April-2000 single-zone parcel pairs (`known == True`, zero leakage).
+  3. Build the series' wall-split sub-parcels (`sublots.py`) from the strictly out-of-fold composite wall grid,
+     extract tight straight crossings on the sub-parcel graph, and score every quarter's sub-parcel borders
+     (`walls_{q}.npz`, `sublots.npz`, `subtable.parquet`).
 """
 from __future__ import annotations
 
@@ -19,15 +17,14 @@ import time
 from pathlib import Path
 
 import cv2
+import geopandas as gpd
 import numpy as np
-from PIL import Image
 from scipy.special import expit, logit
 
-from sfzmaps import gpu, threads
-from sfzmaps.find import device as find_device, pages
-from sfzmaps.zonereader import grid, lots as lots_mod, page as zr_page, paths, runs
-from sfzmaps.zonereader.boundary import cuts as cuts_mod, model as model_mod
-from sfzmaps.zonereader.codenet import inknet as inknet_mod
+from sfzmaps import threads
+from sfzmaps.zonereader import grid, lots as lots_mod, paths, runs, sublots as sublots_mod, wallgrid as wallgrid_mod
+from sfzmaps.zonereader.boundary import cuts as cuts_mod
+from sfzmaps.zonereader.wallgrid import infer_wall_grid  # re-exported for callers & tests
 
 log = logging.getLogger(__name__)
 
@@ -88,70 +85,6 @@ def _city_limit(mapped: np.ndarray) -> np.ndarray:
     return m[1:-1, 1:-1] & ~inner
 
 
-def infer_wall_grid(
-    series: str,
-    q_name: str,
-    model_dir: Path,
-    shape: tuple[int, int],
-    *,
-    device: str | None = None,
-    maps_dir: Path | None = None,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Infer `WallMapNet` on every sheet of `series` and project cleanly onto the `4 ft/px` city grid."""
-    dev = device or find_device.default_device()
-    ckpt = Path(model_dir) / f"boundary_{q_name}.pt"
-    if not ckpt.is_file():
-        raise FileNotFoundError(f"missing boundary model {ckpt}: run `sfzmaps zonereader boundary`")
-
-    out_dir = (Path(maps_dir) / q_name) if maps_dir is not None else None
-    if out_dir is not None:
-        out_dir.mkdir(parents=True, exist_ok=True)
-
-    H, W = shape
-    num = np.zeros((H, W), dtype=np.float32)
-    den = np.zeros((H, W), dtype=np.float32)
-    mapped = np.zeros((H, W), dtype=bool)
-    t0 = time.perf_counter()
-
-    with gpu.gpu_turn(exclusive=True, device=dev):
-        net = model_mod.load_checkpoint(ckpt, device=dev)
-        for sh in paths.sheet_names(series):
-            cached = (out_dir / f"{sh}.png") if out_dir is not None else None
-            ink_u8, layers_u8, keep, tr = inknet_mod.load_ink_stripped_and_transform(series, sh, device=dev)
-            ph, pw = ink_u8.shape
-            if cached is not None and cached.is_file():
-                prob = np.asarray(Image.open(cached)).astype(np.float32) / 255.0
-                if prob.shape != (ph, pw):
-                    fpp = inknet_mod.sheet_ft_per_px(tr, (ph, pw))
-                    prob = model_mod.read_page(net, ink_u8, layers_u8, keep, fpp, dev)
-                    Image.fromarray(np.rint(np.clip(prob, 0.0, 1.0) * 255.0).astype(np.uint8)).save(cached)
-            else:
-                fpp = inknet_mod.sheet_ft_per_px(tr, (ph, pw))
-                prob = model_mod.read_page(net, ink_u8, layers_u8, keep, fpp, dev)
-                if cached is not None:
-                    Image.fromarray(np.rint(np.clip(prob, 0.0, 1.0) * 255.0).astype(np.uint8)).save(cached)
-
-            lum = pages.load_scan((series, sh))
-            dens = cuts_mod.local_ink_density(lum, keep)
-            quad = zr_page.crop_quad(keep)
-            box = zr_page.grid_box(tr, quad, shape)
-            for rows, cols, on, yi, xi in zr_page.sheet_px(tr, keep, shape, box):
-                if not on.any():
-                    continue
-                y_on, x_on = yi[on], xi[on]
-                w = (dens[y_on, x_on] ** 4) + 1e-10
-                sub_n = num[rows, cols]
-                sub_d = den[rows, cols]
-                sub_m = mapped[rows, cols]
-                sub_n[on] += prob[y_on, x_on] * w
-                sub_d[on] += w
-                sub_m[on] = True
-
-    wall_grid = np.where(den > 0, num / np.maximum(den, 1e-12), 0.0).astype(np.float32)
-    log.info("inferred + projected WallMapNet grid for %s (%s) in %.1fs", series, q_name, time.perf_counter() - t0)
-    return wall_grid, mapped
-
-
 def _extract_readout_crossings(lots_: lots_mod.Lots) -> dict[str, np.ndarray]:
     """Tight straight crossings: `TOUCH_EXT_FT=6 ft` on touching fences, `STREET_EXT_FT=12 ft` across streets."""
     c = cuts_mod.extract_pair_crossings(
@@ -191,7 +124,6 @@ def score_pairs_from_wall_grid(
     n_c = len(pid)
     seg_max = np.empty(n_c, dtype=np.float32)
     top3 = np.empty(n_c, dtype=np.float32)
-    # Process in length-sorted chunks so padded width matches each chunk's true crossing length (fast & low RAM)
     len_ord = np.argsort(steps, kind="stable")
     chunk = 65_536
     for s0 in range(0, n_c, chunk):
@@ -208,7 +140,6 @@ def score_pairs_from_wall_grid(
         k_eff = np.minimum(st_c, 3)
         if max_l >= 3:
             t3 = np.partition(vals, -3, axis=1)[:, -3:]
-            # Replace any `-1.0` padding (only when `st_c == 2`) cleanly with `0.0` before dividing by `k_eff`
             t3_sum = np.where(t3 >= 0.0, t3, 0.0).sum(axis=1)
             top3[idx_c] = t3_sum / k_eff.astype(np.float32)
         else:
@@ -277,90 +208,179 @@ def default_weights_file(series: str | None = None) -> Path:
     return paths.zonereader_dir(paths.SERIES_2000) / "walls" / "weights.npz"
 
 
-def write_walls(folder: Path, odds: dict[str, np.ndarray], evaluation: dict, weights: np.ndarray | None = None) -> None:
+def write_walls(
+    folder: Path,
+    odds: dict[str, np.ndarray],
+    evaluation: dict,
+    weights: np.ndarray | None = None,
+    *,
+    base_odds: dict[str, np.ndarray] | None = None,
+    sub: sublots_mod.SubLots | None = None,
+    sub_gdf: gpd.GeoDataFrame | None = None,
+    split_weights: np.ndarray | None = None,
+) -> None:
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     for q in paths.QUARTERS:
-        np.savez_compressed(folder / f"walls_{q}.npz", lo_ab=odds[q].astype(np.float32))
+        arrays: dict[str, np.ndarray] = {"lo_ab": odds[q].astype(np.float32)}
+        if base_odds is not None and q in base_odds:
+            arrays["lo_base"] = base_odds[q].astype(np.float32)
+        np.savez_compressed(folder / f"walls_{q}.npz", **arrays)
     if weights is not None:
         np.savez_compressed(folder / "weights.npz", weights=np.asarray(weights, dtype=np.float64))
+    if sub is not None:
+        sublots_mod.write_sublots(folder, sub, sub_gdf, split_weights=split_weights)
     (folder / "evaluation.json").write_text(json.dumps(evaluation, indent=1) + "\n")
 
 
-def build_walls(device: str | None = None, maps_dir: Path | None = None, weights_file: Path | None = None) -> dict:
-    """Build held-out `WallMapNet` wall log-odds for `paths.SERIES` and write atomically to `runs.WALLS_DIR`."""
+def _both_mapped_mask(lots_: lots_mod.Lots, mapped: np.ndarray) -> np.ndarray:
+    lot_mapped = np.zeros(lots_.n, dtype=bool)
+    cov_lots = lots_.lot[(lots_.lot >= 0) & mapped]
+    if len(cov_lots):
+        lot_mapped[cov_lots] = True
+    return lot_mapped[lots_.a] & lot_mapped[lots_.b]
+
+
+def build_walls(
+    device: str | None = None,
+    maps_dir: Path | None = None,
+    weights_file: Path | None = None,
+    wallgrid_dir: Path | None = None,
+) -> dict:
+    """Build wall-split sub-parcels and held-out `WallMapNet` wall log-odds for `paths.SERIES` and write
+    atomically to `runs.WALLS_DIR`."""
     threads.limit_pools()
     t0 = time.perf_counter()
     lots_ = lots_mod.load_lots()
-    crossings = _extract_readout_crossings(lots_)
+    table_path = paths.LOTS_DIR / "table.parquet"
+    base_table = gpd.read_parquet(table_path) if table_path.is_file() else None
     fit_mode = paths.SERIES == paths.SERIES_2000 and lots_.known.any()
-    y = table_lines(lots_) if fit_mode else None
 
     saved_w = None
+    saved_sw = None
     if not fit_mode:
         wf = Path(weights_file) if weights_file is not None else default_weights_file(paths.SERIES)
         if not wf.is_file():
-            raise FileNotFoundError(f"missing 2000 wall calibration weights {wf}: run `zonereader-walls-{paths.SERIES_2000}` first")
+            raise FileNotFoundError(
+                f"missing 2000 wall calibration weights {wf}: run `zonereader-walls-{paths.SERIES_2000}` first"
+            )
         saved_w = np.load(wf)["weights"].astype(np.float64)
+        swf = wf.parent / "split_weights.npz"
+        if swf.is_file():
+            saved_sw = np.load(swf)["weights"].astype(np.float64)
+            expected_sw = (len(paths.QUARTERS), sublots_mod.N_SPLIT_FEATURES)
+            if saved_sw.shape != expected_sw:
+                raise ValueError(
+                    f"split weights shape mismatch: {saved_sw.shape} vs {expected_sw}; "
+                    f"rerun `sfzmaps zonereader --series {paths.SERIES_2000} walls`"
+                )
+        elif base_table is not None:
+            raise FileNotFoundError(
+                f"missing 2000 split calibration weights {swf}: run `zonereader-walls-{paths.SERIES_2000}` first"
+            )
+
+    # 1. Load persisted 2D wall grids from `wallgrid/` (fast CPU path), or infer on the fly when absent
+    if wallgrid_mod.has_wallgrid(wallgrid_dir=wallgrid_dir):
+        grids, mapped = wallgrid_mod.load_wallgrid(wallgrid_dir=wallgrid_dir)
+    else:
+        grids = {}
+        mapped = np.zeros(lots_.lot.shape, dtype=bool)
+        with tempfile.TemporaryDirectory(prefix="wallmap_maps_") as tmp:
+            root_maps = Path(maps_dir) if maps_dir is not None else Path(tmp)
+            for q in paths.QUARTERS:
+                wg, mp = infer_wall_grid(
+                    paths.SERIES, q, paths.BOUNDARY_MODEL_DIR, lots_.lot.shape,
+                    device=device, maps_dir=root_maps,
+                )
+                grids[q] = wg
+                mapped |= mp
+
+    # 2. Build strictly out-of-fold wall-split sub-parcels using the 4-fold learned split calibrator
+    wall_grid_oof = wallgrid_mod.compose_oof_wall_grid(grids, lots_.lot, lots_.quarter)
+    sub, sub_gdf, sub_summary, fitted_sw = sublots_mod.build_sublots(
+        lots_, base_table, wall_grid_oof, mapped,
+        fit_calibrator=fit_mode,
+        split_weights=saved_sw,
+        enc_grids=grids,
+    )
+    was_split = sub.n != lots_.n or len(sub.a) != len(lots_.a)
+
+    # 3. Calibrate weights on unsplit base April 2000 pairs (fit_mode) and score sub-parcel pairs
+    base_crossings = _extract_readout_crossings(lots_) if (fit_mode or not was_split) else None
+    sub_crossings = _extract_readout_crossings(sub) if was_split else base_crossings
+    assert sub_crossings is not None
+
+    y_base = table_lines(lots_) if fit_mode else None
+    base_both_mapped = _both_mapped_mask(lots_, mapped) if fit_mode else None
+    sub_both_mapped = _both_mapped_mask(sub, mapped)
 
     odds: dict[str, np.ndarray] = {}
+    base_odds: dict[str, np.ndarray] | None = {} if fit_mode else None
     weights: list[np.ndarray] = []
     quarters: dict[str, dict] = {}
     n_features = 0
 
-    with tempfile.TemporaryDirectory(prefix="wallmap_maps_") as tmp:
-        root_maps = Path(maps_dir) if maps_dir is not None else Path(tmp)
-        for qi, q in enumerate(paths.QUARTERS):
-            wall_grid, mapped = infer_wall_grid(
-                paths.SERIES, q, paths.BOUNDARY_MODEL_DIR, lots_.lot.shape,
-                device=device, maps_dir=root_maps,
-            )
-            X = score_pairs_from_wall_grid(wall_grid, mapped, crossings, lots_)
-            n_features = int(X.shape[1])
-            lot_mapped = np.zeros(lots_.n, dtype=bool)
-            cov_lots = lots_.lot[(lots_.lot >= 0) & mapped]
-            if len(cov_lots):
-                lot_mapped[cov_lots] = True
-            both_mapped = lot_mapped[lots_.a] & lot_mapped[lots_.b]
-            if fit_mode:
-                assert y is not None
-                train = training_pairs(lots_, qi) & both_mapped
-                held = held_out_pairs(lots_, qi) & both_mapped
-                w = fit_quarter(X, y, train)
-                lo = X @ w
-                weights.append(w)
-                quarters[q] = {
-                    "held_out_log_loss": round(log_loss(lo[held], y[held]), 6) if held.any() else None,
-                    "held_out_pairs": int(held.sum()),
-                    "training_log_loss": round(log_loss(lo[train], y[train]), 6) if train.any() else None,
-                    "training_pairs": int(train.sum()),
-                }
-                ll = quarters[q]["held_out_log_loss"]
-                log.info("%s: held-out log loss %s on %d pairs", q, f"{ll:.4f}" if ll is not None else "n/a", held.sum())
-            else:
-                assert saved_w is not None
-                if saved_w.shape[1] != X.shape[1]:
-                    raise ValueError(
-                        f"walls weights shape mismatch: {saved_w.shape[1]} vs {X.shape[1]} features; "
-                        f"rerun `sfzmaps zonereader --series {paths.SERIES_2000} walls`"
-                    )
-                lo = X @ saved_w[qi]
-            # Mark pairs touching unmapped/missing sheet gaps as `NaN` (unread) so `temporal.blend_walls`
-            # ignores them in neighboring eras and `city.wall_odds` treats them as hard `UNREAD_ODDS` walls!
-            if not both_mapped.all():
-                lo = np.where(both_mapped, lo, np.nan)
-            if not fit_mode:
-                quarters[q] = {"positive_pairs": int(np.sum(np.isfinite(lo) & (lo > 0)))}
-            odds[q] = lo.astype(np.float32)
+    for qi, q in enumerate(paths.QUARTERS):
+        wg = grids[q]
+        if fit_mode:
+            assert base_crossings is not None and y_base is not None and base_both_mapped is not None
+            X_base = score_pairs_from_wall_grid(wg, mapped, base_crossings, lots_)
+            n_features = int(X_base.shape[1])
+            train = training_pairs(lots_, qi) & base_both_mapped
+            held = held_out_pairs(lots_, qi) & base_both_mapped
+            w = fit_quarter(X_base, y_base, train)
+            lo_b = X_base @ w
+            if not base_both_mapped.all():
+                lo_b = np.where(base_both_mapped, lo_b, np.nan)
+            assert base_odds is not None
+            base_odds[q] = lo_b.astype(np.float32)
+            weights.append(w)
+            quarters[q] = {
+                "held_out_log_loss": round(log_loss(lo_b[held], y_base[held]), 6) if held.any() else None,
+                "held_out_pairs": int(held.sum()),
+                "training_log_loss": round(log_loss(lo_b[train], y_base[train]), 6) if train.any() else None,
+                "training_pairs": int(train.sum()),
+            }
+            ll = quarters[q]["held_out_log_loss"]
+            log.info("%s: held-out log loss %s on %d pairs", q, f"{ll:.4f}" if ll is not None else "n/a", held.sum())
+            X_sub = score_pairs_from_wall_grid(wg, mapped, sub_crossings, sub) if was_split else X_base
+            lo_s = X_sub @ w
+        else:
+            assert saved_w is not None
+            X_sub = score_pairs_from_wall_grid(wg, mapped, sub_crossings, sub)
+            n_features = int(X_sub.shape[1])
+            if saved_w.shape[1] != n_features:
+                raise ValueError(
+                    f"walls weights shape mismatch: {saved_w.shape[1]} vs {n_features} features; "
+                    f"rerun `sfzmaps zonereader --series {paths.SERIES_2000} walls`"
+                )
+            lo_s = X_sub @ saved_w[qi]
+
+        # Mark pairs touching unmapped/missing sheet gaps as `NaN` (unread) so `temporal.blend_walls`
+        # ignores them in neighboring eras and `city.wall_odds` treats them as hard `UNREAD_ODDS` walls.
+        if not sub_both_mapped.all():
+            lo_s = np.where(sub_both_mapped, lo_s, np.nan)
+        if not fit_mode:
+            quarters[q] = {"positive_pairs": int(np.sum(np.isfinite(lo_s) & (lo_s > 0)))}
+        odds[q] = lo_s.astype(np.float32)
 
     evaluation = {
         "series": paths.SERIES,
-        "pairs": len(lots_.a),
+        "pairs": len(sub.a),
+        "base_pairs": len(lots_.a),
+        "sublots": {k: v for k, v in sub_summary.items() if k != "seconds"},
         "features": n_features,
         "model": "WallMapNet",
         "quarters": quarters,
     }
     part = runs.fresh_folder(runs.WALLS_DIR)
-    write_walls(part, odds, evaluation, weights=np.asarray(weights, dtype=np.float64) if fit_mode else None)
+    write_walls(
+        part, odds, evaluation,
+        weights=np.asarray(weights, dtype=np.float64) if fit_mode else None,
+        base_odds=base_odds,
+        sub=sub,
+        sub_gdf=sub_gdf,
+        split_weights=fitted_sw if fit_mode else None,
+    )
     runs.replace_folder(part, runs.WALLS_DIR)
     return {**evaluation, "folder": str(runs.WALLS_DIR), "seconds": round(time.perf_counter() - t0, 1)}
