@@ -114,8 +114,9 @@ export default function About() {
           from the maps until someone places them by hand. The rest appear, but may be off by more than the bar.
         </p>
         <p>
-          The colors showing what each district allowed don&rsquo;t depend on this precision: each lot is colored by
-          the district the historic map shows for it, using today&rsquo;s lot lines.
+          The colors showing what each district allowed follow the historic zoning borders drawn on each map — using
+          era parcel lines where they agree, and splitting consolidated parcels along the historic boundary whenever a
+          zoning line cuts across them.
         </p>
       </section>
 
