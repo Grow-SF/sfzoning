@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from sfzmaps import release, ship
+from sfzmaps import release
 
 SHA = "a" * 40
 
@@ -59,7 +59,7 @@ class Fake:
 
     def _env(self):
         if not self.env_ok:
-            raise ship.ShipError("site/.env.local is missing")
+            raise release.ReleaseError("site/.env.local is missing")
 
     def pushed(self):
         return any(c[0] == "push" for c in self.git_calls)

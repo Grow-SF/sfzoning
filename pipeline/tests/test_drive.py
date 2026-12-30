@@ -68,6 +68,10 @@ def test_download_rejects_html_by_first_bytes(tmp_path, monkeypatch):
     _serve(monkeypatch, b"PK\x03\x04real")
     drive.download("id", tmp_path / "a.zip")
     assert (tmp_path / "a.zip").read_bytes() == b"PK\x03\x04real"
+    # QGIS project files start with <!DOCTYPE qgis ...> and must not be rejected as HTML
+    _serve(monkeypatch, b"<!DOCTYPE qgis PUBLIC 'http://mrcc.com/qgis.dtd' 'SYSTEM'>\n<qgis></qgis>")
+    drive.download("id", tmp_path / "1948.qgs")
+    assert (tmp_path / "1948.qgs").read_bytes().startswith(b"<!DOCTYPE qgis")
 
 
 def test_sync_replaces_saved_html_page(tmp_path, monkeypatch):

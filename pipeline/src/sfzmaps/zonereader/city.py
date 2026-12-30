@@ -1,7 +1,6 @@
 """The city the solver reads: the lots, their neighbours and the table's codes (the `zonereader-lots` stage's lots.npz
 and table.parquet), the page's ink on the same grid, the wall odds (the `zonereader-walls` stage's walls_{q}.npz), and
-the runs the solver writes (each run's folder, `runs.solve_dir`)."""
-import hashlib
+the runs the solver writes (each run's folder, `runs.assemble_dir`)."""
 from functools import cached_property, lru_cache
 from pathlib import Path
 
@@ -21,21 +20,6 @@ def wall_odds(q: str, walls_dir: Path | None = None) -> np.ndarray:
     if not f.is_file():
         raise FileNotFoundError(f"can't read {f}: run `sfzmaps zonereader walls`")
     return np.nan_to_num(np.load(f)["lo_ab"].astype(float), nan=UNREAD_ODDS)
-
-
-def walls_digest(walls_dir: Path | None = None) -> str:
-    """What identifies the walls of `walls_dir` (default WALLS_DIR): the sha256 of every quarter's odds as written
-    (walls_{q}.npz `lo_ab`, its type, shape and bytes, nw ne sw se), so the same odds written again are the same
-    walls."""
-    h = hashlib.sha256()
-    for q in paths.QUARTERS:
-        f = Path(walls_dir or runs.WALLS_DIR) / f"walls_{q}.npz"
-        if not f.is_file():
-            raise FileNotFoundError(f"can't read {f}: run `sfzmaps zonereader walls`")
-        lo = np.ascontiguousarray(np.load(f)["lo_ab"])
-        h.update(f"{q} {lo.dtype.str} {lo.shape}\n".encode())
-        h.update(lo.tobytes())
-    return h.hexdigest()
 
 
 class City:
@@ -108,9 +92,9 @@ def city() -> City:
 
 def run_file(run: str, part: str = "", folder: Path | None = None) -> Path:
     """Where a file of the run `run` is kept: <folder>/runs/{run}{part}.npz, in the run's own folder
-    (`runs.solve_dir`) unless `folder` is given.  `part`: "" for the join, "-{q}" for the solve that held out
+    (`runs.assemble_dir`) unless `folder` is given.  `part`: "" for the join, "-{q}" for the assembly that held out
     quarter q, "-{q}-costs" for its costs."""
-    return Path(folder or runs.solve_dir(run)) / "runs" / f"{run}{part}.npz"
+    return Path(folder or runs.assemble_dir(run)) / "runs" / f"{run}{part}.npz"
 
 
 def load_run(run: str, folder: Path | None = None) -> np.ndarray:

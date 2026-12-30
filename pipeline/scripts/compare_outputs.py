@@ -10,16 +10,15 @@ differences; exits 1 only for `differs`. With --use-reference, replaces NEW's ou
 Rules:
   * every file is compared byte for byte; if the bytes differ, an .npz is compared by its arrays' content, a
     .parquet by pandas `equals`, a .png by its decoded pixels (equal content still counts as identical);
-  * the text detector's model stage (zonereader-text): model.pt must be present and non-empty on both sides (weights
-    aren't compared byte-for-byte; downstream chance maps and test scores test its behavior);
-  * the text-chance stage (zonereader-text-chance-2000-digital-zoning): chance/*.png may differ by at most 2 counts
-    (0.01 x 255) at any px (within epsilon);
-  * zonereader-text-scores: .json numbers within 1% (relative, or 1e-4 absolute near zero).
+  * neural model stages (`zonereader-boundary`, `zonereader-inknet`, `zonereader-codenet`): `.pt` checkpoints and
+    `training.json` must be present and non-empty on both sides (weights and stochastic training metrics aren't
+    byte-compared; downstream stages verify behavior);
+  * `summary.json` in `zonereader-codenet-score-2000-digital-zoning` ignores wall-clock `"seconds"` while requiring
+    all other keys to match exactly.
 """
 from __future__ import annotations
 
 import json
-import math
 import shutil
 import sys
 from dataclasses import dataclass, field
@@ -27,39 +26,40 @@ from pathlib import Path
 
 import numpy as np
 
-PNG_EPS = 2          # counts: 0.01 * 255, rounded down
-JSON_REL = 0.01
-JSON_ABS = 1e-4
 IGNORED = {".DS_Store"}
 
 STAGE_DIRS = {
     "warp-2000-digital-zoning": "data/warp/2000-digital-zoning",
     "zonereader-page-2000-digital-zoning": "data/zonereader/2000-digital-zoning/page",
     "zonereader-lots-2000-digital-zoning": "data/zonereader/2000-digital-zoning/lots",
-    "zonereader-prints-2000-digital-zoning": "data/zonereader/2000-digital-zoning/prints",
-    "zonereader-text": "data/zonereader/text",
-    "zonereader-text-chance-2000-digital-zoning": "data/zonereader/2000-digital-zoning/text",
-    "zonereader-text-scores": "data/zonereader/text-scores",
-    "zonereader-labels-2000-digital-zoning": "data/zonereader/2000-digital-zoning/labels",
+    "zonereader-boundary": "data/zonereader/boundary",
+    "zonereader-inknet": "data/zonereader/inknet",
+    "zonereader-codenet": "data/zonereader/codenet",
+    "zonereader-codenet-score-2000-digital-zoning": "data/zonereader/2000-digital-zoning/codenet",
     "zonereader-walls-2000-digital-zoning": "data/zonereader/2000-digital-zoning/walls",
-    "zonereader-solve-2000-digital-zoning": "data/zonereader/2000-digital-zoning/solve",
+    "zonereader-assemble-2000-digital-zoning": "data/zonereader/2000-digital-zoning/assemble",
+}
+# Additional output folders written by multi-output stages (also compared and copied by --use-reference)
+EXTRA_STAGE_DIRS = {
+    "zonereader-codenet-score-2000-digital-zoning": ("data/zonereader/2000-digital-zoning/prints",),
 }
 # what each stage must have made, on both sides (patterns under its folder): a pass needs these present
 REQUIRED = {
     "warp-2000-digital-zoning": ["*/transform.json", "*/warped.tif"],
     "zonereader-page-2000-digital-zoning": ["ink.png", "sheets.png", "frames.json"],
     "zonereader-lots-2000-digital-zoning": ["lots.npz", "table.parquet"],
-    "zonereader-prints-2000-digital-zoning": ["prints.parquet", "summary.json", "terra_boxes.json"],
-    "zonereader-text": ["model.pt"],
-    "zonereader-text-chance-2000-digital-zoning": ["chance/*.png"],
-    "zonereader-text-scores": ["scores.json"],
-    "zonereader-labels-2000-digital-zoning": ["readings_*.npz", "strokes.npz", "trust.json"],
+    "zonereader-boundary": ["boundary_*.pt", "training.json"],
+    "zonereader-inknet": ["inknet.pt", "training.json"],
+    "zonereader-codenet": ["codenet_*.pt", "training.json"],
+    "zonereader-codenet-score-2000-digital-zoning": ["scores.npz", "summary.json"],
     "zonereader-walls-2000-digital-zoning": ["walls_*.npz"],
-    "zonereader-solve-2000-digital-zoning": ["runs/final.npz", "report.json"],
+    "zonereader-assemble-2000-digital-zoning": ["runs/final.npz", "report.json"],
 }
-TEXT_MODEL_STAGES = {"zonereader-text"}
-TEXT_CHANCE_STAGES = {"zonereader-text-chance-2000-digital-zoning"}
-LOOSE_JSON = {"zonereader-text-scores"}     # the text stages write no JSON
+EXTRA_REQUIRED = {
+    "data/zonereader/2000-digital-zoning/prints": ["prints.parquet", "summary.json"],
+}
+MODEL_STAGES = {"zonereader-boundary", "zonereader-inknet", "zonereader-codenet"}
+SUMMARY_TIME_STAGES = {"zonereader-codenet-score-2000-digital-zoning"}
 
 
 @dataclass
@@ -71,33 +71,6 @@ class Result:
     @property
     def status(self) -> str:
         return "differs" if self.differs else ("within epsilon" if self.within else "identical")
-
-
-def _json_close(a, b, path="") -> str | None:
-    if isinstance(a, dict) and isinstance(b, dict):
-        if a.keys() != b.keys():
-            return f"{path}: keys differ"
-        for k in a:
-            r = _json_close(a[k], b[k], f"{path}/{k}")
-            if r:
-                return r
-        return None
-    if isinstance(a, list) and isinstance(b, list):
-        if len(a) != len(b):
-            return f"{path}: length {len(a)} vs {len(b)}"
-        for i, (x, y) in enumerate(zip(a, b)):
-            r = _json_close(x, y, f"{path}[{i}]")
-            if r:
-                return r
-        return None
-    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool) \
-            and not isinstance(b, bool):
-        if a == b or (math.isnan(a) and math.isnan(b)):
-            return None
-        if abs(a - b) <= max(JSON_ABS, JSON_REL * max(abs(a), abs(b))):
-            return None
-        return f"{path}: {a} vs {b}"
-    return None if a == b else f"{path}: {a!r} vs {b!r}"
 
 
 def _npz_diff(new: Path, ref: Path) -> str | None:
@@ -134,10 +107,29 @@ def compare_file(rel: Path, new: Path, ref: Path, stage: str) -> tuple[str, str]
         import pandas as pd
         same = pd.read_parquet(new).equals(pd.read_parquet(ref))
         return ("identical", "") if same else ("differs", "table differs")
-    if stage in TEXT_MODEL_STAGES and rel.name == "model.pt":
+    if stage in MODEL_STAGES and suf == ".pt":
         if new.stat().st_size > 0 and ref.stat().st_size > 0:
             return "within", "weights not byte-compared"
-        return "differs", "empty model.pt"
+        return "differs", f"empty {rel.name}"
+    if stage in MODEL_STAGES and rel.name == "training.json":
+        try:
+            a, b = json.loads(new.read_text()), json.loads(ref.read_text())
+        except Exception as e:
+            return "differs", f"invalid json: {e}"
+        if isinstance(a, dict) and isinstance(b, dict) and a and b:
+            return "within", "training metrics not byte-compared"
+        return "differs", f"empty {rel.name}"
+    if stage in SUMMARY_TIME_STAGES and rel.name == "summary.json":
+        try:
+            a, b = json.loads(new.read_text()), json.loads(ref.read_text())
+        except Exception as e:
+            return "differs", f"invalid json: {e}"
+        if isinstance(a, dict) and isinstance(b, dict):
+            a_clean = {k: v for k, v in a.items() if k != "seconds"}
+            b_clean = {k: v for k, v in b.items() if k != "seconds"}
+            if a_clean == b_clean:
+                return "within", "differs only in wall-clock seconds"
+        return "differs", "summary differs"
     if suf == ".png":
         a, b = _png(new), _png(ref)
         if a.shape != b.shape:
@@ -147,12 +139,7 @@ def compare_file(rel: Path, new: Path, ref: Path, stage: str) -> tuple[str, str]
         worst = int(np.abs(a.astype(np.int32) - b.astype(np.int32)).max()) if a.size else 0
         if worst == 0:
             return "identical", ""
-        if stage in TEXT_CHANCE_STAGES and rel.parts[0] == "chance" and worst <= PNG_EPS:
-            return "within", f"max diff {worst} counts"
         return "differs", f"max diff {worst} counts"
-    if suf == ".json" and stage in LOOSE_JSON:
-        d = _json_close(json.loads(new.read_text()), json.loads(ref.read_text()))
-        return ("within", "numbers within 1%") if d is None else ("differs", d)
     return "differs", "bytes differ"
 
 
@@ -165,27 +152,37 @@ def _files(root: Path, stage: str) -> dict[Path, Path]:
     return out
 
 
-def compare_stage(stage: str, new_pipeline: Path, ref_pipeline: Path) -> Result:
-    sub = STAGE_DIRS[stage]
+def _stage_dirs(stage: str) -> tuple[str, ...]:
+    return (STAGE_DIRS[stage], *EXTRA_STAGE_DIRS.get(stage, ()))
+
+
+def _compare_dir(
+    sub: str,
+    required: list[str],
+    stage: str,
+    new_pipeline: Path,
+    ref_pipeline: Path,
+    res: Result,
+    prefix: str = "",
+) -> None:
     new_root, ref_root = Path(new_pipeline) / sub, Path(ref_pipeline) / sub
-    res = Result()
     if not new_root.is_dir():
         res.differs.append(f"{new_root} was not made")
-        return res
+        return
     if not ref_root.is_dir():
         res.differs.append(f"{ref_root} is missing (nothing to compare with)")
-        return res
+        return
     new, ref = _files(new_root, stage), _files(ref_root, stage)
-    for pat in REQUIRED[stage]:
+    for pat in required:
         for side, files in (("made", new), ("reference", ref)):
             if not any(r.match(pat) for r in files):
-                res.differs.append(f"no {pat} in the {side} outputs")
+                res.differs.append(f"no {prefix}{pat} in the {side} outputs")
     if not set(new) & set(ref):
         res.differs.append("no files compared")
     for rel in sorted(set(ref) - set(new)):
-        res.differs.append(f"{rel}: not made")
+        res.differs.append(f"{prefix}{rel}: not made")
     for rel in sorted(set(new) - set(ref)):
-        res.differs.append(f"{rel}: not in the reference")
+        res.differs.append(f"{prefix}{rel}: not in the reference")
     for rel in sorted(set(new) & set(ref)):
         kind, what = compare_file(rel, new[rel], ref[rel], stage)
         if kind == "identical":
@@ -193,22 +190,36 @@ def compare_stage(stage: str, new_pipeline: Path, ref_pipeline: Path) -> Result:
         elif kind == "within":
             res.within += 1
         else:
-            res.differs.append(f"{rel}: {what}")
+            res.differs.append(f"{prefix}{rel}: {what}")
+
+
+def compare_stage(stage: str, new_pipeline: Path, ref_pipeline: Path) -> Result:
+    res = Result()
+    _compare_dir(STAGE_DIRS[stage], REQUIRED[stage], stage, new_pipeline, ref_pipeline, res)
+    for extra in EXTRA_STAGE_DIRS.get(stage, ()):
+        _compare_dir(
+            extra, EXTRA_REQUIRED.get(extra, []), stage, new_pipeline, ref_pipeline, res,
+            prefix=f"{Path(extra).name}/",
+        )
     return res
 
 
 def use_reference(stage: str, new_pipeline: Path, ref_pipeline: Path) -> Path:
     """Put the reference's outputs of `stage` in the place of the new checkout's (those deleted first, nothing of them
     left), so that every later stage runs on the inputs the reference's own run of it had: each stage is held to its
-    own epsilon, never to the epsilons of the stages above it as well.  Returns the new checkout's folder."""
-    sub = STAGE_DIRS[stage]
-    src, dst = Path(ref_pipeline) / sub, Path(new_pipeline) / sub
-    if not src.is_dir():
-        raise FileNotFoundError(f"{src} is missing: no reference outputs of {stage} to use")
-    shutil.rmtree(dst, ignore_errors=True)
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src, dst, symlinks=True)
-    return dst
+    own epsilon, never to the epsilons of the stages above it as well.  Returns the new checkout's primary folder."""
+    dirs = _stage_dirs(stage)
+    for sub in dirs:
+        src = Path(ref_pipeline) / sub
+        if not src.is_dir():
+            raise FileNotFoundError(f"{src} is missing: no reference outputs of {stage} to use")
+    primary_dst = Path(new_pipeline) / dirs[0]
+    for sub in dirs:
+        src, dst = Path(ref_pipeline) / sub, Path(new_pipeline) / sub
+        shutil.rmtree(dst, ignore_errors=True)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src, dst, symlinks=True)
+    return primary_dst
 
 
 def main(argv: list[str]) -> int:

@@ -19,9 +19,6 @@ app.add_typer(place_app, name="place")
 find_app = typer.Typer(no_args_is_help=True, help="The street-and-block finder: one model that finds streets and "
                                                   "block edges on a scanned map.")
 app.add_typer(find_app, name="find")
-# Exit status of a command stopped by llm.FATAL (quota, spend cap, missing key): `sfzmaps build`
-# reports it as "needs a paid read". Not 2, which click uses for usage errors.
-PAID_READ_EXIT = 75
 # `sfzmaps build --system-tools` sets this for its stages, so a stage's command accepts the same tools.
 # Same value as build.SYSTEM_TOOLS_ENV (a test keeps them equal).
 SYSTEM_TOOLS_ENV = "SFZMAPS_SYSTEM_TOOLS"
@@ -63,7 +60,7 @@ def fetch(
 ) -> None:
     """Mirror the Drive tree into data/raw/."""
     root = drive.list_folder(config.ROOT_FOLDER_ID)
-    folders = [e for e in root if e.is_folder]
+    folders = [e for e in root if e.is_folder and e.title != "processed"]
     if only is not None:
         folders = [e for e in folders if e.title == only]
         if not folders:
@@ -93,6 +90,8 @@ def refdata(
     if force or not (config.REF_DIR / "parcels.parquet").exists() \
             or not (config.REF_DIR / "streets.parquet").exists():
         datasf.fetch_reference(config.REF_DIR)
+    if force or not (config.REF_DIR / "zoning_current.parquet").exists():
+        datasf.fetch_zoning_current(config.REF_DIR)
     # the park outlines behind inputs/parks.csv (`sfzmaps parks`)
     if force or not (config.REF_DIR / "rec_park_properties.parquet").exists():
         datasf.fetch_rec_park_properties(config.REF_DIR)
@@ -127,89 +126,17 @@ def parks(
         typer.echo(text, nl=False)
 
 
-def _page_png(page) -> Path:
-    from sfzmaps import pages
-
-    return pages.render(page, config.WORK_DIR / page.series / page.sheet_id / "page.png")
-
-
-@app.command()
-def calibrate(
-    year: str = typer.Option(..., "--year", help="Series, e.g. 1948."),
-    sheet: str = typer.Option(..., "--sheet", help="Sheet id of one representative map sheet."),
-) -> None:
-    """Find the smallest label-reading scale that keeps >= 95% of full-resolution recall."""
-    from sfzmaps import llm, pages, reading
-
-    match = [p for p in pages.discover() if p.series == year and p.sheet_id == sheet]
-    if not match:
-        raise typer.BadParameter(f"no page {year}/{sheet}")
-    rep: dict[float, float] = {}
-    try:
-        png_path = _page_png(match[0])
-        png = cv2.imread(str(png_path), cv2.IMREAD_GRAYSCALE)
-        shape = None if png is None else png.shape[:2]
-        best = reading.calibrate_scale(png_path, skip=reading.frame_outside(year, sheet, shape), report=rep)
-    except (llm.LLMAuthError, llm.LLMRefusal, RuntimeError, FileNotFoundError) as e:
-        typer.echo(f"error: {e}", err=True)
-        raise typer.Exit(1)
-    for s, r in rep.items():
-        typer.echo(f"scale {s}: recall {r:.1%}")
-    config.save_label_scale(year, best)
-    typer.echo(f"saved label scale {best} for {year} to {config._scale_file()} (commit it)")
-
-
-@app.command()
-def estimate(
-    year: str = typer.Option(None, "--year", help="Only this series."),
-    all_: bool = typer.Option(False, "--all", help="All series."),
-) -> None:
-    """Project API calls, image tokens and USD for classify + label reading (no API calls)."""
-    from sfzmaps import llm, pages, reading
-
-    if not (year or all_):
-        raise typer.BadParameter("pass --year Y or --all")
-    in_price, out_price, out_tokens = config.PRICE_IN_PER_M / 1e6, config.PRICE_OUT_PER_M / 1e6, config.EST_OUT_TOKENS
-    calls = tokens = hits = npages = 0
-    for page in pages.discover():
-        if year and page.series != year:
-            continue
-        npages += 1
-        png_path = _page_png(page)
-        png = cv2.imread(str(png_path), cv2.IMREAD_UNCHANGED)
-        thumb, _ = reading.thumbnail(png)
-        jobs = [thumb]
-        skip = reading.frame_outside(page.series, page.sheet_id, png.shape[:2], missing_ok=True)
-        _, tiles = reading.select_tiles(png, scale=config.label_scale(page.series), skip=skip)
-        jobs += [t for _, _, t in tiles]
-        for i, img in enumerate(jobs):
-            prompt, schema = (reading.classify_prompt(img), reading.PageInfo) if i == 0 \
-                else (reading.label_prompt(img), reading._Labels)
-            if llm.is_cached(img, prompt, schema):
-                hits += 1
-                continue
-            calls += 1
-            tokens += config.estimate_image_tokens(img.shape[1], img.shape[0])
-    text_tokens = calls * config.EST_TEXT_TOKENS_PER_CALL
-    usd = (tokens + text_tokens) * in_price + calls * out_tokens * out_price
-    typer.echo(f"pages: {npages}")
-    typer.echo(f"calls: {calls} (cache hits: {hits})")
-    typer.echo(f"image tokens: {tokens:,.0f}")
-    typer.echo(f"prompt text tokens: {text_tokens:,.0f} ({config.EST_TEXT_TOKENS_PER_CALL}/call)")
-    typer.echo(f"projected cost (estimate): ${usd:,.2f}  (${config.PRICE_IN_PER_M:g}/M in, ${config.PRICE_OUT_PER_M:g}/M out, {out_tokens} output tokens/call)")
-
-
 @app.command()
 def run(
     year: str = typer.Option(None, "--year", help="Series, e.g. 1948."),
     all_: bool = typer.Option(False, "--all", help="All series."),
     sheet: str = typer.Option(None, "--sheet", help="Only this sheet id."),
     until: str = typer.Option(None, "--until", help="Stop after this stage."),
-    force: bool = typer.Option(False, "--force", help="Rerun render and classify even when fresh."),
+    force: bool = typer.Option(False, "--force", help="Rerun render even when fresh."),
     no_publish: bool = typer.Option(False, "--no-publish", help="Leave the series' tiles, manifest and review page "
                                     "as they are (known series are published by stage publish-<series>)."),
 ) -> None:
-    """Render and classify each page of a series (`page.png`, `page.json`; skips fresh stages)."""
+    """Render each raw scan of a series to `work/<series>/<sheet>/page.png` (skips fresh renders)."""
     import logging
 
     from sfzmaps import pages, runner
@@ -224,11 +151,10 @@ def run(
                                  param_hint="--year")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     allp = pages.discover()
-    from sfzmaps import llm
 
     failures: list[tuple[str, str]] = []
     todo = sorted({p.series for p in allp if all_ or p.series == year})
-    for k, s in enumerate(todo):
+    for s in todo:
         try:
             results = runner.run_series(s, sheet=sheet, until=until, force=force, pages_list=allp)
             bad = [(sid, msg) for sid, msg in results.items() if isinstance(msg, str) and msg.startswith("error:")]
@@ -239,9 +165,6 @@ def run(
                 typer.echo(f"{s}: not published ({_published_by_its_stage(s)})")
             elif publish:
                 _publish(s)
-        except llm.FATAL as e:  # quota / auth: every later call fails too; stop the run
-            _resume_hint(e, "run", todo[k:], all_)
-            raise typer.Exit(PAID_READ_EXIT)
         except Exception as e:  # noqa: BLE001 - one failing series must not stop the others
             logging.getLogger(__name__).exception("series %s failed", s)
             failures.append((s, f"{type(e).__name__}: {e}"))
@@ -250,17 +173,6 @@ def run(
         for s, msg in failures:
             typer.echo(f"  {s}: {msg[:300]}", err=True)
         raise typer.Exit(1)
-
-
-def _resume_hint(e: Exception, command: str, remaining: list[str], all_: bool) -> None:
-    """Explain a fatal vision error (quota / spend limit / auth) and how to resume."""
-    flag = "--year" if command == "run" else "--series"
-    typer.echo(f"stopped: {type(e).__name__}: {e}", err=True)
-    typer.echo(f"not finished: {', '.join(remaining)}", err=True)
-    how = f"sfzmaps {command} --all" if all_ else \
-        " ; ".join(f"sfzmaps {command} {flag} {s}" for s in remaining)
-    typer.echo(f"resume when the API is usable again with: {how}  (answers already read are "
-               "cached and not paid for twice)", err=True)
 
 
 def _publish(series: str, min_zoom: int | None = None, max_zoom: int | None = None, paper: bool = False,
@@ -324,68 +236,29 @@ def tiles(
 
 @app.command()
 def districts(
-    series: str = typer.Option(None, "--series", help="Series (e.g. 1948, 1960-zoning) or `today`."),
-    all_: bool = typer.Option(False, "--all", help="Every district series, plus today."),
-    sheet: list[str] = typer.Option(None, "--sheet", help="Only these sheet ids (testing): writes a "
-                                                         "partial artifact (districts-partial/), "
-                                                         "never the full-series outputs."),
+    series: str = typer.Option(None, "--series", help="Series (e.g. 1948, 2000-digital-zoning) or `today`."),
+    all_: bool = typer.Option(False, "--all", help="Every zoning series, plus today."),
     validate: bool = typer.Option(False, "--validate", help="2000-digital-zoning vs DataSF today."),
-    republish: bool = typer.Option(False, "--republish", help="Re-apply overrides, height and rules "
-                                                             "to the saved reads (no vision calls)."),
-    cache_only: bool = typer.Option(False, "--cache-only", help="Vision answers from the disk cache "
-                                                               "only: region reads fall back to "
-                                                               "inheritance, other misses fail."),
-    status: bool = typer.Option(False, "--status", help="Provenance of every series' reads and "
-                                                       "which need rerunning."),
+    republish: bool = typer.Option(False, "--republish", help="Re-apply overrides, height and rules."),
+    status: bool = typer.Option(False, "--status", help="Provenance of every series' published districts."),
     shared_archive: bool = typer.Option(False, "--shared", help="Merge every published series into "
-                                                                "out/shared/ for the explorer (no "
-                                                                "vision calls). Rerun after publishing."),
-    force: bool = typer.Option(False, "--force", help="Read and publish even when the outputs are "
-                                                     "current (their inputs haven't changed)."),
-    check: bool = typer.Option(False, "--check", help="Print the $0 accuracy check of the saved "
-                                                     "reads: review cases, answer keys, same-base and "
-                                                     "adjacent-era agreement."),
-    against: list[str] = typer.Option(None, "--against", help="With --check or --map: also these "
-                                                             "dirs of <series>_raw.parquet (a "
-                                                             "--snapshot or an experiment)."),
-    snapshot: Path = typer.Option(None, "--snapshot", help="Copy every series' current raw reads "
-                                                          "to this dir (the 'before' of a change)."),
-    map_series: str = typer.Option(None, "--map", help="Draw this series' city map, one panel per "
-                                                       "--against dir and one for the current "
-                                                       "reads, to data/check/<series>.png."),
-    no_review_page: bool = typer.Option(False, "--no-review-page", help="Leave the series' review page (and its "
-                                        "changes overlay) as it is: a series placed by the stitch has it from "
-                                        "`sfzmaps tiles --with-paper`, stage publish-<series>."),
+                                                                "out/shared/ for the explorer."),
+    force: bool = typer.Option(False, "--force", help="Publish even when outputs are current."),
+    no_review_page: bool = typer.Option(False, "--no-review-page", help="Leave the series' review page as it is."),
 ) -> None:
-    """Read zoning districts per parcel, join the rules, publish out/<series>/districts/. A series
-    whose read and outputs are current (nothing they're made from changed) is skipped."""
+    """Publish zoning districts per parcel (`today` from DataSF, historic eras from `zonereader`), or merge
+    the shared explorer archive (`--shared`)."""
     import json
     import logging
 
     import pandas as pd
 
-    from sfzmaps import llm, reviewpage
+    from sfzmaps import reviewpage
     from sfzmaps.districts import assemble, shared
     from sfzmaps.districts.series import SERIES
 
-    if check or snapshot or map_series:
-        if series or all_ or validate or status or republish or cache_only or sheet or force \
-                or shared_archive:
-            raise typer.BadParameter("--check, --snapshot and --map run alone")
-        from sfzmaps.districts import check as chk
-
-        if snapshot:
-            typer.echo(f"{len(chk.snapshot(snapshot))} series copied to {snapshot}")
-        panels = {Path(a).name: a for a in against or []}
-        if map_series:
-            out = chk.city_map(map_series, {**panels, "now": chk.WORK},
-                               config.DATA_DIR / "check" / f"{map_series}.png")
-            typer.echo(str(out))
-        if check:
-            typer.echo(chk.report({"now": chk.WORK, **panels}))
-        return
     if shared_archive:
-        if series or all_ or validate or status or republish or cache_only or sheet or force:
+        if series or all_ or validate or status or republish or force:
             raise typer.BadParameter("--shared runs alone")
         logging.basicConfig(level=logging.INFO, format="%(message)s")
         names = [s for s, i in SERIES.items() if i.role == "use"] + ["today"]
@@ -401,26 +274,13 @@ def districts(
         raise typer.BadParameter(f"unknown series {series!r}")
     if series and series != "today" and SERIES[series].role == "skip":
         raise typer.BadParameter(f"{series}: special-use series are out of scope")
-    if republish and sheet:
-        raise typer.BadParameter("--republish works on whole series; drop --sheet")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    if republish:
-        todo = [s for s, i in SERIES.items() if i.role == "use"] + ["today"] if all_ else \
-            ([series] if series else [])
-    else:
-        todo = [s for s, i in SERIES.items() if i.role != "skip"] + ["today"] if all_ else \
-            ([series] if series else [])
-    if republish or cache_only:
-        llm.CACHE_ONLY = True       # nothing below may reach the network
-    live0, in0, out0 = llm.CallCounter.live, llm.CallCounter.in_tokens, llm.CallCounter.out_tokens
-    hits0 = llm.CallCounter.tile_hits
+    todo = [s for s, i in SERIES.items() if i.role == "use"] + ["today"] if all_ else \
+        ([series] if series else [])
     failures: list[tuple[str, str]] = []
-    for k, s in enumerate(todo):
+    for s in todo:
         try:
-            if republish:
-                d = assemble.republish(s, force=force)
-            else:
-                d = assemble.run_series(s, sheets=sheet or None, cache_only=cache_only, force=force)
+            d = assemble.republish(s, force=force)
             st = d / "stats.json"
             if st.exists():
                 j = json.loads(st.read_text())
@@ -428,30 +288,16 @@ def districts(
             else:
                 typer.echo(f"{s}: {d}")
             page = s if s == "today" or SERIES[s].role != "height" else assemble.zoning_series_of(s)
-            if page != "today" and not sheet and not no_review_page:
+            if page != "today" and not no_review_page:
                 try:
                     typer.echo(f"{page}: review page {reviewpage.write(page)}")
                 except Exception as e:  # noqa: BLE001 - the review page is optional
                     typer.echo(f"{page}: review page skipped ({type(e).__name__}: {e})", err=True)
-        except llm.FATAL as e:  # quota / spend limit / auth: every later call fails too
-            _resume_hint(e, "districts", todo[k:], all_)
-            raise typer.Exit(PAID_READ_EXIT)
         except Exception as e:  # noqa: BLE001 - one failing series must not stop the others
             logging.getLogger(__name__).exception("series %s failed", s)
             failures.append((s, f"{type(e).__name__}: {e}"))
-    if todo:
-        tin, tout = llm.CallCounter.in_tokens - in0, llm.CallCounter.out_tokens - out0
-        usd = tin * config.PRICE_IN_PER_M / 1e6 + tout * config.PRICE_OUT_PER_M / 1e6
-        typer.echo(f"live vision calls: {llm.CallCounter.live - live0} "
-                   f"({tin:,} in / {tout:,} out tokens, ~${usd:.2f})")
-        if llm.CallCounter.tile_hits - hits0 > 0:
-            typer.echo(f"tile cache: {llm.CallCounter.tile_hits - hits0} tiles reused")
     if validate:
-        try:
-            from sfzmaps.districts import validate as val
-        except ImportError:
-            typer.echo("error: validation is not implemented yet (districts/validate.py)", err=True)
-            raise typer.Exit(1)
+        from sfzmaps.districts import validate as val
         import geopandas as gpd
 
         def table(s):
@@ -477,29 +323,6 @@ def districts(
         raise typer.Exit(1)
 
 
-@app.command()
-def bundle() -> None:
-    """Bundle processed files into DATA_DIR/share/ for manual copying into Drive (no rclone needed)."""
-    from sfzmaps import config as cfg, share
-
-    dest = cfg.DATA_DIR / "share"
-    zips = share.bundle(dest)
-    typer.echo(f"bundle folder: {dest.resolve()}")
-    for f in sorted([*zips, dest / "PROCESSED.json"]):
-        typer.echo(f"  {f.name}  {f.stat().st_size:,} bytes")
-    typer.echo("Copy these files into the Drive folder old-planning-maps/processed/")
-
-
-@app.command()
-def push() -> None:
-    """Optional: bundle and upload to the Drive processed/ folder with rclone (needs rclone set up;
-    otherwise use `sfzmaps bundle` and copy the files by hand)."""
-    from sfzmaps import share
-
-    share.push()
-    typer.echo("pushed")
-
-
 @app.command("corrections")
 def corrections_cmd(
     issue: int = typer.Argument(..., help="The GitHub issue number the site's corrections tray opened."),
@@ -511,7 +334,6 @@ def corrections_cmd(
     """Import readers' corrections from a GitHub issue (districts/corrections.py). First run
     without --apply: check the crops in data/check/corrections/<issue>/ against the proposed codes;
     then --apply, build, and commit inputs/."""
-    from sfzmaps.districts import check as chk
     from sfzmaps.districts import corrections as corr
     from sfzmaps.districts.read import load_parcels
 
@@ -533,84 +355,9 @@ def corrections_cmd(
         typer.echo("check the crops, then run again with --apply")
         return
     done = corr.write_overrides(rows, issue)
-    n_cases = corr.write_cases(rows, issue, chk.centroids())
+    n_cases = corr.write_cases(rows, issue, corr.parcel_centroids(parcels))
     typer.echo(f"overrides: {', '.join(f'{s} {n}' for s, n in done.items())}; review cases added: {n_cases}. "
                "Now build and commit inputs/.")
-
-
-@app.command("answers")
-def answers_cmd(
-    check: bool = typer.Option(False, "--check", help="List live artifacts whose answers aren't "
-                                                     "recorded (no sidecar, no baseline entry)."),
-    baseline: bool = typer.Option(False, "--baseline", help="Record every artifact still without a "
-                                                           "sidecar in pipeline/cache-baseline.json."),
-) -> None:
-    """Answer provenance (sfzmaps.answers): which artifacts know the answers they were made from.
-    A build replays old artifacts from the cache at $0; --baseline records what's left."""
-    from sfzmaps import answers, ship as ship_mod
-
-    if baseline:
-        n = answers.write_baseline(answers.all_artifacts())
-        typer.echo(f"{answers.baseline_path()}: {n} artifact(s) accepted as they are (commit it)")
-        return
-    _, unknown = ship_mod.needed_answers()
-    for p in unknown:
-        typer.echo(str(p))
-    typer.echo(f"{len(unknown)} live artifact(s) without recorded answers")
-    if check and unknown:
-        raise typer.Exit(1)
-
-
-@app.command("pull-drive")
-def pull_drive() -> None:
-    """Older way to get data: the processed zips from the public Drive processed/ folder,
-    extracted into data/. `sfzmaps pull` gets exactly this commit's cache instead."""
-    from sfzmaps import share
-
-    share.pull()
-    typer.echo("pulled")
-
-
-@app.command()
-def pull(no_checkout: bool = typer.Option(False, "--no-checkout",
-                                          help="Fetch into the caches but don't check data out.")) -> None:
-    """This commit's cache from the Blob store (public, no token): the answer packs it records
-    and the data its dvc.lock names. Then `sfzmaps build` finds nothing to do, at $0."""
-    from sfzmaps import ship as ship_mod
-
-    try:
-        packs, objs = ship_mod.pull(dvc_checkout=not no_checkout)
-    except ship_mod.ShipError as e:
-        typer.echo(f"pull: {e}", err=True)
-        raise typer.Exit(1)
-    typer.echo(f"pulled: {packs} answer pack(s) applied, {objs} data object(s) fetched")
-
-
-@app.command()
-def ship(
-    base: str = typer.Option("origin/main", "--base", help="What the branch merges into."),
-    dry_run: bool = typer.Option(False, "--dry-run", "-n", help="Say what would upload; upload nothing."),
-    yes: bool = typer.Option(False, "--yes", help="Ship even if it takes more than 500 requests."),
-    repack: bool = typer.Option(False, "--repack", help="Also move small objects stored alone into "
-                                "data packs (once, from the old one-object-per-request layout)."),
-) -> None:
-    """When a branch is ready to merge: upload the answers and data this commit needs that
-    `--base` hasn't shipped, to the Blob store, and commit the new answer pack's record (push it
-    with the branch). Small data objects travel in data packs, large ones alone. Needs
-    site/.env.local (BLOB_READ_WRITE_TOKEN). Never calls the vision API."""
-    from sfzmaps import ship as ship_mod
-
-    try:
-        r = ship_mod.ship(base, dry_run=dry_run, yes=yes, repack=repack)
-    except ship_mod.ShipError as e:
-        typer.echo(f"ship: {e}", err=True)
-        raise typer.Exit(1)
-    verb = "would upload" if dry_run else "uploaded"
-    typer.echo(f"{verb} {r.objects_uploaded} of {r.objects_total} data object(s) "
-               f"({r.bytes_uploaded / 1e9:.2f} GB) in {r.packs_new} new data pack(s) and "
-               f"{r.singles_uploaded} single object(s), and {r.new_answers} new answer(s)"
-               + (f" as pack {r.pack[:12]} (record committed; push the branch)" if r.pack else ""))
-    typer.echo(f"{'would make' if dry_run else 'made'} about {r.requests} request(s) to the store")
 
 
 @app.command()
@@ -620,13 +367,12 @@ def release(
 ) -> None:
     """After a merge: check, export the GIS downloads, publish tiles and downloads to the Blob
     store, and open a PR with the updated manifests (merging it deploys). Needs site/.env.local
-    (BLOB_READ_WRITE_TOKEN), or SFZMAPS_ENV_FILE, and `gh`. Never calls the vision API."""
+    (BLOB_READ_WRITE_TOKEN), or SFZMAPS_ENV_FILE, and `gh`."""
     from sfzmaps import release as release_mod
-    from sfzmaps import ship as ship_mod
 
     try:
         release_mod.release(dry_run=dry_run, no_pr=no_pr, d=release_mod.Deps(echo=typer.echo))
-    except (release_mod.ReleaseError, ship_mod.ShipError) as e:
+    except release_mod.ReleaseError as e:
         typer.echo(f"release: {e}", err=True)
         raise typer.Exit(1)
 
@@ -662,9 +408,9 @@ def review(
 
 
 @app.command()
-def stage(name: str = typer.Argument(..., help="A build stage, e.g. edition-1948, period-1980-1990, "
-                                               "today, shared, warp-1948 (see `sfzmaps build --list`).")) -> None:
-    """Run one build stage's commands, at $0 (what `sfzmaps build` and `dvc repro` run)."""
+def stage(name: str = typer.Argument(..., help="A build stage, e.g. fetch, refdata, frame-model, "
+                                               "warp-1948, zonereader-codenet, shared (see `sfzmaps build --list`).")) -> None:
+    """Run one build stage's commands (what `sfzmaps build` and `dvc repro` run)."""
     from sfzmaps import build as build_mod
 
     if name not in build_mod.stages():
@@ -673,7 +419,7 @@ def stage(name: str = typer.Argument(..., help="A build stage, e.g. edition-1948
         build_mod.run_stage(name)
     except build_mod.StageFailed as e:
         typer.echo(f"stage {name}: {e}", err=True)
-        raise typer.Exit(PAID_READ_EXIT if e.paid_read else 1)
+        raise typer.Exit(1)
 
 
 @app.command()
@@ -756,6 +502,8 @@ def frame(
                                                     "heads; prints the table and draws the pictures."),
     predict_only: bool = typer.Option(False, "--predict-only", help="Decide every page with the saved model, then "
                                                                     "the pictures."),
+    train_only: bool = typer.Option(False, "--train-only", help="Fit the frame model (data/frame/model and reducer.npz) "
+                                                                "without predicting every series (stage `frame-model`)."),
     series: list[str] = typer.Option(None, "--series", help="With --predict-only: decide only this series' pages "
                                                             "(repeatable; stage `frame`). The model is still checked "
                                                             "against every page and label."),
@@ -772,10 +520,10 @@ def frame(
     from sfzmaps.frame import data as fd
     from sfzmaps.frame import look
     from sfzmaps.frame import run as fr
-    from sfzmaps.zonereader.textnet.train import default_device
+    from sfzmaps.find.device import default_device
 
-    if dev + test + predict_only > 1:
-        raise typer.BadParameter("--dev, --test and --predict-only exclude each other")
+    if dev + test + predict_only + train_only > 1:
+        raise typer.BadParameter("--dev, --test, --predict-only and --train-only exclude each other")
     if series and not predict_only:
         raise typer.BadParameter("--series needs --predict-only (only a prediction can leave the other series out)")
     given = device                      # the stage's own default decides when none is given (`fr.predict_stage`)
@@ -789,6 +537,9 @@ def frame(
         raise typer.Exit(1)
     out = fd.OUT
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if train_only:
+        fr.fit(device, out, turn=lambda: gpu.gpu_turn(True, device))
+        return
     if series:                          # stage `frame`: what it decides is in frame.run (its tracked code)
         try:
             fr.predict_stage(series, given, out)
@@ -1019,43 +770,6 @@ def zonereader_lots() -> None:
                f"scored lots ({s['median_x']:.3f}, {s['median_y']:.3f}), {s['seconds']} s")
 
 
-@zonereader_app.command("prints")
-def zonereader_prints() -> None:
-    """Find every printed zoning code on the series' sheets with its saved reads (no model is asked):
-    data/zonereader/<series>/prints/prints.parquet, terra_boxes.json and summary.json."""
-    from sfzmaps.zonereader import prints
-    s = prints.build_prints()
-    kinds = s["by_kind"]
-    typer.echo(f"{s['prints']:,} prints: Terra and Sol {kinds['0']}, Terra only {kinds['1']}, Sol only {kinds['2']}, "
-               f"turned pass only {kinds['3']}; {s['seconds']} s")
-    for read, c in s["saved_answers"].items():
-        typer.echo(f"  {read}: {c['found']:,} of {c['asked']:,} keys found ({c['missing']:,} missing); "
-                   f"{c['unused']:,} of {c['saved']:,} saved answers asked by no print")
-
-
-@zonereader_app.command("labels")
-def zonereader_labels() -> None:
-    """Fit what the zone reader knows about the printed labels (no model is asked):
-    data/zonereader/<series>/labels/readings_<q>.npz, trust.json, streetside_<q>.npz, lotsize.npz and strokes.npz.
-    On a series other than 2000, from the 2000 map's models (`transfer`)."""
-    from sfzmaps.zonereader import labels_stage, paths
-    if not paths.is_2000():
-        from sfzmaps.zonereader import transfer
-        typer.echo(json.dumps(transfer.build_labels(), indent=1))
-        return
-    s = labels_stage.build_labels()
-    t, side, size, ink = s["trust"], s["streetside"], s["lotsize"], s["strokes"]
-    typer.echo(f"trust: {t['readings']:,} readings of {t['prints']:,} prints, {t['names']} names; held-out log loss "
-               + ", ".join(f"{q} {v['held_out_log_loss']:.4f}" for q, v in t["quarters"].items()))
-    typer.echo(f"street sides: {side['on_street']:,} prints on street ground ({side['by_freeway']} by a freeway), "
-               f"{side['with_side_b']:,} with a lot across; side A / B right on ordinary streets: "
-               + ", ".join(f"{q} {r['rA_st']:.3f} / {r['rB_st']:.3f}" for q, r in side["rates"].items()))
-    typer.echo(f"lot size: {size['codes']} codes; codes with no training lots: "
-               + ", ".join(f"{q} {n}" for q, n in size["codes_without_lots"].items()))
-    typer.echo(f"strokes: {ink['strokes']:,} ({ink['spurs']:,} spurs), {ink['nodes']:,} nodes, {ink['miles']:,} miles")
-    typer.echo("seconds: " + ", ".join(f"{k} {v}" for k, v in s["seconds"].items()))
-
-
 _DEVICE_OPTION = typer.Option(None, "--device", help="cpu or mps (default: mps where available, else cpu).")
 
 
@@ -1064,50 +778,122 @@ def _check_device(device: str | None) -> None:
         raise typer.BadParameter("cpu or mps", param_hint="--device")
 
 
-@zonereader_app.command("text")
-def zonereader_text(device: str = _DEVICE_OPTION) -> None:
-    """Train the shared text detector on every sheet Terra read of the training maps: data/zonereader/text/model.pt."""
+@zonereader_app.command("prints")
+def zonereader_prints(device: str = _DEVICE_OPTION) -> None:
+    """Detect and read every printed zoning/height code with unified held-out `ZoneSpotter` over `InkNet`:
+    data/zonereader/<series>/prints/prints.parquet and data/zonereader/<series>/codenet/scores.npz."""
     import logging
 
-    from sfzmaps.zonereader.textnet import stage
+    from sfzmaps.zonereader import prints
     _check_device(device)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    s = stage.build_text(device=device)
-    typer.echo(f"{s['iterations']:,} steps on {s['device']} over {s['trained_on']} sheets")
-    typer.echo("seconds: " + ", ".join(f"{k} {v:.0f}" for k, v in s["seconds"].items()))
+    typer.echo(json.dumps(prints.build_prints(device=device), indent=1))
 
 
-def _scores_line(s: dict) -> str:
-    """One line of a detector's scores (`scores.score_sheets`' "all", or one map's)."""
-    def pc(v, digits=1):
-        return "-" if v is None else f"{v:.{digits}%}"
-
-    words = "; ".join(f"{k} {v['found']:,}/{v['of']:,}" for k, v in s["words"].items())
-    auc = "-" if s["auc"] is None else f"{s['auc']:.4f}"
-    return (f"AUC {auc}, words found {pc(s['words_found'])} ({words}), text ink found {pc(s['text_ink_found'])}, "
-            f"ink outside boxes called text {pc(s['ink_outside_boxes_called_text'], 2)}, long-line ink called text "
-            f"{pc(s['long_lines']['called_text'], 2)} (of {s['long_lines']['ink_px']:,} px)")
-
-
-@zonereader_app.command("text-scores")
-def zonereader_text_scores(device: str = _DEVICE_OPTION) -> None:
-    """Score the text detector (data/zonereader/text/model.pt) on the test drawings, every px of every sheet Terra read
-    of them: data/zonereader/text-scores/scores.json."""
+@zonereader_app.command("boundary")
+def zonereader_boundary(
+    device: str = _DEVICE_OPTION,
+    steps: int = typer.Option(1000, "--steps", min=1, help="WallMapNet training steps per quarter fold."),
+) -> None:
+    """Train the 4 quarter-held-out `WallMapNet` models on `2000-digital-zoning`: data/zonereader/boundary/."""
     import logging
 
-    from sfzmaps.zonereader.textnet import score_stage
+    from sfzmaps.zonereader.boundary import train as btrain
     _check_device(device)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    s = score_stage.build_scores(device)
-    for name, v in [*s["scores"]["series"].items(), ("all", s["scores"]["all"])]:
-        typer.echo(f"{name}: {_scores_line(v)}")
-    typer.echo("seconds: " + ", ".join(f"{k} {v:.0f}" for k, v in s["seconds"].items()))
+    typer.echo(json.dumps(btrain.build_boundary_models(device=device, steps=steps), indent=1))
+
+
+@zonereader_app.command("codenet-train")
+def zonereader_codenet_train(
+    device: str = _DEVICE_OPTION,
+    pretrain_steps: int = typer.Option(900, "--pretrain-steps", min=0, help="Synthetic scene pretrain ceiling (early-stopped on synth val)."),
+    steps: int = typer.Option(1000, "--steps", min=1, help="ZoneSpotter end-to-end fine-tune ceiling per K-D tree fold (early-stopped on inner val)."),
+    arrow_steps: int = typer.Option(850, "--arrow-steps", min=1, help="ArrowNet train steps per fold."),
+    keep_existing_arrow: bool = typer.Option(False, "--keep-existing-arrow", help="Reuse existing ArrowNet weights."),
+) -> None:
+    """Train the 4 held-out unified `ZoneSpotter` (+ `ArrowNet`) models on human labels: data/zonereader/codenet/."""
+    import logging
+
+    from sfzmaps.zonereader.codenet import spotter_train
+    _check_device(device)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    typer.echo(json.dumps(spotter_train.train_spotter(
+        device=device, pretrain_steps=pretrain_steps, steps=steps,
+        arrow_steps=arrow_steps, keep_existing_arrow=keep_existing_arrow,
+    ), indent=1))
+
+
+@zonereader_app.command("codenet-score")
+def zonereader_codenet_score(device: str = _DEVICE_OPTION) -> None:
+    """Detect and read every printed code on the series' sheets with unified held-out `ZoneSpotter`:
+    data/zonereader/<series>/{prints/prints.parquet, codenet/scores.npz}."""
+    import logging
+
+    from sfzmaps.zonereader.codenet import spotter
+    _check_device(device)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    typer.echo(json.dumps(spotter.spot_series(device=device), indent=1))
+
+
+@zonereader_app.command("benchmark-arrows")
+def zonereader_benchmark_arrows(
+    device: str = _DEVICE_OPTION,
+    rescore: bool = typer.Option(False, "--rescore", help="Run live held-out 4-way TTA ArrowNet on human benchmark rows."),
+) -> None:
+    """Run the pure, decoupled real-map ArrowNet benchmarks (2000 citywide parcel cross-check + frozen human benchmark)."""
+    from sfzmaps.zonereader.codenet import arrow_benchmark
+
+    if rescore:
+        _check_device(device)
+    typer.echo(json.dumps(arrow_benchmark.run_arrow_benchmark(device=device, rescore=rescore), indent=1))
+
+
+@zonereader_app.command("inknet-train")
+def zonereader_inknet_train(
+    device: str = _DEVICE_OPTION,
+    steps: int = typer.Option(2400, "--steps", min=1, help="Synthetic training steps for InkNet."),
+    width: int = typer.Option(24, "--width", min=8, help="Base U-Net channel width."),
+) -> None:
+    """Train the synthetic 6-channel ASPP pixel separator `InkNet` ([code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]): data/zonereader/inknet/."""
+    import logging
+
+    from sfzmaps.zonereader.codenet import inknet as inknet_mod
+    _check_device(device)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    typer.echo(json.dumps(inknet_mod.train_inknet(device=device, steps=steps, width=width), indent=1))
+
+
+@zonereader_app.command("pattern-train")
+def zonereader_pattern_train(
+    device: str = _DEVICE_OPTION,
+    steps: int = typer.Option(1200, "--steps", min=1, help="Training steps per quarter fold."),
+    width: int = typer.Option(32, "--width", min=8, help="Base U-Net channel width."),
+) -> None:
+    """Train the 4 held-out `PatternNet` models strictly on human-labeled 1921-1948 tiles: data/zonereader/pattern/."""
+    import logging
+
+    from sfzmaps.zonereader.pattern import train as ptrain
+    _check_device(device)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    typer.echo(json.dumps(ptrain.train_pattern(device=device, steps=steps, width=width), indent=1))
+
+
+@zonereader_app.command("pattern-infer")
+def zonereader_pattern_infer(device: str = _DEVICE_OPTION) -> None:
+    """Infer held-out `PatternNet` parcel posteriors and 8 ft/px grids for a pattern series (1921-1948): data/zonereader/<series>/pattern/."""
+    import logging
+
+    from sfzmaps.zonereader.pattern import infer as pinfer
+    _check_device(device)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    typer.echo(json.dumps(pinfer.infer_series_posteriors(device=device), indent=1))
 
 
 def _in_one_thread(argv: list[str]) -> None:
     """Unless this process is pinned to one thread for the maths libraries (`sfzmaps.threads`), run
     `sfzmaps <argv>` again in a process that is, and exit with its status: the libraries read their thread count
-    only as they load, and the walls', the placement's and the report's numbers must not depend on how many cores
+    only as they load, and the walls' and the report's numbers must not depend on how many cores
     the machine has."""
     from sfzmaps import threads
     if not threads.pinned():
@@ -1115,157 +901,69 @@ def _in_one_thread(argv: list[str]) -> None:
 
 
 @zonereader_app.command("walls")
-def zonereader_walls(
-    workers: int = typer.Option(None, "--workers", help="Processes for the closing paths (default half the CPUs)."),
-    candidates: str = typer.Option(None, "--candidates",
-                                   help="Fit with these candidate features (comma-separated, walls.CANDIDATES; 'none' "
-                                        "for none) as an experiment, into data/zonereader/<series>/experiments/walls-<names>/ "
-                                        "(for `solve RUN --walls`), never over the stage's walls."),
-    evaluate: list[str] = typer.Option(None, "--evaluate",
-                                       help="Only score a configuration (comma-separated candidates; 'none' for the "
-                                            "default set) and print its held-out log loss; repeat for several, all "
-                                            "fitted on inputs read once. Writes nothing."),
-    chance: str = typer.Option(None, "--chance",
-                               help="The text chance the candidates read: 'all-sheets' (the default, from "
-                                    "`zonereader-text-chance-<series>`)."),
-) -> None:
-    """Fit the wall odds, held out by quarter, from the raw page's strokes: the stage's walls, with
-    walls.DEFAULT_CANDIDATES (data/zonereader/<series>/walls/walls_<q>.npz and evaluation.json), or with --candidates
-    an experiment's."""
+def zonereader_walls(device: str = _DEVICE_OPTION) -> None:
+    """Build held-out `WallMapNet` wall log-odds for the series: data/zonereader/<series>/walls/."""
     import logging
 
-    from sfzmaps.zonereader import textgrid, walls
-    textgrid.check_source(chance)
-    _in_one_thread(["zonereader", "walls", *(["--workers", str(workers)] if workers is not None else []),
-                    *(["--candidates", candidates] if candidates is not None else []),
-                    *[a for c in evaluate or [] for a in ("--evaluate", c)],
-                    *(["--chance", chance] if chance is not None else [])])
+    from sfzmaps.zonereader import walls
+    _check_device(device)
+    _in_one_thread(["zonereader", "walls", *(["--device", device] if device is not None else [])])
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-
-    def names(text: str) -> list[str]:
-        return [c.strip() for c in text.split(",") if c.strip() and c.strip() != "none"]
-
-    from sfzmaps.zonereader import paths
-    if not paths.is_2000():                     # another series: the 2000 map's weights on its own features
-        from sfzmaps.zonereader import transfer
-        typer.echo(json.dumps(transfer.build_walls(workers or 2), indent=1))
-        return
-    if evaluate:
-        results = walls.evaluate_candidates([names(c) for c in evaluate], workers, chance)
-    else:
-        results = [walls.build_walls(workers, None if candidates is None else names(candidates), chance)]
-    for s in results:
-        typer.echo(f"{', '.join(s['candidates']) or 'no candidates'}: {s['pairs']:,} pairs, {s['features']} "
-                   "features; held-out log loss "
-                   + ", ".join(f"{q} {v['held_out_log_loss']:.4f} ({v['held_out_pairs']:,} pairs)"
-                               for q, v in s["quarters"].items())
-                   + (f"; {s['seconds']} s" if "seconds" in s else "")
-                   + (f"; written to {s['folder']}" if "folder" in s else ""))
+    typer.echo(json.dumps(walls.build_walls(device=device), indent=1))
 
 
 _WALLS_OPTION = typer.Option(None, "--walls", help="The folder of walls_<q>.npz (default data/zonereader/<series>/walls).")
-_COMPOUND_FUSION_OPTION = typer.Option(
-    True, "--compound-fusion/--no-compound-fusion",
-    help="The compound fusion move in the search (search.compound_fusion_moves; on by default; 'final' needs it on).")
 
 
 def _not_the_stage_run(run: str) -> None:
     from sfzmaps.zonereader import runs
     if run == runs.FINAL_RUN:
-        raise typer.BadParameter(f"{runs.FINAL_RUN!r} is the zonereader-solve stage's run, made only by "
-                                 f"`sfzmaps zonereader solve {runs.FINAL_RUN}`", param_hint="RUN")
+        raise typer.BadParameter(f"{runs.FINAL_RUN!r} is the zonereader-assemble stage's run, made only by "
+                                 f"`sfzmaps zonereader assemble {runs.FINAL_RUN}`", param_hint="RUN")
 
 
-@zonereader_app.command("placement")
-def zonereader_placement(
-    run: str = typer.Argument(..., help="The experiment's name (data/zonereader/<series>/experiments/RUN/); not 'final'."),
-    walls: Path = _WALLS_OPTION,
-) -> None:
-    """Fit where each printed label belongs, held out by quarter (learning from the hand leader moves of
-    inputs/hand-labels-2000/label_fixes.csv and the table): data/zonereader/<series>/experiments/RUN/placement.npz."""
-    from sfzmaps.zonereader import placement, runs
-    _not_the_stage_run(run)
-    try:
-        folder = runs.solve_dir(run)
-    except ValueError as e:
-        raise typer.BadParameter(str(e), param_hint="RUN")
-    _in_one_thread(["zonereader", "placement", run, *(["--walls", str(walls)] if walls else [])])
-    placement.fit(folder, walls)
-
-
-@zonereader_app.command("solve")
-def zonereader_solve(
-    run: str = typer.Argument(..., help="A name for the run: 'final' is the zonereader-solve stage's (data/zonereader/<series>/solve/), "
+@zonereader_app.command("assemble")
+def zonereader_assemble(
+    run: str = typer.Argument(..., help="A name for the run: 'final' is the zonereader-assemble stage's (data/zonereader/<series>/assemble/), "
                                         "any other an experiment (data/zonereader/<series>/experiments/RUN/)."),
     walls: Path = _WALLS_OPTION,
     true_borders: bool = typer.Option(False, "--true-borders",
                                       help="The ceiling check: the table's own borders as walls (not for 'final')."),
-    compound_fusion: bool = _COMPOUND_FUSION_OPTION,
 ) -> None:
-    """Fit the placement, solve the four held-out quarters side by side and join them, list the data errors among
-    the run's holes, and score it against J7, into the run's folder made afresh: placement.npz, runs/RUN*.npz (with
-    each solve's costs), data_errors.npz, data-errors-2000-digital.csv, report.json and report.md."""
-    from sfzmaps.zonereader import report, runs, solve
+    """Assemble the series into `runs/final.npz`, `report.json`, and `review_queue.{json,html}` (`PatternNet` for
+    1921-1948 pattern maps; Bayesian hierarchical `WallMapNet` + `ZoneSpotter` region assembly for line maps)."""
+    from sfzmaps.zonereader import assemble, paths, report, runs
     try:
-        solve.check_run(run, walls, true_borders, compound_fusion)
-        runs.solve_dir(run)
+        assemble.check_run(run, walls, true_borders)
+        runs.assemble_dir(run)
     except ValueError as e:
         raise typer.BadParameter(str(e), param_hint="RUN")
-    _in_one_thread(["zonereader", "solve", run, *(["--walls", str(walls)] if walls else []),
-                    *(["--true-borders"] if true_borders else []),
-                    "--compound-fusion" if compound_fusion else "--no-compound-fusion"])
+    _in_one_thread(["zonereader", "assemble", run, *(["--walls", str(walls)] if walls else []),
+                    *(["--true-borders"] if true_borders else [])])
     try:
-        found = solve.solve_and_report(run, walls, true_borders, compound_fusion=compound_fusion)
+        found = assemble.assemble_and_report(run, walls, true_borders)
     except ValueError as e:
         raise typer.BadParameter(str(e), param_hint="RUN")
     except RuntimeError as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1)
-    from sfzmaps.zonereader import paths
     typer.echo(report.markdown(found) if paths.is_2000() else json.dumps(found, indent=1))
 
 
-@zonereader_app.command("text-chance")
-def zonereader_text_chance(device: str = _DEVICE_OPTION) -> None:
-    """Score every sheet of the series with the one text detector (`zonereader-text`), in one exclusive GPU turn:
-    data/zonereader/<series>/text/chance/<sheet>.png."""
-    import logging
-
-    from sfzmaps.zonereader.textnet import chance_stage
-    _check_device(device)
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    typer.echo(json.dumps(chance_stage.build_text_chance(device)))
-
-
-@zonereader_app.command("transfer-models")
-def zonereader_transfer_models(
-        workers: int = typer.Option(2, "--workers", help="Processes for the walls' closing paths.")) -> None:
-    """Fit, on the 2000 map, the models every other series is solved with (walls, trust, street sides, lot sizes,
-    placement): data/zonereader/models-2000/."""
-    import logging
-
-    from sfzmaps.zonereader import transfer
-    _in_one_thread(["zonereader", "transfer-models", "--workers", str(workers)])
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    typer.echo(json.dumps(transfer.build_models(workers), indent=1))
-
-
-@zonereader_app.command("solve-quarter")
-def zonereader_solve_quarter(
+@zonereader_app.command("assemble-quarter")
+def zonereader_assemble_quarter(
     run: str = typer.Argument(..., help="The run's name."),
     quarter: str = typer.Argument(..., help="The quarter held out: nw, ne, sw or se."),
     walls: Path = _WALLS_OPTION,
     true_borders: bool = typer.Option(False, "--true-borders"),
     keep_costs: bool = typer.Option(False, "--keep-costs"),
     folder: Path = typer.Option(None, "--folder", help="Where the run is being built (default the run's folder)."),
-    compound_fusion: bool = _COMPOUND_FUSION_OPTION,
 ) -> None:
-    """Solve the whole city with one quarter's held-out inputs, with the placement in the run's folder:
-    runs/RUN-QUARTER.npz there (no join)."""
-    from sfzmaps.zonereader import paths, solve
+    """Assemble the whole city with one quarter's held-out inputs: runs/RUN-QUARTER.npz there (no join)."""
+    from sfzmaps.zonereader import assemble, paths
     if quarter not in paths.QUARTERS:
         raise typer.BadParameter(f"one of {', '.join(paths.QUARTERS)}", param_hint="QUARTER")
-    solve.solve_quarter(run, quarter, walls, true_borders, keep_costs, folder, compound_fusion=compound_fusion)
+    assemble.assemble_quarter(run, quarter, walls, true_borders, keep_costs, folder)
 
 
 @zonereader_app.command("score")
@@ -1301,16 +999,6 @@ def zonereader_holes(
     report_causes(run, picture, save_data_errors)
 
 
-@zonereader_app.command("published")
-def zonereader_published(
-    districts: Path = typer.Option(None, "--districts",
-                                   help="districts_raw.parquet (default data/work/2000-digital-zoning/)."),
-) -> None:
-    """The published 2000 map as the run 'published', scored the same way."""
-    from sfzmaps.zonereader.published import save_published
-    _solver_score([save_published(districts)], True)
-
-
 @zonereader_app.command("benchmark")
 def zonereader_benchmark(
     series: list[str] = typer.Argument(None, help="Series to benchmark (default: 1921, 1960, 1996-2000-zoning, "
@@ -1328,37 +1016,27 @@ def zonereader_benchmark(
 def zonereader_publish(
     series: str = typer.Option("2000-digital-zoning", "--series",
                                help="The zoning series to publish from its solve (1921 ... 2000-digital-zoning)."),
-    root: Path = typer.Option(None, "--root", help="The series' zone-reader outputs (solve/runs/final.npz, "
-                              "solve/report.json, lots/table.parquet, lots/lots.npz); default data/zonereader/<series>."),
+    root: Path = typer.Option(None, "--root", help="The series' zone-reader outputs (assemble/runs/final.npz, "
+                              "assemble/report.json, lots/table.parquet, lots/lots.npz); default data/zonereader/<series>."),
     page: Path = typer.Option(None, "--page", help="Then write the page of differences against the site's map into "
                               "this folder (index.html, crops/)."),
     published: str = typer.Option("shared", "--published", help="With --page: the map to compare against: 'shared' "
                                   "(the site's archive, data/out/shared) or a parcels.fgb."),
     force: bool = typer.Option(False, "--force", help="Publish even when the outputs are current."),
 ) -> None:
-    """Publish a zoning map from its series' solve (the zonereader-publish stages): out/<series>/districts/, each lot of
-    the read with the solve's code (districts/solved.py), then unzoned blocks, overrides, heights and parks as for
-    every series.  Fails if a lot of the read outside the unzoned blocks has no code, or (2000 only) a code has no
-    category; another series lists such codes in unknown_codes.json, as the old reader's publish does.
-    With --page, then the page of the areas where it differs from the site's map (zonereader/differences.py)."""
+    """Publish a zoning map from its series' zone-reader solve (`out/<series>/districts/`), applying
+    unzoned blocks, overrides, heights and parks."""
     import logging
 
-    import pandas as pd
     import pyogrio
 
-    from sfzmaps import llm
     from sfzmaps.districts import assemble, solved
     from sfzmaps.districts.series import SERIES
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    llm.CACHE_ONLY = True                 # nothing here may reach the network
     if SERIES.get(series) is None or SERIES[series].role != "use":
         typer.echo(f"{series} is not a zoning series: {', '.join(s for s, i in SERIES.items() if i.role == 'use')}",
                    err=True)
         raise typer.Exit(2)
-    if series not in solved.SOLVED:
-        typer.echo(f"note: {series} is not in districts.solved.SOLVED, so its edition or period stage still owns "
-                   f"data/out/{series}: add it there and `sfzmaps build --write-dvc-yaml` for a build to record this "
-                   "publish", err=True)
     try:
         d = solved.publish(series, force=force, root=root)
         with solved.rooted(series, root):
@@ -1368,19 +1046,11 @@ def zonereader_publish(
         raise typer.Exit(1)
     unknown = json.loads((d / "unknown_codes.json").read_text())
     g = pyogrio.read_dataframe(d / "parcels.fgb", columns=["blklot", "code"], read_geometry=False)
-    read = pd.read_parquet(assemble._raw_path(series), columns=["blklot"])["blklot"].astype(str)
-    year = SERIES[series].year
-    unzoned = assemble.blocks_of(read).map(lambda b: year < assemble.UNZONED_UNTIL.get(b, 0)).to_numpy(bool)
-    blank = read[read.isin(set(g.loc[g["code"].isna() | (g["code"] == ""), "blklot"].astype(str))) & ~unzoned]
-    typer.echo(f"{series}: {d}; {g['code'].notna().sum():,} of {len(g):,} lots coded; the read's lots "
-               f"{len(read):,}, {len(blank):,} of them with no code; codes with no category {len(unknown)}; "
-               f"confidence from the solve's {source}")
+    typer.echo(f"{series}: {d}; {g['code'].notna().sum():,} of {len(g):,} lots coded; "
+               f"codes with no category {len(unknown)}; confidence from the solve's {source}")
     if unknown:
         typer.echo(f"no category: {unknown}", err=True)
-    # 2000 must publish every code with a category; another series keeps a code its era's research table can't
-    # place, with category unknown and listed in unknown_codes.json, as the old reader's publish does
-    if (unknown and series == solved.SERIES) or len(blank):
-        typer.echo(f"no code: {list(blank[:10])}", err=True)
+    if unknown and series == solved.SERIES:
         raise typer.Exit(1)
     if page is not None:
         from sfzmaps.zonereader import differences
@@ -1419,9 +1089,11 @@ def find_labels(series: str = typer.Option(..., "--series", help="A series whose
     if placement not in lotlabels.PLACEMENTS:
         raise typer.BadParameter(f"expected one of {', '.join(lotlabels.PLACEMENTS)}", param_hint="--placement")
     try:
-        pages.source(series)
+        src = pages.source(series)
     except KeyError as e:
         raise typer.BadParameter(str(e.args[0]), param_hint="--series") from None
+    if not src.lots:
+        raise typer.BadParameter(f"{series}: no lot labels in {pages.SOURCES}", param_hint="--series")
     found = [h for _, h in pages.sheets(series)]
     unknown = sorted(set(sheet or []) - set(found))
     if unknown:
@@ -1532,6 +1204,7 @@ def find_train(run: str = typer.Option(..., "--run", help="The run's name: its f
                seed: int = typer.Option(0, "--seed", help="The recipe's seed: the tile draws, the noise, the print "
                                                          "sizes drawn and the network's start all derive from it."),
                device: str = typer.Option(None, "--device", help="cpu or mps (default: mps where there is one)."),
+               placement: str = typer.Option("warp", "--placement", help="Placement root: warp (data/warp) or boot (data/find/boot/warp)."),
                look: bool = typer.Option(False, "--look", help="Also draw training tiles without and with noise "
                                                                "(data/find/runs/<run>/noise-examples.png).")) -> None:
     """Train the finder on the named lot-labelled sheets (`sfzmaps find labels`) and every `train` hand crop, the
@@ -1554,9 +1227,11 @@ def find_train(run: str = typer.Option(..., "--run", help="The run's name: its f
     import torch
 
     from sfzmaps import gpu
-    from sfzmaps.find import counts, data, handlabels, pages, train
+    from sfzmaps.find import counts, data, handlabels, lotlabels, pages, train
     from sfzmaps.find.device import THREADS, default_device
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if placement not in lotlabels.PLACEMENTS:
+        raise typer.BadParameter(f"expected one of {', '.join(lotlabels.PLACEMENTS)}", param_hint="--placement")
     if not run or run == "." or ".." in run or "/" in run or "\\" in run:
         raise typer.BadParameter(f"{run!r}: a run's name is one folder name (no path separator, no '..')",
                                  param_hint="--run")
@@ -1578,7 +1253,7 @@ def find_train(run: str = typer.Option(..., "--run", help="The run's name: its f
     items, failed, on_sheet = [], 0, []                # on_sheet: each item's (series, sheet)
     try:
         for sid in sids:
-            items.append(data.sheet_labelled(sid))
+            items.append(data.sheet_labelled(sid, which=placement))
             on_sheet.append(sid)
     except (FileNotFoundError, ValueError, KeyError) as e:
         typer.echo(said(e), err=True)
@@ -1586,7 +1261,7 @@ def find_train(run: str = typer.Option(..., "--run", help="The run's name: its f
     for path, s in handlabels.crop_files(("train",)):
         try:
             crop = handlabels.read_crop(path, s)
-            items.append(data.crop_labelled(crop))
+            items.append(data.crop_labelled(crop, require_placement=recipe.resize, which=placement))
             on_sheet.append((crop.series, crop.sheet))
         except (ValueError, FileNotFoundError, KeyError) as e:
             failed += 1
@@ -1621,7 +1296,9 @@ def find_train(run: str = typer.Option(..., "--run", help="The run's name: its f
     sizes, size_fields = None, {}
     if recipe.resize:
         try:
-            sizes, left_out, sheets_left_out = data.print_sizes()
+            sizes, left_out, sheets_left_out = (
+                data.print_sizes() if placement == "warp" else data.print_sizes(which=placement)
+            )
         except (FileNotFoundError, ValueError, KeyError) as e:
             typer.echo(f"the print sizes: {said(e)}; nothing trained", err=True)
             raise typer.Exit(1) from None
@@ -1656,6 +1333,18 @@ def find_train(run: str = typer.Option(..., "--run", help="The run's name: its f
               "seconds": round(time.perf_counter() - t0, 1)}
     for f in train.save_run(out, fitted, recipe, fields):
         typer.echo(str(f))
+
+
+@find_app.command("boot-labels")
+def find_boot_labels(
+    device: str = typer.Option(None, "--device", help="cpu or mps (default: mps where there is one)."),
+) -> None:
+    """Pass-1 bootstrap placements (transforms only) and lot labels for training `find-model`."""
+    import logging
+    from sfzmaps.find import boot
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    boot.run_boot_labels(device=device)
 
 
 def _git(*args: str) -> tuple[str | None, str | None]:

@@ -265,6 +265,11 @@ def test_one_worker_and_several_write_the_same_bytes(tmp_path, monkeypatch):
     assert sorted(a) == sorted(b) and a == b
     assert {"correction.npz", "scores.json", "transform.json", "warped.tif", "warped_paper.tif"} <= {
         k.split("/")[-1] for k in a if k.startswith(f"warp/{SERIES}/s1/")}
+    # write_rasters=False (Pass-1 bootstrap) writes only transforms/scores and skips GeoTIFF warping
+    boot = tmp_path / "boot"
+    stage.place_series(SERIES, out_root=boot, workers=1, write_rasters=False)
+    boot_files = {p.name for p in (boot / "warp" / SERIES / "s1").iterdir()}
+    assert boot_files == {"correction.npz", "scores.json", "transform.json"}
 
 
 def test_a_sheet_failing_in_a_worker_is_named_and_nothing_is_written(tmp_path, monkeypatch):

@@ -19,7 +19,13 @@ import numpy as np
 from shapely.affinity import translate
 from shapely.geometry import MultiPolygon, Point, Polygon
 
-from sfzmaps.reading import Label
+@dataclass
+class Label:
+    kind: str
+    text: str
+    x: int
+    y: int
+    confidence: float = 1.0
 
 MARGIN_PX = 100
 MAX_INVERSE_ITERS = 100

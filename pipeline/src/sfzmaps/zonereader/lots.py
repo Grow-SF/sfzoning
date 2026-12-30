@@ -89,9 +89,11 @@ def build_lots() -> dict:
     scored lots, pairs, the median centroid of the scored lots, seconds."""
     t0 = time.perf_counter()
     lots = table.load_table()
-    known, codes = table.known_and_codes(lots)
     if not paths.has_table():                # another series gets the table's lots, never its codes
         lots["zoning"] = ""
+        if "height_lim" in lots.columns:
+            lots["height_lim"] = ""
+    known, codes = table.known_and_codes(lots, series=paths.SERIES)
     lot, grown = lot_rasters(lots)
     pairs = neighbour_pairs(lot, grown)
     mapped = page.load_sheets() > 0
@@ -132,9 +134,10 @@ class Lots:
         return (self.touching + self.street) * grid.FT_PER_PX
 
 
-def load_lots() -> Lots:
-    """Read lots.npz."""
-    f = paths.LOTS_DIR / "lots.npz"
+def load_lots(series: str | None = None) -> Lots:
+    """Read lots.npz from `data/zonereader/<series>/lots/` (default `paths.LOTS_DIR`)."""
+    lots_dir = paths.zonereader_dir(series) / "lots" if series else paths.LOTS_DIR
+    f = lots_dir / "lots.npz"
     if not f.is_file():
         raise FileNotFoundError(f"can't read {f}: run `sfzmaps zonereader lots`")
     z = np.load(f)

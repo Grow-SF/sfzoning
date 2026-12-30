@@ -81,18 +81,18 @@ def _as_2000_table():
         yield
         return
     d2000 = paths.zonereader_dir(paths.SERIES_2000)
-    saved = (paths.SERIES, paths.PAGE_DIR, paths.LOTS_DIR, runs.SCORING_PRINTS_FILE, runs.SCORING_LABELS_DIR)
+    saved = (paths.SERIES, paths.PAGE_DIR, paths.LOTS_DIR, paths.CODENET_DIR, runs.SCORING_PRINTS_FILE)
     paths.SERIES = paths.SERIES_2000
     paths.PAGE_DIR = d2000 / "page"
     paths.LOTS_DIR = d2000 / "lots"
+    paths.CODENET_DIR = d2000 / "codenet"
     runs.SCORING_PRINTS_FILE = d2000 / "prints" / "prints.parquet"
-    runs.SCORING_LABELS_DIR = d2000 / "labels"
     city.cache_clear()
     border_paths.cache_clear()
     try:
         yield
     finally:
-        paths.SERIES, paths.PAGE_DIR, paths.LOTS_DIR, runs.SCORING_PRINTS_FILE, runs.SCORING_LABELS_DIR = saved
+        paths.SERIES, paths.PAGE_DIR, paths.LOTS_DIR, paths.CODENET_DIR, runs.SCORING_PRINTS_FILE = saved
         city.cache_clear()
         border_paths.cache_clear()
 
@@ -298,12 +298,16 @@ def corrections(series: str, df) -> tuple[pd.DataFrame, dict]:
 
 
 def correction_measures(series: str, df, read) -> dict:
-    """The reads before the overrides on the overridden lots (the solve's code, `read`; the old read's,
-    districts_raw.parquet), and both maps at the placed label fixes: how many each gets right."""
+    """The reads before the overrides on the overridden lots (the solve's code, `read`; the prior site map
+    or legacy raw read if present), and both maps at the placed label fixes: how many each gets right."""
     from sfzmaps.districts import assemble
 
-    old = pd.read_parquet(assemble._raw_path(series), columns=["blklot", "code"])
-    old = dict(zip(old["blklot"].astype(str), old["code"].fillna("").astype(str)))
+    raw_p = assemble._raw_path(series)
+    if raw_p.exists():
+        old_df = pd.read_parquet(raw_p, columns=["blklot", "code"])
+        old = dict(zip(old_df["blklot"].astype(str), old_df["code"].fillna("").astype(str)))
+    else:
+        old = dict(zip(df["blklot"].astype(str), df["c_pub"].fillna("").astype(str)))
     solve = dict(zip(read["blklot"].astype(str), read["code"].fillna("").astype(str)))
     ov = df[df["x_kind"] == "override"]
     fx = df[df["x_kind"] == "label fix"]

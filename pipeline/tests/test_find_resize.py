@@ -274,7 +274,7 @@ def test_the_sizes_are_each_placed_sheets_and_a_series_with_none_is_named(tmp_pa
         return Flat(scale[sid])
     monkeypatch.setattr(lotlabels, "placement", placement)
     monkeypatch.setattr(lotlabels, "page_shape", lambda sid: (300, 200))
-    monkeypatch.setattr(lotlabels, "placement_check", lambda sid: {"passed": True, "reason": None})
+    monkeypatch.setattr(lotlabels, "placement_check", lambda sid, which="warp": {"passed": True, "reason": None})
     sizes, left_out, failed = data.print_sizes()
     assert sizes == {"a": [pytest.approx(2.0)], "b": [pytest.approx(3.0), pytest.approx(3.5)]} and left_out == ["c"]
     assert failed == {}
@@ -295,7 +295,7 @@ def test_a_sheet_whose_placement_fails_the_warps_check_gives_no_size(tmp_path, m
     monkeypatch.setattr(lotlabels, "page_shape", lambda sid: (300, 200))
     verdict = {("b", "b2"): {"passed": False, "reason": "misplaced"},       # the warp's own check
                ("d", "d1"): {"passed": False, "reason": "too_few_matches"}}
-    monkeypatch.setattr(lotlabels, "placement_check", lambda sid: verdict.get(sid, {"passed": True, "reason": None}))
+    monkeypatch.setattr(lotlabels, "placement_check", lambda sid, which="warp": verdict.get(sid, {"passed": True, "reason": None}))
     sizes, left_out, failed = data.print_sizes()
     assert sizes == {"a": [pytest.approx(2.0)], "b": [pytest.approx(3.0)]}
     assert left_out == ["d"] and failed == {"a/a2": "measured size not finite (nan ft per px)", "b/b2": "misplaced",

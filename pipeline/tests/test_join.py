@@ -410,8 +410,31 @@ def test_anchor_city_index_propagation_paper_streets_and_compass_guard():
     rs_out = anchor.anchor_rs(["1", "2", "3", "4", "5"], anchors, rs_rot, d_base=8, ds=ds,
                               s_rot=math.radians(0.25), d_block=idx.d_block)
     assert rs_out["1"] == (1.0, 0.0) and abs(rs_out["2"][0] - 1.12) < 0.02
-    assert abs(math.degrees(rs_out["2"][1]) - 0.5) < 1e-6 and abs(math.degrees(rs_out["3"][1]) - 49.25) < 1.5
-    assert abs(math.degrees(rs_out["4"][1]) - 1.0) < 1e-6
+    # Precision-weighted Bayesian posterior smoothly fuses Step-1 prior & direct ICP (no binary cliff)
+    assert abs(math.degrees(rs_out["2"][1]) - 0.5) < 0.05 and abs(math.degrees(rs_out["3"][1]) - 49.25) < 1.5
+    assert abs(math.degrees(rs_out["4"][1]) - 1.0) < 0.05
+
+    # When Step-1 is noisy (e.g. s_rot = 0.75 deg) and a sheet deviates by 3 deg, Student-t Bayesian fusion
+    # trusts the sharp ICP angle instead of keeping the noisy Step-1 angle.
+    assert anchors["1"].rms_ft > 0.0
+    rs_noisy = dict(rs_rot, **{"2": (1.0, math.radians(-2.5))})
+    rs_post = anchor.anchor_rs(["1", "2", "3", "4", "5"], anchors, rs_noisy, d_base=8, ds=ds,
+                               s_rot=math.radians(0.75), d_block=idx.d_block)
+    assert abs(math.degrees(rs_post["2"][1]) - 0.5) < 0.20
+
+    # Conversely, when Step-1 is tight (s_rot = 0.25 deg) and a sparse coastal sheet's ICP is noisy
+    # and 5 deg off, exact 1-D MAP optimization reaches the Step-1 basin (1-step IRLS stalls ~3 deg off).
+    anc_sparse = anchor.SheetAnchor(
+        M=np.eye(3), scale=anchors["1"].scale, angle_rad=anchors["1"].angle_rad + math.radians(5.0),
+        centre_ft=np.zeros(2), med_ft=60.0, hit80=0.4, n_in=16, inlier_med_ft=45.0, llr=40.0, rms_ft=600.0,
+    )
+    rs_bimodal = anchor.anchor_rs(
+        ["1", "2", "sparse"],
+        {"1": anchors["1"], "2": anchors["2"], "sparse": anc_sparse},
+        {"1": (1.0, 0.0), "2": (1.0, math.radians(0.5)), "sparse": (1.0, 0.0)},
+        d_base=8, ds={"1": 8, "2": 8, "sparse": 8}, s_rot=math.radians(0.25), d_block=idx.d_block,
+    )
+    assert abs(math.degrees(rs_bimodal["sparse"][1])) < 0.50
 
 
 def test_pair_prior_window_breaks_alias_and_widens_on_rim_shoulder():
@@ -630,3 +653,250 @@ def test_place_group_world_similarity_and_roundtrip(tmp_path):
     doc_fb = json.loads(p_fb.read_text())
     assert doc_fb["sheets"]["empty"]["med_ft"] is None and doc_fb["not_joined"] == {"x": "no neighbour"}
     assert doc_fb["failed_pairs"] == {"r/x": "empty"}
+
+
+def test_sheet_turn_scale_ratio_and_anchor_rs_pair_scale_fallback():
+    """`sheet_turn` measures a 12% mixed-DPI scale ratio, returns 1.0 at unit scale, and `anchor_rs` propagates it."""
+    base = _grid_image(240, 240, xs=[20, 48, 76, 104, 132, 160, 188, 216], ys=[25, 65, 105, 145, 185, 220], width=3)
+    mask = np.ones_like(base)
+    # Unit-scale pair must stay at ratio == 1.0 (not leak off-scale noise)
+    b_unit, mb_unit = _rotate_image(base, -4.0)
+    _, info_unit = match.sheet_turn(base, mask, 0.0, b_unit, mb_unit, 0.0, "E", "W")
+    assert info_unit["ratio"] == pytest.approx(1.0)
+    # Scale B down by 1/1.12 so B needs r=1.12 to match A on the working grid
+    b_scaled, mb_scaled, _ = match.warp(base, mask, 1.0 / 1.12, math.radians(-4.0))
+    th, info = match.sheet_turn(base, mask, 0.0, b_scaled.astype(np.float32), (mb_scaled > 0.5).astype(np.float32),
+                                0.0, "E", "W")
+    assert abs(-math.degrees(th) - (-4.0)) < 1.5
+    assert abs(info["ratio"] - 1.12) < 0.03
+
+    anc_ok = lambda sc: anchor.SheetAnchor(np.eye(3), sc, 0.0, np.zeros(2), 20.0, 0.9, 200, 10.0, 300.0, 5000.0)
+    anchors = {"a": anc_ok(4.0), "b": anc_ok(4.0)}
+    rs_rot = {"a": (1.0, 0.0), "b": (1.0, 0.0), "c": (1.0, 0.0)}
+    ds = {"a": 8, "b": 8, "c": 8}
+    rs_out = anchor.anchor_rs(
+        ["a", "b", "c"], anchors, rs_rot, d_base=8, ds=ds,
+        pair_scales={("b", "c"): (1.12, 0.7)},
+    )
+    assert abs(rs_out["c"][0] - 1.12) < 0.02
+
+
+def test_bidir_score_penalizes_sparse_sheet_sliding_onto_dense_grid():
+    """`_bidir_score` ranks a sparse coastal sheet's true position above sliding onto a denser interior grid."""
+    # Dense interior block (400 crossings) + sparse coastal strip (24 crossings)
+    gx, gy = np.meshgrid(np.arange(20) * 250.0, np.arange(20) * 250.0)
+    dense = np.c_[gx.ravel(), gy.ravel()]
+    gx_c, gy_c = np.meshgrid(np.arange(6) * 250.0, np.arange(4) * 250.0)
+    coast = np.c_[gx_c.ravel() - 6000.0, gy_c.ravel()]
+    idx = anchor.CityIndex(np.vstack([dense, coast]))
+
+    # Sheet covers a 5000x5000 ft box with only the 24 coastal crossings
+    shape = (1000, 1000)
+    keep = np.ones(shape, dtype=bool)
+    cr_coast = (coast - np.array([-6000.0, 0.0])) / 5.0 + np.array([100.0, 100.0])
+    s, R = 5.0, np.eye(2)
+    t_true = np.array([-6000.0, 0.0]) - s * np.array([100.0, 100.0])
+    t_dense = np.array([0.0, 0.0]) - s * np.array([100.0, 100.0])
+
+    # Even if forward LLR were slightly higher on the dense grid, bidirectional scoring must prefer truth
+    sc_true = anchor._bidir_score(idx, cr_coast, s, R, t_true, llr_fwd=70.0, hit_fwd=0.80, keep_mask=keep)
+    sc_dense = anchor._bidir_score(idx, cr_coast, s, R, t_dense, llr_fwd=95.0, hit_fwd=0.90, keep_mask=keep)
+    assert sc_true > 2.0 * sc_dense
+
+    # Uniform-in-disc false overlaps on dense neighborhoods (hit > p0, but d^2 ~ r_in^2 / 2) must not
+    # accumulate spurious positive GLRT evidence (negative spatial LLR offsets the binomial term).
+    r_in, d_blk = 73.0, 219.0
+    rng = np.random.default_rng(11)
+    d_uniform_disc = r_in * np.sqrt(rng.uniform(0.0, 1.0, size=200))
+    d_outside = rng.uniform(r_in + 1.0, 2.0 * d_blk, size=500)
+    llr_noise, _, _, _ = anchor._glrt_evidence(np.concatenate([d_uniform_disc, d_outside]), r_in, 0.17, d_blk)
+    assert llr_noise == 0.0
+    d_concentrated = rng.normal(0.0, 20.0, size=(200, 2))
+    d_conc = np.hypot(d_concentrated[:, 0], d_concentrated[:, 1])
+    llr_real, _, _, _ = anchor._glrt_evidence(np.concatenate([d_conc, d_outside]), r_in, 0.17, d_blk)
+    assert llr_real > 100.0
+
+
+def test_cycle_consistent_prior_pruning_and_step5_bridge_and_frontier_skip():
+    """Multi-edge cycle-consistent pruning drops periodic-grid aliases; Step 5 skips `frontier` edges and bridges."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    # 1) Periodic-grid 1-block alias: sc1/sc2 = 1.4 (< 1.8) and sc1/sc_win = 1.4 (< 3.0),
+    # yet two neighbours ("A" and "B") agree on the exact same shift vector (+30, 0) for victim "X".
+    def _mk_periodic(t_raw, t_win, sc_raw=0.28, sc_win=0.20):
+        mp = _make_score_map(200, 200, np.array([100.0, 100.0]), np.zeros(2),
+                             [(t_raw, sc_raw), (t_win, sc_win)], bg=0.002, sigma=1.2)
+        mp["agree"] = np.full(mp["score"].shape, 0.70, dtype=np.float32)
+        return {"ratio": 1.0, "turn": 0.0, "cb": np.zeros(2), "allowed_n": mp["score"].size,
+                "peaks": [
+                    {"sim": (1.0, 0.0, t_raw.copy()), "score": sc_raw, "agree": 0.70, "centre": t_raw},
+                    {"sim": (1.0, 0.0, t_win.copy()), "score": sc_win, "agree": 0.65, "centre": t_win},
+                ], "map": mp}
+
+    M_anc = np.diag([4.0, 4.0, 1.0])
+    anc = anchor.SheetAnchor(M=M_anc, scale=4.0, angle_rad=0.0, centre_ft=np.zeros(2), med_ft=15.0, hit80=0.9, n_in=200, llr=300.0)
+    res_l = {
+        ("A", "X"): _mk_periodic(np.array([50.0, 0.0]), np.array([20.0, 0.0])),
+        ("X", "B"): _mk_periodic(np.array([-50.0, 0.0]), np.array([-20.0, 0.0])),
+        ("A", "C"): _mk_periodic(np.array([10.0, 0.0]), np.array([10.0, 0.0])),
+    }
+    priors = {
+        ("A", "X"): (np.array([20.0, 0.0]), 8.0),
+        ("X", "B"): (np.array([-20.0, 0.0]), 8.0),
+        ("A", "C"): (np.array([10.0, 0.0]), 8.0),
+    }
+    kept, dropped = solve._prune_contradicted_priors_with_dropped(
+        res_l, priors, {s: anc for s in "ABCX"}, {s: s for s in "ABCX"},
+        peak_r=2, ds={s: 8 for s in "ABCX"}, d_block=220.0,
+    )
+    assert set(kept) == {("A", "C")} and dropped == {"X"}
+
+    # Star topology A - X - B where only hub X is contradicted: `dropped` must be ONLY `{"X"}`
+    # (never falsely dropping innocent leaves A and B even though no edges remain in `kept`).
+    kept_star, dropped_star = solve._prune_contradicted_priors_with_dropped(
+        {("A", "X"): res_l[("A", "X")], ("X", "B"): res_l[("X", "B")]},
+        {("A", "X"): priors[("A", "X")], ("X", "B"): priors[("X", "B")]},
+        {s: anc for s in "ABX"}, {s: s for s in "ABX"},
+        peak_r=2, ds={s: 8 for s in "ABX"}, d_block=220.0,
+    )
+    assert kept_star == {} and dropped_star == {"X"}
+
+    # 2) `_join_group` refines overlapping `lines` component (a-b) via Step 5 while preserving an abutting `frontier`
+    # bridge edge (b-c) instead of aborting Step 5 for the whole group.
+    xs_w, ys_w = [40, 100, 160, 200, 240, 300, 360], [40, 100, 160, 220, 280]
+    world_img = _grid_image(320, 440, xs_w, ys_w, width=5)
+    keep_a, keep_b = np.ones((320, 280), bool), np.ones((320, 280), bool)
+    pts_w = np.array([(x, y) for x in xs_w for y in ys_w], float)
+    cr_a = pts_w[pts_w[:, 0] < 270]
+    cr_b = pts_w[pts_w[:, 0] >= 165] - np.array([160.0, 0.0])
+    pic_a, _ = match.block_mean((world_img[:, :280] * 255).astype(np.uint8), keep_a, 4)
+
+    t_ab, t_bc = np.array([40.0, 0.0]), np.array([70.0, 0.0])
+    mp_ab = _make_score_map(200, 200, np.array([100.0, 100.0]), np.zeros(2), [(t_ab, 0.50)], bg=1e-3, sigma=1.0)
+    mp_bc = _make_score_map(200, 200, np.array([100.0, 100.0]), np.zeros(2), [(t_bc, 0.50)], bg=1e-3, sigma=1.0)
+    P_hyb = {
+        "edges": [("a", "b", "E", "W"), ("b", "c", "E", "W")],
+        "ds": {"a": 4, "b": 4, "c": 4},
+        "pics": {"a": (pic_a, np.ones_like(pic_a), 0), "b": (pic_a, np.ones_like(pic_a), 0), "c": (pic_a, np.ones_like(pic_a), 0)},
+        "results": {
+            ("a", "b"): {"ev": "lines", "ratio": 1.0, "turn": 0.0, "cb": np.array([35.0, 40.0]), "allowed_n": mp_ab["score"].size,
+                         "peaks": [{"sim": (1.0, 0.0, t_ab.copy()), "score": 0.50, "centre": t_ab + np.array([35.0, 40.0])}], "map": mp_ab},
+            ("b", "c"): {"ev": "frontier", "ratio": 1.0, "turn": 0.0, "cb": np.array([35.0, 40.0]), "allowed_n": mp_bc["score"].size,
+                         "peaks": [{"sim": (1.0, 0.0, t_bc.copy()), "score": 0.50, "centre": t_bc + np.array([35.0, 40.0])}], "map": mp_bc},
+        },
+        "rs": {"a": (1.0, 0.0), "b": (1.0, 0.0), "c": (1.0, 0.0)},
+        "s_rot": 0.02, "s_size": 0.02,
+    }
+    sd_hyb = {
+        "a": (keep_a, cr_a, None, 5.0, np.array([5.0]), 0),
+        "b": (keep_b, cr_b, None, 5.0, np.array([5.0]), 0),
+        "c": (keep_b, np.zeros((0, 2)), None, 5.0, np.array([5.0]), 0),
+    }
+    with ThreadPoolExecutor(2) as ex:
+        grp = run._join_group(["a", "b", "c"], P_hyb, sd_hyb, ex, {})
+    assert grp["skipped"] is None and len(grp["sigma_c"]) >= 2
+    assert np.allclose(grp["M"]["b"][:2, 2], [160.0, 0.0], atol=1.5)
+    assert np.allclose(grp["M"]["c"][:2, 2], [440.0, 0.0], atol=2.0)
+
+
+def test_place_group_global_affine_and_load_placement_affines_roundtrip(tmp_path):
+    """`place_group` fits a global 6-DOF affine on a stretched mosaic and round-trips `affine_ft`."""
+    rng = np.random.default_rng(505)
+    idx = anchor.CityIndex.from_points(_synthetic_city_crossings(rng))
+    shp_nu = (3600, 3000)
+    cr1, M1 = _cut_sheet_from_city(idx.t_xy, (5985000.0, 5995000.0, -2118000.0, -2105000.0), 3.60, -1.0, shp_nu, rng)
+    cr2, M2 = _cut_sheet_from_city(idx.t_xy, (5993000.0, 6002000.0, -2118000.0, -2105000.0), 3.60, -1.0, shp_nu, rng)
+    # Apply a 1.5% global X stretch across the joined mosaic (~130 ft edge bow over 17,000 ft, like real SF atlases)
+    stretch = np.diag([1.0 / 1.015, 1.0, 1.0])
+    M_join = {"1": stretch.copy(), "2": stretch @ np.linalg.inv(M1) @ M2}
+    anc1 = anchor.SheetAnchor(M=M1, scale=3.60, angle_rad=math.radians(-1.0), centre_ft=np.zeros(2), med_ft=25.0, hit80=0.9, n_in=300)
+    wg = anchor.place_group(
+        ["1", "2"], M_join, {"1": cr1, "2": cr2},
+        {"1": np.ones(shp_nu, bool), "2": np.ones(shp_nu, bool)}, {"1": 0, "2": 0}, {"1": anc1}, idx,
+    )
+    assert "affines" in wg and set(wg["affines"]) == {"1", "2"}
+    # Global 6-DOF affine recovers the 1.5% mosaic stretch to well below 20 ft (rigid similarity leaves ~50+ ft)
+    pred1 = cr1 @ wg["affines"]["1"][:2, :] + wg["affines"]["1"][2, :]
+    true1_up = (cr1 @ M1[:2, :2].T + M1[:2, 2]) * np.array([1.0, -1.0])
+    assert float(np.median(np.hypot(*(pred1 - true1_up).T))) < 20.0
+
+    grp = {"sheets": ["1", "2"], "edges": [], "M": M_join, "world": wg, "stats": {}}
+    S_w = {"series": "synaff", "M": M_join, "world": wg["world"], "affines": wg["affines"],
+           "groups": [grp], "not_joined": {}, "failed_pairs": {}, "labels": {"1": "1", "2": "2"}, "evidence": "lines"}
+    run.write_placement(tmp_path, S_w)
+    loaded_aff = run.load_placement_affines("synaff", out=tmp_path)
+    for s in ("1", "2"):
+        assert np.allclose(loaded_aff[s], wg["affines"][s], atol=1e-5)
+
+
+def test_place_group_anchor_consensus_global_affine_avoids_periodic_alias():
+    """Student-t anchor consensus recovers a 5% mosaic X-stretch across a periodic grid and rejects an outlier anchor."""
+    # Regular 300 ft x 250 ft periodic avenue grid (25,000 ft wide) where a 5% rigid-similarity error (~625 ft
+    # at the outer edge) aliases edge sheets onto an adjacent avenue block under crossing-only ICP.
+    xs = np.arange(0, 85) * 300.0 + 5_980_000.0
+    ys = np.arange(0, 50) * 250.0 + 2_105_000.0
+    gx, gy = np.meshgrid(xs, ys)
+    city = np.c_[gx.ravel(), gy.ravel()].astype(np.float64)
+    idx = anchor.CityIndex.from_points(city)
+
+    shp_nu = (2400, 2400)
+    rng = np.random.default_rng(707)
+    boxes = {
+        "w1": (5_980_500.0, 5_987_000.0, -2_117_000.0, -2_110_000.0),
+        "m1": (5_986_500.0, 5_993_000.0, -2_112_000.0, -2_105_500.0),
+        "e1": (5_992_500.0, 5_999_000.0, -2_117_000.0, -2_110_000.0),
+        "e2": (5_998_500.0, 6_005_000.0, -2_112_000.0, -2_105_500.0),
+    }
+    cr_by, M_true = {}, {}
+    for s, bx in boxes.items():
+        cr_by[s], M_true[s] = _cut_sheet_from_city(idx.t_xy, bx, 3.5, 0.0, shp_nu, rng)
+
+    # Stitched mosaic has a 5% X-stretch (~1,250 ft E-W discrepancy across 4 sheets)
+    stretch = np.diag([1.05, 1.0, 1.0])
+    M_join = {s: stretch @ np.linalg.inv(M_true["m1"]) @ M_true[s] for s in boxes}
+    keep_by = {s: np.ones(shp_nu, dtype=bool) for s in boxes}
+    k_by = {s: 0 for s in boxes}
+    c_px = np.array([shp_nu[1] * 0.5, shp_nu[0] * 0.5], dtype=np.float64)
+
+    ancs = {}
+    for s in boxes:
+        cen = c_px @ M_true[s][:2, :2].T + M_true[s][:2, 2]
+        M_a = M_true[s].copy()
+        if s == "e2":
+            # Poison one anchor by 2,500 ft to verify heavy-tailed Student-t outlier rejection
+            cen = cen + np.array([2500.0, -1800.0])
+            M_a[:2, 2] += np.array([2500.0, -1800.0])
+        ancs[s] = anchor.SheetAnchor(
+            M=M_a, scale=3.5, angle_rad=0.0, centre_ft=cen,
+            med_ft=15.0, hit80=0.9, n_in=250, inlier_med_ft=10.0, llr=400.0,
+        )
+
+    wg = anchor.place_group(list(boxes), M_join, cr_by, keep_by, k_by, ancs, idx)
+    for s in boxes:
+        pred = cr_by[s] @ wg["affines"][s][:2, :] + wg["affines"][s][2, :]
+        true_up = (cr_by[s] @ M_true[s][:2, :2].T + M_true[s][:2, 2]) * np.array([1.0, -1.0])
+        err = float(np.median(np.hypot(*(pred - true_up).T)))
+        assert err < 20.0, f"sheet {s} aliased (median error {err:.1f} ft)"
+    # Reported polar similarity must stay centred with the winning anchor-consensus affine
+    assert abs(wg["world"]["m1"].scale_ft_per_px - 3.5) < 0.15
+
+    # Adversarial check: on an UN-stretched 4-sheet strip with a 1-block (300 ft) outlier anchor on `e2`,
+    # Student-t + anisotropy prior must NOT warp the strip to absorb the 1-block outlier.
+    M_unstretched = {s: np.linalg.inv(M_true["m1"]) @ M_true[s] for s in boxes}
+    ancs_1blk = {}
+    for s in boxes:
+        cen = c_px @ M_true[s][:2, :2].T + M_true[s][:2, 2]
+        M_a = M_true[s].copy()
+        if s == "e2":
+            cen = cen + np.array([300.0, 0.0])
+            M_a[:2, 2] += np.array([300.0, 0.0])
+        ancs_1blk[s] = anchor.SheetAnchor(
+            M=M_a, scale=3.5, angle_rad=0.0, centre_ft=cen,
+            med_ft=15.0, hit80=0.9, n_in=250, inlier_med_ft=10.0, llr=400.0,
+        )
+    wg_clean = anchor.place_group(list(boxes), M_unstretched, cr_by, keep_by, k_by, ancs_1blk, idx)
+    for s in boxes:
+        pred = cr_by[s] @ wg_clean["affines"][s][:2, :] + wg_clean["affines"][s][2, :]
+        true_up = (cr_by[s] @ M_true[s][:2, :2].T + M_true[s][:2, 2]) * np.array([1.0, -1.0])
+        err = float(np.median(np.hypot(*(pred - true_up).T)))
+        assert err < 20.0, f"1-block outlier warped sheet {s} (median error {err:.1f} ft)"

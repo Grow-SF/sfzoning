@@ -394,10 +394,10 @@ def ring(box: tuple[int, int, int, int], step: int = RING_STEP) -> np.ndarray:
 
 
 def reserved(sid: SheetId, shape: tuple[int, int], margin: int, root: Path | None = None, which: str = "warp",
-             placements: Callable[[SheetId], object] | None = None) -> np.ndarray:
+             placements: Callable[[SheetId], object] | None = None, *, allow_unplaced: bool = False) -> np.ndarray:
     """Bool (h, w) of the page `sid`: True on the ground under any `choose` or `test` crop of any sheet, grown by
     `margin` px (a square of side 2 margin + 1) (`ground_under`)."""
-    return ground_under(crops(HELD_OUT, root), sid, shape, margin, which, placements)
+    return ground_under(crops(HELD_OUT, root), sid, shape, margin, which, placements, allow_unplaced=allow_unplaced)
 
 
 def lots_label(series: str) -> bool:
@@ -418,13 +418,14 @@ def hand_marked(sid: SheetId, shape: tuple[int, int], root: Path | None = None, 
 
 
 def ground_under(chosen: list[Crop], sid: SheetId, shape: tuple[int, int], margin: int, which: str = "warp",
-                 placements: Callable[[SheetId], object] | None = None) -> np.ndarray:
+                 placements: Callable[[SheetId], object] | None = None, *, allow_unplaced: bool = False) -> np.ndarray:
     """Bool (h, w) of the page `sid`: True on the ground under the crops `chosen` (any sheet), grown by `margin` px (a
     square of side 2 margin + 1).  Points round each crop's box (`ring`) go to the ground through its sheet's
     placement (`placements`, None: `lotlabels.placement` with `which`) and from the ground onto this page through this
     sheet's; the polygon of the finite ones, in order, is filled.  When none is finite the crop's ground is not on
     this page; when only some are, a warning is logged naming the crop, the sheet and the count.  FileNotFoundError
-    naming a crop on a sheet with no placement."""
+    naming a crop on a sheet with no placement (unless `allow_unplaced=True`, which masks same-sheet boxes directly
+    in page pixels during fresh-clone bootstrap before `warp-*` exists)."""
     get = (lambda s: lotlabels.placement(s, which)) if placements is None else placements
     h, w = shape
     out = np.zeros((h, w), np.uint8)
@@ -435,6 +436,9 @@ def ground_under(chosen: list[Crop], sid: SheetId, shape: tuple[int, int], margi
             try:
                 found[s] = get(s)
             except FileNotFoundError:
+                if allow_unplaced:
+                    found[s] = None
+                    return None
                 if crop is None:
                     raise
                 raise FileNotFoundError(f"{crop.path}: sheet {s[0]}/{s[1]} has no placement; crops must lie on "
@@ -443,10 +447,19 @@ def ground_under(chosen: list[Crop], sid: SheetId, shape: tuple[int, int], margi
 
     if not chosen:
         return out.astype(bool)
+    if allow_unplaced:
+        for c in chosen:
+            if (c.series, c.sheet) == sid:
+                x0, y0, cw, ch = c.box
+                out[max(0, y0):min(h, y0 + ch), max(0, x0):min(w, x0 + cw)] = 1
+        if margin > 0:
+            out = cv2.dilate(out, np.ones((2 * margin + 1, 2 * margin + 1), np.uint8))
+        return out.astype(bool)
     here = tr_of(sid, None)
     for c in chosen:
+        other = tr_of((c.series, c.sheet), c)
         pts = ring(c.box)
-        px = here.to_pixel(tr_of((c.series, c.sheet), c).to_world(pts))
+        px = here.to_pixel(other.to_world(pts))
         ok = np.isfinite(px).all(axis=1)
         if not ok.any():
             continue
