@@ -36,7 +36,10 @@ from sfzmaps.districts.assemble import MAX_ZOOM, MIN_ZOOM, _has_pmtiles
 log = logging.getLogger(__name__)
 
 # Part of the archive's name: raise it when the same inputs would now build a different archive.
-ARCHIVE_FORMAT = 6
+ARCHIVE_FORMAT = 7
+# Minimum area (sq ft) of an atomic cross-era split piece so tiny scan-jitter slivers merge into a neighbour
+# and survive z16 vector-tile quantization cleanly (`MIN_LOT_COVERAGE[16] = 0.9999`).
+MIN_ATOM_SQFT = 250.0
 # The site refuses a pointer whose version it doesn't know, and uses the per-year files instead.
 MANIFEST_VERSION = 2
 # Same order as the table's numbers; the pointer carries it, so the site never assumes it.
@@ -82,29 +85,198 @@ def _read_all(series: list[str], name: str, columns: list[str] | None = None) ->
                                                                use_arrow=True), series))
 
 
+def _read_parcel_layers(series: list[str], columns: list[str]) -> list[gpd.GeoDataFrame]:
+    """Read each series' `historic_parcels.fgb` when present (carrying exact wall/pattern split sub-polygons),
+    falling back to `parcels.fgb` (e.g. for `today` or legacy outputs)."""
+    def _one(s: str) -> gpd.GeoDataFrame:
+        d = _series_dir(s)
+        p = d / "historic_parcels.fgb"
+        if not p.exists():
+            p = d / "parcels.fgb"
+        return pyogrio.read_dataframe(p, columns=columns, use_arrow=True)
+
+    with ThreadPoolExecutor(max_workers=min(8, len(series) or 1)) as pool:
+        return list(pool.map(_one, series))
+
+
+def _polygonal_only(geom):
+    from shapely.ops import unary_union
+
+    if geom is None or geom.is_empty:
+        return None
+    gt = geom.geom_type
+    if gt in ("Polygon", "MultiPolygon"):
+        return geom
+    if gt == "GeometryCollection":
+        polys = [g for g in geom.geoms if g.geom_type in ("Polygon", "MultiPolygon") and not g.is_empty]
+        return unary_union(polys) if polys else None
+    return None
+
+
+def _absorb_tiny_atoms(atoms: list, min_atom_sqft: float = MIN_ATOM_SQFT) -> list:
+    """Merge any tiny sliver atom (`< min_atom_sqft`, e.g. from 4-ft wall-ridge jitter between eras) into
+    the neighbour sharing the longest boundary so every emitted atom survives z16 tile quantization."""
+    from shapely.ops import unary_union
+
+    if len(atoms) <= 1:
+        return atoms
+    cur = list(atoms)
+    while len(cur) > 1:
+        areas = [float(g.area) for g in cur]
+        small_i = int(np.argmin(areas))
+        if areas[small_i] >= min_atom_sqft:
+            break
+        sliver = cur.pop(small_i)
+        shared = [float(shapely.length(shapely.intersection(sliver, g))) for g in cur]
+        if max(shared) > 0:
+            tgt = int(np.argmax(shared))
+        else:
+            tgt = int(np.argmin([float(shapely.distance(sliver, g)) for g in cur]))
+        merged = _polygonal_only(shapely.make_valid(unary_union([cur[tgt], sliver])))
+        if merged is not None and not merged.is_empty:
+            cur[tgt] = merged
+    return cur
+
+
+def _atomic_overlay(parent_geom, era_piece_lists: list[list], min_atom_sqft: float = MIN_ATOM_SQFT) -> list:
+    """Overlay all split partitions of one parcel across eras into non-overlapping atomic polygons that
+    conserve 100% of `parent_geom` (no overlapping duplicates, no dropped remainders, no slivers below
+    `min_atom_sqft`)."""
+    from shapely.ops import unary_union
+
+    p_valid = _polygonal_only(shapely.make_valid(parent_geom))
+    if p_valid is None or p_valid.is_empty:
+        return [parent_geom]
+    atoms = [p_valid]
+    for pieces in era_piece_lists:
+        valid_p = [_polygonal_only(shapely.make_valid(g)) for g in pieces]
+        valid_p = [g for g in valid_p if g is not None and not g.is_empty]
+        if len(valid_p) < 2:
+            continue
+        next_atoms: list = []
+        for a in atoms:
+            remaining = a
+            parts: list = []
+            for p in valid_p:
+                if remaining is None or remaining.is_empty or remaining.area < 1.0:
+                    break
+                inter = _polygonal_only(shapely.make_valid(shapely.intersection(remaining, p)))
+                if inter is not None and not inter.is_empty and inter.area >= 1.0:
+                    parts.append(inter)
+                    remaining = _polygonal_only(shapely.make_valid(shapely.difference(remaining, inter)))
+            if parts:
+                # Absorb any leftover uncovered gap back into the part sharing the longest boundary
+                if remaining is not None and not remaining.is_empty and remaining.area >= 1.0:
+                    for rp in [g for g in shapely.get_parts(remaining) if g.geom_type == "Polygon" and not g.is_empty]:
+                        shared = [float(shapely.length(shapely.intersection(rp, pg))) for pg in parts]
+                        tgt = int(np.argmax(shared)) if max(shared) > 0 else int(
+                            np.argmin([float(shapely.distance(rp, pg)) for pg in parts])
+                        )
+                        merged = _polygonal_only(shapely.make_valid(unary_union([parts[tgt], rp])))
+                        if merged is not None and not merged.is_empty:
+                            parts[tgt] = merged
+                next_atoms.extend(parts)
+            else:
+                next_atoms.append(a)
+        atoms = _absorb_tiny_atoms(next_atoms, min_atom_sqft=min_atom_sqft)
+    return atoms
+
+
 def merge(series: list[str]) -> gpd.GeoDataFrame:
-    """One row per footprint with every era's columns. A row's position is its lot number; where
-    lots overlap, the map draws the lowest number, which is the smallest lot."""
+    """One row per footprint with every era's columns. Unsplit parcels keep one shared geometry across all
+    eras; parcels split in at least one era (`historic_parcels.fgb`) are overlaid into atomic sub-polygons
+    present across every era so both two-tone historic fills and continuous per-spot timelines work cleanly.
+    A row's position is its lot number; where lots overlap, the map draws the lowest number (smallest lot)."""
+    from shapely.ops import unary_union
+
+    layers = _read_parcel_layers(series, MERGE_COLUMNS)
+    # Identify any blklot that splits (>= 2 rows) in at least one era
+    split_lots: set[str] = set()
+    for g in layers:
+        vc = g["blklot"].astype(str).value_counts()
+        split_lots.update(vc[vc >= 2].index.tolist())
+
+    # 1. Fast path for unsplit parcels (~98-99% of lots)
     wkb: dict[str, bytes] = {}
     frames: list[pd.DataFrame] = []
     geoms: list[gpd.GeoDataFrame] = []
-    for s, g in zip(series, _read_all(series, "parcels.fgb", MERGE_COLUMNS)):
-        for lot, shape in zip(g["blklot"], g.geometry.to_wkb()):
+    split_by_era: dict[str, dict[str, gpd.GeoDataFrame]] = {}
+
+    for s, g in zip(series, layers):
+        g_blk = g["blklot"].astype(str)
+        if split_lots:
+            is_sp = g_blk.isin(split_lots)
+            g_unsplit = g[~is_sp]
+            g_sp = g[is_sp]
+            if not g_sp.empty:
+                for b, grp in g_sp.groupby(g_blk[is_sp], sort=False):
+                    split_by_era.setdefault(str(b), {})[s] = grp.reset_index(drop=True)
+        else:
+            g_unsplit = g
+
+        for lot, shape in zip(g_unsplit["blklot"].astype(str), g_unsplit.geometry.to_wkb()):
             if wkb.setdefault(lot, shape) != shape:
                 raise ValueError(f"lot {lot} has different geometry in {s}; "
                                  "republish every series from the same parcels")
-        geoms.append(g[["blklot", "geometry"]])
+        geoms.append(g_unsplit[["blklot", "geometry"]])
         frames.append(pd.DataFrame({
-            "blklot": g["blklot"],
-            era_key("c", s): g["category"],
-            era_key("k", s): g["code"],
-            era_key("h", s): g["height_code"],
-            era_key("f", s): g["confidence"],
-            era_key("n", s): g["note"] if "note" in g else None,
+            "blklot": g_unsplit["blklot"].astype(str),
+            era_key("c", s): g_unsplit["category"],
+            era_key("k", s): g_unsplit["code"],
+            era_key("h", s): g_unsplit["height_code"],
+            era_key("f", s): g_unsplit["confidence"],
+            era_key("n", s): g_unsplit["note"] if "note" in g_unsplit else None,
         }).set_index("blklot"))
-    lots = pd.concat(geoms, ignore_index=True).drop_duplicates("blklot").set_index("blklot")
-    wide = pd.concat(frames, axis=1).dropna(axis=1, how="all")
-    parcels = gpd.GeoDataFrame(lots.join(wide).reset_index(), geometry="geometry", crs=geoms[0].crs)
+
+    crs = layers[0].crs
+    lots_df = pd.concat(geoms, ignore_index=True).drop_duplicates("blklot").set_index("blklot")
+    wide = pd.concat(frames, axis=1)
+    unsplit_gdf = gpd.GeoDataFrame(lots_df.join(wide).reset_index(), geometry="geometry", crs=crs)
+
+    # 2. Atomic cross-era overlay for the ~1-2% of split parcels
+    if split_by_era:
+        atom_rows: list[dict] = []
+        for b in sorted(split_by_era):
+            per_era = split_by_era[b]
+            unsplit_items = [(s, grp.geometry.iloc[0]) for s, grp in per_era.items() if len(grp) == 1]
+            if unsplit_items:
+                parent_geom = unsplit_items[0][1]
+                ref_wkb = shapely.to_wkb(parent_geom)
+                for s_u, g_u in unsplit_items[1:]:
+                    if shapely.to_wkb(g_u) != ref_wkb:
+                        raise ValueError(f"lot {b} has different geometry in {s_u}; "
+                                         "republish every series from the same parcels")
+            else:
+                first_grp = next(iter(per_era.values()))
+                parent_geom = _polygonal_only(shapely.make_valid(unary_union(first_grp.geometry.tolist())))
+            valid_by_era: dict[str, list] = {
+                s: [_polygonal_only(shapely.make_valid(pg)) or pg for pg in grp.geometry]
+                for s, grp in per_era.items()
+                if len(grp) >= 2
+            }
+            piece_lists = list(valid_by_era.values())
+            atoms = _atomic_overlay(parent_geom, piece_lists)
+            for atom in atoms:
+                row: dict[str, object] = {"blklot": b, "geometry": atom}
+                for s, grp in per_era.items():
+                    if len(grp) == 1:
+                        src = grp.iloc[0]
+                    else:
+                        ov = [float(shapely.area(shapely.intersection(atom, pg))) for pg in valid_by_era[s]]
+                        src = grp.iloc[int(np.argmax(ov))]
+                    row[era_key("c", s)] = src["category"]
+                    row[era_key("k", s)] = src["code"]
+                    row[era_key("h", s)] = src["height_code"]
+                    row[era_key("f", s)] = src["confidence"]
+                    row[era_key("n", s)] = src["note"] if "note" in grp else None
+                atom_rows.append(row)
+        split_gdf = gpd.GeoDataFrame(atom_rows, geometry="geometry", crs=crs)
+        parcels = gpd.GeoDataFrame(pd.concat([unsplit_gdf, split_gdf], ignore_index=True), geometry="geometry", crs=crs)
+        log.info("overlaid %d split parcels into %d atomic footprints", len(split_by_era), len(split_gdf))
+    else:
+        parcels = unsplit_gdf
+
+    parcels = parcels.dropna(axis=1, how="all")
     return _numbered(_one_per_footprint(parcels))
 
 
@@ -242,8 +414,11 @@ def source_hashes(series: list[str]) -> dict[str, str]:
     out = {}
     for s in series:
         h = hashlib.sha256()
-        for name in ("parcels.fgb", "districts.fgb"):
-            h.update((_series_dir(s) / name).read_bytes())
+        d = _series_dir(s)
+        for name in ("parcels.fgb", "districts.fgb", "historic_parcels.fgb"):
+            p = d / name
+            if p.exists():
+                h.update(p.read_bytes())
         out[s] = h.hexdigest()
     return out
 

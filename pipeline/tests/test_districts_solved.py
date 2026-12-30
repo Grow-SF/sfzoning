@@ -418,3 +418,128 @@ def test_solve_of_and_ship_dir_ignore_active_series_env(tmp_path, monkeypatch):
         assert paths.LOTS_DIR == tmp_path / "zonereader" / S / "lots"
     assert paths.SERIES == "1996-2000-zoning"
     assert paths.LOTS_DIR == tmp_path / "zonereader" / "1996-2000-zoning" / "lots"
+
+
+def test_line_solve_wall_split_subparcels_preserve_historic_borders_and_exact_area(tmp_path, monkeypatch):
+    """A line-map solve with wall-split `walls/subtable.parquet` writes:
+      - 1-row-per-blklot majority `parcels.fgb`,
+      - exact split `historic_parcels.fgb` & `districts.fgb` (except on explicitly overridden parcels), and
+      - exact split land `area_sqft` in `stats.json`."""
+    ser = "1960"
+    for name in ("DATA_DIR", "OUT_DIR", "WORK_DIR", "REF_DIR"):
+        monkeypatch.setattr(config, name, tmp_path / name.lower())
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path / "zonereader")
+    config.DATA_DIR.mkdir()
+    # Two modern consolidated parcels: 3535001 (200x100 = 20,000 sqft) split 60% R-4 / 40% C-2,
+    # and 3535002 (200x100) also split in subtable, but explicitly overridden to M-1 in overrides.csv!
+    parcels = gpd.GeoDataFrame(
+        {"blklot": ["3535001", "3535002"], "block_num": ["3535", "3535"], "active": [True, True]},
+        geometry=[box(0, 0, 200, 100), box(0, 200, 200, 300)],
+        crs="EPSG:2227",
+    )
+    monkeypatch.setattr(assemble, "load_parcels", lambda *a, **k: parcels.copy())
+    root = solved.default_root(ser)
+    (root / "lots").mkdir(parents=True)
+    (root / "walls").mkdir(parents=True)
+    (root / "assemble" / "runs").mkdir(parents=True)
+    parcels[["blklot", "geometry"]].to_parquet(root / "lots" / "table.parquet")
+    np.savez_compressed(root / "lots" / "lots.npz", scored=np.array([False, False]), pairs=np.zeros((0, 4), int))
+    # Subtable splits BOTH parcels at x=80 (40% = 8,000 sqft) and x=80..200 (60% = 12,000 sqft)
+    sub_gdf = gpd.GeoDataFrame(
+        {"blklot": ["3535001", "3535001", "3535002", "3535002"], "parent_lot": [0, 0, 1, 1], "sub_index": [0, 1, 0, 1]},
+        geometry=[box(0, 0, 80, 100), box(80, 0, 200, 100), box(0, 200, 80, 300), box(80, 200, 200, 300)],
+        crs="EPSG:2227",
+    )
+    sub_gdf.to_parquet(root / "walls" / "subtable.parquet")
+    np.savez_compressed(
+        root / "assemble" / "runs" / "final.npz",
+        names=np.array(["C-2", "R-4"]),
+        pred=np.array([0, 1, 0, 1], dtype=np.int32),
+        posterior=np.array([0.92, 0.94, 0.90, 0.91], dtype=np.float32),
+    )
+    (root / "assemble" / "report.json").write_text(json.dumps({"series": ser}))
+    # Override 3535002 to M-1 -> must NOT be split!
+    ov_p = inputs.overrides_path(ser)
+    ov_p.parent.mkdir(parents=True, exist_ok=True)
+    ov_p.write_text("blklot,block,code\n3535002,,M-1\n")
+
+    d = solved.publish(ser)
+    p_gdf = gpd.read_file(d / "parcels.fgb").set_index("blklot")
+    h_gdf = gpd.read_file(d / "historic_parcels.fgb")
+    dist_gdf = gpd.read_file(d / "districts.fgb").set_index("code")
+    st = json.loads((d / "stats.json").read_text())
+
+    # parcels.fgb stays 1 row per blklot (majority R-4 on 3535001, override M-1 on 3535002)
+    assert len(p_gdf) == 2
+    assert p_gdf.loc["3535001", "code"] == "R-4" and p_gdf.loc["3535002", "code"] == "M-1"
+    # historic_parcels.fgb splits 3535001 into C-2 (8,000 sqft) & R-4 (12,000 sqft), keeps overridden 3535002 whole
+    assert len(h_gdf) == 3
+    assert set(h_gdf[h_gdf["blklot"] == "3535001"]["code"]) == {"C-2", "R-4"}
+    assert h_gdf[h_gdf["blklot"] == "3535002"]["code"].tolist() == ["M-1"]
+    # districts.fgb carries exact historic polygon areas
+    assert dist_gdf.loc["C-2"].geometry.area == pytest.approx(8_000.0, rel=1e-4)
+    assert dist_gdf.loc["R-4"].geometry.area == pytest.approx(12_000.0, rel=1e-4)
+    assert dist_gdf.loc["M-1"].geometry.area == pytest.approx(20_000.0, rel=1e-4)
+    # stats.json counts 1 parcel in homes_high + 1 in industrial, while attributing exact 8,000 sqft to commercial_light!
+    assert st["homes_high"]["parcels"] == 1 and st["homes_high"]["area_sqft"] == pytest.approx(12_000.0)
+    assert st["commercial_light"]["parcels"] == 0 and st["commercial_light"]["area_sqft"] == pytest.approx(8_000.0)
+    assert st["industrial"]["parcels"] == 1 and st["industrial"]["area_sqft"] == pytest.approx(20_000.0)
+
+
+def test_split_line_parcels_preserves_height_overrides_and_unknown_subpieces(tmp_path, monkeypatch):
+    """Human height overrides must not be wiped on wall-split parcels, and genuine `UNKNOWN` sub-pieces
+    must stay uncoded (`None`) rather than being silently painted over by a coded neighbor."""
+    ser = "1980-1990-zoning"
+    hser = "1980-1990-height"
+    for name in ("DATA_DIR", "OUT_DIR", "WORK_DIR", "REF_DIR"):
+        monkeypatch.setattr(config, name, tmp_path / name.lower())
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path / "zonereader")
+    config.DATA_DIR.mkdir()
+    parcels = gpd.GeoDataFrame(
+        {"blklot": ["3535001"], "block_num": ["3535"], "active": [True]},
+        geometry=[box(0, 0, 300, 100)],
+        crs="EPSG:2227",
+    )
+    monkeypatch.setattr(assemble, "load_parcels", lambda *a, **k: parcels.copy())
+    # Zoning solve: 3 sub-parcels -> C-2, RH-2, and UNKNOWN
+    root = solved.default_root(ser)
+    (root / "lots").mkdir(parents=True)
+    (root / "walls").mkdir(parents=True)
+    (root / "assemble" / "runs").mkdir(parents=True)
+    parcels[["blklot", "geometry"]].to_parquet(root / "lots" / "table.parquet")
+    np.savez_compressed(root / "lots" / "lots.npz", scored=np.array([False]), pairs=np.zeros((0, 4), int))
+    gpd.GeoDataFrame(
+        {"blklot": ["3535001"] * 3, "parent_lot": [0, 0, 0], "sub_index": [0, 1, 2]},
+        geometry=[box(0, 0, 100, 100), box(100, 0, 200, 100), box(200, 0, 300, 100)],
+        crs="EPSG:2227",
+    ).to_parquet(root / "walls" / "subtable.parquet")
+    np.savez_compressed(
+        root / "assemble" / "runs" / "final.npz",
+        names=np.array(["C-2", "RH-2", "UNKNOWN"]),
+        pred=np.array([0, 1, 2], dtype=np.int32),
+        posterior=np.array([0.92, 0.94, 0.0], dtype=np.float32),
+    )
+    (root / "assemble" / "report.json").write_text(json.dumps({"series": ser}))
+    # Height solve says 40-X, but committed human height override sets 65-A on 3535001!
+    hroot = solved.default_root(hser)
+    (hroot / "lots").mkdir(parents=True)
+    (hroot / "assemble" / "runs").mkdir(parents=True)
+    parcels[["blklot", "geometry"]].to_parquet(hroot / "lots" / "table.parquet")
+    np.savez_compressed(
+        hroot / "assemble" / "runs" / "final.npz",
+        names=np.array(["40-X"]),
+        pred=np.array([0], dtype=np.int32),
+        posterior=np.array([0.95], dtype=np.float32),
+    )
+    hov_p = inputs.overrides_path(hser)
+    hov_p.parent.mkdir(parents=True, exist_ok=True)
+    hov_p.write_text("blklot,block,code\n3535001,,65-A\n")
+
+    d = solved.publish(ser)
+    h_gdf = gpd.read_file(d / "historic_parcels.fgb")
+    assert len(h_gdf) == 3
+    # Human height override 65-A preserved on ALL split pieces (not overwritten with 40-X)
+    assert set(h_gdf["height_code"].tolist()) == {"65-A"}
+    # Genuine UNKNOWN third remains uncoded (None), not painted over by RH-2
+    assert h_gdf["code"].isna().sum() == 1
+    assert set(h_gdf["code"].dropna().tolist()) == {"C-2", "RH-2"}
