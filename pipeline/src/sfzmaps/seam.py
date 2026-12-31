@@ -165,6 +165,76 @@ def _paper_ink_fallback(rgba) -> object:
     return ink_f.astype(np.float32)
 
 
+def _read_native_ink(
+    path: Path,
+    paper: bool,
+    *,
+    bounds: tuple[float, float, float, float] | None = None,
+    pad_ft: float = 0.0,
+):
+    """Read native-resolution `[0, 1]` ink darkness window from `path` -> `(ink_f, res, src_tf, src_crs)`."""
+    import numpy as np
+    import rasterio
+    from rasterio.windows import Window, from_bounds
+
+    with rasterio.open(path) as ds:
+        res = float(ds.res[0])
+        src_crs = ds.crs
+        if bounds is not None and (src_crs is None or src_crs == rasterio.crs.CRS.from_user_input(config.WORK_CRS)):
+            bx0, by0, bx1, by1 = bounds
+            pad = max(float(pad_ft), 24.0)
+            win = from_bounds(bx0 - pad, by0 - pad, bx1 + pad, by1 + pad, transform=ds.transform)
+            win = win.round_offsets().round_lengths()
+            col_off = max(0, int(win.col_off))
+            row_off = max(0, int(win.row_off))
+            col_end = min(ds.width, int(win.col_off + win.width))
+            row_end = min(ds.height, int(win.row_off + win.height))
+            if col_end <= col_off or row_end <= row_off:
+                return np.zeros((1, 1), dtype=np.float32), res, ds.transform, src_crs
+            win = Window(col_off, row_off, col_end - col_off, row_end - row_off)
+            src_tf = ds.window_transform(win)
+            if not paper and ds.count >= 4:
+                ink_f = ds.read(4, window=win).astype(np.float32) * (1.0 / 255.0)
+            else:
+                ink_f = _paper_ink_fallback(ds.read(window=win))
+        else:
+            src_tf = ds.transform
+            if not paper and ds.count >= 4:
+                ink_f = ds.read(4).astype(np.float32) * (1.0 / 255.0)
+            else:
+                ink_f = _paper_ink_fallback(ds.read())
+    return ink_f, res, src_tf, src_crs
+
+
+def _channels_from_ink(ink_f, res: float, hw_basis_ft: tuple[float, ...]):
+    """Build `(C, H, W) float32` native stroke-width channels from an already-read `ink_f` plane."""
+    import cv2
+    import numpy as np
+
+    n_ch = 2 + len(hw_basis_ft)
+    chs = np.zeros((n_ch, *ink_f.shape), dtype=np.float32)
+    chs[0] = ink_f
+    ink_bin = (ink_f > INK_BIN_CUTOFF).astype(np.uint8)
+    if not ink_bin.any():
+        return chs
+
+    hw = cv2.distanceTransform(ink_bin, cv2.DIST_L2, 5) * res
+    # Propagate centerline half-width across stroke body (~6 ft radius) at native resolution
+    k_dil = max(3, int(round(12.0 / max(res, 0.5))) | 1)
+    hw_body = cv2.dilate(hw, np.ones((k_dil, k_dil), np.uint8))
+
+    # Evaluate log/exp basis strictly on inked pixels (~8% of sheet) for ~10x faster channel build
+    nz = ink_bin > 0
+    hw_nz = hw_body[nz]
+    ink_nz = ink_f[nz]
+    log_hw = np.log(np.maximum(hw_nz, 0.5))
+    inv_2s2 = 0.5 / (HW_LOG_SIGMA * HW_LOG_SIGMA)
+    for k, b in enumerate(hw_basis_ft, start=1):
+        chs[k, nz] = ink_nz * np.exp(-inv_2s2 * (log_hw - math.log(b)) ** 2)
+    chs[n_ch - 1, nz] = ink_nz * (np.log1p(hw_nz) * 0.25)
+    return chs
+
+
 def native_sheet_channels(
     path: Path,
     paper: bool,
@@ -182,69 +252,13 @@ def native_sheet_channels(
     When `bounds` is provided (`(minx, miny, maxx, maxy)` in the raster's CRS), only the overlapping
     pixel window padded by `pad_ft` is decoded and transformed.
     """
-    import cv2
-    import numpy as np
-    import rasterio
-    from rasterio.windows import Window, from_bounds
-
-    n_ch = 2 + len(hw_basis_ft)
-    with rasterio.open(path) as ds:
-        res = float(ds.res[0])
-        src_crs = ds.crs
-        if bounds is not None and (src_crs is None or src_crs == rasterio.crs.CRS.from_user_input(config.WORK_CRS)):
-            bx0, by0, bx1, by1 = bounds
-            pad = max(float(pad_ft), 24.0)
-            win = from_bounds(bx0 - pad, by0 - pad, bx1 + pad, by1 + pad, transform=ds.transform)
-            win = win.round_offsets().round_lengths()
-            col_off = max(0, int(win.col_off))
-            row_off = max(0, int(win.row_off))
-            col_end = min(ds.width, int(win.col_off + win.width))
-            row_end = min(ds.height, int(win.row_off + win.height))
-            if col_end <= col_off or row_end <= row_off:
-                return np.zeros((n_ch, 1, 1), dtype=np.float32), ds.transform, src_crs
-            win = Window(col_off, row_off, col_end - col_off, row_end - row_off)
-            src_tf = ds.window_transform(win)
-            if not paper and ds.count >= 4:
-                ink_f = ds.read(4, window=win).astype(np.float32) * (1.0 / 255.0)
-            else:
-                ink_f = _paper_ink_fallback(ds.read(window=win))
-        else:
-            src_tf = ds.transform
-            if not paper and ds.count >= 4:
-                ink_f = ds.read(4).astype(np.float32) * (1.0 / 255.0)
-            else:
-                ink_f = _paper_ink_fallback(ds.read())
-
-    chs = np.zeros((n_ch, *ink_f.shape), dtype=np.float32)
-    chs[0] = ink_f
-    ink_bin = (ink_f > INK_BIN_CUTOFF).astype(np.uint8)
-    if not ink_bin.any():
-        return chs, src_tf, src_crs
-
-    hw = cv2.distanceTransform(ink_bin, cv2.DIST_L2, 5) * res
-    # Propagate centerline half-width across stroke body (~6 ft radius) at native resolution
-    k_dil = max(3, int(round(12.0 / max(res, 0.5))) | 1)
-    hw_body = cv2.dilate(hw, np.ones((k_dil, k_dil), np.uint8))
-
-    # Evaluate log/exp basis strictly on inked pixels (~8% of sheet) for ~10x faster channel build
-    nz = ink_bin > 0
-    hw_nz = hw_body[nz]
-    ink_nz = ink_f[nz]
-    log_hw = np.log(np.maximum(hw_nz, 0.5))
-    inv_2s2 = 0.5 / (HW_LOG_SIGMA * HW_LOG_SIGMA)
-    for k, b in enumerate(hw_basis_ft, start=1):
-        chs[k, nz] = ink_nz * np.exp(-inv_2s2 * (log_hw - math.log(b)) ** 2)
-    chs[n_ch - 1, nz] = ink_nz * (np.log1p(hw_nz) * 0.25)
-    return chs, src_tf, src_crs
+    ink_f, res, src_tf, src_crs = _read_native_ink(path, paper, bounds=bounds, pad_ft=pad_ft)
+    return _channels_from_ink(ink_f, res, hw_basis_ft), src_tf, src_crs
 
 
-def _area_downsample_integral(chs, stf, dst_tf, dst_h: int, dst_w: int):
-    """Exact area-weighted downsampling of a north-up `(C, H, W)` float32 array onto `dst_tf`
-    via 2-D float64 prefix sums (`cv2.integral`), ~3x faster than `rasterio.warp.reproject`."""
-    import cv2
+def _integral_grid_params(sh: int, sw: int, stf, dst_tf, dst_h: int, dst_w: int):
     import numpy as np
 
-    n_ch, sh, sw = chs.shape
     xs = (dst_tf.c + np.arange(dst_w + 1, dtype=np.float64) * dst_tf.a - stf.c) / stf.a
     ys = (dst_tf.f + np.arange(dst_h + 1, dtype=np.float64) * dst_tf.e - stf.f) / stf.e
     xs_c = np.clip(xs, 0.0, float(sw))
@@ -260,14 +274,100 @@ def _area_downsample_integral(chs, stf, dst_tf, dst_h: int, dst_w: int):
     area = (ys_c[1:] - ys_c[:-1])[:, None] * (xs_c[1:] - xs_c[:-1])[None, :]
     valid = area > 1e-9
     denom = np.where(valid, area, 1.0)
+    return x0, x1, wx, y0, y1, wy, valid, denom
 
+
+def _integral_downsample_plane(plane, params):
+    import cv2
+    import numpy as np
+
+    x0, x1, wx, y0, y1, wy, valid, denom = params
+    ii = cv2.integral(plane, sdepth=cv2.CV_64F)
+    r_interp = ii[y0] * (1.0 - wy[:, None]) + ii[y1] * wy[:, None]
+    corner = r_interp[:, x0] * (1.0 - wx[None, :]) + r_interp[:, x1] * wx[None, :]
+    cell_sum = corner[1:, 1:] - corner[:-1, 1:] - corner[1:, :-1] + corner[:-1, :-1]
+    return np.where(valid, cell_sum / denom, 0.0).astype(np.float32)
+
+
+def _area_downsample_integral(chs, stf, dst_tf, dst_h: int, dst_w: int):
+    """Exact area-weighted downsampling of a north-up `(C, H, W)` float32 array onto `dst_tf`
+    via 2-D float64 prefix sums (`cv2.integral`), ~3x faster than `rasterio.warp.reproject`."""
+    import numpy as np
+
+    n_ch, sh, sw = chs.shape
+    params = _integral_grid_params(sh, sw, stf, dst_tf, dst_h, dst_w)
     out = np.zeros((n_ch, dst_h, dst_w), dtype=np.float32)
     for c in range(n_ch):
-        ii = cv2.integral(chs[c], sdepth=cv2.CV_64F)
-        r_interp = ii[y0] * (1.0 - wy[:, None]) + ii[y1] * wy[:, None]
-        corner = r_interp[:, x0] * (1.0 - wx[None, :]) + r_interp[:, x1] * wx[None, :]
-        cell_sum = corner[1:, 1:] - corner[:-1, 1:] - corner[1:, :-1] + corner[:-1, :-1]
-        out[c] = np.where(valid, cell_sum / denom, 0.0).astype(np.float32)
+        out[c] = _integral_downsample_plane(chs[c], params)
+    return out
+
+
+def _downsample_sheet_channels_streaming(
+    path: Path,
+    paper: bool,
+    hw_basis_ft: tuple[float, ...],
+    *,
+    bounds: tuple[float, float, float, float],
+    pad_ft: float,
+    dst_tf,
+    dst_h: int,
+    dst_w: int,
+    work_crs,
+):
+    """Compute native stroke-width channels and area-downsample onto `dst_tf` one channel at a time,
+    avoiding allocating the full `(C, H, W)` float32 native tensor (~6x lower peak RSS)."""
+    import cv2
+    import numpy as np
+    from rasterio.enums import Resampling
+    from rasterio.warp import reproject
+
+    n_ch = 2 + len(hw_basis_ft)
+    ink_f, res, stf, scrs = _read_native_ink(path, paper, bounds=bounds, pad_ft=pad_ft)
+    north_up = (
+        (scrs is None or scrs == work_crs)
+        and stf.b == 0.0 and stf.d == 0.0 and stf.a > 0.0 and stf.e < 0.0
+        and dst_tf.a >= stf.a and abs(dst_tf.e) >= abs(stf.e)
+    )
+    if not north_up:
+        chs = _channels_from_ink(ink_f, res, hw_basis_ft)
+        dst = np.zeros((n_ch, dst_h, dst_w), dtype=np.float32)
+        dst_crs = work_crs if scrs is not None else None
+        reproject(
+            source=chs, destination=dst, src_transform=stf, src_crs=scrs,
+            dst_transform=dst_tf, dst_crs=dst_crs, resampling=Resampling.average,
+        )
+        return dst
+
+    sh, sw = ink_f.shape
+    params = _integral_grid_params(sh, sw, stf, dst_tf, dst_h, dst_w)
+    out = np.zeros((n_ch, dst_h, dst_w), dtype=np.float32)
+    out[0] = _integral_downsample_plane(ink_f, params)
+
+    ink_bin = (ink_f > INK_BIN_CUTOFF).astype(np.uint8)
+    if not ink_bin.any():
+        return out
+
+    hw = cv2.distanceTransform(ink_bin, cv2.DIST_L2, 5) * res
+    k_dil = max(3, int(round(12.0 / max(res, 0.5))) | 1)
+    hw_body = cv2.dilate(hw, np.ones((k_dil, k_dil), np.uint8))
+    del hw
+
+    nz = ink_bin > 0
+    hw_nz = hw_body[nz]
+    ink_nz = ink_f[nz]
+    del hw_body, ink_bin
+
+    log_hw = np.log(np.maximum(hw_nz, 0.5))
+    inv_2s2 = 0.5 / (HW_LOG_SIGMA * HW_LOG_SIGMA)
+    # Reuse ink_f as the single native-resolution scratch plane across all remaining channels
+    plane = ink_f
+    for k, b in enumerate(hw_basis_ft, start=1):
+        plane.fill(0.0)
+        plane[nz] = ink_nz * np.exp(-inv_2s2 * (log_hw - math.log(b)) ** 2)
+        out[k] = _integral_downsample_plane(plane, params)
+    plane.fill(0.0)
+    plane[nz] = ink_nz * (np.log1p(hw_nz) * 0.25)
+    out[n_ch - 1] = _integral_downsample_plane(plane, params)
     return out
 
 
@@ -370,23 +470,12 @@ def extract_overlap_features(
         sx1 = min(x1, int(ox[m_i].max()) + 3)
         sub_tf = from_origin(minx + sx0 * gft, maxy - sy0 * gft, gft, gft)
         s_bounds = (minx + sx0 * gft, maxy - sy1 * gft, minx + sx1 * gft, maxy - sy0 * gft)
-        chs, stf, scrs = native_sheet_channels(
-            src, src_paper, hw_basis_ft=hw_basis_ft, bounds=s_bounds, pad_ft=pad_ft,
-        )
         sh_h, sh_w = sy1 - sy0, sx1 - sx0
-        if (
-            (scrs is None or scrs == work_crs)
-            and stf.b == 0.0 and stf.d == 0.0 and stf.a > 0.0 and stf.e < 0.0
-            and sub_tf.a >= stf.a and abs(sub_tf.e) >= abs(stf.e)
-        ):
-            dst = _area_downsample_integral(chs, stf, sub_tf, sh_h, sh_w)
-        else:
-            dst = np.zeros((n_ch, sh_h, sh_w), dtype=np.float32)
-            dst_crs = work_crs if scrs is not None else None
-            reproject(
-                source=chs, destination=dst, src_transform=stf, src_crs=scrs,
-                dst_transform=sub_tf, dst_crs=dst_crs, resampling=Resampling.average,
-            )
+        dst = _downsample_sheet_channels_streaming(
+            src, src_paper, hw_basis_ft,
+            bounds=s_bounds, pad_ft=pad_ft,
+            dst_tf=sub_tf, dst_h=sh_h, dst_w=sh_w, work_crs=work_crs,
+        )
         dst *= cover[idx, sy0:sy1, sx0:sx1]
         my, mx = oy[m_i] - sy0, ox[m_i] - sx0
         raw_vec = dst[:, my, mx].copy()
@@ -410,14 +499,20 @@ def extract_overlap_features(
         max2[:, dy0:dy1, dx0:dx1] = np.where(gt1, m1_s, np.maximum(m2_s, dil_grid))
         max1[:, dy0:dy1, dx0:dx1] = np.where(gt1, dil_grid, m1_s)
 
-    workers = min(len(overlapping_idx), min(8, os.cpu_count() or 4))
-    if workers > 1:
-        with ThreadPoolExecutor(max_workers=workers) as ex:
-            for item in ex.map(_load, overlapping_idx):
-                _accum(*item)
-    else:
-        for idx in overlapping_idx:
-            _accum(*_load(idx))
+    budget = stitch.stage_threads(default_cap=4)
+    workers = min(len(overlapping_idx), min(4, budget))
+    prev_cv_threads = cv2.getNumThreads()
+    try:
+        cv2.setNumThreads(1 if workers > 1 else budget)
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                for item in ex.map(_load, overlapping_idx):
+                    _accum(*item)
+        else:
+            for idx in overlapping_idx:
+                _accum(*_load(idx))
+    finally:
+        cv2.setNumThreads(prev_cv_threads)
 
     max1_ov = max1[:, oy_sub, ox_sub]
     max2_ov = max2[:, oy_sub, ox_sub]

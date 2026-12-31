@@ -632,3 +632,59 @@ def test_run_tool_uses_posix_spawn_and_write_cutline_is_valid_geojson(tmp_path, 
     doc = json.loads(cl.read_text())
     assert doc["crs"]["properties"]["name"] == "urn:ogc:def:crs:EPSG::2227"
     assert len(doc["features"]) == 1 and doc["features"][0]["geometry"]["type"] == "Polygon"
+
+
+def test_streaming_seam_downsample_matches_full_tensor_exact(tmp_path):
+    """Streaming single-channel `cv2.integral` downsampling must match materializing the full
+    `(C, H, W)` tensor via `native_sheet_channels` + `_area_downsample_integral`."""
+    from rasterio.crs import CRS
+
+    from sfzmaps import seam
+
+    rgba = np.zeros((160, 200, 4), dtype=np.uint8)
+    rgba[20:26, 10:190, 3] = 255    # thick horizontal stroke
+    rgba[10:150, 80:83, 3] = 200    # thin vertical stroke
+    rgba[60:110, 120:160, 3] = 255  # solid fill
+    tif = tmp_path / "sheet.tif"
+    _write_rgba_tif(tif, 6_000_000.0, rgba, res_ft=2.0)
+
+    bounds = (6_000_020.0, 2_099_720.0, 6_000_360.0, 2_099_980.0)
+    dst_tf = from_origin(bounds[0], bounds[3], 16.0, 16.0)
+    dst_h, dst_w = 16, 21
+    work_crs = CRS.from_user_input(config.WORK_CRS)
+
+    chs, stf, _ = seam.native_sheet_channels(tif, False, bounds=bounds, pad_ft=32.0)
+    ref = seam._area_downsample_integral(chs, stf, dst_tf, dst_h, dst_w)
+    got = seam._downsample_sheet_channels_streaming(
+        tif, False, seam.HW_BASIS_FT,
+        bounds=bounds, pad_ft=32.0, dst_tf=dst_tf, dst_h=dst_h, dst_w=dst_w, work_crs=work_crs,
+    )
+    assert np.allclose(got, ref, atol=1e-6)
+
+
+def test_seam_cache_shares_mrf_solve_across_ink_and_paper(work, monkeypatch):
+    """Within `stitch.seam_cache()`, ink and paper layers with identical footprints solve seams once."""
+    from sfzmaps import seam
+
+    w, p = config.WORK_DIR / "1960", config.DATA_DIR / "warp" / "1960"
+    for sid, x0, val, p50 in (("a", 6_000_000, 50, 6.0), ("b", 6_000_020, 200, 2.0)):
+        _tif(p / sid / "warped.tif", x0, val)
+        _tif(p / sid / "warped_paper.tif", x0, val)
+        _score(w / sid, True, p50)
+
+    calls = []
+    real_solve = seam.solve_owned_regions
+
+    def spy_solve(*a, **k):
+        calls.append(a[3])
+        return real_solve(*a, **k)
+
+    monkeypatch.setattr(seam, "solve_owned_regions", spy_solve)
+    with stitch.seam_cache():
+        stitch.build_vrt("1960", paper=False)
+        stitch.build_vrt("1960", paper=True)
+        assert calls == [False]
+        # Removing sibling warped.tif forces a cache miss for paper=True
+        (p / "a" / "warped.tif").unlink()
+        stitch.build_vrt("1960", paper=True)
+    assert calls == [False, True]
