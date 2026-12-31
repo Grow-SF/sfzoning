@@ -158,7 +158,8 @@ def polygonal(geom):
     return MultiPolygon(polys) if polys else Polygon()
 
 
-def _cut(series: str, sheet_id: str, geom, out: Path, paper: bool = False) -> None:
+def _cut(series: str, sheet_id: str, geom, out: Path, paper: bool = False,
+         threads: str | int = "ALL_CPUS") -> None:
     import geopandas as gpd
     import rasterio
 
@@ -167,9 +168,11 @@ def _cut(series: str, sheet_id: str, geom, out: Path, paper: bool = False) -> No
     gpd.GeoDataFrame(geometry=[geom], crs=config.WORK_CRS).to_file(cl, driver="GeoJSON")
     with rasterio.open(src) as ds:
         b, res = ds.bounds, ds.res
+    # Ephemeral scratch raster fed to gdalbuildvrt -> tiles; ZLEVEL=1 cuts compression CPU ~4x
     subprocess.run(["gdalwarp", "-overwrite", "-q", "-r", "near", "-te", str(b.left), str(b.bottom), str(b.right), str(b.top),
-                    "-tr", repr(res[0]), repr(res[1]), "-cutline", str(cl), "-multi", "-wo", "NUM_THREADS=ALL_CPUS",
-                    "-co", "COMPRESS=DEFLATE", "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER",
+                    "-tr", repr(res[0]), repr(res[1]), "-cutline", str(cl), "-multi", "-wo", f"NUM_THREADS={threads}",
+                    "-co", "COMPRESS=DEFLATE", "-co", "ZLEVEL=1", "-co", f"NUM_THREADS={threads}",
+                    "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER",
                     str(src), str(out)], check=True, capture_output=True)
     cl.unlink(missing_ok=True)
 
@@ -185,6 +188,9 @@ def cut_sources(series: str, order: list[str], paper: bool = False, map_type: st
     under higher-drawn neighbours' owned regions so seam rasterization never opens a hairline gap,
     while higher-drawn sheets are cut cleanly at lower-drawn neighbours' owned boundaries so
     unzoned context never overwrites zoning borders."""
+    from concurrent.futures import ThreadPoolExecutor
+    import os
+
     from shapely.ops import unary_union
 
     from sfzmaps import seam
@@ -193,7 +199,8 @@ def cut_sources(series: str, order: list[str], paper: bool = False, map_type: st
     shutil.rmtree(cutdir, ignore_errors=True)
     fps = {s: footprint(series, s, paper, root=_warp_root(series)) for s in order}
     owned = seam.solve_owned_regions(series, order, fps, paper)
-    out = []
+    out: list[Path] = []
+    cut_jobs: list[tuple[str, object, Path]] = []
     for i, sid in enumerate(order):
         own = owned[sid]
         if own.is_empty or own.area < 1.0:
@@ -217,9 +224,18 @@ def cut_sources(series: str, order: list[str], paper: bool = False, map_type: st
             geom = polygonal(fps[sid].difference(unary_union(cut_parts))) if cut_parts else fps[sid]
             if geom.is_empty or geom.area < 1.0:
                 continue
+        dst = cutdir / f"{sid}.tif"
+        cut_jobs.append((sid, geom, dst))
+        out.append(dst)
+    if cut_jobs:
         cutdir.mkdir(parents=True, exist_ok=True)
-        _cut(series, sid, geom, cutdir / f"{sid}.tif", paper)
-        out.append(cutdir / f"{sid}.tif")
+        if len(cut_jobs) == 1:
+            sid, geom, dst = cut_jobs[0]
+            _cut(series, sid, geom, dst, paper)
+        else:
+            workers = min(len(cut_jobs), max(2, (os.cpu_count() or 4) // 2))
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                list(ex.map(lambda j: _cut(series, j[0], j[1], j[2], paper, threads=2), cut_jobs))
     return out
 
 

@@ -30,7 +30,7 @@ import logging
 import math
 import os
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -168,44 +168,73 @@ def native_sheet_channels(
     path: Path,
     paper: bool,
     hw_basis_ft: tuple[float, ...] = HW_BASIS_FT,
+    *,
+    bounds: tuple[float, float, float, float] | None = None,
+    pad_ft: float = 0.0,
 ):
     """Measure continuous stroke half-width at native raster resolution (zero downsampling before
     `distanceTransform`) and return `(channels (C, H, W) float32, transform, crs)`:
       - ch 0: ink darkness in `[0, 1]`
       - ch 1..K: `ink * exp(-0.5 * ((log(hw) - log(b)) / HW_LOG_SIGMA)^2)` for `b` in `hw_basis_ft`
       - ch K+1: `ink * 0.25 * log1p(hw)` (unbounded thick-stroke tail for solid fills)
+
+    When `bounds` is provided (`(minx, miny, maxx, maxy)` in the raster's CRS), only the overlapping
+    pixel window padded by `pad_ft` is decoded and transformed.
     """
     import cv2
     import numpy as np
     import rasterio
-
-    with rasterio.open(path) as ds:
-        res = float(ds.res[0])
-        src_tf = ds.transform
-        src_crs = ds.crs
-        if not paper and ds.count >= 4:
-            ink_f = ds.read(4).astype(np.float32) * (1.0 / 255.0)
-        else:
-            ink_f = _paper_ink_fallback(ds.read())
+    from rasterio.windows import Window, from_bounds
 
     n_ch = 2 + len(hw_basis_ft)
+    with rasterio.open(path) as ds:
+        res = float(ds.res[0])
+        src_crs = ds.crs
+        if bounds is not None and (src_crs is None or src_crs == rasterio.crs.CRS.from_user_input(config.WORK_CRS)):
+            bx0, by0, bx1, by1 = bounds
+            pad = max(float(pad_ft), 24.0)
+            win = from_bounds(bx0 - pad, by0 - pad, bx1 + pad, by1 + pad, transform=ds.transform)
+            win = win.round_offsets().round_lengths()
+            col_off = max(0, int(win.col_off))
+            row_off = max(0, int(win.row_off))
+            col_end = min(ds.width, int(win.col_off + win.width))
+            row_end = min(ds.height, int(win.row_off + win.height))
+            if col_end <= col_off or row_end <= row_off:
+                return np.zeros((n_ch, 1, 1), dtype=np.float32), ds.transform, src_crs
+            win = Window(col_off, row_off, col_end - col_off, row_end - row_off)
+            src_tf = ds.window_transform(win)
+            if not paper and ds.count >= 4:
+                ink_f = ds.read(4, window=win).astype(np.float32) * (1.0 / 255.0)
+            else:
+                ink_f = _paper_ink_fallback(ds.read(window=win))
+        else:
+            src_tf = ds.transform
+            if not paper and ds.count >= 4:
+                ink_f = ds.read(4).astype(np.float32) * (1.0 / 255.0)
+            else:
+                ink_f = _paper_ink_fallback(ds.read())
+
+    chs = np.zeros((n_ch, *ink_f.shape), dtype=np.float32)
+    chs[0] = ink_f
     ink_bin = (ink_f > INK_BIN_CUTOFF).astype(np.uint8)
     if not ink_bin.any():
-        return np.zeros((n_ch, *ink_f.shape), dtype=np.float32), src_tf, src_crs
+        return chs, src_tf, src_crs
 
     hw = cv2.distanceTransform(ink_bin, cv2.DIST_L2, 5) * res
     # Propagate centerline half-width across stroke body (~6 ft radius) at native resolution
     k_dil = max(3, int(round(12.0 / max(res, 0.5))) | 1)
-    hw_body = cv2.dilate(hw, np.ones((k_dil, k_dil), np.uint8)) * ink_bin
+    hw_body = cv2.dilate(hw, np.ones((k_dil, k_dil), np.uint8))
 
-    log_hw = np.log(np.maximum(hw_body, 0.5))
-    chs = [ink_f]
+    # Evaluate log/exp basis strictly on inked pixels (~8% of sheet) for ~10x faster channel build
+    nz = ink_bin > 0
+    hw_nz = hw_body[nz]
+    ink_nz = ink_f[nz]
+    log_hw = np.log(np.maximum(hw_nz, 0.5))
     inv_2s2 = 0.5 / (HW_LOG_SIGMA * HW_LOG_SIGMA)
-    for b in hw_basis_ft:
-        w = np.exp(-inv_2s2 * (log_hw - math.log(b)) ** 2) * ink_bin
-        chs.append((ink_f * w).astype(np.float32))
-    chs.append((ink_f * (np.log1p(hw_body) * 0.25)).astype(np.float32))
-    return np.stack(chs, axis=0), src_tf, src_crs
+    for k, b in enumerate(hw_basis_ft, start=1):
+        chs[k, nz] = ink_nz * np.exp(-inv_2s2 * (log_hw - math.log(b)) ** 2)
+    chs[n_ch - 1, nz] = ink_nz * (np.log1p(hw_nz) * 0.25)
+    return chs, src_tf, src_crs
 
 
 def extract_overlap_features(
@@ -281,16 +310,16 @@ def extract_overlap_features(
     n_ov = len(oy)
     cov_ov = cover[:, oy, ox]
 
-    # Crop channel reprojection and streaming max1/max2 to the overlap bbox (+2 cell halo)
+    # Crop channel reprojection and streaming max1/max2 to each sheet's tight overlap sub-box
     y0, y1 = max(0, int(oy.min()) - 2), min(h, int(oy.max()) + 3)
     x0, x1 = max(0, int(ox.min()) - 2), min(w, int(ox.max()) + 3)
     h_ov, w_ov = y1 - y0, x1 - x0
-    ov_tf = from_origin(minx + x0 * gft, maxy - y0 * gft, gft, gft)
     oy_sub, ox_sub = oy - y0, ox - x0
 
     overlapping_idx = [i for i in range(k_sheets) if cov_ov[i].any()]
     n_ch = 2 + len(hw_basis_ft)
     k3 = np.ones((3, 3), np.uint8)
+    pad_ft = max(32.0, 2.0 * gft + 24.0)
 
     def _load(idx: int):
         sid = order[idx]
@@ -300,41 +329,50 @@ def extract_overlap_features(
             src, src_paper = ink_src, False
         else:
             src, src_paper = folder / stitch.raster_name(paper), paper
-        chs, stf, scrs = native_sheet_channels(src, src_paper, hw_basis_ft=hw_basis_ft)
-        dst = np.zeros((n_ch, h_ov, w_ov), dtype=np.float32)
-        cov_sub = cover[idx, y0:y1, x0:x1]
+        m_i = cov_ov[idx]
+        sy0 = max(y0, int(oy[m_i].min()) - 2)
+        sy1 = min(y1, int(oy[m_i].max()) + 3)
+        sx0 = max(x0, int(ox[m_i].min()) - 2)
+        sx1 = min(x1, int(ox[m_i].max()) + 3)
+        sub_tf = from_origin(minx + sx0 * gft, maxy - sy0 * gft, gft, gft)
+        s_bounds = (minx + sx0 * gft, maxy - sy1 * gft, minx + sx1 * gft, maxy - sy0 * gft)
+        chs, stf, scrs = native_sheet_channels(
+            src, src_paper, hw_basis_ft=hw_basis_ft, bounds=s_bounds, pad_ft=pad_ft,
+        )
+        dst = np.zeros((n_ch, sy1 - sy0, sx1 - sx0), dtype=np.float32)
         dst_crs = work_crs if scrs is not None else None
-        for c in range(n_ch):
-            reproject(
-                source=chs[c], destination=dst[c], src_transform=stf, src_crs=scrs,
-                dst_transform=ov_tf, dst_crs=dst_crs, resampling=Resampling.average,
-            )
-            dst[c] *= cov_sub
-        raw_vec = dst[:, oy_sub, ox_sub].copy()
+        reproject(
+            source=chs, destination=dst, src_transform=stf, src_crs=scrs,
+            dst_transform=sub_tf, dst_crs=dst_crs, resampling=Resampling.average,
+        )
+        dst *= cover[idx, sy0:sy1, sx0:sx1]
+        my, mx = oy[m_i] - sy0, ox[m_i] - sx0
+        raw_vec = dst[:, my, mx].copy()
         # Dilate by 1 seam cell (16 ft registration tolerance) to compare sheets at matching world locations
         for c in range(n_ch):
             dst[c] = cv2.dilate(dst[c], k3)
-        dil_vec = dst[:, oy_sub, ox_sub].copy()
-        return idx, raw_vec, dil_vec, dst
+        dil_vec = dst[:, my, mx].copy()
+        return idx, m_i, sy0 - y0, sy1 - y0, sx0 - x0, sx1 - x0, raw_vec, dil_vec, dst
 
     raw_ov = np.zeros((k_sheets, n_ch, n_ov), dtype=np.float32)
     dil_ov = np.zeros((k_sheets, n_ch, n_ov), dtype=np.float32)
     max1 = np.zeros((n_ch, h_ov, w_ov), dtype=np.float32)
     max2 = np.zeros((n_ch, h_ov, w_ov), dtype=np.float32)
 
-    def _accum(idx: int, raw_vec, dil_vec, dil_grid) -> None:
-        nonlocal max1, max2
-        raw_ov[idx] = raw_vec
-        dil_ov[idx] = dil_vec
-        gt1 = dil_grid > max1
-        max2 = np.where(gt1, max1, np.maximum(max2, dil_grid))
-        max1 = np.where(gt1, dil_grid, max1)
+    def _accum(idx: int, m_i, dy0: int, dy1: int, dx0: int, dx1: int, raw_vec, dil_vec, dil_grid) -> None:
+        raw_ov[idx, :, m_i] = raw_vec.T
+        dil_ov[idx, :, m_i] = dil_vec.T
+        m1_s = max1[:, dy0:dy1, dx0:dx1]
+        m2_s = max2[:, dy0:dy1, dx0:dx1]
+        gt1 = dil_grid > m1_s
+        max2[:, dy0:dy1, dx0:dx1] = np.where(gt1, m1_s, np.maximum(m2_s, dil_grid))
+        max1[:, dy0:dy1, dx0:dx1] = np.where(gt1, dil_grid, m1_s)
 
-    workers = min(len(overlapping_idx), min(4, os.cpu_count() or 2))
+    workers = min(len(overlapping_idx), min(8, os.cpu_count() or 4))
     if workers > 1:
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            for idx, raw_vec, dil_vec, dil_grid in ex.map(_load, overlapping_idx):
-                _accum(idx, raw_vec, dil_vec, dil_grid)
+            for item in ex.map(_load, overlapping_idx):
+                _accum(*item)
     else:
         for idx in overlapping_idx:
             _accum(*_load(idx))
@@ -408,16 +446,48 @@ def run_mrf(data: dict, w_unary, w_shared, lam_base: float, lam_min_ratio: float
     for i in range(k_sheets):
         labels[cover[i]] = i
 
+    # Precompute each sheet's tight overlap bbox and bbox-adjacency for exact active-sheet skipping
+    ov_cov = overlap & cover
+    boxes: list[tuple[int, int, int, int] | None] = []
+    sheet_nbrs: list[set[int]] = [set() for _ in range(k_sheets)]
+    for i in range(k_sheets):
+        m_i = data["cov_ov"][i]
+        if not m_i.any():
+            boxes.append(None)
+            continue
+        yi, xi = oy[m_i], ox[m_i]
+        boxes.append((int(yi.min()), int(yi.max()) + 1, int(xi.min()), int(xi.max()) + 1))
+    for i in range(k_sheets):
+        bi = boxes[i]
+        if bi is None:
+            continue
+        ay0, ay1, ax0, ax1 = bi
+        for j in range(i + 1, k_sheets):
+            bj = boxes[j]
+            if bj is None:
+                continue
+            by0, by1, bx0, bx1 = bj
+            if ay0 - 1 < by1 and by0 - 1 < ay1 and ax0 - 1 < bx1 and bx0 - 1 < ax1:
+                sheet_nbrs[i].add(j)
+                sheet_nbrs[j].add(i)
+
+    node_id = np.full((h, w), -1, dtype=np.int32)
+    dirty = [boxes[i] is not None for i in range(k_sheets)]
     scale = 1000.0
     for _ in range(3):
         changed_total = 0
         for alpha in range(k_sheets):
-            cand = overlap & cover[alpha] & (labels != alpha)
-            if not cand.any():
+            if not dirty[alpha]:
                 continue
-            ys, xs = np.nonzero(cand)
+            dirty[alpha] = False
+            by0, by1, bx0, bx1 = boxes[alpha]  # type: ignore[misc]
+            cand_sub = ov_cov[alpha, by0:by1, bx0:bx1] & (labels[by0:by1, bx0:bx1] != alpha)
+            if not cand_sub.any():
+                continue
+            ys, xs = np.nonzero(cand_sub)
+            ys = ys + by0
+            xs = xs + bx0
             n = len(ys)
-            node_id = np.full((h, w), -1, dtype=np.int32)
             node_id[ys, xs] = np.arange(n, dtype=np.int32)
             src_node, sink_node = n, n + 1
             cur_l = labels[ys, xs]
@@ -474,6 +544,7 @@ def run_mrf(data: dict, w_unary, w_shared, lam_base: float, lam_min_ratio: float
                     v_list.append(dp)
                     c_list.append(dw_)
 
+            node_id[ys, xs] = -1
             nz_et = np.nonzero(extra_t > 0)[0]
             # When zero arcs enter sink_node, keeping every current label has zero cut cost and is
             # strictly optimal (OR-Tools SimpleMaxFlow omits unreferenced sink_node otherwise).
@@ -508,8 +579,15 @@ def run_mrf(data: dict, w_unary, w_shared, lam_base: float, lam_min_ratio: float
             in_t[list(mf.get_sink_side_min_cut())] = True
             switch = in_t[:n]
             if switch.any():
-                labels[ys[switch], xs[switch]] = alpha
+                sy, sx = ys[switch], xs[switch]
+                labels[sy, sx] = alpha
                 changed_total += int(switch.sum())
+                cy0, cy1 = int(sy.min()) - 1, int(sy.max()) + 2
+                cx0, cx1 = int(sx.min()) - 1, int(sx.max()) + 2
+                for j in sheet_nbrs[alpha]:
+                    jy0, jy1, jx0, jx1 = boxes[j]  # type: ignore[misc]
+                    if cy0 < jy1 and jy0 < cy1 and cx0 < jx1 and jx0 < cx1:
+                        dirty[j] = True
         if changed_total == 0:
             break
 
@@ -653,6 +731,28 @@ def _gt_from_label_series(data_b: dict, label_series: str) -> tuple:
     return gt_grid, gt_ok_grid, gt_ov, valid_ov
 
 
+_CV_DATA: dict | None = None
+_CV_GT = None
+
+
+def _cv_init_worker(data: dict, gt_ov) -> None:
+    """Initialize read-only fold evaluation arrays once per ProcessPoolExecutor worker."""
+    global _CV_DATA, _CV_GT
+    import cv2
+    cv2.setNumThreads(1)
+    _CV_DATA = data
+    _CV_GT = gt_ov
+
+
+def _cv_eval_one(task: tuple) -> tuple[int, int, int]:
+    """Evaluate one `(pair_idx, va_mask, w_u, w_s, lam, ratio)` CV task in a worker process."""
+    pair_idx, va_mask, w_u, w_s, lam, ratio = task
+    assert _CV_DATA is not None and _CV_GT is not None
+    lbl = run_mrf(_CV_DATA, w_u, w_s, lam, ratio)
+    oy, ox = _CV_DATA["oy"], _CV_DATA["ox"]
+    return pair_idx, int((lbl[oy[va_mask], ox[va_mask]] == _CV_GT[va_mask]).sum()), int(va_mask.sum())
+
+
 def fit_seam_model(
     out: Path | None = None,
     *,
@@ -713,20 +813,32 @@ def fit_seam_model(
     if not fold_models:
         raise RuntimeError(f"no valid CV folds for boundary series {boundary_series} ({k_b} sheets)")
 
-    # Select (lam_base, lam_min_ratio) strictly by pooled 4-fold OOF overlap accuracy (in parallel)
+    # Select (lam_base, lam_min_ratio) strictly by pooled 4-fold OOF overlap accuracy.
+    # OR-Tools SimpleMaxFlow.solve holds Python's GIL, so ProcessPoolExecutor gives full multi-core scaling.
     grid_pairs = [(lam, ratio) for lam in LAM_GRID for ratio in MIN_RATIO_GRID]
-
-    def _eval_pair(pair: tuple[float, float]) -> tuple[tuple[float, float], float]:
-        lam, ratio = pair
-        correct, total = 0, 0
-        for va_mask, w_u_f, w_s_f in fold_models:
+    cv_tasks = [
+        (pi, va_mask, w_u_f, w_s_f, lam, ratio)
+        for pi, (lam, ratio) in enumerate(grid_pairs)
+        for (va_mask, w_u_f, w_s_f) in fold_models
+    ]
+    n_procs = min(len(cv_tasks), os.cpu_count() or 4)
+    if n_procs > 1 and len(oy) >= 10_000:
+        with ProcessPoolExecutor(
+            max_workers=n_procs, initializer=_cv_init_worker, initargs=(data_b, gt_ov),
+        ) as ex:
+            cv_results = list(ex.map(_cv_eval_one, cv_tasks))
+    else:
+        cv_results = []
+        for pi, va_mask, w_u_f, w_s_f, lam, ratio in cv_tasks:
             lbl = run_mrf(data_b, w_u_f, w_s_f, lam, ratio)
-            correct += int((lbl[oy[va_mask], ox[va_mask]] == gt_ov[va_mask]).sum())
-            total += int(va_mask.sum())
-        return pair, correct / max(total, 1)
+            cv_results.append((pi, int((lbl[oy[va_mask], ox[va_mask]] == gt_ov[va_mask]).sum()), int(va_mask.sum())))
 
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        pair_results = list(ex.map(_eval_pair, grid_pairs))
+    corr = [0] * len(grid_pairs)
+    tot = [0] * len(grid_pairs)
+    for pi, c_i, t_i in cv_results:
+        corr[pi] += c_i
+        tot[pi] += t_i
+    pair_results = [(grid_pairs[pi], corr[pi] / max(tot[pi], 1)) for pi in range(len(grid_pairs))]
 
     best_oof = -1.0
     best_pair = grid_pairs[0]
