@@ -27,9 +27,10 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
+from scipy.optimize import minimize
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
-from scipy.special import logsumexp
+from scipy.special import expit, logit, logsumexp
 
 from sfzmaps import threads
 from sfzmaps.zonereader import energy as E, lots as lots_mod, paths, reviews, runs, sublots as sublots_mod, temporal
@@ -44,7 +45,9 @@ UNKNOWN_CODE = "UNKNOWN"
 TRUE_BORDER_ODDS = 6.0
 DEFAULT_MERGE_CUTOFF = -1.0          # stop merging when effective wall+label log-odds >= -1.0 (p >= 0.27)
 DEFAULT_BF_WEIGHT = 1.0              # weight on the BHC log Bayes factor against merging conflicting labels
-DEFAULT_MIN_REGION_VOTE = 0.35
+DEFAULT_MIN_POSTERIOR = 0.20         # minimum P(labeled with top code) to assign instead of UNKNOWN
+BHC_MAX_TRUST = 0.95                 # irreducible ~5% spatial/callout error floor so 1-letter "P" (p_seq≈1) never outweighs multi-char codes 2x in BHC
+PLACEMENT_WEIGHTS_NAME = "placement_weights.npz"
 
 
 def check_run(
@@ -101,8 +104,67 @@ def _blended_wall_odds(
 
 
 def _print_nll(pi: float, prob: np.ndarray, k: int) -> np.ndarray:
-    """Negative log-likelihood vector `-log(pi * P + (1 - pi) / K)` for one physical print at placement mass `pi`."""
-    return -np.log(pi * prob + (1.0 - pi) / k)
+    """Jeffrey / variational expected negative log-likelihood `pi * (-log(P))` for one physical print
+    with effective existence×placement probability `pi = pi_place * p_code` and conditional distribution `P`."""
+    del k
+    return float(pi) * (-np.log(np.clip(prob, 1e-12, 1.0)))
+
+
+def _iter_physical_prints(rd) -> list[tuple[int, int, int | None, np.ndarray, np.ndarray, float, float]]:
+    """Collapse `Readings` rows into per-physical-print evidence:
+    `(label_id, own_lot, opp_lot_or_None, vote_vec, prob_dist, p_code, box_h_ft)`."""
+    K = len(rd.names)
+    if K == 0 or len(rd.lot) == 0:
+        return []
+    p_code_arr = getattr(rd, "p_code", None)
+    box_h_arr = getattr(rd, "box_h_ft", None)
+    by_label: dict[int, tuple[list[int], list[int]]] = {}
+    for r in range(len(rd.lot)):
+        own_rows, far_rows = by_label.setdefault(int(rd.label[r]), ([], []))
+        if bool(rd.far[r]):
+            far_rows.append(r)
+        else:
+            own_rows.append(r)
+
+    out: list[tuple[int, int, int | None, np.ndarray, np.ndarray, float, float]] = []
+    for label, (own_rows, far_rows) in by_label.items():
+        src_rows = own_rows if own_rows else far_rows
+        T = np.zeros(K, dtype=np.float64)
+        for r in src_rows:
+            T[rd.code[r]] = max(T[rd.code[r]], float(rd.trust[r]))
+        if p_code_arr is not None:
+            raw_pc = float(p_code_arr[src_rows[0]])
+            p_code = float(np.clip(raw_pc, 0.0, 1.0)) if math.isfinite(raw_pc) else 0.0
+        else:
+            p_code = 1.0
+
+        # Preserve calibrated per-code probabilities directly (capped so sum(v) <= 1.0, never inflating a small
+        # runner-up to `1 - q_cal` or erasing low `trust` when there are no secondary candidates).
+        v = T.copy()
+        t_sum = float(v.sum())
+        if t_sum > 1.0:
+            v /= t_sum
+
+        # `ZoneSpotter` stores joint `top3_prob = p_code * p_seq` in `scores.npz`; recover the conditional
+        # code distribution `P(code | is_code = 1)` so `p_code` is never double-counted in BHC likelihoods.
+        v_cond = np.clip(v / p_code, 0.0, 1.0) if p_code > 1e-6 else v.copy()
+        c_sum = float(v_cond.sum())
+        if c_sum > 1.0:
+            v_cond /= c_sum
+        top = int(np.argmax(v_cond))
+        q_cal = float(np.clip(v_cond[top], 1e-3, BHC_MAX_TRUST))
+
+        rest_p = v_cond.copy()
+        rest_p[top] = 0.0
+        rest_p = (rest_p + 1.0 / K) / (float(rest_p.sum()) + 1.0)
+        P = (1.0 - q_cal) * rest_p
+        P[top] += q_cal
+
+        own = int(rd.lot[src_rows[0]])
+        opp = int(rd.lot[far_rows[0]]) if (own_rows and far_rows and int(rd.lot[far_rows[0]]) != own) else None
+        box_h = float(box_h_arr[src_rows[0]]) if box_h_arr is not None else float("nan")
+        out.append((int(label), own, opp, v, P, p_code, box_h))
+    return out
 
 
 def _collect_lot_evidence(
@@ -114,82 +176,50 @@ def _collect_lot_evidence(
     dict[int, np.ndarray],
     dict[int, list[tuple[int, float, np.ndarray]]],
     dict[int, np.ndarray],
-    dict[int, dict[int, tuple[float, np.ndarray]]],
+    dict[int, dict[int, tuple[float, float, np.ndarray]]],
 ]:
-    """Aggregate out-of-fold calibrated `ZoneSpotter` + `ArrowNet` label votes and negative log-likelihoods onto
-    parcels without double-counting street-printed or multi-arrow labels inside any single merged district.
-
-    Returns `(votes_by_lot, peak_by_lot, multi_by_lot, nll_by_lot, multi_nll_by_lot)`:
-      - `multi_by_lot[lot]` tracks `(label, pi, v)` for prints with `sum(pi) > 1.0` so `reg_votes` caps vote mass
-        at `<= 1.0 * v` per physical print inside any merged region.
-      - `nll_by_lot[lot]` holds the sparse per-lot NLL vector (no dense `(n_lots, K)` allocation), and
-        `multi_nll_by_lot[lot]` tracks `(pi, P)` for EVERY print placed on `>= 2` lots (both multi-arrow prints
-        and 50/50 street splits) so merging two halves of one print replaces their separate terms with a single
-        `-log(min(1.0, pi_sum) * P + (1 - min(1.0, pi_sum)) / K)` term — preventing `K^2` or multi-tip inflation."""
+    """Aggregate calibrated `ZoneSpotter` + `ArrowNet` label votes and negative log-likelihoods onto
+    parcels continuously (weighting every print by `p_code = 1 - p_not` and continuous `arrow_options`,
+    with zero 0.50 cliffs and no double-counting inside any single merged district)."""
     K = len(rd.names)
     votes_by_lot: dict[int, np.ndarray] = {}
     peak_by_lot: dict[int, np.ndarray] = {}
     multi_by_lot: dict[int, list[tuple[int, float, np.ndarray]]] = {}
     nll_by_lot: dict[int, np.ndarray] = {}
-    multi_nll_by_lot: dict[int, dict[int, tuple[float, np.ndarray]]] = {}
+    multi_nll_by_lot: dict[int, dict[int, tuple[float, float, np.ndarray]]] = {}
     if K == 0 or len(rd.lot) == 0:
         return votes_by_lot, peak_by_lot, multi_by_lot, nll_by_lot, multi_nll_by_lot
 
-    by_label: dict[int, tuple[list[int], list[int]]] = {}
-    for r in range(len(rd.lot)):
-        own_rows, far_rows = by_label.setdefault(int(rd.label[r]), ([], []))
-        if bool(rd.far[r]):
-            far_rows.append(r)
-        else:
-            own_rows.append(r)
-
-    for label, (own_rows, far_rows) in by_label.items():
-        src_rows = own_rows if own_rows else far_rows
-        T = np.zeros(K, dtype=np.float64)
-        for r in src_rows:
-            T[rd.code[r]] = max(T[rd.code[r]], float(rd.trust[r]))
-        top = int(np.argmax(T))
-        q_cal = float(np.clip(T[top], 1e-3, 1.0 - 1e-3))
-
-        v = np.zeros(K, dtype=np.float64)
-        v[top] = q_cal
-        rest_sum = float(T.sum() - T[top])
-        if rest_sum > 1e-9:
-            rest_v = T.copy()
-            rest_v[top] = 0.0
-            v += (1.0 - q_cal) * (rest_v / rest_sum)
-
-        # Full probability distribution `P` matching `energy.label_costs` (smooth uniform floor so no code is 0).
-        rest_p = T.copy()
-        rest_p[top] = 0.0
-        rest_p = (rest_p + 1.0 / K) / (float(rest_p.sum()) + 1.0)
-        P = (1.0 - q_cal) * rest_p
-        P[top] += q_cal
-
-        own = int(rd.lot[src_rows[0]])
+    for label, own, opp, v, P, p_code, _ in _iter_physical_prints(rd):
+        if not (p_code > 1e-4):
+            continue
         where: list[tuple[int, float]] = [(own, 1.0)]
         is_street_split = False
-        if own_rows and options is not None and label in options:
+        if options is not None and label in options:
             stay = [o for o in options[label] if o[2]]
+            tips = [(int(o[0]), float(o[1])) for o in options[label] if not o[2]]
             if stay and stay[0][0] == own:
-                where = [(int(o[0]), float(o[1])) for o in options[label]]
-        elif own_rows and far_rows:
-            opp = int(rd.lot[far_rows[0]])
-            if opp != own:
-                # Split one physical street-printed label cleanly 50/50 across both facing lots (no double-counting!)
-                where = [(own, 0.5), (opp, 0.5)]
-                is_street_split = True
+                stay_p = float(stay[0][1])
+                if opp is not None:
+                    where = tips + [(own, 0.5 * stay_p), (opp, 0.5 * stay_p)]
+                    is_street_split = True
+                else:
+                    where = tips + [(own, stay_p)]
+        elif opp is not None:
+            where = [(own, 0.5), (opp, 0.5)]
+            is_street_split = True
 
-        # Deduplicate placements onto the same lot (capping total placement mass on one lot at 1.0).
+        # Deduplicate placements onto the same lot (capped at `p_code`, never exceeding physical print mass).
         pi_per_lot: dict[int, float] = {}
         for lot_i, pi in where:
-            if pi > 1e-4 and 0 <= lot_i < n_lots:
-                pi_per_lot[lot_i] = min(1.0, pi_per_lot.get(lot_i, 0.0) + pi)
+            pi_eff = pi * p_code
+            if pi_eff > 1e-4 and 0 <= lot_i < n_lots:
+                pi_per_lot[lot_i] = min(p_code, pi_per_lot.get(lot_i, 0.0) + pi_eff)
         valid_where = list(pi_per_lot.items())
         if not valid_where:
             continue
 
-        track_multi_vote = len(valid_where) >= 2 and sum(pi for _, pi in valid_where) > 1.0 + 1e-6
+        track_multi_vote = len(valid_where) >= 2 and sum(pi for _, pi in valid_where) > p_code + 1e-6
         track_multi_nll = len(valid_where) >= 2
         for lot_i, pi in valid_where:
             cur = votes_by_lot.get(lot_i)
@@ -207,18 +237,279 @@ def _collect_lot_evidence(
             else:
                 cur_l += nll
             if track_multi_nll:
-                multi_nll_by_lot.setdefault(lot_i, {})[int(label)] = (float(pi), P)
+                multi_nll_by_lot.setdefault(lot_i, {})[int(label)] = (float(pi), float(p_code), P)
 
-            # Street-split labels keep full reading confidence `v` on both facing sides;
-            # arrow tips weight peak confidence by `pi * v` so a coin-flip 0.50 tip never becomes a hard anchor.
-            if is_street_split or pi >= 0.5:
-                pk_val = v if is_street_split else (pi * v)
-                pk = peak_by_lot.get(lot_i)
-                if pk is None:
-                    peak_by_lot[lot_i] = pk_val.copy()
-                else:
-                    np.maximum(pk, pk_val, out=pk)
+            pk_val = (p_code * v) if is_street_split else (pi * v)
+            pk = peak_by_lot.get(lot_i)
+            if pk is None:
+                peak_by_lot[lot_i] = pk_val.copy()
+            else:
+                np.maximum(pk, pk_val, out=pk)
     return votes_by_lot, peak_by_lot, multi_by_lot, nll_by_lot, multi_nll_by_lot
+
+
+def placement_weights_path(folder: Path | None = None) -> Path:
+    """Path to the held-out cross-wall Bayesian placement weights (`placement_weights.npz`)."""
+    base = Path(folder) if folder is not None else (paths.zonereader_dir(paths.SERIES_2000) / "assemble")
+    return base / PLACEMENT_WEIGHTS_NAME
+
+
+def load_placement_weights(q: str | None = None, path: Path | None = None) -> tuple[np.ndarray, float] | None:
+    """Load `(w, med_h)` for cross-wall leader probability calibration (`w_{q}` / `med_h_{q}` when `q` is given for
+    held-out 2000 evaluation, else `w_pool` / `med_h`), or `None` if no valid weights file exists."""
+    p = path if path is not None else placement_weights_path()
+    if not p.is_file():
+        return None
+    with np.load(p, allow_pickle=False) as z:
+        key = f"w_{q}" if (q is not None and f"w_{q}" in z.files) else "w_pool"
+        h_key = f"med_h_{q}" if (q is not None and f"med_h_{q}" in z.files) else "med_h"
+        if key not in z.files or h_key not in z.files:
+            return None
+        w = z[key].astype(np.float64)
+        mh = float(z[h_key])
+        if w.shape != (3,) or not np.all(np.isfinite(w)) or not (math.isfinite(mh) and mh > 0.0):
+            return None
+        return w, mh
+
+
+def fit_placement_weights(
+    reg_by_q: dict[str, np.ndarray],
+    sub: sublots_mod.SubLots,
+    rd,
+    options: dict | None,
+    gt_base: np.ndarray,
+    *,
+    mapped_mask: np.ndarray | None = None,
+) -> dict[str, np.ndarray]:
+    """Fit held-out 4-quarter L2-regularized logistic calibration for cross-wall arrow placement:
+      P(points_out | logit(p_out_raw), log(box_h / med_h))
+    strictly on prints that have at least one cross-wall arrow tip (`out_reg_p` non-empty, matching `_decode_regions`),
+    using the raw downloaded April-2000 table (`C.table_raw`, never `C.table`) and excluding any row whose own lot OR
+    cross-wall tip lands in the held-out quarter `q` (zero cross-quarter leakage)."""
+    prints = _iter_physical_prints(rd)
+    names = rd.names
+    raw_rows: list[tuple[int, float, float, float, float]] = []  # (q_mask, p_out_raw, box_h, y_out, p_code)
+    h_by_q: dict[int, list[float]] = {qi: [] for qi in range(len(paths.QUARTERS))}
+
+    for label, own, opp, v, _, p_code, box_h in prints:
+        if own < 0 or own >= sub.n or not (p_code > 0.05):
+            continue
+        if mapped_mask is not None and not mapped_mask[own]:
+            continue
+        qi = int(sub.quarter[own])
+        if p_code > 0.5 and math.isfinite(box_h) and box_h > 0.0:
+            h_by_q[qi].append(box_h)
+        q = paths.QUARTERS[qi]
+        reg_q = reg_by_q.get(q)
+        if reg_q is None:
+            continue
+        r_own = int(reg_q[own])
+        tc = names[int(np.argmax(v))]
+        gt_own = str(gt_base[int(sub.parent[own])])
+        if not gt_own:
+            continue
+        own_ok = gt_own == tc
+        # A street-printed label whose facing lot `opp` in an adjacent region already matches `tc` speaks for
+        # `opp` via the 50/50 street prior — treat it as matching its own street placement (not an arrow callout).
+        if (
+            not own_ok
+            and opp is not None
+            and 0 <= opp < sub.n
+            and (mapped_mask is None or mapped_mask[opp])
+            and int(reg_q[opp]) != r_own
+            and str(gt_base[int(sub.parent[opp])]) == tc
+        ):
+            own_ok = True
+        if options is None or label not in options:
+            continue
+        stay = [o for o in options[label] if o[2]]
+        if not (stay and stay[0][0] == own):
+            continue
+        out_reg_p: dict[int, float] = {}
+        tip_gts: list[str] = []
+        q_mask = 1 << qi
+        for tl, pl, is_own in options[label]:
+            if is_own or tl < 0 or tl >= sub.n:
+                continue
+            if mapped_mask is not None and not mapped_mask[tl]:
+                continue
+            rt = int(reg_q[tl])
+            if rt == r_own:
+                continue
+            if float(pl) > out_reg_p.get(rt, 0.0):
+                out_reg_p[rt] = float(pl)
+            q_mask |= 1 << int(sub.quarter[tl])
+            t_gt = str(gt_base[int(sub.parent[tl])])
+            if t_gt:
+                tip_gts.append(t_gt)
+        if not out_reg_p or not tip_gts:
+            continue
+        tip_ok = any(g == tc for g in tip_gts)
+        if own_ok == tip_ok:
+            continue
+        p_out_raw = 1.0 - math.prod(1.0 - p for p in out_reg_p.values())
+        raw_rows.append((q_mask, p_out_raw, box_h, 1.0 if (tip_ok and not own_ok) else 0.0, p_code))
+
+    all_h = [h for hs in h_by_q.values() for h in hs]
+    med_h_pool = float(np.median(all_h)) if all_h else 100.0
+    out: dict[str, np.ndarray] = {"med_h": np.asarray(med_h_pool, dtype=np.float64)}
+    default_w = np.array([0.0, 1.0, 0.0], dtype=np.float64)
+
+    def _fit_subset(exclude_qi: int | None) -> tuple[np.ndarray, float]:
+        hs = [h for k, v_h in h_by_q.items() if k != exclude_qi for h in v_h]
+        mh = float(np.median(hs)) if hs else med_h_pool
+        bit = (1 << exclude_qi) if exclude_qi is not None else 0
+        xs, ys, ws = [], [], []
+        for qm, por, bh, yv, pc in raw_rows:
+            if bit and (qm & bit):
+                continue
+            lh = math.log(max(bh, 20.0) / mh) if (math.isfinite(bh) and bh > 0.0) else 0.0
+            xs.append([1.0, float(logit(np.clip(por, 1e-3, 1.0 - 1e-3))), lh])
+            ys.append(yv)
+            ws.append(pc)
+        if len(xs) < 8 or len(set(ys)) < 2:
+            return default_w.copy(), mh
+        X = np.asarray(xs, dtype=np.float64)
+        y = np.asarray(ys, dtype=np.float64)
+        wt = np.asarray(ws, dtype=np.float64)
+        w_sum = float(wt.sum())
+        reg = np.array([0.0, 0.01, 0.01], dtype=np.float64)
+
+        def obj_and_grad(w: np.ndarray) -> tuple[float, np.ndarray]:
+            z = X @ w
+            loss = float(((np.logaddexp(0.0, z) - y * z) * wt).sum() / w_sum + float(np.sum(reg * w * w)))
+            grad = (X.T @ ((expit(z) - y) * wt)) / w_sum + 2.0 * reg * w
+            return loss, grad
+
+        res = minimize(obj_and_grad, default_w, jac=True, method="BFGS")
+        w_fit = res.x.astype(np.float64) if res.success and np.all(np.isfinite(res.x)) else default_w.copy()
+        return w_fit, mh
+
+    for qi, q in enumerate(paths.QUARTERS):
+        wq, mhq = _fit_subset(qi)
+        out[f"w_{q}"] = wq
+        out[f"med_h_{q}"] = np.asarray(mhq, dtype=np.float64)
+    w_pool, mh_pool = _fit_subset(None)
+    out["w_pool"] = w_pool
+    out["med_h"] = np.asarray(mh_pool, dtype=np.float64)
+    return out
+
+
+def _decode_regions(
+    n_lots: int,
+    reg_id: np.ndarray,
+    rd,
+    options: dict | None,
+    *,
+    mapped_mask: np.ndarray | None = None,
+    placement_w: np.ndarray | None = None,
+    med_h: float | None = None,
+    min_posterior: float = DEFAULT_MIN_POSTERIOR,
+) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """Decode bounded regions `reg_id` continuously using calibrated cross-wall arrow probabilities
+    and continuous `p_code = 1 - p_not` (zero 0.50 cliffs).
+
+    For each physical print sitting in region `r_own`, only arrow tips landing in a DIFFERENT region
+    (`rt != r_own`) shift probability mass out of `r_own`; when `placement_w` is provided, the raw
+    cross-wall union probability `p_out_raw` and relative box height `log(box_h / med_h)` are mapped
+    through the held-out logistic Bayes update `P(points_out | p_out_raw, box_h)`."""
+    K = len(rd.names)
+    names = list(rd.names) + [UNKNOWN_CODE]
+    unk_idx = K
+    if K == 0 or n_lots == 0:
+        return np.full(n_lots, unk_idx, dtype=np.int32), np.zeros(n_lots, dtype=np.float32), names
+
+    n_final = int(reg_id.max()) + 1 if len(reg_id) else 0
+    reg_votes: dict[int, np.ndarray] = {}
+    reg_none: dict[int, float] = {}
+    eff_med_h = float(med_h) if (med_h is not None and math.isfinite(med_h) and med_h > 0.0) else 100.0
+    use_w = placement_w is not None and len(placement_w) == 3 and bool(np.all(np.isfinite(placement_w)))
+
+    for label, own, opp, v, _, p_code, box_h in _iter_physical_prints(rd):
+        if own < 0 or own >= n_lots or not (p_code > 1e-4):
+            continue
+        if mapped_mask is not None and not mapped_mask[own]:
+            continue
+        r_own = int(reg_id[own])
+        out_reg_p: dict[int, float] = {}
+        own_hit_p = 0.0
+        if options is not None and label in options:
+            stay = [o for o in options[label] if o[2]]
+            if stay and stay[0][0] == own:
+                for tl, pl, is_own in options[label]:
+                    if tl < 0 or tl >= n_lots:
+                        continue
+                    if mapped_mask is not None and not mapped_mask[tl]:
+                        continue
+                    rt = int(reg_id[tl])
+                    if is_own or rt == r_own:
+                        if not is_own:
+                            own_hit_p = max(own_hit_p, float(pl))
+                        continue
+                    if float(pl) > out_reg_p.get(rt, 0.0):
+                        out_reg_p[rt] = float(pl)
+
+        if out_reg_p:
+            p_out_raw = 1.0 - math.prod(1.0 - p for p in out_reg_p.values())
+            if use_w:
+                log_h = math.log(max(box_h, 20.0) / eff_med_h) if (math.isfinite(box_h) and box_h > 0.0) else 0.0
+                z = float(placement_w[0] + placement_w[1] * logit(np.clip(p_out_raw, 1e-3, 1.0 - 1e-3)) + placement_w[2] * log_h)
+                p_out_cal = float(expit(z))
+            else:
+                p_out_cal = p_out_raw
+            stay_pl = max(1.0 - p_out_cal, own_hit_p)
+            max_pt = max(out_reg_p.values())
+            placements: list[tuple[int, float]] = [
+                (rt, min(1.0, p_out_cal * (pt / max_pt))) for rt, pt in out_reg_p.items()
+            ]
+        else:
+            stay_pl = 1.0
+            placements = []
+
+        if opp is not None and 0 <= opp < n_lots and (mapped_mask is None or mapped_mask[opp]) and int(reg_id[opp]) != r_own:
+            placements.append((r_own, 0.5 * stay_pl))
+            placements.append((int(reg_id[opp]), 0.5 * stay_pl))
+        else:
+            placements.append((r_own, stay_pl))
+
+        # Deduplicate per target region (capping one physical print's placement probability per region at 1.0)
+        pi_pl_by_reg: dict[int, float] = {}
+        for rt, pi_pl in placements:
+            if pi_pl * p_code > 1e-4:
+                pi_pl_by_reg[rt] = min(1.0, pi_pl_by_reg.get(rt, 0.0) + pi_pl)
+        # Precision-weight expected votes by `p_code * v` (= `p_code^2 * p_seq` on `scores.npz`) so correlated
+        # low-`p_code` clutter (e.g. stray single-letter "P"s) cannot outvote a real primary print, while
+        # `reg_none` uses exact un-squared `p_joint = min(p_code, sum(v))` for the calibrated district posterior.
+        p_joint = min(p_code, float(v.sum()))
+        for rt, pi_pl in pi_pl_by_reg.items():
+            pi_c = pi_pl * p_code
+            cur = reg_votes.get(rt)
+            if cur is None:
+                reg_votes[rt] = pi_c * v
+            else:
+                cur += pi_c * v
+            reg_none[rt] = reg_none.get(rt, 1.0) * (1.0 - min(1.0, pi_pl * p_joint))
+
+    reg_pred = np.full(n_final, unk_idx, dtype=np.int32)
+    reg_post = np.zeros(n_final, dtype=np.float32)
+    for r_id, vv in reg_votes.items():
+        v_sum = float(vv.sum())
+        if v_sum <= 1e-9:
+            continue
+        p_has = 1.0 - reg_none.get(r_id, 1.0)
+        bi = int(np.argmax(vv))
+        post_val = float(p_has * (vv[bi] / v_sum))
+        if post_val < min_posterior:
+            continue
+        reg_pred[r_id] = bi
+        reg_post[r_id] = post_val
+
+    pred = reg_pred[reg_id]
+    post = reg_post[reg_id]
+    if mapped_mask is not None:
+        pred = np.where(mapped_mask, pred, unk_idx)
+        post = np.where(mapped_mask, post, 0.0)
+    return pred, post, names
 
 
 def _collect_lot_votes(
@@ -241,7 +532,9 @@ def assemble_quarter_regions(
     *,
     merge_cutoff: float = DEFAULT_MERGE_CUTOFF,
     bf_weight: float = DEFAULT_BF_WEIGHT,
-    min_region_vote: float = DEFAULT_MIN_REGION_VOTE,
+    min_posterior: float = DEFAULT_MIN_POSTERIOR,
+    placement_w: np.ndarray | None = None,
+    med_h: float | None = None,
     lot_mapped: np.ndarray | None = None,
     log=print,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
@@ -274,32 +567,16 @@ def assemble_quarter_regions(
     if mapped_mask is not None and len(mapped_mask) != n_lots:
         raise ValueError(f"lot_mapped length {len(mapped_mask)} != n_lots {n_lots}")
 
-    votes_by_lot, peak_by_lot, multi_by_lot, nll_by_lot, multi_nll_by_lot = _collect_lot_evidence(n_lots, rd, options)
+    _, _, _, nll_by_lot, multi_nll_by_lot = _collect_lot_evidence(n_lots, rd, options)
     if mapped_mask is not None:
-        for d in (votes_by_lot, peak_by_lot, multi_by_lot, nll_by_lot, multi_nll_by_lot):
+        for d in (nll_by_lot, multi_nll_by_lot):
             for li in [k for k in d if not mapped_mask[k]]:
                 del d[li]
-
-    reg_votes: dict[int, np.ndarray] = {li: v.copy() for li, v in votes_by_lot.items()}
-    reg_peak: dict[int, np.ndarray] = {li: pk.copy() for li, pk in peak_by_lot.items()}
-    reg_multi: dict[int, dict[int, tuple[float, np.ndarray]]] = {}
-    for lot_i, entries in multi_by_lot.items():
-        rm = reg_multi.setdefault(lot_i, {})
-        for lbl_i, pi_i, v_i in entries:
-            prev = rm.get(lbl_i)
-            if prev is None:
-                rm[lbl_i] = (pi_i, v_i)
-            else:
-                new_pi = min(1.0, prev[0] + pi_i)
-                excess = (prev[0] + pi_i) - new_pi
-                if excess > 1e-9:
-                    reg_votes[lot_i] -= excess * v_i
-                rm[lbl_i] = (new_pi, v_i)
 
     # Sparse per-region NLL vectors + multi-lot print deduplication for the continuous BHC conflict Bayes factor.
     reg_L: dict[int, np.ndarray] = {}
     reg_lse: dict[int, float] = {}
-    reg_multi_L: dict[int, dict[int, tuple[float, np.ndarray]]] = {}
+    reg_multi_L: dict[int, dict[int, tuple[float, float, np.ndarray]]] = {}
     log_k = math.log(K)
     if bf_weight > 0.0:
         for li, vec in nll_by_lot.items():
@@ -407,51 +684,21 @@ def assemble_quarter_regions(
                         reg_multi_L[ru] = mlv
                     else:
                         # Replace duplicate physical-print NLL terms (merged street splits or multi-arrow tips)
-                        # with a single capped term at `min(1.0, old_pi + pi_v)`.
-                        for lbl_i, (pi_v, p_vec) in mlv.items():
+                        # with a single capped term at `min(p_code, old_pi + pi_v)`.
+                        for lbl_i, (pi_v, pc_v, p_vec) in mlv.items():
                             prev = mlu.get(lbl_i)
                             if prev is None:
-                                mlu[lbl_i] = (pi_v, p_vec)
+                                mlu[lbl_i] = (pi_v, pc_v, p_vec)
                             else:
                                 old_pi = prev[0]
-                                new_pi = min(1.0, old_pi + pi_v)
+                                cap_pi = min(prev[1], pc_v)
+                                new_pi = min(cap_pi, old_pi + pi_v)
                                 lu -= _print_nll(old_pi, p_vec, K) + _print_nll(pi_v, p_vec, K)
                                 lu += _print_nll(new_pi, p_vec, K)
-                                mlu[lbl_i] = (new_pi, p_vec)
+                                mlu[lbl_i] = (new_pi, cap_pi, p_vec)
                 lu -= float(lu.min())
             reg_lse[ru] = float(logsumexp(-reg_L[ru]))
             lbl_ver[ru] += 1
-
-        vv = reg_votes.pop(rv, None)
-        if vv is not None:
-            vu = reg_votes.get(ru)
-            if vu is None:
-                reg_votes[ru] = vv
-            else:
-                vu += vv
-        pv = reg_peak.pop(rv, None)
-        if pv is not None:
-            pu = reg_peak.get(ru)
-            if pu is None:
-                reg_peak[ru] = pv
-            else:
-                np.maximum(pu, pv, out=pu)
-        mv = reg_multi.pop(rv, None)
-        if mv is not None:
-            mu = reg_multi.get(ru)
-            if mu is None:
-                reg_multi[ru] = mv
-            else:
-                for lbl_i, (pi_v, v_i) in mv.items():
-                    prev = mu.get(lbl_i)
-                    if prev is None:
-                        mu[lbl_i] = (pi_v, v_i)
-                    else:
-                        new_pi = min(1.0, prev[0] + pi_v)
-                        excess = (prev[0] + pi_v) - new_pi
-                        if excess > 1e-9 and ru in reg_votes:
-                            reg_votes[ru] -= excess * v_i
-                        mu[lbl_i] = (new_pi, v_i)
 
         adj[ru].pop(rv, None)
         nbrs_v = adj[rv]
@@ -483,36 +730,19 @@ def assemble_quarter_regions(
     roots = np.array([find(r) for r in range(R)], dtype=np.int32)
     uniq_roots, reg_id = np.unique(roots, return_inverse=True)
     n_final = len(uniq_roots)
+    reg_id = reg_id.astype(np.int32)
 
-    reg_pred = np.full(n_final, unk_idx, dtype=np.int32)
-    reg_post = np.zeros(n_final, dtype=np.float32)
-    for fi, r in enumerate(uniq_roots.tolist()):
-        v = reg_votes.get(int(r))
-        if v is None:
-            continue
-        tot = float(v.sum())
-        if tot <= 1e-9:
-            continue
-        bi = int(np.argmax(v))
-        pk = reg_peak.get(int(r))
-        eff = max(float(v[bi]), float(pk[bi]) if pk is not None else 0.0)
-        if eff < min_region_vote:
-            continue
-        reg_pred[fi] = bi
-        reg_post[fi] = float(v[bi] / (tot + 0.25))
-
-    pred = reg_pred[reg_id]
-    post = reg_post[reg_id]
-    if mapped_mask is not None:
-        pred = np.where(mapped_mask, pred, unk_idx)
-        post = np.where(mapped_mask, post, 0.0)
+    pred, post, names = _decode_regions(
+        n_lots, reg_id, rd, options,
+        mapped_mask=mapped_mask, placement_w=placement_w, med_h=med_h, min_posterior=min_posterior,
+    )
     n_unk = int((pred == unk_idx).sum())
     # Deterministic log line (no wall-clock time so `runs/{run}-{q}.log` is byte-identical across runs)
     log(
         f"bounded districts: {R:,} -> {n_final:,} ({n_merges:,} merges); "
         f"assigned {n_lots - n_unk:,} ({100.0 * (n_lots - n_unk) / n_lots:.1f}%), UNKNOWN {n_unk:,}"
     )
-    return pred, post, reg_id.astype(np.int32), names
+    return pred, post, reg_id, names
 
 
 def _apply_review_overrides(
@@ -569,6 +799,53 @@ def _load_lot_mapped(n_lots: int, lot_raster: np.ndarray | None = None) -> np.nd
     return lot_mapped
 
 
+def _write_quarter_costs(
+    run: str,
+    q: str,
+    folder: Path,
+    C,
+    sub: sublots_mod.SubLots,
+    sub_table,
+    pred: np.ndarray,
+    post: np.ndarray,
+    names: list[str],
+    vocab,
+    walls_dir: Path | None,
+) -> None:
+    """Write `runs/{run}-{q}-costs.npz` on April 2000 for `holes.py` border diagnostics."""
+    sub_areas = sub_table.geometry.area.to_numpy(dtype=np.float64)
+    base_codes_q, _ = sublots_mod.project_sublots_to_base_lots(
+        np.asarray(names)[pred], post, sub.parent, sub_areas, C.n, unknown_code=UNKNOWN_CODE,
+    )
+    ix = {c: i for i, c in enumerate(names)}
+    base_pred_q = np.array([ix[c] for c in base_codes_q], dtype=np.int32)
+    base_rd = readings(q, vocab)
+    base_opts = arrow_options(q)
+    K = len(names)
+    U = np.zeros((C.n, K), dtype=np.float64)
+    if len(base_rd.names):
+        U_rd, _, _ = E.label_costs(C.n, len(base_rd.names), base_rd, base_opts, 1.0)
+        for bi, cname in enumerate(base_rd.names):
+            if cname in ix:
+                U[:, ix[cname]] = U_rd[:, bi]
+    t_codes = np.array([ix.get(c, -1) for c in C.table], dtype=np.int64)
+    base_odds_q = base_wall_odds(q, walls_dir)
+    rd_codes_mapped = np.array([ix.get(base_rd.names[c], -1) for c in base_rd.code], dtype=np.int64)
+    base_pc = getattr(base_rd, "p_code", None)
+    rd_keep = (rd_codes_mapped >= 0) & ((base_pc > 0.5) if base_pc is not None else True)
+    np.savez_compressed(
+        run_file(run, f"-{q}-costs", folder),
+        U=U.astype(np.float32),
+        odds=base_odds_q.astype(np.float32),
+        codes=base_pred_q,
+        names=np.asarray(names),
+        table_codes=t_codes,
+        lot=base_rd.lot[rd_keep],
+        code=rd_codes_mapped[rd_keep],
+        trust=base_rd.trust[rd_keep],
+    )
+
+
 def assemble_quarter(
     run: str,
     q: str,
@@ -580,8 +857,12 @@ def assemble_quarter(
     sub: sublots_mod.SubLots | None = None,
     sub_table=None,
     nbr_sublots: dict[str, sublots_mod.SubLots] | None = None,
-) -> None:
-    """Assemble the city on wall-split sub-parcels with holdout `q`'s inputs and write `runs/{run}-{q}.npz`."""
+    placement_w: np.ndarray | None = None,
+    med_h: float | None = None,
+    load_saved_weights: bool = True,
+) -> np.ndarray:
+    """Assemble the city on wall-split sub-parcels with holdout `q`'s inputs and write `runs/{run}-{q}.npz`.
+    Returns `reg_id` `(sub.n,)` so `assemble_all` can fit held-out cross-wall placement weights on 2000."""
     check_run(run, walls_dir, true_borders)
     folder = Path(folder or runs.assemble_dir(run))
     lines: list[str] = []
@@ -622,7 +903,18 @@ def assemble_quarter(
         if n_uncov:
             log(f"unmapped lots (missing sheet coverage): {n_uncov:,} isolated as {UNKNOWN_CODE}")
 
-    pred, post, reg_id, names = assemble_quarter_regions(sub.n, sub.a, sub.b, odds, rd, options, lot_mapped=lm_arr, log=log)
+    if placement_w is None and walls_dir is None and load_saved_weights:
+        pw = load_placement_weights(q if paths.is_2000() else None)
+        if pw is not None:
+            placement_w, med_h = pw
+        elif not paths.is_2000():
+            _LOG.warning("missing %s; decoding %s with uncalibrated cross-wall arrow probabilities",
+                         placement_weights_path(), paths.SERIES)
+
+    pred, post, reg_id, names = assemble_quarter_regions(
+        sub.n, sub.a, sub.b, odds, rd, options,
+        placement_w=placement_w, med_h=med_h, lot_mapped=lm_arr, log=log,
+    )
     pred, post, names, n_rev = _apply_review_overrides(
         pred, post, names, sub_table["blklot"].astype(str).values, constraints
     )
@@ -635,39 +927,10 @@ def assemble_quarter(
     np.savez_compressed(f_out, pred=pred, names=np.asarray(names), posterior=post, region_id=reg_id)
 
     if keep_costs and paths.is_2000():
-        # `holes.py` diagnoses base April-2000 parcel borders, so project sub-lot predictions onto base lots.
-        sub_areas = sub_table.geometry.area.to_numpy(dtype=np.float64)
-        base_codes_q, _ = sublots_mod.project_sublots_to_base_lots(
-            np.asarray(names)[pred], post, sub.parent, sub_areas, C.n, unknown_code=UNKNOWN_CODE,
-        )
-        ix = {c: i for i, c in enumerate(names)}
-        base_pred_q = np.array([ix[c] for c in base_codes_q], dtype=np.int32)
-        base_rd = readings(q, vocab)
-        base_opts = arrow_options(q)
-        K = len(names)
-        U = np.zeros((C.n, K), dtype=np.float64)
-        if len(base_rd.names):
-            U_rd, _, _ = E.label_costs(C.n, len(base_rd.names), base_rd, base_opts, 1.0)
-            for bi, cname in enumerate(base_rd.names):
-                if cname in ix:
-                    U[:, ix[cname]] = U_rd[:, bi]
-        t_codes = np.array([ix.get(c, -1) for c in C.table], dtype=np.int64)
-        base_odds_q = base_wall_odds(q, walls_dir)
-        rd_codes_mapped = np.array([ix.get(base_rd.names[c], -1) for c in base_rd.code], dtype=np.int64)
-        rd_keep = rd_codes_mapped >= 0
-        np.savez_compressed(
-            run_file(run, f"-{q}-costs", folder),
-            U=U.astype(np.float32),
-            odds=base_odds_q.astype(np.float32),
-            codes=base_pred_q,
-            names=np.asarray(names),
-            table_codes=t_codes,
-            lot=base_rd.lot[rd_keep],
-            code=rd_codes_mapped[rd_keep],
-            trust=base_rd.trust[rd_keep],
-        )
+        _write_quarter_costs(run, q, folder, C, sub, sub_table, pred, post, names, vocab, walls_dir)
     log("done")
     run_file(run, f"-{q}", folder).with_suffix(".log").write_text("\n".join(lines) + "\n")
+    return reg_id
 
 
 def join(
@@ -753,11 +1016,56 @@ def assemble_all(
                 nbr_sublots[nb] = sublots_mod.load_sublots(nb)
     lot_mapped = _load_lot_mapped(sub.n, sub.lot)
     t0 = time.perf_counter()
+    refit_2k = paths.is_2000() and walls_dir is None and not true_borders
+    reg_by_q: dict[str, np.ndarray] = {}
     for q in paths.QUARTERS:
-        assemble_quarter(
-            run, q, walls_dir=walls_dir, true_borders=true_borders, keep_costs=keep_costs,
+        reg_by_q[q] = assemble_quarter(
+            run, q, walls_dir=walls_dir, true_borders=true_borders,
+            keep_costs=(keep_costs and not refit_2k),
             folder=folder, lot_mapped=lot_mapped, sub=sub, sub_table=sub_table, nbr_sublots=nbr_sublots,
+            load_saved_weights=not refit_2k,
         )
+    # On April 2000, fit strictly held-out per-quarter cross-wall placement weights from the merged regions
+    # against `C.table_raw` (never the corrected scoring table `C.table`), save `placement_weights.npz` for
+    # all other eras, and re-decode each quarter with its held-out `(w_q, med_h_q)`.
+    if refit_2k:
+        C = city()
+        vocab = table_vocabulary(C.lots, paths.SERIES)
+        rd_2k = readings(paths.QUARTERS[0], vocab, lots_=sub)
+        opts_2k = arrow_options(paths.QUARTERS[0], lots_=sub)
+        lm_arr = lot_mapped if isinstance(lot_mapped, np.ndarray) else None
+        pw = fit_placement_weights(reg_by_q, sub, rd_2k, opts_2k, C.table_raw, mapped_mask=lm_arr)
+        pw_path = placement_weights_path(folder)
+        pw_path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(pw_path, **pw)
+        constraints = reviews.load_reviews(paths.SERIES)
+        for q in paths.QUARTERS:
+            med_h_q = float(pw[f"med_h_{q}"])
+            pred_q, post_q, names_q = _decode_regions(
+                sub.n, reg_by_q[q], rd_2k, opts_2k,
+                mapped_mask=lm_arr, placement_w=pw[f"w_{q}"], med_h=med_h_q,
+            )
+            pred_q, post_q, names_q, n_rev = _apply_review_overrides(
+                pred_q, post_q, names_q, sub_table["blklot"].astype(str).values, constraints,
+            )
+            f_out = run_file(run, f"-{q}", folder)
+            np.savez_compressed(f_out, pred=pred_q, names=np.asarray(names_q), posterior=post_q, region_id=reg_by_q[q])
+            unk_idx_q = names_q.index(UNKNOWN_CODE)
+            n_unk_q = int((pred_q == unk_idx_q).sum())
+            n_fin_q = int(reg_by_q[q].max()) + 1 if len(reg_by_q[q]) else 0
+            log_path = f_out.with_suffix(".log")
+            prev_lines = [ln for ln in log_path.read_text().splitlines() if ln != f"{q}: done"] if log_path.is_file() else []
+            log_lines = prev_lines + [
+                f"{q}: calibrated decode: {n_fin_q:,} districts; assigned {sub.n - n_unk_q:,} "
+                f"({100.0 * (sub.n - n_unk_q) / sub.n:.1f}%), UNKNOWN {n_unk_q:,}",
+            ]
+            if n_rev:
+                log_lines.append(f"{q}: applied {n_rev:,} human review parcel overrides")
+            log_lines.append(f"{q}: done")
+            log_path.write_text("\n".join(log_lines) + "\n")
+            if keep_costs:
+                _write_quarter_costs(run, q, folder, C, sub, sub_table, pred_q, post_q, names_q, vocab, walls_dir)
+        print(f"calibrated cross-wall placement weights: w_pool={np.round(pw['w_pool'], 3)}, med_h={float(pw['med_h']):.1f} ft", flush=True)
     print(f"assembled 4 quarters in {time.perf_counter() - t0:.2f}s", flush=True)
     return join(run, folder, sub=sub, sub_table=sub_table, walls_dir=walls_dir)
 
@@ -788,16 +1096,19 @@ def _write_line_review_queue(
 
     vocab = table_vocabulary(city().lots, paths.SERIES) if paths.is_2000() else None
     rd = readings("nw", vocab, lots_=sub)
-    for lot_i, c_i, tr, far in zip(rd.lot, rd.code, rd.trust, rd.far):
-        if far or lot_i < 0 or lot_i >= sub.n:
+    for _, lot_i, _, v, _, p_code, _ in _iter_physical_prints(rd):
+        if lot_i < 0 or lot_i >= sub.n or not (p_code > 1e-4):
             continue
         d_id = int(pdist[lot_i])
-        cname = rd.names[int(c_i)]
+        top_i = int(np.argmax(v))
+        cname = rd.names[top_i]
+        wt = float(p_code * v[top_i]) * 10.0
         if cname == pred_codes[lot_i]:
-            sup_cnt[d_id] += float(tr) * 10.0
+            sup_cnt[d_id] += wt
         else:
-            con_cnt[d_id] += float(tr) * 10.0
-            conflict_codes.setdefault(d_id, []).append(cname)
+            con_cnt[d_id] += wt
+            if p_code >= 0.25:
+                conflict_codes.setdefault(d_id, []).append(cname)
 
     blklots = sub_table["blklot"].astype(str).values
     centroids = lots_mod.lot_centroids(sub_table.geometry.values)

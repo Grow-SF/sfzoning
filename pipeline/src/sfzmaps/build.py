@@ -380,13 +380,19 @@ def _zonereader_stages() -> dict[str, Stage]:
         extra_reads = (
             ("inputs/zoning-2000/table-corrections.csv",)
             if s == s2000 else
-            ("../docs/research/zoning-districts.csv",)
+            ("../docs/research/zoning-districts.csv", f"{r2000}/assemble/placement_weights.npz")
+        )
+        asm_up = (
+            (f"zonereader-walls-{s}", *(f"zonereader-walls-{nb}" for nb in nbrs),
+             f"zonereader-codenet-score-{s}")
+            if s == s2000 else
+            (f"zonereader-assemble-{s2000}", f"zonereader-walls-{s}",
+             *(f"zonereader-walls-{nb}" for nb in nbrs), f"zonereader-codenet-score-{s}")
         )
         out[f"zonereader-assemble-{s}"] = Stage(
             f"zonereader-assemble-{s}",
             command=("zonereader", "--series", s, "assemble", "final"),
-            upstream=(f"zonereader-walls-{s}", *(f"zonereader-walls-{nb}" for nb in nbrs),
-                      f"zonereader-codenet-score-{s}"),
+            upstream=asm_up,
             reads=(f"{root}/lots", f"{root}/page", f"{root}/prints/prints.parquet",
                    f"{root}/codenet", f"{root}/walls",
                    *(f"data/zonereader/{nb}/walls" for nb in nbrs),

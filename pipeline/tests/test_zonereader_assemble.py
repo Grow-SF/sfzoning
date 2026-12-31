@@ -452,7 +452,8 @@ def test_assemble_never_bleeds_across_unmapped_missing_sheet_gap(tmp_path, monke
     blended = assemble._blended_wall_odds("nw")
     assert abs(blended[0] - (-1.5)) < 1e-6                      # neighbor NaN ignored -> own -1.5 untouched!
     assert abs(blended[1] - city_mod.UNREAD_ODDS) < 1e-6        # own NaN stays unread (+10.0), never overwritten!
-    assert abs(blended[2] - (0.75 * -1.2 + 0.25 * -3.2)) < 1e-6  # both finite -> blended normally!
+    w_exp = 0.25 * np.exp(-0.5 * (-1.2 / 2.0) ** 2)
+    assert abs(blended[2] - ((1.0 - w_exp) * -1.2 + w_exp * -3.2)) < 1e-5  # both finite -> smoothly blended!
 
 
 def test_assemble_join_remaps_divergent_quarter_vocabularies(tmp_path, monkeypatch):
@@ -486,5 +487,245 @@ def test_assemble_join_remaps_divergent_quarter_vocabularies(tmp_path, monkeypat
     z = np.load(run_dir / "runs" / "trial.npz", allow_pickle=False)
     assert z["names"][z["pred"]].tolist() == ["RH-1", "NC-2", "P", "C-3-O"]
     np.testing.assert_allclose(z["posterior"], [0.91, 0.82, 0.73, 0.95], atol=1e-5)
+
+
+def test_cliff_free_cross_wall_leader_and_continuous_p_code_prevent_district_flip():
+    """Regression test for the 1972/1975 Liberty Hill (215-lot R-1 -> R-2) and April-2000 (1,996-lot RH-1 -> NC-1)
+    bugs: sub-0.50 cross-wall leader arrows and continuous `p_code = 1 - p_not` must never be discarded at a
+    0.50 cliff, and calibrated cross-wall placement must route the callout into its pocket without flipping the main district."""
+    # Lots 0 & 1 form the main R-1 district (open edge -5.0); lot 2 is a walled pocket across a strong wall (+5.0).
+    # Print 0 sits on lot 0: big primary R-1 (trust=0.943, p_code=0.970, box_h=125 ft).
+    # Print 1 sits on lot 1: small callout R-2 (trust=0.946, p_code=0.959, box_h=63 ft) with a sub-0.50 leader arrow
+    # (p=0.37) pointing across the wall into lot 2.
+    # Lot 3 is a separate walled district with a single print having p_not=0.60 (p_code=0.40 -> still labeled!).
+    # Lot 4 is a separate walled district with only noise (p_not=0.90, p_code=0.10 -> stays UNKNOWN).
+    a = np.array([0, 1, 2, 3], dtype=np.int32)
+    b = np.array([1, 2, 3, 4], dtype=np.int32)
+    odds = np.array([-5.0, 5.0, 5.0, 5.0], dtype=np.float64)
+    rd = labels.Readings(
+        lot=np.array([0, 1, 3, 4], dtype=np.int64),
+        code=np.array([0, 1, 0, 1], dtype=np.int64),
+        trust=np.array([0.943, 0.946, 0.36, 0.09]),
+        label=np.array([0, 1, 2, 3], dtype=np.int64),
+        far=np.array([False, False, False, False]),
+        names=["R-1", "R-2"],
+        p_code=np.array([0.970, 0.959, 0.40, 0.10]),
+        box_h_ft=np.array([125.0, 63.0, 110.0, 80.0]),
+    )
+    opts = {1: [(2, 0.37, False), (1, 0.63, True)]}
+    w_cal = np.array([0.586, 0.945, -0.227], dtype=np.float64)
+    pred, post, reg, names = assemble.assemble_quarter_regions(
+        5, a, b, odds, rd, options=opts, placement_w=w_cal, med_h=100.0, log=lambda *_: None,
+    )
+    got = np.asarray(names)[pred].tolist()
+    assert got == ["R-1", "R-1", "R-2", "R-1", assemble.UNKNOWN_CODE]
+    assert reg[0] == reg[1] and reg[1] != reg[2]
+    assert post[0] > 0.5 and post[2] > 0.4 and abs(float(post[3]) - 0.36) < 1e-4 and post[4] == 0.0
+
+    # Smooth temporal wall blending has no step discontinuity across |lo| = 2.0
+    from sfzmaps.zonereader import temporal
+
+    lo_grid = np.array([1.99, 2.01])
+    b_smooth = temporal.blend_walls(lo_grid, [np.array([-5.0, -5.0])])
+    assert abs(b_smooth[1] - b_smooth[0]) < 0.05
+
+
+def test_decode_regions_preserves_runner_up_low_trust_and_bhc_p_code_cap():
+    """Verify exact expected-vote decoding (never flipping low-trust top-1 to runner-up), calibrated un-squared
+    posterior (never double-counting `p_code`), and multi-arrow BHC NLL capping at `p_code`."""
+    # 1. Single print with T=[0.35, 0.04], p_code=0.90 must keep code 0 (never flip to code 1) and yield post ≈ 0.35
+    rd_low = labels.Readings(
+        lot=np.array([0, 0], dtype=np.int64),
+        code=np.array([0, 1], dtype=np.int64),
+        trust=np.array([0.35, 0.04]),
+        label=np.array([0, 0], dtype=np.int64),
+        far=np.array([False, False]),
+        names=["R-1", "R-2"],
+        p_code=np.array([0.90, 0.90]),
+        box_h_ft=np.array([100.0, 100.0]),
+    )
+    pred, post, _, names = assemble.assemble_quarter_regions(
+        1, np.empty(0, np.int32), np.empty(0, np.int32), np.empty(0, np.float64), rd_low, log=lambda *_: None,
+    )
+    assert names[int(pred[0])] == "R-1"
+    assert abs(float(post[0]) - 0.35) < 1e-4
+
+    # 2. Single-reading low trust (trust=0.30, p_code=0.90) -> post ≈ 0.30, NOT 0.90 and NOT double-squared!
+    rd_single = labels.Readings(
+        lot=np.array([0], dtype=np.int64),
+        code=np.array([0], dtype=np.int64),
+        trust=np.array([0.30]),
+        label=np.array([0], dtype=np.int64),
+        far=np.array([False]),
+        names=["R-1", "R-2"],
+        p_code=np.array([0.90]),
+    )
+    pred_s, post_s, _, names_s = assemble.assemble_quarter_regions(
+        1, np.empty(0, np.int32), np.empty(0, np.int32), np.empty(0, np.float64), rd_single, log=lambda *_: None,
+    )
+    assert names_s[int(pred_s[0])] == "R-1"
+    assert abs(float(post_s[0]) - 0.30) < 1e-4
+
+    # 3. Multi-arrow print with p_code=0.40 hitting two merged lots must cap its combined BHC NLL mass at p_code=0.40
+    rd_m = labels.Readings(
+        lot=np.array([0], dtype=np.int64),
+        code=np.array([0], dtype=np.int64),
+        trust=np.array([0.38]),
+        label=np.array([7], dtype=np.int64),
+        far=np.array([False]),
+        names=["R-1", "R-2"],
+        p_code=np.array([0.40]),
+    )
+    opts_m = {7: [(0, 0.20, True), (1, 0.80, False), (2, 0.80, False)]}
+    _, _, _, _, multi_nll = assemble._collect_lot_evidence(3, rd_m, opts_m)
+    assert 7 in multi_nll[1] and 7 in multi_nll[2]
+    pi1, pc1, _ = multi_nll[1][7]
+    pi2, pc2, _ = multi_nll[2][7]
+    assert abs(pi1 - 0.32) < 1e-6 and abs(pi2 - 0.32) < 1e-6 and abs(pc1 - 0.40) < 1e-6 and abs(pc2 - 0.40) < 1e-6
+    # Merging lots 1 & 2 (open edge) keeps finite scores and respects stay[0][0] == own guard
+    pred_m, _, reg_m, _ = assemble.assemble_quarter_regions(
+        3, np.array([1], np.int32), np.array([2], np.int32), np.array([-4.0]), rd_m, options=opts_m, log=lambda *_: None,
+    )
+    assert reg_m[1] == reg_m[2] and pred_m[1] == 0
+
+    # 4. `energy.label_costs` weights by `p_code`, ignores `NaN` `p_code`, splits `stay_p` 50/50, and deduplicates `opp`
+    from sfzmaps.zonereader import energy
+
+    rd_en = labels.Readings(
+        lot=np.array([0, 1, 2], dtype=np.int64),
+        code=np.array([0, 0, 1], dtype=np.int64),
+        trust=np.array([0.45, 0.45, 0.90]),
+        label=np.array([0, 0, 1], dtype=np.int64),
+        far=np.array([False, True, False]),
+        names=["R-1", "R-2"],
+        p_code=np.array([0.50, 0.50, np.nan]),
+    )
+    U, _, terms = energy.label_costs(3, 2, rd_en, options={0: [(0, 0.60, True), (2, 0.40, False)]})
+    assert terms == 3 and np.all(np.isfinite(U))
+    assert np.allclose(U[0], U[1]) and U[0, 0] < U[0, 1] and U[2, 0] < U[2, 1]  # label 1 (NaN p_code) ignored!
+    # Arrow tip landing on `opp` (lot 1) must be deduplicated into a single lot-1 term (capped at p_code, never charged twice!)
+    U_opp, _, terms_opp = energy.label_costs(3, 2, rd_en, options={0: [(0, 0.20, True), (1, 0.80, False)]})
+    assert terms_opp == 2
+    assert U_opp[1, 1] - U_opp[1, 0] > U_opp[0, 1] - U_opp[0, 0]
+    # Single-lot exact check: pi_eff on lot 1 = min(0.50, (0.80 + 0.10) * 0.50) = 0.45
+    rd_single_opp = labels.Readings(
+        lot=np.array([1], dtype=np.int64), code=np.array([0], dtype=np.int64),
+        trust=np.array([0.405]), label=np.array([0], dtype=np.int64),
+        far=np.array([False]), names=["R-1", "R-2"], p_code=np.array([0.45]),
+    )
+    U_ref, _, _ = energy.label_costs(3, 2, rd_single_opp)
+    assert np.allclose(U_opp[1], U_ref[1], atol=1e-6)
+
+
+def test_fit_and_load_placement_weights_holdout_leakage_and_fallbacks(tmp_path):
+    """Verify `fit_placement_weights` uses strictly cross-wall tips, excludes cross-quarter tips from held-out folds,
+    deduplicates same-region tips, respects `mapped_mask`, and falls back cleanly on small/degenerate or invalid data."""
+    from types import SimpleNamespace
+
+    # 20 parcels (5 per quarter 0..3): each print sits on even lot i with cross-wall tip on odd lot i+1.
+    # Also add one cross-quarter print sitting in q=0 whose tip lands in q=1 (must be excluded from BOTH w_nw and w_ne!).
+    n = 24
+    quarters = np.array([i // 6 for i in range(n)], dtype=np.int8)
+    parent = np.arange(n, dtype=np.int32)
+    sub = SimpleNamespace(n=n, quarter=quarters, parent=parent)
+    reg_by_q = {q: np.arange(n, dtype=np.int32) for q in ("nw", "ne", "sw", "se")}
+
+    lots_l, codes_l, trusts_l, labels_l, pcodes_l, heights_l = [], [], [], [], [], []
+    opts: dict[int, list[tuple[int, float, bool]]] = {}
+    gt_base = np.full(n, "", dtype=object)
+
+    lbl = 0
+    for qi in range(4):
+        base = qi * 6
+        # 2 positive cross-wall callouts (high p_out, small box_h=60) + 1 negative (low p_out, big box_h=140) per quarter
+        specs = [
+            (base + 0, base + 1, 0.80, 60.0, True),
+            (base + 2, base + 3, 0.65, 65.0, True),
+            (base + 4, base + 5, 0.08, 140.0, False),
+        ]
+        for own, tip, p_out, bh, is_out in specs:
+            lots_l.append(own)
+            codes_l.append(0)
+            trusts_l.append(0.95)
+            labels_l.append(lbl)
+            pcodes_l.append(0.95)
+            heights_l.append(bh)
+            # Include a duplicate weaker tip onto the same region + an unmapped out-of-bounds tip
+            opts[lbl] = [(own, 1.0 - p_out, True), (tip, p_out, False), (tip, 0.02, False)]
+            gt_base[own] = "R-2" if is_out else "R-1"
+            gt_base[tip] = "R-1" if is_out else "R-2"
+            lbl += 1
+
+    # Add an adversarial cross-quarter outlier: sits on lot 0 (q=0), tip on lot 7 (q=1) with inverted label!
+    # Wait: give it its own distinct lots so it doesn't overwrite gt_base; use lot 1 (q=0) -> tip lot 6 (q=1)
+    # where gt_base[1]="R-1" and gt_base[6]="R-2" (so own_ok=True, tip_ok=False -> y_out=0 despite p_out=0.99!)
+    lots_l.append(1)
+    codes_l.append(0)
+    trusts_l.append(0.95)
+    labels_l.append(lbl)
+    pcodes_l.append(0.95)
+    heights_l.append(50.0)
+    opts[lbl] = [(1, 0.01, True), (6, 0.99, False)]
+
+    rd = labels.Readings(
+        lot=np.array(lots_l, dtype=np.int64),
+        code=np.array(codes_l, dtype=np.int64),
+        trust=np.array(trusts_l),
+        label=np.array(labels_l, dtype=np.int64),
+        far=np.zeros(len(lots_l), dtype=bool),
+        names=["R-1", "R-2"],
+        p_code=np.array(pcodes_l),
+        box_h_ft=np.array(heights_l),
+    )
+
+    fitted = assemble.fit_placement_weights(reg_by_q, sub, rd, opts, gt_base)
+    assert set(fitted) == {"w_nw", "w_ne", "w_sw", "w_se", "w_pool", "med_h_nw", "med_h_ne", "med_h_sw", "med_h_se", "med_h"}
+    # Because the cross-quarter outlier (lot 1 in nw -> lot 6 in ne) is excluded from BOTH w_nw and w_ne,
+    # w_nw and w_ne see identical clean training rows and learn positive slope on logit(p_out) and negative on log(box_h)!
+    assert np.allclose(fitted["w_nw"], fitted["w_ne"], atol=1e-6)
+    assert fitted["w_nw"][1] > 0.5 and fitted["w_nw"][2] < 0.0
+    # Whereas w_sw includes the cross-quarter outlier (since neither nw nor ne is sw), shifting its fit vs w_nw
+    assert not np.allclose(fitted["w_sw"], fitted["w_nw"], atol=1e-2)
+
+    # Save and test `load_placement_weights`
+    wp = tmp_path / "placement_weights.npz"
+    np.savez_compressed(wp, **fitted)
+    w_ne, mh_ne = assemble.load_placement_weights("ne", path=wp)
+    w_pool, mh_pool = assemble.load_placement_weights(None, path=wp)
+    assert np.allclose(w_ne, fitted["w_ne"]) and abs(mh_ne - float(fitted["med_h_ne"])) < 1e-6
+    assert np.allclose(w_pool, fitted["w_pool"]) and abs(mh_pool - float(fitted["med_h"])) < 1e-6
+    assert assemble.load_placement_weights(None, path=tmp_path / "missing.npz") is None
+
+    # A street-printed label whose facing `opp` in another region matches `tc` must NOT be counted as `y_out = 1.0`
+    # (adding it as a street-facing copy matching `tc` must leave the fitted weights completely unchanged!)
+    lots_s = lots_l + [0, 1]
+    codes_s = codes_l + [0, 0]
+    trusts_s = trusts_l + [0.95, 0.95]
+    labels_s = labels_l + [lbl + 1, lbl + 1]
+    far_s = [False] * len(lots_l) + [False, True]
+    pcodes_s = pcodes_l + [0.95, 0.95]
+    heights_s = heights_l + [60.0, 60.0]
+    opts_s = dict(opts)
+    opts_s[lbl + 1] = [(0, 0.98, True), (1, 0.02, False)]  # tiny noise arrow onto lot 1 (`opp`, gt="R-1" == tc)
+    rd_s = labels.Readings(
+        lot=np.array(lots_s, dtype=np.int64), code=np.array(codes_s, dtype=np.int64),
+        trust=np.array(trusts_s), label=np.array(labels_s, dtype=np.int64),
+        far=np.array(far_s, dtype=bool), names=["R-1", "R-2"],
+        p_code=np.array(pcodes_s), box_h_ft=np.array(heights_s),
+    )
+    fitted_s = assemble.fit_placement_weights(reg_by_q, sub, rd_s, opts_s, gt_base)
+    assert np.allclose(fitted_s["w_se"], fitted["w_se"], atol=1e-6)
+
+    # Non-finite weights must be rejected cleanly
+    bad_wp = tmp_path / "bad.npz"
+    np.savez_compressed(bad_wp, w_pool=np.array([0.0, np.nan, 0.0]), med_h=np.asarray(100.0))
+    assert assemble.load_placement_weights(None, path=bad_wp) is None
+
+    # Small / masked dataset (< 8 rows) falls back cleanly to default [0, 1, 0]
+    mapped_none = np.zeros(n, dtype=bool)
+    fb = assemble.fit_placement_weights(reg_by_q, sub, rd, opts, gt_base, mapped_mask=mapped_none)
+    assert np.allclose(fb["w_pool"], [0.0, 1.0, 0.0]) and float(fb["med_h"]) == 100.0
+
+
 
 

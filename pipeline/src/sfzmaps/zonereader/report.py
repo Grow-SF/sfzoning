@@ -76,8 +76,11 @@ def top_reading_calibration() -> dict:
     trust, right = [], []
     for k, q in enumerate(paths.QUARTERS):
         rd = readings(q, vocabulary, scoring_source())
+        p_code_arr = getattr(rd, "p_code", None)
         best, lot_of = {}, {}
         for r in np.flatnonzero(~rd.far):
+            if p_code_arr is not None and not (float(p_code_arr[r]) > 0.5):
+                continue
             label = int(rd.label[r])
             T = best.setdefault(label, np.zeros(len(rd.names)))
             T[rd.code[r]] = max(T[rd.code[r]], rd.trust[r])
