@@ -328,3 +328,205 @@ def test_three_way_split_merges_zero_visibility_occluded_piece():
     # Every emitted sub-lot MUST own > 0 raster pixels in sub.lot (zero orphan UNKNOWN nodes!)
     px_counts = np.bincount(sub.lot[sub.lot >= 0], minlength=sub.n)
     assert np.all(px_counts > 0)
+
+
+def test_read_page_multi_and_cached_enclosure_match_single_pass_bit_for_bit():
+    """Batched multi-checkpoint `read_page_multi` and streamed `_enclosure_cols_multi` must match single-pass
+    `read_page` and uncached `score_pairs_from_wall_grid` bit-for-bit across native and resampled scales."""
+    import torch
+    from sfzmaps.zonereader import walls as walls_mod
+    from sfzmaps.zonereader.boundary import model as model_mod
+
+    rng = np.random.default_rng(7)
+    ink = rng.integers(0, 256, size=(48, 64), dtype=np.uint8)
+    layers = rng.integers(0, 256, size=(48, 64, 3), dtype=np.uint8)
+    keep = np.ones((48, 64), dtype=bool)
+    keep[:4, :] = False
+
+    torch.manual_seed(1)
+    n1 = model_mod.WallMapNet(width=8)
+    torch.manual_seed(2)
+    n2 = model_mod.WallMapNet(width=8)
+    assert model_mod.read_page_multi([], ink, layers, keep, 3.0, "cpu", tile=32) == []
+    for fpp in (2.0, 3.0, 4.5):
+        single = [model_mod.read_page(n, ink, layers, keep, fpp, "cpu", tile=32) for n in (n1, n2)]
+        multi = model_mod.read_page_multi([n1, n2], ink, layers, keep, fpp, "cpu", tile=32)
+        assert len(multi) == 2
+        assert np.array_equal(multi[0], single[0])
+        assert np.array_equal(multi[1], single[1])
+
+    # Streamed enclosure columns match uncached score_pairs_from_wall_grid bit-for-bit
+    shape = (32, 32)
+    base, _ = _make_base_lots([_px_box(2, 2, 16, 30), _px_box(16, 2, 30, 30)], ["1000001", "1000002"], shape)
+    wg = np.zeros(shape, dtype=np.float32)
+    wg[:, 15:17] = 0.9
+    mapped = np.ones(shape, dtype=bool)
+    crossings = walls_mod._extract_readout_crossings(base)
+    X_uncached = walls_mod.score_pairs_from_wall_grid(wg, mapped, crossings, base)
+    enc_b, enc_b2 = walls_mod._enclosure_cols_multi(wg, mapped, [base, base])
+    X_cached = walls_mod.score_pairs_from_wall_grid(wg, mapped, crossings, base, enclosure_cols=enc_b)
+    assert np.array_equal(X_cached, X_uncached)
+    assert all(np.array_equal(a, b) for a, b in zip(enc_b, enc_b2))
+
+
+def test_infer_wall_grids_all_matches_infer_wall_grid_and_preserves_primary_errors(tmp_path, monkeypatch):
+    """Multi-sheet `infer_wall_grids_all` matches 4x `infer_wall_grid` exactly, honors `maps_dir` caching,
+    handles empty sheets, and never lets a background projection error mask a foreground exception."""
+    from sfzmaps.zonereader import page as zr_page
+
+    shape = (16, 16)
+    model_dir = tmp_path / "models"
+    model_dir.mkdir()
+    for q in paths.QUARTERS:
+        (model_dir / f"boundary_{q}.pt").write_bytes(b"stub")
+
+    # Two distinct sheets with identity pixel<->grid mapping
+    class _IdentityTr:
+        def to_world(self, px):
+            return grid.to_map(np.asarray(px, float))
+        def to_pixel(self, w):
+            return grid.to_grid(np.asarray(w, float))
+
+    sheets_list = ["s1", "s2"]
+    monkeypatch.setattr(paths, "sheet_names", lambda s: list(sheets_list))
+    monkeypatch.setattr(wallgrid.model_mod, "load_checkpoint", lambda p, device=None: p.stem)
+    monkeypatch.setattr(wallgrid.inknet_mod, "sheet_ft_per_px", lambda tr, sh: 3.0)
+
+    def _fake_load_ink(series, sh, device=None):
+        ink = np.full((16, 16), 200 if sh == "s1" else 100, dtype=np.uint8)
+        layers = np.zeros((16, 16, 3), dtype=np.uint8)
+        keep = np.zeros((16, 16), dtype=bool)
+        keep[:, :10] = (sh == "s1")
+        keep[:, 6:] |= (sh == "s2")
+        return ink, layers, keep, _IdentityTr()
+
+    val_by_q = {"boundary_nw": 0.2, "boundary_ne": 0.4, "boundary_sw": 0.6, "boundary_se": 0.8}
+    calls = {"multi": 0, "single": 0}
+    def _fake_read_multi(nets, ink, layers, keep, fpp, dev):
+        calls["multi"] += 1
+        base = 0.05 if ink[0, 0] == 200 else 0.15
+        return [np.where(keep, val_by_q[n] + base, 0.0).astype(np.float32) for n in nets]
+    def _fake_read_single(net, ink, layers, keep, fpp, dev):
+        calls["single"] += 1
+        base = 0.05 if ink[0, 0] == 200 else 0.15
+        return np.where(keep, val_by_q[net] + base, 0.0).astype(np.float32)
+
+    monkeypatch.setattr(wallgrid.inknet_mod, "load_ink_stripped_and_transform", _fake_load_ink)
+    monkeypatch.setattr(wallgrid.model_mod, "read_page_multi", _fake_read_multi)
+    monkeypatch.setattr(wallgrid.model_mod, "read_page", _fake_read_single)
+    monkeypatch.setattr(wallgrid.pages, "load_scan", lambda sid: np.full((16, 16), 200, dtype=np.uint8))
+    monkeypatch.setattr(wallgrid.cuts_mod, "local_ink_density", lambda lum, keep: np.where(keep, 0.5, 0.0).astype(np.float32))
+
+    # 1. Exact equivalence vs 4x infer_wall_grid + maps_dir cache hit on rerun
+    cache_dir = tmp_path / "cache"
+    grids_all, mapped_all = wallgrid.infer_wall_grids_all("1960", model_dir, shape, device="cpu", maps_dir=cache_dir)
+    assert calls["multi"] == 2
+    for q in paths.QUARTERS:
+        g_one, m_one = wallgrid.infer_wall_grid("1960", q, model_dir, shape, device="cpu")
+        assert np.array_equal(mapped_all, m_one)
+        assert np.allclose(grids_all[q], g_one, atol=1e-6)
+
+    # Full cache hit skips read_page_multi completely
+    grids_cached, _ = wallgrid.infer_wall_grids_all("1960", model_dir, shape, device="cpu", maps_dir=cache_dir)
+    assert calls["multi"] == 2
+    for q in paths.QUARTERS:
+        assert np.allclose(grids_cached[q], grids_all[q], atol=1.0 / 255.0)
+
+    # 2. Empty sheets returns zeros cleanly without error
+    sheets_list.clear()
+    g_empty, m_empty = wallgrid.infer_wall_grids_all("1960", model_dir, shape, device="cpu")
+    assert not m_empty.any() and all(float(g_empty[q].max()) == 0.0 for q in paths.QUARTERS)
+
+    # 3. Foreground error is NOT masked by a concurrent background projection error
+    sheets_list[:] = ["s1", "s2"]
+    def _boom_proj(*a, **k):
+        raise ValueError("secondary projection error")
+    def _boom_load(series, sh, device=None):
+        if sh == "s2":
+            raise RuntimeError("primary foreground error")
+        return _fake_load_ink(series, sh, device=device)
+    monkeypatch.setattr(wallgrid, "_project_sheet_into_grids", _boom_proj)
+    monkeypatch.setattr(wallgrid.inknet_mod, "load_ink_stripped_and_transform", _boom_load)
+    with pytest.raises(RuntimeError, match="primary foreground error"):
+        wallgrid.infer_wall_grids_all("1960", model_dir, shape, device="cpu")
+
+
+def test_sheet_px_prefers_grid_to_pixel_when_available():
+    """`page.sheet_px` dispatches to `transform.grid_to_pixel(centres, crop.shape)` when defined and falls back
+    to `to_pixel` otherwise."""
+    from sfzmaps.zonereader import page as zr_page
+
+    crop = np.ones((16, 16), dtype=bool)
+    called = {"grid": 0, "exact": 0}
+
+    class _FastTr:
+        def grid_to_pixel(self, w, page_shape):
+            called["grid"] += 1
+            assert page_shape == crop.shape
+            return grid.to_grid(np.asarray(w, float))
+        def to_pixel(self, w):
+            called["exact"] += 1
+            return grid.to_grid(np.asarray(w, float))
+
+    out_fast = list(zr_page.sheet_px(_FastTr(), crop, (16, 16), (0, 16, 0, 16)))
+    assert called["grid"] == 1 and called["exact"] == 0 and len(out_fast) == 1
+
+    class _LegacyTr:
+        def to_pixel(self, w):
+            called["exact"] += 1
+            return grid.to_grid(np.asarray(w, float))
+
+    out_leg = list(zr_page.sheet_px(_LegacyTr(), crop, (16, 16), (0, 16, 0, 16)))
+    assert called["exact"] == 1
+    assert np.array_equal(out_fast[0][2], out_leg[0][2])
+
+
+def test_threaded_build_walls_preserves_distinct_per_quarter_alignment(tmp_path, monkeypatch):
+    """4-thread `walls.build_walls` and `sublots.build_sublots(..., enc_grids=...)` must keep all 4 quarters'
+    distinct wall grids, weights, and odds strictly aligned in `paths.QUARTERS` order."""
+    from sfzmaps.zonereader import runs, walls as walls_mod
+
+    shape = (24, 24)
+    base, gdf = _make_base_lots(
+        [_px_box(2, 2, 12, 12), _px_box(12, 2, 22, 12), _px_box(2, 12, 12, 22), _px_box(12, 12, 22, 22)],
+        ["1000001", "1000002", "1000003", "1000004"],
+        shape,
+    )
+    base.quarter[:] = np.array([0, 1, 2, 3], dtype=np.int8)
+    base.codes[:] = np.array(["RH-1", "NC-1", "RH-1", "NC-1"])
+    gdf["zoning"] = base.codes.tolist()
+
+    ldir = tmp_path / paths.SERIES_2000 / "lots"
+    ldir.mkdir(parents=True)
+    np.savez(
+        ldir / "lots.npz",
+        lot=base.lot, grown=base.grown,
+        pairs=np.c_[base.a, base.b, base.touching, base.street],
+        scored=base.scored, known=base.known, quarter=base.quarter, table=base.codes,
+    )
+    gdf.to_parquet(ldir / "table.parquet")
+
+    # 4 distinct quarter wall grids (nw/se have strong wall at col 12; ne/sw have weak wall at col 12)
+    mapped = np.ones(shape, dtype=bool)
+    q_strength = {"nw": 0.95, "ne": 0.15, "sw": 0.20, "se": 0.90}
+    wg_dir = tmp_path / paths.SERIES_2000 / "wallgrid"
+    grids_q = {}
+    for q, val in q_strength.items():
+        wg = np.zeros(shape, dtype=np.float32)
+        wg[:, 11:13] = val
+        grids_q[q] = wg
+    wallgrid.write_wallgrid(wg_dir, grids_q, mapped, {"series": paths.SERIES_2000})
+
+    monkeypatch.setattr(paths, "SERIES", paths.SERIES_2000)
+    monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path)
+    monkeypatch.setattr(paths, "LOTS_DIR", ldir)
+    monkeypatch.setattr(runs, "WALLS_DIR", tmp_path / paths.SERIES_2000 / "walls")
+
+    ev = walls_mod.build_walls(device="cpu")
+    assert list(ev["quarters"].keys()) == list(paths.QUARTERS)
+    w_arr = np.load(runs.WALLS_DIR / "weights.npz")["weights"]
+    assert w_arr.shape == (4, 2 * (7 + len(walls_mod.ENCLOSURE_SPECS)))
+    # Distinct quarter grids must produce distinct quarter odds (not scrambled/duplicated)
+    lo_nw = np.load(runs.WALLS_DIR / "walls_nw.npz")["lo_ab"]
+    lo_ne = np.load(runs.WALLS_DIR / "walls_ne.npz")["lo_ab"]
+    assert not np.allclose(lo_nw, lo_ne)

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -655,7 +656,8 @@ def build_sublots(
 
     # Strictly per-quarter enclosure maps when `enc_grids` is supplied (zero cross-quarter leakage across QUARTER_SPLIT)
     if enc_grids is not None:
-        enc_maps_by_q = [_enclosure_maps(enc_grids[q], mapped) for q in paths.QUARTERS]
+        with ThreadPoolExecutor(max_workers=len(paths.QUARTERS)) as pool:
+            enc_maps_by_q = list(pool.map(lambda q: _enclosure_maps(enc_grids[q], mapped), paths.QUARTERS))
     else:
         shared_enc = _enclosure_maps(wall_grid, mapped)
         enc_maps_by_q = [shared_enc for _ in paths.QUARTERS]
