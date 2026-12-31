@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { gunzipped, lotCard, lotCategory, NO_VALUE, parseManifest, type SharedDistricts } from "@/lib/shared";
+import { gunzipped, lotCard, lotCategory, NO_VALUE, outlineFeatures, outlineLots, parseManifest, type LotCards, type SharedDistricts } from "@/lib/shared";
 import { confidenceLabel, lookupRule, type Rule } from "@/lib/rules";
 import { isPartialMap, parksLine, threePlusShare, type DistrictStats } from "@/lib/stats";
 import { publishedPath } from "@/lib/tiles";
@@ -70,6 +70,82 @@ describe("shared archive", () => {
     const packed = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
     expect(await gunzipped(packed)).toEqual(text);
     expect(await gunzipped(text.buffer)).toEqual(text);
+  });
+  it("outlines the full blklot when all halves share one code in the viewed year, and only the clicked half when split", () => {
+    // 2 eras (1948, 1960), 2 atomic halves (0, 1) sharing blklot "3535001" + 1 unrelated lot (2)
+    const sh: SharedDistricts = {
+      ...parseManifest({ ...manifest, lots: 3, eras: ["1948", "1960"] })!,
+      // 1948: both halves single_family (0); 1960: half 0 commercial_dense (1), half 1 single_family (0)
+      values: new Uint8Array([0, 0, 1, 1, 0, 1, 1, 1]),
+    };
+    const cards: LotCards = {
+      blklot: ["3535001", "3535001", "3535002"],
+      strings: ["2R", "C-2", "R-4"],
+      eras: {
+        "1948": { code: [0, 0, 1], height: [null, null, null], confidence: [0.9, 0.9, 0.9] },
+        "1960": { code: [1, 2, 1], height: [null, null, null], confidence: [0.9, 0.9, 0.9] },
+      },
+    };
+    // In 1948 both halves are 2R -> outline both halves (full blklot)
+    expect(outlineLots(sh, cards, 0, 0)).toEqual([0, 1]);
+    expect(outlineLots(sh, cards, 0, 1)).toEqual([0, 1]);
+    // In 1960 halves differ (C-2 vs R-4) -> outline only the clicked half
+    expect(outlineLots(sh, cards, 1, 0)).toEqual([0]);
+    expect(outlineLots(sh, cards, 1, 1)).toEqual([1]);
+    // Unsplit lot always returns itself
+    expect(outlineLots(sh, cards, 0, 2)).toEqual([2]);
+  });
+  it("strips the shared interior seam when outlining multiple halves of one blklot", () => {
+    const west = {
+      id: 0,
+      geometry: {
+        type: "Polygon" as const,
+        coordinates: [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
+      },
+    };
+    const east = {
+      id: 1,
+      geometry: {
+        type: "Polygon" as const,
+        coordinates: [[[1, 0], [2, 0], [2, 1], [1, 1], [1, 0]]],
+      },
+    };
+    const merged = outlineFeatures([west, east]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].geometry.type).toBe("MultiLineString");
+    // 8 total edges minus the 2 copies of the shared seam (1,0)-(1,1) = 6 outer perimeter edges
+    const coords = (merged[0].geometry as { coordinates: number[][][] }).coordinates;
+    expect(coords).toHaveLength(6);
+    const hasSeam = coords.some(([[x1, y1], [x2, y2]]) => x1 === 1 && x2 === 1 && Math.abs(y2 - y1) === 1);
+    expect(hasSeam).toBe(false);
+    // Single half passes through untouched even if duplicated across vector tiles
+    expect(outlineFeatures([west, west])).toHaveLength(2);
+
+    // 3-piece T-junction overlay: West [0..1]x[0..2] abutting East-South [1..2]x[0..1] and East-North [1..2]x[1..2]
+    const wTall = {
+      id: 10,
+      geometry: { type: "Polygon" as const, coordinates: [[[0, 0], [1, 0], [1, 2], [0, 2], [0, 0]]] },
+    };
+    const eSouth = {
+      id: 11,
+      geometry: { type: "Polygon" as const, coordinates: [[[1, 0], [2, 0], [2, 1], [1, 1], [1, 0]]] },
+    };
+    const eNorth = {
+      id: 12,
+      geometry: { type: "Polygon" as const, coordinates: [[[1, 1], [2, 1], [2, 2], [1, 2], [1, 1]]] },
+    };
+    const tMerged = outlineFeatures([wTall, eSouth, eNorth]);
+    expect(tMerged).toHaveLength(1);
+    const tCoords = (tMerged[0].geometry as { coordinates: number[][][] }).coordinates;
+    // Zero internal seam segments along x === 1 or y === 1!
+    const hasInternal = tCoords.some(
+      ([[x1, y1], [x2, y2]]) =>
+        (x1 === 1 && x2 === 1) || (y1 === 1 && y2 === 1 && Math.min(x1, x2) >= 1),
+    );
+    expect(hasInternal).toBe(false);
+    // Outer perimeter length = 2 + 2 + 2 + 2 = 8
+    const perim = tCoords.reduce((acc, [[x1, y1], [x2, y2]]) => acc + Math.hypot(x2 - x1, y2 - y1), 0);
+    expect(perim).toBeCloseTo(8);
   });
 });
 

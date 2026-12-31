@@ -32,8 +32,8 @@ from scipy.sparse.csgraph import connected_components
 from scipy.special import logsumexp
 
 from sfzmaps import threads
-from sfzmaps.zonereader import energy as E, lots as lots_mod, paths, reviews, runs, temporal
-from sfzmaps.zonereader.city import UNREAD_ODDS, city, run_file, wall_odds
+from sfzmaps.zonereader import energy as E, lots as lots_mod, paths, reviews, runs, sublots as sublots_mod, temporal
+from sfzmaps.zonereader.city import UNREAD_ODDS, base_wall_odds, city, load_run, run_file, wall_odds
 from sfzmaps.zonereader.codes import table_vocabulary
 from sfzmaps.zonereader.labels import arrow_options, readings
 
@@ -63,19 +63,39 @@ def _load_raw_wall_odds(q: str, walls_dir: Path | None = None) -> np.ndarray:
     return np.load(f)["lo_ab"].astype(np.float64)
 
 
-def _blended_wall_odds(q: str, walls_dir: Path | None = None) -> np.ndarray:
+def _load_sublots_and_table(walls_dir: Path | None = None):
+    """Load wall-split `(SubLots, subtable)` from `walls_dir` (falling back to identity unsplit `lots`)."""
+    if sublots_mod.has_sublots(walls_dir=walls_dir):
+        return sublots_mod.load_sublots(walls_dir=walls_dir), sublots_mod.load_subtable(walls_dir=walls_dir)
+    sub = sublots_mod.identity_sublots(lots_mod.load_lots())
+    sub_table = sublots_mod.load_subtable(walls_dir=walls_dir)
+    return sub, sub_table
+
+
+def _blended_wall_odds(
+    q: str,
+    walls_dir: Path | None = None,
+    sub: sublots_mod.SubLots | None = None,
+    nbr_sublots: dict[str, sublots_mod.SubLots] | None = None,
+) -> np.ndarray:
     """Load quarter `q` wall log-odds for `paths.SERIES`, applying uncertainty-gated temporal blending
-    with chronologically adjacent series' wall files if present (ignoring `NaN` missing-sheet pairs)."""
+    with chronologically adjacent series' wall files if present (aligning heterogeneous sub-parcel graphs)."""
     if walls_dir is not None:
         return wall_odds(q, walls_dir)
     lo_raw = _load_raw_wall_odds(q, None)
     nbrs = []
     for nb in paths.temporal_neighbours(paths.SERIES):
         nf = paths.zonereader_dir(nb) / "walls" / f"walls_{q}.npz"
-        if nf.is_file():
-            arr = _load_raw_wall_odds(q, nf.parent)
-            if len(arr) == len(lo_raw):
-                nbrs.append(arr)
+        if not nf.is_file():
+            continue
+        arr = _load_raw_wall_odds(q, nf.parent)
+        nb_sub = nbr_sublots.get(nb) if nbr_sublots is not None else (
+            sublots_mod.load_sublots(nb) if sublots_mod.has_sublots(nb) else None
+        )
+        if sub is not None and nb_sub is not None:
+            nbrs.append(temporal.map_neighbour_walls(sub, nb_sub, arr))
+        elif len(arr) == len(lo_raw):
+            nbrs.append(arr)
     blended = temporal.blend_walls(lo_raw, nbrs)
     return np.nan_to_num(blended, nan=UNREAD_ODDS)
 
@@ -527,8 +547,8 @@ def _apply_review_overrides(
     return out_p, out_po, out_names, int(touched.sum())
 
 
-def _load_lot_mapped(n_lots: int) -> np.ndarray | None:
-    """Return bool mask `(n_lots,)` of lots touched by at least one mapped sheet pixel in `page/sheets.png`."""
+def _load_lot_mapped(n_lots: int, lot_raster: np.ndarray | None = None) -> np.ndarray | None:
+    """Return bool mask `(n_lots,)` of (sub-)lots touched by at least one mapped sheet pixel in `page/sheets.png`."""
     sheets_png = paths.PAGE_DIR / "sheets.png"
     if not sheets_png.is_file():
         _LOG.warning("missing %s; skipping missing-sheet unmapped lot isolation", sheets_png)
@@ -538,12 +558,12 @@ def _load_lot_mapped(n_lots: int) -> np.ndarray | None:
     if sh_im is None:
         _LOG.warning("unreadable %s; skipping missing-sheet unmapped lot isolation", sheets_png)
         return None
-    L = lots_mod.load_lots()
-    if sh_im.shape != L.lot.shape:
-        _LOG.warning("shape mismatch between %s %s and lots raster %s; skipping unmapped lot isolation", sheets_png, sh_im.shape, L.lot.shape)
+    lr = lot_raster if lot_raster is not None else lots_mod.load_lots().lot
+    if sh_im.shape != lr.shape:
+        _LOG.warning("shape mismatch between %s %s and lots raster %s; skipping unmapped lot isolation", sheets_png, sh_im.shape, lr.shape)
         return None
     lot_mapped = np.zeros(n_lots, dtype=bool)
-    cov = L.lot[(L.lot >= 0) & (L.lot < n_lots) & (sh_im > 0)]
+    cov = lr[(lr >= 0) & (lr < n_lots) & (sh_im > 0)]
     if len(cov):
         lot_mapped[cov] = True
     return lot_mapped
@@ -557,8 +577,11 @@ def assemble_quarter(
     keep_costs: bool = False,
     folder: Path | None = None,
     lot_mapped: np.ndarray | None | object = _UNSET,
+    sub: sublots_mod.SubLots | None = None,
+    sub_table=None,
+    nbr_sublots: dict[str, sublots_mod.SubLots] | None = None,
 ) -> None:
-    """Assemble the city with holdout `q`'s inputs and write `runs/{run}-{q}.npz` into `folder`."""
+    """Assemble the city on wall-split sub-parcels with holdout `q`'s inputs and write `runs/{run}-{q}.npz`."""
     check_run(run, walls_dir, true_borders)
     folder = Path(folder or runs.assemble_dir(run))
     lines: list[str] = []
@@ -569,36 +592,39 @@ def assemble_quarter(
         print(line, flush=True)
 
     C = city()
-    odds = _blended_wall_odds(q, walls_dir)
-    if len(odds) != len(C.a):
+    if sub is None or sub_table is None:
+        sub, sub_table = _load_sublots_and_table(walls_dir)
+    odds = _blended_wall_odds(q, walls_dir, sub=sub, nbr_sublots=nbr_sublots)
+    if len(odds) != len(sub.a):
         raise ValueError(
-            f"walls_{q}.npz has {len(odds):,} odds for {len(C.a):,} neighbour pairs: rerun "
+            f"walls_{q}.npz has {len(odds):,} odds for {len(sub.a):,} neighbour pairs: rerun "
             "`sfzmaps zonereader walls` after `sfzmaps zonereader lots`"
         )
     if true_borders:
-        both = C.known[C.a] & C.known[C.b]
-        odds = np.where(both, np.where(C.table[C.a] != C.table[C.b], TRUE_BORDER_ODDS, -TRUE_BORDER_ODDS), odds)
+        both = sub.known[sub.a] & sub.known[sub.b]
+        tab_sub = C.table[sub.parent]
+        odds = np.where(both, np.where(tab_sub[sub.a] != tab_sub[sub.b], TRUE_BORDER_ODDS, -TRUE_BORDER_ODDS), odds)
 
     vocab = table_vocabulary(C.lots, paths.SERIES) if paths.is_2000() else None
-    rd = readings(q, vocab)
-    options = arrow_options(q)
+    rd = readings(q, vocab, lots_=sub)
+    options = arrow_options(q, lots_=sub)
     constraints = reviews.load_reviews(paths.SERIES)
     log(
-        f"readings {len(rd.lot):,} on {len(np.unique(rd.lot)):,} lots "
-        f"(arrow options {len(options):,}, reviews {len(constraints):,})"
+        f"readings {len(rd.lot):,} on {len(np.unique(rd.lot)):,} sub-lots "
+        f"(total {sub.n:,}, arrow options {len(options):,}, reviews {len(constraints):,})"
     )
 
     if lot_mapped is _UNSET:
-        lot_mapped = _load_lot_mapped(C.n)
+        lot_mapped = _load_lot_mapped(sub.n, sub.lot)
     lm_arr = lot_mapped if isinstance(lot_mapped, np.ndarray) else None
     if lm_arr is not None:
         n_uncov = int((~lm_arr).sum())
         if n_uncov:
             log(f"unmapped lots (missing sheet coverage): {n_uncov:,} isolated as {UNKNOWN_CODE}")
 
-    pred, post, reg_id, names = assemble_quarter_regions(C.n, C.a, C.b, odds, rd, options, lot_mapped=lm_arr, log=log)
+    pred, post, reg_id, names = assemble_quarter_regions(sub.n, sub.a, sub.b, odds, rd, options, lot_mapped=lm_arr, log=log)
     pred, post, names, n_rev = _apply_review_overrides(
-        pred, post, names, C.lots["blklot"].astype(str).values, constraints
+        pred, post, names, sub_table["blklot"].astype(str).values, constraints
     )
     if n_rev:
         log(f"applied {n_rev:,} human review parcel overrides")
@@ -609,31 +635,51 @@ def assemble_quarter(
     np.savez_compressed(f_out, pred=pred, names=np.asarray(names), posterior=post, region_id=reg_id)
 
     if keep_costs and paths.is_2000():
+        # `holes.py` diagnoses base April-2000 parcel borders, so project sub-lot predictions onto base lots.
+        sub_areas = sub_table.geometry.area.to_numpy(dtype=np.float64)
+        base_codes_q, _ = sublots_mod.project_sublots_to_base_lots(
+            np.asarray(names)[pred], post, sub.parent, sub_areas, C.n, unknown_code=UNKNOWN_CODE,
+        )
+        ix = {c: i for i, c in enumerate(names)}
+        base_pred_q = np.array([ix[c] for c in base_codes_q], dtype=np.int32)
+        base_rd = readings(q, vocab)
+        base_opts = arrow_options(q)
         K = len(names)
         U = np.zeros((C.n, K), dtype=np.float64)
-        if len(rd.names):
-            U_rd, _, _ = E.label_costs(C.n, len(rd.names), rd, options, 1.0)
-            U[:, : len(rd.names)] = U_rd
-        ix = {c: i for i, c in enumerate(names)}
+        if len(base_rd.names):
+            U_rd, _, _ = E.label_costs(C.n, len(base_rd.names), base_rd, base_opts, 1.0)
+            for bi, cname in enumerate(base_rd.names):
+                if cname in ix:
+                    U[:, ix[cname]] = U_rd[:, bi]
         t_codes = np.array([ix.get(c, -1) for c in C.table], dtype=np.int64)
+        base_odds_q = base_wall_odds(q, walls_dir)
+        rd_codes_mapped = np.array([ix.get(base_rd.names[c], -1) for c in base_rd.code], dtype=np.int64)
+        rd_keep = rd_codes_mapped >= 0
         np.savez_compressed(
             run_file(run, f"-{q}-costs", folder),
             U=U.astype(np.float32),
-            odds=odds.astype(np.float32),
-            codes=pred,
+            odds=base_odds_q.astype(np.float32),
+            codes=base_pred_q,
             names=np.asarray(names),
             table_codes=t_codes,
-            lot=rd.lot,
-            code=rd.code,
-            trust=rd.trust,
+            lot=base_rd.lot[rd_keep],
+            code=rd_codes_mapped[rd_keep],
+            trust=base_rd.trust[rd_keep],
         )
     log("done")
     run_file(run, f"-{q}", folder).with_suffix(".log").write_text("\n".join(lines) + "\n")
 
 
-def join(run: str, folder: Path | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """Assemble the whole city by taking every lot's code & posterior from the quarter that held it out."""
-    C = city()
+def join(
+    run: str,
+    folder: Path | None = None,
+    *,
+    sub: sublots_mod.SubLots | None = None,
+    sub_table=None,
+    walls_dir: Path | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Assemble the whole city by taking every sub-lot's code & posterior from the quarter that held it out,
+    plus area-weighted majority `base_pred` / `base_posterior` on base April 2000 lots when sub-parcels exist."""
     part_data: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray | None]] = {}
     for q in paths.QUARTERS:
         with np.load(run_file(run, f"-{q}", folder), allow_pickle=True) as P:
@@ -642,21 +688,50 @@ def join(run: str, folder: Path | None = None) -> tuple[np.ndarray, np.ndarray]:
                 P["pred"].copy(),
                 P["posterior"].astype(np.float32) if "posterior" in P.files else None,
             )
+    n_part = len(part_data[paths.QUARTERS[0]][1])
+    if sub is None and sublots_mod.has_sublots(walls_dir=walls_dir):
+        sub_cand, sub_table_cand = _load_sublots_and_table(walls_dir)
+        if sub_cand.n == n_part:
+            sub, sub_table = sub_cand, sub_table_cand
+    if sub is not None:
+        n_nodes, quarter = sub.n, sub.quarter
+    else:
+        C = city()
+        n_nodes, quarter = C.n, C.quarter
     names = sorted({str(c) for q_names, _, _ in part_data.values() for c in q_names})
     ix = {c: i for i, c in enumerate(names)}
-    pred = np.full(C.n, -1, dtype=np.int32)
-    post = np.zeros(C.n, dtype=np.float32)
+    pred = np.full(n_nodes, -1, dtype=np.int32)
+    post = np.zeros(n_nodes, dtype=np.float32)
     for qi, q in enumerate(paths.QUARTERS):
         q_names, q_pred, q_post = part_data[q]
-        m = C.quarter == qi
+        m = quarter == qi
         pred[m] = np.array([ix[c] for c in q_names[q_pred[m]]], dtype=np.int32)
         if q_post is not None:
             post[m] = q_post[m]
+    sub_codes = np.asarray(names)[pred]
+
+    save_kwargs: dict[str, np.ndarray] = {"pred": pred, "names": np.asarray(names), "posterior": post}
+    if sub is not None and sub_table is not None:
+        sub_areas = sub_table.geometry.area.to_numpy(dtype=np.float64)
+        base_codes, base_post = sublots_mod.project_sublots_to_base_lots(
+            sub_codes, post, sub.parent, sub_areas, sub.n_base, unknown_code=UNKNOWN_CODE,
+        )
+        if UNKNOWN_CODE not in ix and np.any(base_codes == UNKNOWN_CODE):
+            names = sorted(set(names) | {UNKNOWN_CODE})
+            ix = {c: i for i, c in enumerate(names)}
+            pred = np.array([ix[c] for c in sub_codes], dtype=np.int32)
+            save_kwargs["pred"] = pred
+            save_kwargs["names"] = np.asarray(names)
+        base_pred = np.array([ix[c] for c in base_codes], dtype=np.int32)
+        save_kwargs["parent_lot"] = sub.parent
+        save_kwargs["base_pred"] = base_pred
+        save_kwargs["base_posterior"] = base_post if base_post is not None else np.zeros(sub.n_base, dtype=np.float32)
+
     f_out = run_file(run, folder=folder)
     f_out.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(f_out, pred=pred, names=np.asarray(names), posterior=post)
+    np.savez_compressed(f_out, **save_kwargs)
     print(f"joined: {f_out}", flush=True)
-    return np.asarray(names)[pred], post
+    return sub_codes, post
 
 
 def assemble_all(
@@ -666,27 +741,44 @@ def assemble_all(
     keep_costs: bool = False,
     folder: Path | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Run all 4 held-out quarters (fast in-process, <1s total) and join into `runs/{run}.npz`."""
+    """Run all 4 held-out quarters on wall-split sub-parcels and join into `runs/{run}.npz`."""
     check_run(run, walls_dir, true_borders)
     folder = Path(folder or runs.assemble_dir(run))
     (folder / "runs").mkdir(parents=True, exist_ok=True)
-    lot_mapped = _load_lot_mapped(city().n)
+    sub, sub_table = _load_sublots_and_table(walls_dir)
+    nbr_sublots: dict[str, sublots_mod.SubLots] = {}
+    if walls_dir is None:
+        for nb in paths.temporal_neighbours(paths.SERIES):
+            if sublots_mod.has_sublots(nb):
+                nbr_sublots[nb] = sublots_mod.load_sublots(nb)
+    lot_mapped = _load_lot_mapped(sub.n, sub.lot)
     t0 = time.perf_counter()
     for q in paths.QUARTERS:
-        assemble_quarter(run, q, walls_dir=walls_dir, true_borders=true_borders, keep_costs=keep_costs, folder=folder, lot_mapped=lot_mapped)
+        assemble_quarter(
+            run, q, walls_dir=walls_dir, true_borders=true_borders, keep_costs=keep_costs,
+            folder=folder, lot_mapped=lot_mapped, sub=sub, sub_table=sub_table, nbr_sublots=nbr_sublots,
+        )
     print(f"assembled 4 quarters in {time.perf_counter() - t0:.2f}s", flush=True)
-    return join(run, folder)
+    return join(run, folder, sub=sub, sub_table=sub_table, walls_dir=walls_dir)
 
 
-def _write_line_review_queue(folder: Path, pred_codes: np.ndarray) -> int:
+def _write_line_review_queue(
+    folder: Path,
+    pred_codes: np.ndarray,
+    *,
+    sub: sublots_mod.SubLots | None = None,
+    sub_table=None,
+    walls_dir: Path | None = None,
+) -> int:
     """Rank assembled bounded districts for human review (UNKNOWN districts first, then conflicts/weak support)."""
-    C = city()
-    if C.n == 0:
+    if sub is None or sub_table is None:
+        sub, sub_table = _load_sublots_and_table(walls_dir)
+    if sub.n == 0:
         reviews.write_review_queue(folder, paths.SERIES, [], ink_path=paths.PAGE_DIR / "ink.png")
         return 0
-    same = pred_codes[C.a] == pred_codes[C.b]
+    same = pred_codes[sub.a] == pred_codes[sub.b]
     _, pdist = connected_components(
-        coo_matrix((np.ones(int(same.sum()), dtype=np.int8), (C.a[same], C.b[same])), shape=(C.n, C.n)),
+        coo_matrix((np.ones(int(same.sum()), dtype=np.int8), (sub.a[same], sub.b[same])), shape=(sub.n, sub.n)),
         directed=False,
     )
     n_pd = int(pdist.max()) + 1
@@ -694,10 +786,10 @@ def _write_line_review_queue(folder: Path, pred_codes: np.ndarray) -> int:
     con_cnt = np.zeros(n_pd, dtype=np.float64)
     conflict_codes: dict[int, list[str]] = {}
 
-    vocab = table_vocabulary(C.lots, paths.SERIES) if paths.is_2000() else None
-    rd = readings("nw", vocab)
+    vocab = table_vocabulary(city().lots, paths.SERIES) if paths.is_2000() else None
+    rd = readings("nw", vocab, lots_=sub)
     for lot_i, c_i, tr, far in zip(rd.lot, rd.code, rd.trust, rd.far):
-        if far or lot_i < 0 or lot_i >= C.n:
+        if far or lot_i < 0 or lot_i >= sub.n:
             continue
         d_id = int(pdist[lot_i])
         cname = rd.names[int(c_i)]
@@ -707,11 +799,11 @@ def _write_line_review_queue(folder: Path, pred_codes: np.ndarray) -> int:
             con_cnt[d_id] += float(tr) * 10.0
             conflict_codes.setdefault(d_id, []).append(cname)
 
-    blklots = C.lots["blklot"].astype(str).values
-    centroids = lots_mod.lot_centroids(C.lots.geometry.values)
+    blklots = sub_table["blklot"].astype(str).values
+    centroids = lots_mod.lot_centroids(sub_table.geometry.values)
     items = reviews.rank_line_review_queue(
         pdist, pred_codes, blklots, centroids, sup_cnt, con_cnt, conflict_codes,
-        scored_mask=C.scored if paths.is_2000() else None,
+        scored_mask=sub.scored if paths.is_2000() else None,
     )
     reviews.write_review_queue(folder, paths.SERIES, items, ink_path=paths.PAGE_DIR / "ink.png")
     return len(items)
@@ -734,17 +826,21 @@ def assemble_and_report(
     threads.warn_unless_pinned(logging.getLogger(__name__), "the assemble and report")
     folder = runs.fresh_folder(target)
 
+    sub, sub_table = _load_sublots_and_table(walls_dir)
     assembled_codes, chance = assemble_all(
         run, walls_dir=walls_dir, true_borders=true_borders, keep_costs=paths.is_2000(), folder=folder
     )
-    flagged = _write_line_review_queue(folder, assembled_codes)
+    flagged = _write_line_review_queue(folder, assembled_codes, sub=sub, sub_table=sub_table, walls_dir=walls_dir)
     n_unknown = int((assembled_codes == UNKNOWN_CODE).sum())
+    n_split_parents = int((np.bincount(sub.parent, minlength=sub.n_base) > 1).sum())
 
     if not paths.is_2000():
         found = {
             "run": run,
             "series": paths.SERIES,
             "reader": "WallMapNet+ZoneSpotter+Assemble",
+            "sub_lots": int(sub.n),
+            "split_parents": n_split_parents,
             "flagged_districts": flagged,
             "unknown_lots": n_unknown,
             "posterior_mean": round(float(chance[assembled_codes != UNKNOWN_CODE].mean()), 4)
@@ -755,11 +851,18 @@ def assemble_and_report(
         runs.replace_folder(folder, target)
         return found
 
+    base_codes = load_run(run, folder)
     rows = holes.causes(run, folder)
-    holes.write_data_errors(holes.data_errors(rows), assembled_codes, folder)
+    holes.write_data_errors(holes.data_errors(rows), base_codes, folder)
     found = report.build_report(
         run,
-        {"reader": "ArrowNet+Assemble", "flagged_districts": flagged, "unknown_lots": n_unknown},
+        {
+            "reader": "ArrowNet+Assemble",
+            "sub_lots": int(sub.n),
+            "split_parents": n_split_parents,
+            "flagged_districts": flagged,
+            "unknown_lots": n_unknown,
+        },
         dict(Counter(r["cause"] for r in rows)),
         walls_dir,
         folder,

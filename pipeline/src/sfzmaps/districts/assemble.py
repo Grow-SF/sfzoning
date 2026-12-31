@@ -137,7 +137,7 @@ def zoning_series_of(series: str) -> str:
 PUBLISH_MODULES = ("sfzmaps.districts.assemble", "sfzmaps.districts.categories",
                    "sfzmaps.districts.rules", "sfzmaps.districts.series", "sfzmaps.inputs",
                    "sfzmaps.config", "sfzmaps.fresh", "sfzmaps.parks")
-PUBLISHED = ("parcels.fgb", "districts.fgb", "stats.json", "unknown_codes.json")
+PUBLISHED = ("parcels.fgb", "districts.fgb", "historic_parcels.fgb", "stats.json", "unknown_codes.json")
 # What else publishing a series from its solve runs (solved.is_solved): its codes come from the series' solve.
 SOLVED_MODULES = ("sfzmaps.districts.solved", "sfzmaps.districts.read", "sfzmaps.zonereader.codes",
                   "sfzmaps.zonereader.paths", "sfzmaps.zonereader.runs", "sfzmaps.zonereader.pattern.split")
@@ -437,14 +437,40 @@ def apply_parks(df: pd.DataFrame, parcels: pd.DataFrame, year: int,
 
 # ---------------------------------------------------------------- outputs
 
-def stats(g: gpd.GeoDataFrame) -> dict:
-    """Parcels and land area by category. Stacked parcels (condos sharing one footprint)
-    count once toward area."""
-    area = g.geometry.area.where(~g.geometry.to_wkb().duplicated(), 0.0)
+def _overridden_blklots(df: pd.DataFrame, series: str, *, blocks: pd.Series | None = None,
+                        remap: dict[str, str] | None = None) -> set[str]:
+    """Return the set of `blklot`s targeted by `inputs/<series>/overrides.csv` (so historic sub-parcel
+    splitting respects explicit human parcel/block overrides)."""
+    path = inputs.overrides_path(series)
+    if not path.exists():
+        return set()
+    ov = pd.read_csv(path, dtype=str, keep_default_na=False)
+    blk = df["blklot"].astype(str)
+    block = blocks.reindex(df.index) if blocks is not None else blocks_of(blk)
+    hit = pd.Series(False, index=df.index)
+    for r in ov.to_dict("records"):
+        code = (r.get("code") or "").strip()
+        key = (r.get("blklot") or "").strip()
+        if key and remap and not (blk == key).any() and key in remap:
+            key = remap[key]
+        blk_key = (r.get("block") or "").strip()
+        if not code or not (key or blk_key):
+            continue
+        hit |= (blk == key) if key else (block == blk_key)
+    return set(blk[hit].tolist())
+
+
+def stats(g: gpd.GeoDataFrame, *, area_source: gpd.GeoDataFrame | None = None) -> dict:
+    """Parcels and land area by category. Parcel counts use `g` (1 row per DataSF parcel); land area uses
+    `area_source` when given (exact historic split sub-polygons). Stacked parcels sharing one footprint count
+    once toward area."""
+    src = area_source if area_source is not None else g
+    area = src.geometry.area.where(~src.geometry.to_wkb().duplicated(), 0.0)
     out: dict = {}
     for c in CATEGORIES:
-        m = g["category"] == c
-        out[c] = {"parcels": int(m.sum()), "area_sqft": round(float(area[m].sum()), 1)}
+        mg = g["category"] == c
+        ms = src["category"] == c
+        out[c] = {"parcels": int(mg.sum()), "area_sqft": round(float(area[ms].sum()), 1)}
     n = len(g)
     out["unknown_share"] = round(out["unknown"]["parcels"] / n, 4) if n else 0.0
     out["mapped_area_sqft"] = round(sum(out[c]["area_sqft"] for c in CATEGORIES), 1)
@@ -506,6 +532,39 @@ TODAY_NOTES = (
     "so it is not reflected (owner decision pending).")
 
 
+def _pipe_join_split_codes(g: gpd.GeoDataFrame, historic: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Match DataSF `Parcels - Active and Retired` convention on `parcels.fgb`: keep 1 unique row per `blklot`,
+    and whenever `historic` splits a parcel across >= 2 distinct non-empty codes, join them with `|` ordered
+    by descending area share (e.g. `C-2|R-4`), keeping `category` as the primary (largest-area) district."""
+    if historic is g or len(historic) <= len(g):
+        return g
+    h = historic[historic["code"].notna() & (historic["code"].astype(str) != "")]
+    if h.empty:
+        return g
+    vc = h["blklot"].astype(str).value_counts()
+    multi = set(vc[vc >= 2].index.tolist())
+    if not multi:
+        return g
+    hm = h[h["blklot"].astype(str).isin(multi)].copy()
+    hm["_blk"] = hm["blklot"].astype(str)
+    hm["_code"] = hm["code"].astype(str)
+    hm["_area"] = hm.geometry.area.to_numpy(dtype=float)
+    by_bc = hm.groupby(["_blk", "_code"], as_index=False)["_area"].sum()
+    by_bc = by_bc.sort_values(["_blk", "_area", "_code"], ascending=[True, False, True])
+    joined: dict[str, str] = {}
+    for blk, grp in by_bc.groupby("_blk", sort=False):
+        cs = grp["_code"].tolist()
+        if len(cs) >= 2:
+            joined[str(blk)] = "|".join(cs)
+    if not joined:
+        return g
+    out = g.copy()
+    blk_s = out["blklot"].astype(str)
+    repl = blk_s.map(joined)
+    out["code"] = repl.where(repl.notna(), out["code"])
+    return out
+
+
 def publish(series: str, df: pd.DataFrame, year: int, *, partial: bool = False) -> Path:
     """Unzoned blocks -> overrides -> height join -> height overrides -> rules join ->
     category, then every output file (partial: out/<series>/districts-partial/).  Published on
@@ -518,6 +577,7 @@ def publish(series: str, df: pd.DataFrame, year: int, *, partial: bool = False) 
     blocks = blocks_of(df["blklot"], parcels)
     from sfzmaps.districts import lots
     remap = lots.era_lot_of(yr) if yr is not None else None
+    overridden = _overridden_blklots(df, series, blocks=blocks, remap=remap) if series != "today" else set()
     df = apply_overrides(mask_unzoned(df, year, blocks=blocks), series, blocks=blocks, remap=remap)
     hs = height_series_of(series)
     hp = out_dir(series) / "height.parquet"
@@ -528,7 +588,10 @@ def publish(series: str, df: pd.DataFrame, year: int, *, partial: bool = False) 
     elif hp.exists():
         df = join_height(df, pd.read_parquet(hp))
     if hs:
+        height_overridden = _overridden_blklots(df, hs, blocks=blocks, remap=remap)
         df = apply_overrides(df, hs, column="height_code", blocks=blocks, remap=remap)
+    else:
+        height_overridden = set()
     df = add_override_notes(apply_parks(categorise(df, year), parcels, year, remap=remap))
     geo = parcels[["blklot", "geometry"]].drop_duplicates("blklot")
     g = gpd.GeoDataFrame(df.merge(geo, on="blklot", how="inner"), geometry="geometry", crs=geo.crs)
@@ -537,15 +600,25 @@ def publish(series: str, df: pd.DataFrame, year: int, *, partial: bool = False) 
     g["confidence"] = g["confidence"].astype(float).round(3)
     d = out_dir(series, partial=partial)
     d.mkdir(parents=True, exist_ok=True)
-    g.to_file(d / "parcels.fgb", driver="FlatGeobuf")
-    dissolve_src = solved.split_multi_zone(g, series, year) if solved.is_solved(series) and not partial else g
-    districts = dissolve(dissolve_src)
+    if solved.is_solved(series) and not partial:
+        historic = solved.split_historic_parcels(
+            g, series, year, overridden=overridden, height_series=hs, height_overridden=height_overridden,
+        )
+    elif series == "today" and not partial and (config.REF_DIR / "zoning_current.parquet").is_file():
+        from sfzmaps.districts import today
+        historic = today.split_today_parcels(g, gpd.read_parquet(config.REF_DIR / "zoning_current.parquet"), year)
+    else:
+        historic = g
+    g_out = _pipe_join_split_codes(g, historic)
+    g_out.to_file(d / "parcels.fgb", driver="FlatGeobuf")
+    historic.to_file(d / "historic_parcels.fgb", driver="FlatGeobuf")
+    districts = dissolve(historic)
     districts.to_file(d / "districts.fgb", driver="FlatGeobuf")
     tiles = review_tiles_path(series, partial=partial)    # made again on demand (review_tiles)
     for p in (tiles, fresh.sidecar(tiles)):
         p.unlink(missing_ok=True)
-    st = stats(g)
-    st["unmapped_parcels"] = int((~geo["blklot"].isin(set(g["blklot"]))).sum())
+    st = stats(g_out, area_source=historic)
+    st["unmapped_parcels"] = int((~geo["blklot"].isin(set(g_out["blklot"]))).sum())
     st["parks"] = park_tally(year, geo)
     st["provenance"] = read_provenance(series, partial=partial)
     if solved.is_solved(series) and not partial:
@@ -555,7 +628,7 @@ def publish(series: str, df: pd.DataFrame, year: int, *, partial: bool = False) 
     if series == "today":
         st["notes"] = TODAY_NOTES
     (d / "stats.json").write_text(json.dumps(st, indent=1))
-    unk = g[(g["category"] == "unknown") & g["code"].notna()]["code"].value_counts()
+    unk = historic[(historic["category"] == "unknown") & historic["code"].notna()]["code"].value_counts()
     (d / "unknown_codes.json").write_text(json.dumps({str(k): int(v) for k, v in unk.items()}, indent=1))
     return d
 

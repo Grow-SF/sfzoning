@@ -13,13 +13,23 @@ UNREAD_ODDS = 10.0          # the wall odds of a pair the wall reader gave none:
 
 
 def wall_odds(q: str, walls_dir: Path | None = None) -> np.ndarray:
-    """Per pair of neighbouring lots (the rows of lots.npz `pairs`): the log odds that a printed district line runs
-    between them, fitted without quarter q, from `walls_dir/walls_{q}.npz` (default WALLS_DIR).  A pair with no
-    odds (NaN) gets UNREAD_ODDS."""
+    """Per pair of neighbouring (sub-)lots: the log odds that a printed district line runs between them,
+    fitted without quarter q, from `walls_dir/walls_{q}.npz` (default WALLS_DIR).  A pair with no odds
+    (NaN) gets UNREAD_ODDS."""
     f = Path(walls_dir or runs.WALLS_DIR) / f"walls_{q}.npz"
     if not f.is_file():
         raise FileNotFoundError(f"can't read {f}: run `sfzmaps zonereader walls`")
     return np.nan_to_num(np.load(f)["lo_ab"].astype(float), nan=UNREAD_ODDS)
+
+
+def base_wall_odds(q: str, walls_dir: Path | None = None) -> np.ndarray:
+    """Per pair of base April 2000 lots (`lo_base` when wall-split sublots are present, else `lo_ab`)."""
+    f = Path(walls_dir or runs.WALLS_DIR) / f"walls_{q}.npz"
+    if not f.is_file():
+        raise FileNotFoundError(f"can't read {f}: run `sfzmaps zonereader walls`")
+    with np.load(f) as z:
+        arr = z["lo_base"] if "lo_base" in z.files else z["lo_ab"]
+        return np.nan_to_num(arr.astype(float), nan=UNREAD_ODDS)
 
 
 class City:
@@ -98,9 +108,20 @@ def run_file(run: str, part: str = "", folder: Path | None = None) -> Path:
 
 
 def load_run(run: str, folder: Path | None = None) -> np.ndarray:
-    """A run's code per lot (its join), in the one spelling."""
+    """A run's code per base April 2000 lot (its join), in the one spelling (`base_pred` when solved on
+    wall-split sub-parcels, else `pred`)."""
     R = np.load(run_file(run, folder=folder), allow_pickle=True)
-    return np.array([canon_for_series(x, paths.SERIES) for x in np.asarray(R["names"]).astype(str)])[R["pred"]]
+    names = np.array([canon_for_series(x, paths.SERIES) for x in np.asarray(R["names"]).astype(str)])
+    pred = R["base_pred"] if "base_pred" in R.files else R["pred"]
+    return names[pred]
+
+
+def load_sub_run(run: str, folder: Path | None = None) -> tuple[np.ndarray, np.ndarray | None]:
+    """A run's solved `(codes, posterior)` at sub-parcel granularity (`pred` in `subtable.parquet` row order)."""
+    R = np.load(run_file(run, folder=folder), allow_pickle=True)
+    names = np.array([canon_for_series(x, paths.SERIES) for x in np.asarray(R["names"]).astype(str)])
+    post = R["posterior"].astype(np.float32) if "posterior" in R.files else None
+    return names[R["pred"]], post
 
 
 def save_run(path: Path, codes) -> None:

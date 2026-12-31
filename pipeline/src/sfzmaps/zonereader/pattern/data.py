@@ -158,6 +158,7 @@ def load_published_era_classes(era: str, blklots: np.ndarray) -> np.ndarray:
     b2i = {str(b): i for i, b in enumerate(blklots)}
     for b, c in zip(g["blklot"].astype(str).values, g["code"].astype(str).values):
         idx = b2i.get(b)
-        if idx is not None and c in CLASS_IDX:
-            out[idx] = CLASS_IDX[c]
+        primary = c.split("|", 1)[0]
+        if idx is not None and primary in CLASS_IDX:
+            out[idx] = CLASS_IDX[primary]
     return out

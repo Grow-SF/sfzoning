@@ -146,10 +146,13 @@ def test_zonereader_line_and_pattern_stages_wire_temporal_neighbours_and_height_
     s2000 = zr_paths.SERIES_2000
     r2000 = f"data/zonereader/{s2000}"
 
-    # Line series: walls -> assemble (including temporal neighbor walls!)
+    # Line series: GPU wallgrid -> CPU walls (sublots + scoring) -> assemble (including temporal neighbor walls!)
+    st_wg = t[f"zonereader-wallgrid-{s2000}"]
+    assert st_wg.gpu and set(st_wg.upstream) == {
+        "zonereader-inknet", "zonereader-boundary", f"zonereader-lots-{s2000}", f"warp-{s2000}", "frame",
+    }
     st_w = t[f"zonereader-walls-{s2000}"]
-    assert set(st_w.upstream) == {"zonereader-inknet", "zonereader-boundary", f"zonereader-lots-{s2000}",
-                                  f"warp-{s2000}", "frame"}
+    assert not st_w.gpu and set(st_w.upstream) == {f"zonereader-wallgrid-{s2000}", f"zonereader-lots-{s2000}"}
     st_a = t[f"zonereader-assemble-{s2000}"]
     assert f"zonereader-walls-{s2000}" in st_a.upstream
     assert f"zonereader-codenet-score-{s2000}" in st_a.upstream

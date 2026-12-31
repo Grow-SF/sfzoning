@@ -200,23 +200,90 @@ def _table_path(series: str, base: Path) -> Path:
 def load_run_predictions(series: str, run: str = runs.FINAL_RUN, root: Path | None = None) -> dict[str, str]:
     """Load `blklot -> code` from a zone-reader run (`<root>/lots/table.parquet` + `<root>/assemble/runs/<run>.npz`)."""
     base = Path(root) if root is not None else paths.zonereader_dir(series)
-    table = pd.read_parquet(_table_path(series, base), columns=["blklot"])
+    table_df = pd.read_parquet(_table_path(series, base), columns=["blklot"])
     r = np.load(base / "assemble" / "runs" / f"{run}.npz", allow_pickle=True)
     names = [str(x) for x in r["names"]]
-    pred = r["pred"]
+    pred = r["base_pred"] if "base_pred" in r.files else r["pred"]
     return {
         str(b): ("UNKNOWN" if names[int(i)] == "UNKNOWN" else codes.canon_for_series(names[int(i)], series))
-        for b, i in zip(table["blklot"].astype(str), pred)
+        for b, i in zip(table_df["blklot"].astype(str), pred)
         if int(i) >= 0 and names[int(i)]
     }
 
 
+def score_split_parcels(series: str, run: str = runs.FINAL_RUN, root: Path | None = None) -> dict | None:
+    """Evaluate wall-split sub-parcel recovery on the 354 split-zoned April 2000 parcels (`'/'` in `zoning`)."""
+    if paths.is_height(series) or paths.is_pattern(series):
+        return None
+    base = Path(root) if root is not None else paths.zonereader_dir(series)
+    run_p = base / "assemble" / "runs" / f"{run}.npz"
+    if not run_p.is_file():
+        return None
+    r = np.load(run_p, allow_pickle=True)
+    if "parent_lot" not in r.files:
+        return None
+    names = [str(x) for x in r["names"]]
+    pred = r["pred"]
+    parent = r["parent_lot"].astype(np.int32)
+
+    lots_dir = paths.zonereader_dir(paths.SERIES_2000) / "lots"
+    if not (lots_dir / "table.parquet").is_file():
+        return None
+    t2000 = pd.read_parquet(lots_dir / "table.parquet", columns=["blklot", "zoning"])
+    tidied = t2000["zoning"].fillna("").astype(str).map(codes.tidy)
+    split_mask = tidied.str.contains("/", regex=False).to_numpy()
+    split_parents_gt = set(np.flatnonzero(split_mask).tolist())
+    if not split_parents_gt:
+        return None
+
+    # Group predicted sub-parcel codes per parent lot
+    by_parent: dict[int, set[str]] = {}
+    cnt_by_parent = np.bincount(parent, minlength=len(t2000))
+    for p_id, idx in zip(parent.tolist(), pred.tolist()):
+        c = names[int(idx)]
+        if c and c != "UNKNOWN":
+            by_parent.setdefault(p_id, set()).add(codes.canon_for_series(c, series))
+
+    total_gt = 0
+    geo_split_gt = 0
+    multi_code_gt = 0
+    exact_set_match = 0
+    any_part_hit = 0
+    for p_id in split_parents_gt:
+        parts = {codes.canon_for_series(p.strip(), series) for p in str(tidied.iloc[p_id]).split("/") if p.strip()}
+        parts.discard("")
+        if not parts:
+            continue
+        total_gt += 1
+        got = by_parent.get(p_id, set())
+        if cnt_by_parent[p_id] >= 2:
+            geo_split_gt += 1
+        if len(got) >= 2:
+            multi_code_gt += 1
+        if got == parts:
+            exact_set_match += 1
+        if got & parts:
+            any_part_hit += 1
+
+    return {
+        "april2000_split_lots": total_gt,
+        "total_geo_split_parents": int((cnt_by_parent >= 2).sum()),
+        "gt_geo_split": geo_split_gt,
+        "gt_geo_split_recall": round(geo_split_gt / total_gt, 4),
+        "gt_multi_code": multi_code_gt,
+        "gt_exact_set_match": exact_set_match,
+        "gt_exact_set_accuracy": round(exact_set_match / total_gt, 4),
+        "gt_any_part_hit": any_part_hit,
+    }
+
+
 def load_published_predictions(series: str) -> dict[str, str]:
-    """Load `blklot -> code` from `data/out/<series>/districts/parcels.fgb`."""
+    """Load `blklot -> primary code` from `data/out/<series>/districts/parcels.fgb` (split lots store
+    pipe-joined codes largest-share-first, e.g. `C-2|R-4`, matching DataSF)."""
     f = config.OUT_DIR / series / "districts" / "parcels.fgb"
     gdf = gpd.read_file(f, ignore_geometry=True)
     return {
-        str(b): codes.canon_for_series(str(c), series)
+        str(b): codes.canon_for_series(str(c).split("|", 1)[0], series)
         for b, c in zip(gdf["blklot"].astype(str), gdf["code"])
         if pd.notna(c) and str(c)
     }
@@ -353,6 +420,9 @@ def benchmark_series(series: str, run: str = runs.FINAL_RUN, *, include_publishe
         maj = "40-X" if is_h else None
         if preds is not None:
             result["zonereader"]["april2000_table"] = _score_table_truth(truth, preds, majority_code=maj)
+            sp = score_split_parcels(series, run)
+            if sp is not None:
+                result["zonereader"]["april2000_split_parcels"] = sp
             dp = _score_direct_prints(series, truth)
             if dp is not None:
                 result["zonereader"]["direct_prints"] = dp

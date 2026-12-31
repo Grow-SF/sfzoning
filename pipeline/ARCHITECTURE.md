@@ -2,7 +2,7 @@
 
 This document describes the complete, self-contained execution graph of `uv run sfzmaps build` from a fresh git clone: every stage, every learned model, how each model is trained and calibrated, the mathematical formulations behind placement, warping, zone reading, and assembly, and the explicit modeling assumptions and known limitations.
 
-A fresh clone requires **zero local caches, zero pre-trained weights, and zero API keys or secrets**. Running `uv run sfzmaps build` executes all **194 DVC-tracked stages** across **22 map series** (`339` warped map sheets drawn from `428` raw archive pages) to produce every georeferenced raster tile archive (`.pmtiles`) and the unified parcel-level historical zoning dataset (`1921` through `today`).
+A fresh clone requires **zero local caches, zero pre-trained weights, and zero API keys or secrets**. Running `uv run sfzmaps build` executes all **208 DVC-tracked stages** across **22 map series** (`339` warped map sheets drawn from `428` raw archive pages) to produce every georeferenced raster tile archive (`.pmtiles`) and the unified historical zoning dataset (`1921` through `today`).
 
 ---
 
@@ -41,11 +41,12 @@ flowchart TD
     inknet --> codenet["zonereader-codenet (4-fold ZoneSpotter + ArrowNet)"]
     warp --> codenet
 
-    boundary --> walls["zonereader-walls-S (14 line series, 26-feat log-odds)"]
-    inknet --> walls
+    boundary --> wallgrid["zonereader-wallgrid-S (14 line series, 4-quarter 2D grids)"]
+    inknet --> wallgrid
+    wallgrid --> walls["zonereader-walls-S (CPU: wall-split sub-parcels + 26-feat log-odds)"]
     codenet --> cscore["zonereader-codenet-score-S (14 line series)"]
     inknet --> cscore
-    walls --> lassem["zonereader-assemble-S (line BHC + temporal walls)"]
+    walls --> lassem["zonereader-assemble-S (sub-parcel BHC + temporal walls)"]
     cscore --> lassem
 
     warp --> patm["zonereader-pattern (4-fold PatternNet, 1921-1948)"]
@@ -275,8 +276,8 @@ Files: `src/sfzmaps/zonereader/{paths,grid,page,lots,table}.py`, `src/sfzmaps/in
 
 Trained `2,400` steps, batch `10`, AdamW (`lr = 2e-3 → 3e-5`). At inference, sheets are per-sheet `p01..p90` normalized and tiled (`384 px`, `64 px` overlap, 2-D raised-cosine taper).
 
-### 8.2 `WallMapNet` & 26-Feature Border Calibration (`zonereader-boundary`, `zonereader-walls-<S>`)
-Files: `zonereader/boundary/{model,cuts,train}.py`, `zonereader/walls.py`.
+### 8.2 `WallMapNet`, Wall-Split Sub-Parcels & 26-Feature Calibration (`zonereader-boundary`, `zonereader-wallgrid-<S>`, `zonereader-walls-<S>`)
+Files: `zonereader/boundary/{model,cuts,train}.py`, `zonereader/{wallgrid,sublots,walls}.py`.
 
 **Architecture (`WallMapNet`)**: 5-level stride-16 GroupNorm+SiLU residual U-Net (`ch=[16,32,64,128,128]`) at `3.0 ft/px` taking 4 channels `[raw, x_zbd, x_blk, x_txt]`. A learnable residual shortcut initializes at `InkNet`'s border map:
 
@@ -292,7 +293,11 @@ z_{\text{seg}} = 0.5\max(z) + 0.5\,\mathrm{mean}(\mathrm{top3}(z)), \qquad \math
 
 Trained `1,000` steps/fold (EMA `0.992`, `384×384` crops) with cross-era stroke thinning, synthetic text-over-wall occlusions, local `zbd→blk` elliptical dropout gaps, and 10% InkNet channel dropout.
 
-**26-feature logistic calibration (`walls.py`)**: per-quarter inference tiles (`1024 px`, `128 px` halo) are blended onto the `4 ft/px` city grid weighted by `local_ink_density^4`. Each parcel-pair border extracts 13 base features split into touching vs across-street (`13 × 2 = 26` features): intercept, `has_cross`, logit mean/median `seg_max`, logit mean `top3`, `frac50`, street flag, plus **6 multiscale 2D connected-component enclosure indicators** (`lot_reg[a] != lot_reg[b]` at wall thresholds `{0.12, 0.25, 0.45}` × morphological closing radii `{0, 2}`). Each quarter fits Ridge Logistic Regression (`RIDGE = 1.0`, Newton's method) strictly on the other 3 quarters of `2000-digital-zoning`; the `(4, 26)` weights transfer directly to all 13 other line series. Unmapped sheet-gap borders stay `NaN` through temporal blending, then receive `UNREAD_ODDS = 10.0`.
+**Persisted 2D wall grids (`zonereader-wallgrid-<S>`, `wallgrid.py`)**: per-quarter inference tiles (`1024 px`, `128 px` halo) are blended onto the `4 ft/px` city grid weighted by `local_ink_density^4` and persisted as lossless uint8 PNGs (`wall_{q}.png`, `mapped.png`). Separating GPU wall-grid inference from CPU sub-parcel splitting and scoring keeps downstream geometry/calibration iteration GPU-free.
+
+**Wall-split sub-parcels (`sublots.py`)**: before graph assembly, each line series composes a strictly out-of-fold 2D wall grid (`wall_grid_oof[px in q] = wall_grid_q`) and proposes candidate interior cuts on any parcel whose 1-px eroded interior is separated by `WallMapNet` (`p >= 0.50`, exact Bayes boundary, 1-px closing to bridge single-pixel text gaps; `2×2 px` grid-resolution floor) using multi-source Dijkstra (`cost = 1 + 100 * wall^2`) so candidate cuts track exact wall-probability crests. Each candidate interior cut extracts 12 continuous physical features (cut `WallMapNet` logits/fraction, log min-basin area, logit share, log min-basin EDT radius, log thickness-to-length aspect ratio, log cut length, and 3 citywide 2D enclosure indicators computed strictly from each quarter's own held-out `wall_grid_q` so zero information leaks across `QUARTER_SPLIT`). A **4-fold quarter-held-out class-balanced Ridge logistic `SplitCalibrator`** (`split_weights.npz`, trained on `2000-digital-zoning` `'/'` split-zoned vs single-zone parcels and transferred to all other line series) scores each cut's log Bayes factor $`\log\frac{P(x\mid\text{split})}{P(x\mid\text{artifact})}`$ and iteratively merges any cut below the exact equal-prior Bayes boundary (`lo < 0.0`), rejecting thin warp-offset perimeter skins without hand-tuned area, share, or radius thresholds. Surviving basins are intersected with the parent polygon (`>= 99%` area conservation, zero holes, exact outer DataSF edges) to produce `sublots.npz` and `subtable.parquet`.
+
+**26-feature logistic calibration & sub-parcel edge scoring (`walls.py`)**: each quarter fits Ridge Logistic Regression (`RIDGE = 1.0`, Newton's method) strictly on the other 3 quarters' unsplit single-zone April-2000 parcel pairs (`known == True`), extracting 13 base features split into touching vs across-street (`13 × 2 = 26` features): intercept, `has_cross`, logit mean/median `seg_max`, logit mean `top3`, `frac50`, street flag, plus **6 multiscale 2D connected-component enclosure indicators** (`lot_reg[a] != lot_reg[b]` at wall thresholds `{0.12, 0.25, 0.45}` × morphological closing radii `{0, 2}`). Those `(4, 26)` weights then score every line series' **wall-split sub-parcel graph** (`walls_{q}.npz`), naturally assigning strong wall log-odds across interior cuts and decoupling neighbors on opposite sides of split lots. Unmapped sheet-gap borders stay `NaN` through temporal blending, then receive `UNREAD_ODDS = 10.0`.
 
 ### 8.3 `ZoneSpotter` (`zonereader-codenet`, `zonereader-codenet-score-<S>`)
 Files: `zonereader/codenet/{model,spotter_model,spotter_train,spotter,infer,calibration,data,glyphbank,synth}.py`.
@@ -373,7 +378,7 @@ where $`\sqrt{\mathrm{cnt}}`$ reflects sublinear effective degrees of freedom al
 ### 10.2 Uncertainty-Gated Temporal Consistency (`temporal.py`)
 Operates strictly within 3 disjoint chronological chains (`PATTERN_SERIES`, `LINE_ZONING_SERIES`, `HEIGHT_SERIES`), never crossing families and never overriding confident single-year readings:
 
-**Line walls (`blend_walls`, `unc_thresh = 2.0`, `alpha = 0.25`)**: blends a border's log-odds with the mean of finite adjacent-era neighbors **only** when $`\ell_{\text{self}}`$ is finite and $`|\ell_{\text{self}}| < 2.0`$:
+**Line walls (`map_neighbour_walls` + `blend_walls`, `unc_thresh = 2.0`, `alpha = 0.25`)**: aligns heterogeneous per-era sub-parcel graphs by matching unsplit parent pairs directly and split/interior edges via stepped (`±2 px`) representative border pixels, then blends a border's log-odds with the mean of finite adjacent-era neighbors **only** when $`\ell_{\text{self}}`$ is finite and $`|\ell_{\text{self}}| < 2.0`$:
 
 ```math
 \ell_{\text{out}} = (1 - 0.25)\,\ell_{\text{self}} + 0.25\,\overline{\ell}_{\text{nbr}}
@@ -385,10 +390,10 @@ Operates strictly within 3 disjoint chronological chains (`PATTERN_SERIES`, `LIN
 
 ## 11. Phase 9: Publication, Tiling & Web Archive
 
-- **`zonereader-publish-<S>`** (`districts/solved.py`, `districts/lots.py`, `districts/assemble.py`): reconstructs era-appropriate parcel geometry (`load_parcels(year + 0.5)` using DataSF `date_map_drop`/`date_rec_drop`), projects solved April 2000 codes via area-weighted majority overlap, joins the period's height solve, masks pre-1969 Port piers, applies committed `inputs/<S>/overrides.csv` and `inputs/parks.csv` + `inputs/park_maps.csv`, runs Option-B multi-zone splitting on pattern maps, dissolves into `districts.fgb`, and writes `parcels.fgb`, `stats.json` (deduplicating stacked condo footprints), and `unknown_codes.json`.
-- **`today`** (`districts/today.py`): intersects active DataSF parcels with current zoning (`3i4a-hu95`).
+- **`zonereader-publish-<S>`** (`districts/solved.py`, `districts/lots.py`, `districts/assemble.py`): reconstructs era-appropriate parcel geometry (`load_parcels(year + 0.5)` using DataSF `date_map_drop`/`date_rec_drop`), projects solved sub-parcel codes onto DataSF parcels by area-weighted majority overlap, joins the period's height solve, masks pre-1969 Port piers, applies committed `inputs/<S>/overrides.csv` and `inputs/parks.csv` + `inputs/park_maps.csv`, emits exact split historic sub-polygons (`historic_parcels.fgb`, from `WallMapNet` sub-parcels on `1960`–`2000` and `PatternNet` splitting on `1921`–`1948`), dissolves `historic_parcels.fgb` into exact historic boundaries (`districts.fgb`, feeding GeoJSON/GPKG/Shapefile downloads), writes `parcels.fgb` following DataSF's exact convention (1 unique row per `blklot`, joining split-lot codes with `|` largest share first, e.g. `C-2|R-4`), and writes `stats.json` (parcel counts on `parcels.fgb`, exact land `area_sqft` on `historic_parcels.fgb` deduplicating stacked condo footprints) and `unknown_codes.json`.
+- **`today`** (`districts/today.py`): intersects active DataSF parcels with current zoning (`3i4a-hu95`), emitting split `historic_parcels.fgb` → `districts.fgb` and pipe-joined split codes in `parcels.fgb` using the same two-layer DataSF convention.
 - **`publish-<S>`** (`stitch.py`, `tiles.py`, all 22 series): orders warped sheets by review status and holdout error, clips overlaps via `gdalwarp -cutline` (keeping `25 ft` overlap + `70 px` plain-paper backing in paper mode), and builds `EPSG:3857` WEBP PMTiles (`quality = 85`, `z11–18`), `manifest.json`, `review.html`, and `changes.wgs84.geojson`.
-- **`shared`** (`districts/shared.py`): merges all 14 zoning eras + `today`, collapses stacked condo footprints, extracts `0.1 ft`-snapped district edges bitmask-grouped by drawing era, and writes content-hashed `districts-<hash>.pmtiles` (`z11–16`, coverage-verified `>= 99.99%` at `z16`), `districts-<hash>.table.gz` (uint8 category/edge matrix), `districts-<hash>.cards.json.gz` (lazy-loaded click metadata), and `districts.json`.
+- **`shared`** (`districts/shared.py`): merges all 14 zoning eras' `historic_parcels.fgb` + `today`, overlays parcels split in any era into atomic cross-era footprints (absorbing `< 250 sq ft` scan-jitter slivers so `z16` coverage stays `>= 99.99%`), collapses stacked condo footprints, extracts `0.1 ft`-snapped district edges bitmask-grouped by drawing era, and writes content-hashed `districts-<hash>.pmtiles` (`z11–16`), `districts-<hash>.table.gz`, `districts-<hash>.cards.json.gz`, and `districts.json`. In the web map (`site/components/StoryMap.tsx`), clicking a multi-piece `blklot` outlines the full `blklot` perimeter (stripping shared interior seams) whenever all halves share one code in the viewed year, and outlines only the clicked half when split.
 - **Site upload (`site/scripts/publish-tiles.mjs`)**: refuses to run unless DVC confirms `data/` matches committed `pipeline/dvc.lock`, uploads only new content-hashed blobs to Vercel Blob (never overwriting existing `.pmtiles` in place), and updates `site/lib/published.json`.
 
 ---
@@ -396,7 +401,7 @@ Operates strictly within 3 disjoint chronological chains (`PATTERN_SERIES`, `LIN
 ## 12. Modeling Assumptions, Safeguards & Known Limitations
 
 ### Explicit Assumptions & Known Limitations
-1. **Modern / April-2000 parcel projection vs. historic lot splits**: All zone-reader inference runs on the `153,292`-lot April 2000 parcel grid. DataSF retirement timestamps only extend back to the late 1980s, so earlier parcel mergers/splits are invisible unless split geometrically. Multi-zone splitting (`pattern/split.py`) exists for `1921`–`1948` pattern maps; line maps still assign a single code per April 2000 parcel (meaning a historic zoning border bisecting a modern consolidated parcel relies on BHC average-linkage resisting wormholes rather than emitting sub-parcel polygons — tracked as follow-up in [Issue #101](https://github.com/Grow-SF/sfzoning/issues/101)).
+1. **Modern / April-2000 parcel geometry vs. historic lot splits**: Base zone-reader geometry starts from the `153,292`-lot April 2000 parcel grid (DataSF retirement timestamps only extend back to the late 1980s). Both fill-pattern maps (`pattern/split.py` on `1921`–`1948`) and line maps (`sublots.py` on `1960`–`2000`) geometrically split parcels crossed by historic zoning boundaries, emitting exact historic polygons into `districts.fgb` / `historic_parcels.fgb` and overlaying them across eras in `shared` (Issue #101). On line maps, the 4-fold learned `SplitCalibrator` resolves interior splits down to the `2×2 px` (`64 sq ft`) grid resolution floor while rejecting warp-offset perimeter skins.
 2. **Cross-era wall transfer**: `WallMapNet` and its 26 logistic calibration weights train exclusively on `2000-digital-zoning` (the only series with GIS parcel ground truth) and transfer to all 13 other line zoning & height series, relying on `InkNet` normalization plus stroke-thinning and gap-swap augmentations.
 3. **Pure-synthetic `InkNet`**: zero real scan pixels enter `InkNet` training, guaranteeing zero data leakage across eras/folds at the cost of a small synthetic-to-real gap mitigated by feeding raw ink alongside `InkNet` channels plus channel-dropout augmentations in downstream networks.
 4. **Geographically localized `U` class (`1921`–`1948`)**: Unrestricted (`U`) occurs only in SE San Francisco; when `PatternNet` holds out the SE quarter, it retains `n - 1` SE `U` tiles in training and holds out `1` so the SE fold can still recognize checkerboard `U` hatching.
@@ -407,7 +412,7 @@ Operates strictly within 3 disjoint chronological chains (`PATTERN_SERIES`, `LIN
 
 ### Leakage & Reproducibility Safeguards
 - **Strict spatial holdout**: every benchmark metric below is strictly out-of-fold (`4-quarter` for `WallMapNet`/`PatternNet`/`assemble`, `16-leaf K-D tree` for `ZoneSpotter`/`ArrowNet`/`GlyphBank`, `122 px` world-projected halo around `choose`/`test` crops for `FindNet`).
-- **Pinned toolchain & content hashing**: `pixi.lock` pins GDAL/poppler/Node, `uv.lock` pins Python/PyTorch, DINOv2 is SHA-256 verified, and `pipeline/dvc.lock` hashes every input, code import closure, and output of all 194 stages.
+- **Pinned toolchain & content hashing**: `pixi.lock` pins GDAL/poppler/Node, `uv.lock` pins Python/PyTorch, DINOv2 is SHA-256 verified, and `pipeline/dvc.lock` hashes every input, code import closure, and output of all 208 stages.
 
 ---
 
@@ -417,11 +422,11 @@ All numbers below come from a complete scratch run of `sfzmaps build` in an empt
 
 | Series | Benchmark | Result |
 |---|---|---|
-| **`2000-digital-zoning`** | April 2000 zoning table (`152,865` lots) | **92.69%** official canonical accuracy (`11,179` wrong lots, `1,678` incidents, `18` ≥ 100 lots; `94.71%` district lines drawn, `93.51%` drawn are table lines, `89.25%` labels right, `2,868` `UNKNOWN`) |
+| **`2000-digital-zoning`** | April 2000 zoning table (`152,489` single-zone + `354` `'/'` split lots) | **93.37%** official canonical accuracy (`10,117` wrong lots, `1,397` incidents, `15` ≥ 100 lots; `96.1%` district lines drawn, `94.8%` drawn are table lines, `90.8%` labels right, `2,738` `UNKNOWN`); **144/354 (`40.7%`)** split-zoned lots geo-split (`89/354` exact multi-zone set match) |
 | **`1996-2000-zoning`** | Scored vs. April 2000 zoning table | **94.40%** official canonical accuracy (`8,561` wrong lots, `13` ≥ 100 lots; `3,236` `UNKNOWN`) |
 | **`2000-digital-height`** | April 2000 height table (`152,814` lots) | **97.78%** exact string accuracy (`3,392` wrong lots; `98.48%` assigned precision; `1,093` `UNKNOWN`) |
 | **`1996-2000-height`** | Scored vs. April 2000 height table | **97.67%** exact string accuracy (`3,560` wrong lots; `98.34%` assigned precision; `1,035` `UNKNOWN`) |
-| **`1960`** | Hand-checked spot-check (`296` lots) | **92.6%** overall (`22` wrong): **94.6%** random (`70/74`), **91.9%** hard disagree (`204/222`) |
+| **`1960`** | Hand-checked spot-check (`296` lots) | **97.6%** overall (`7` wrong): **98.6%** random (`73/74`), **97.3%** hard disagree (`216/222`, weighted `99.5%`) |
 | **`1921`** | Hand-checked spot-check (`PatternNet`) | **96.7%** random (`232/240`), **93.1%** disagree (`149/160`), **91.7%** likely (`177/193`) |
 | **`1964`–`1980` zoning** | `"Not read yet"` (`UNKNOWN`) lots | `1964`: `2,710` (`1.8%`) · `1968`: `2,325` (`1.5%`) · `1972`: `2,109` (`1.4%`) · `1975`: `3,020` (`2.0%`) · `1980`: `1,343` (`0.9%`) |
 | **All 22 series** | Coupled crossing-TPS warp (`339/339` sheets) | **4.6–7.2 ft** world median, **3.1–10.1 ft** seam median (`1921/14` review `10.6 ft`, `1948/10` review `8.5 ft`) |

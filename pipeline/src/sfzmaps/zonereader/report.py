@@ -13,7 +13,7 @@ import numpy as np
 from scipy.special import expit
 
 from sfzmaps.zonereader import paths, runs
-from sfzmaps.zonereader.city import city, load_run, wall_odds
+from sfzmaps.zonereader.city import base_wall_odds, city, load_run
 from sfzmaps.zonereader.codes import table_vocabulary
 from sfzmaps.zonereader.labels import readings, scoring_source
 from sfzmaps.zonereader.measures import Table, data_error_lots, incidents, score
@@ -135,7 +135,7 @@ def walls_evaluation(walls_dir: Path | None = None) -> dict:
     scoring = {}
     for k, q in enumerate(paths.QUARTERS):
         held = C.known[C.a] & C.known[C.b] & (C.quarter[C.a] == k) & (C.quarter[C.b] == k)
-        p = np.clip(expit(wall_odds(q, folder)[held]), PROBABILITY_FLOOR, 1 - PROBABILITY_FLOOR)
+        p = np.clip(expit(base_wall_odds(q, folder)[held]), PROBABILITY_FLOOR, 1 - PROBABILITY_FLOOR)
         scoring[q] = _r(-np.mean(np.where(line[held], np.log(p), np.log(1 - p))))
     out: dict = {"held_out_log_loss": scoring}
     f = folder / "evaluation.json"

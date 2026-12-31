@@ -329,7 +329,7 @@ def _zonereader_stages() -> dict[str, Stage]:
             code=("sfzmaps.zonereader.assemble",),
         )
 
-    # 4. Line-map scoring + walls (2000 walls first so all other line series transfer its weights) -> assembly
+    # 4. Line-map scoring + GPU wallgrid -> CPU wall-split sublots & wall odds (2000 first for weights) -> assembly
     for s in line_ordered:
         root = f"data/zonereader/{s}"
         out[f"zonereader-codenet-score-{s}"] = Stage(
@@ -344,17 +344,26 @@ def _zonereader_stages() -> dict[str, Stage]:
             code=("sfzmaps.zonereader.codenet.spotter",),
             gpu=True,
         )
+        out[f"zonereader-wallgrid-{s}"] = Stage(
+            f"zonereader-wallgrid-{s}",
+            command=("zonereader", "--series", s, "wallgrid"),
+            upstream=("zonereader-inknet", "zonereader-boundary", f"zonereader-lots-{s}", f"warp-{s}", "frame"),
+            reads=("data/zonereader/inknet", "data/zonereader/boundary",
+                   f"{root}/lots", f"data/work/{s}", f"data/warp/{s}", f"data/frame/{s}",
+                   "inputs/page_kinds.csv", *_present(f"inputs/{s}/duplicate_scans.csv")),
+            writes=(f"{root}/wallgrid",),
+            code=("sfzmaps.zonereader.wallgrid",),
+            gpu=True,
+        )
         w_up = (
-            ("zonereader-inknet", "zonereader-boundary", f"zonereader-lots-{s}", f"warp-{s}", "frame")
+            (f"zonereader-wallgrid-{s}", f"zonereader-lots-{s}")
             if s == s2000 else
-            ("zonereader-inknet", "zonereader-boundary", f"zonereader-walls-{s2000}",
-             f"zonereader-lots-{s}", f"warp-{s}", "frame")
+            (f"zonereader-wallgrid-{s}", f"zonereader-walls-{s2000}", f"zonereader-lots-{s}")
         )
         w_reads = (
-            ("data/zonereader/inknet", "data/zonereader/boundary",
-             *((f"{r2000}/walls/weights.npz",) if s != s2000 else ()),
-             f"{root}/lots", f"data/work/{s}", f"data/warp/{s}", f"data/frame/{s}",
-             "inputs/page_kinds.csv", *_present(f"inputs/{s}/duplicate_scans.csv"))
+            f"{root}/wallgrid",
+            *((f"{r2000}/walls/weights.npz", f"{r2000}/walls/split_weights.npz") if s != s2000 else ()),
+            f"{root}/lots",
         )
         out[f"zonereader-walls-{s}"] = Stage(
             f"zonereader-walls-{s}",
@@ -363,7 +372,7 @@ def _zonereader_stages() -> dict[str, Stage]:
             reads=w_reads,
             writes=(f"{root}/walls",),
             code=("sfzmaps.zonereader.walls",),
-            gpu=True,
+            gpu=False,
         )
     for s in line_ordered:
         root = f"data/zonereader/{s}"

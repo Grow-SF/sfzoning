@@ -1,3 +1,4 @@
+import type { Feature, Geometry, MultiLineString, Position } from "geojson";
 import { isCategory, type Category } from "./palette";
 import { tileUrl, tilesHttpUrl } from "./tiles";
 
@@ -106,6 +107,137 @@ export function lotCard(cards: LotCards, series: string, lot: number): LotCard {
     confidence: era?.confidence[lot] ?? undefined,
     note: text(era?.notes?.[lot]),
   };
+}
+
+const byBlklotCache = new WeakMap<LotCards, Map<string, number[]>>();
+
+function lotsForBlklot(cards: LotCards, blklot: string): number[] {
+  let index = byBlklotCache.get(cards);
+  if (!index) {
+    index = new Map();
+    for (let i = 0; i < cards.blklot.length; i++) {
+      const b = cards.blklot[i];
+      const list = index.get(b);
+      if (list) list.push(i);
+      else index.set(b, [i]);
+    }
+    byBlklotCache.set(cards, index);
+  }
+  return index.get(blklot) ?? [];
+}
+
+/**
+ * Which shared-archive shape indices to outline when `lot` is clicked in `eraIndex`:
+ * - If the parcel is split into multiple historic pieces in the archive, and ALL active pieces of its
+ *   `blklot` share the same code and category in the viewed era (e.g. viewing a 1960-split lot in 1948),
+ *   return all of those pieces so the map outlines the full `blklot`.
+ * - If the pieces have different codes in the viewed era, return only `[lot]` (the clicked half).
+ */
+export function outlineLots(shared: SharedDistricts, cards: LotCards, eraIndex: number, lot: number): number[] {
+  const blklot = cards.blklot[lot];
+  if (!blklot) return [lot];
+  const peers = lotsForBlklot(cards, blklot).filter((j) => lotCategory(shared, eraIndex, j) !== null);
+  if (peers.length <= 1) return [lot];
+  const era = cards.eras[shared.eras[eraIndex]];
+  const wantCode = era?.code[lot] ?? null;
+  const wantCat = lotCategory(shared, eraIndex, lot);
+  const allSame = peers.every((j) => (era?.code[j] ?? null) === wantCode && lotCategory(shared, eraIndex, j) === wantCat);
+  return allSame ? peers : [lot];
+}
+
+function ringList(geometry: Geometry): Position[][] {
+  if (geometry.type === "Polygon") return geometry.coordinates;
+  if (geometry.type === "MultiPolygon") return geometry.coordinates.flat();
+  return [];
+}
+
+/**
+ * Build GeoJSON features for the selected-lot outline layer. When outlining multiple touching pieces of the
+ * same `blklot` (because all halves share one code in the viewed year), splits collinear segments at shared
+ * T-junction / Steiner vertices and drops any interior edge shared between two distinct piece IDs so only
+ * the full `blklot` perimeter is drawn without phantom internal seams.
+ */
+export function outlineFeatures(items: { id: number; geometry: Geometry }[]): Feature[] {
+  const distinctIds = new Set(items.map((x) => x.id));
+  if (distinctIds.size <= 1) {
+    return items.map((x) => ({ type: "Feature", properties: {}, geometry: x.geometry }));
+  }
+  const EPS = 1e-6;
+  const keyPt = (p: Position) => `${Math.round(p[0] * 1e6)},${Math.round(p[1] * 1e6)}`;
+
+  // Collect all unique vertices across all pieces so T-junctions split abutting long edges cleanly
+  const vertsMap = new Map<string, Position>();
+  const rawSegs: { id: number; a: Position; b: Position }[] = [];
+  for (const item of items) {
+    for (const ring of ringList(item.geometry)) {
+      for (let k = 0; k + 1 < ring.length; k++) {
+        const a = ring[k];
+        const b = ring[k + 1];
+        const ka = keyPt(a);
+        const kb = keyPt(b);
+        if (ka === kb) continue;
+        vertsMap.set(ka, a);
+        vertsMap.set(kb, b);
+        rawSegs.push({ id: item.id, a, b });
+      }
+    }
+  }
+  const allVerts = Array.from(vertsMap.values());
+
+  const owners = new Map<string, Set<number>>();
+  const segs: { key: string; a: Position; b: Position }[] = [];
+  const addSub = (id: number, p: Position, q: Position) => {
+    const kp = keyPt(p);
+    const kq = keyPt(q);
+    if (kp === kq) return;
+    const key = kp < kq ? `${kp}|${kq}` : `${kq}|${kp}`;
+    let set = owners.get(key);
+    if (!set) {
+      set = new Set();
+      owners.set(key, set);
+      segs.push({ key, a: p, b: q });
+    }
+    set.add(id);
+  };
+
+  for (const { id, a, b } of rawSegs) {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len2 = dx * dx + dy * dy;
+    const len = Math.sqrt(len2);
+    if (len < EPS) continue;
+    const minX = Math.min(a[0], b[0]) - EPS;
+    const maxX = Math.max(a[0], b[0]) + EPS;
+    const minY = Math.min(a[1], b[1]) - EPS;
+    const maxY = Math.max(a[1], b[1]) + EPS;
+
+    const splits: { t: number; p: Position }[] = [];
+    for (const v of allVerts) {
+      if (v[0] < minX || v[0] > maxX || v[1] < minY || v[1] > maxY) continue;
+      const vx = v[0] - a[0];
+      const vy = v[1] - a[1];
+      const t = (vx * dx + vy * dy) / len2;
+      if (t <= EPS / len || t >= 1 - EPS / len) continue;
+      const perp = Math.abs(vx * dy - vy * dx) / len;
+      if (perp <= EPS) splits.push({ t, p: v });
+    }
+    if (!splits.length) {
+      addSub(id, a, b);
+    } else {
+      splits.sort((u, v) => u.t - v.t);
+      let prev = a;
+      for (const s of splits) {
+        addSub(id, prev, s.p);
+        prev = s.p;
+      }
+      addSub(id, prev, b);
+    }
+  }
+
+  const coords = segs.filter((s) => (owners.get(s.key)?.size ?? 0) === 1).map((s) => [s.a, s.b]);
+  if (!coords.length) return [];
+  const geom: MultiLineString = { type: "MultiLineString", coordinates: coords };
+  return [{ type: "Feature", properties: {}, geometry: geom }];
 }
 
 const cardsCache = new Map<string, Promise<LotCards>>();

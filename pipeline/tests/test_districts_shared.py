@@ -201,3 +201,75 @@ def test_build_writes_files_the_pointer_describes(out):
     # Nothing to do on an unchanged rerun: the same archive comes back.
     before = path.stat().st_mtime_ns
     assert shared.build(series).stat().st_mtime_ns == before
+
+
+def test_merge_overlays_split_historic_parcels_into_atomic_cross_era_footprints(tmp_path, monkeypatch):
+    """A parcel unsplit in 1948 (2R), split into West C-2 + East R-4 in 1960 (and with a 2-ft shifted cut in 1964
+    whose tiny sliver is absorbed cleanly), and unsplit in 1980 (RH-2) produces 2 atomic footprints carrying its
+    exact continuous timeline across every era while keeping `blklot` intact on `lot_cards`."""
+    monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
+    full = box(0, 0, 200, 100)
+    # 1948: unsplit 2R
+    write_series("1948", {"3535001": ("2R", None, "two_unit")}, geom={"3535001": full})
+    # 1960: split at x=100 into West C-2 (10,000 sqft) and East R-4 (10,000 sqft)
+    d60 = config.OUT_DIR / "1960" / "districts"
+    d60.mkdir(parents=True)
+    gpd.GeoDataFrame(
+        {"blklot": ["3535001"], "code": ["C-2"], "height_code": [None], "category": ["commercial_light"],
+         "confidence": [0.9], "source_sheet": ["1"], "note": [None]},
+        geometry=[full], crs="EPSG:2227",
+    ).to_file(d60 / "parcels.fgb", driver="FlatGeobuf")
+    h60 = gpd.GeoDataFrame(
+        {"blklot": ["3535001", "3535001"], "code": ["C-2", "R-4"], "height_code": [None, None],
+         "category": ["commercial_light", "homes_high"], "confidence": [0.92, 0.94],
+         "source_sheet": ["1", "1"], "note": [None, None]},
+        geometry=[box(0, 0, 100, 100), box(100, 0, 200, 100)], crs="EPSG:2227",
+    )
+    h60.to_file(d60 / "historic_parcels.fgb", driver="FlatGeobuf")
+    h60.dissolve("category").reset_index()[["category", "geometry"]].to_file(d60 / "districts.fgb", driver="FlatGeobuf")
+
+    # 1964: split at x=102 (200 sqft sliver between x=100 and x=102 < MIN_ATOM_SQFT=250 -> absorbed cleanly!)
+    d64 = config.OUT_DIR / "1964" / "districts"
+    d64.mkdir(parents=True)
+    gpd.GeoDataFrame(
+        {"blklot": ["3535001"], "code": ["C-2"], "height_code": [None], "category": ["commercial_light"],
+         "confidence": [0.9], "source_sheet": ["1"], "note": [None]},
+        geometry=[full], crs="EPSG:2227",
+    ).to_file(d64 / "parcels.fgb", driver="FlatGeobuf")
+    h64 = gpd.GeoDataFrame(
+        {"blklot": ["3535001", "3535001"], "code": ["C-2", "R-4"], "height_code": [None, None],
+         "category": ["commercial_light", "homes_high"], "confidence": [0.91, 0.93],
+         "source_sheet": ["1", "1"], "note": [None, None]},
+        geometry=[box(0, 0, 102, 100), box(102, 0, 200, 100)], crs="EPSG:2227",
+    )
+    h64.to_file(d64 / "historic_parcels.fgb", driver="FlatGeobuf")
+    h64.dissolve("category").reset_index()[["category", "geometry"]].to_file(d64 / "districts.fgb", driver="FlatGeobuf")
+
+    # 1980: unsplit RH-2
+    write_series("1980", {"3535001": ("RH-2", None, "two_unit")}, geom={"3535001": full})
+
+    series = ["1948", "1960", "1964", "1980"]
+    merged = shared.merge(series)
+    assert len(merged) == 2  # tiny 200 sqft sliver absorbed cleanly, leaving 2 atomic halves!
+    assert merged["blklot"].tolist() == ["3535001", "3535001"]
+    assert merged.geometry.area.sum() == pytest.approx(full.area, rel=1e-4)
+    assert set(merged["k_1948"].tolist()) == {"2R"}
+    assert set(merged["k_1960"].tolist()) == {"C-2", "R-4"}
+    assert set(merged["k_1964"].tolist()) == {"C-2", "R-4"}
+    assert set(merged["k_1980"].tolist()) == {"RH-2"}
+    cards = shared.lot_cards(merged, series)
+    assert cards["blklot"] == ["3535001", "3535001"]
+
+
+def test_atomic_overlay_conserves_area_with_gaps_and_overlapping_pieces():
+    """`_atomic_overlay` must never drop uncovered gap area or emit overlapping duplicate atoms."""
+    parent = box(0, 0, 200, 100)
+    # Era 1 has a 4-ft gap in the middle (0..98 and 102..200); Era 2 has overlapping pieces (0..110 and 90..200)
+    era1 = [box(0, 0, 98, 100), box(102, 0, 200, 100)]
+    era2 = [box(0, 0, 110, 100), box(90, 0, 200, 100)]
+    atoms = shared._atomic_overlay(parent, [era1, era2], min_atom_sqft=100.0)
+    assert sum(a.area for a in atoms) == pytest.approx(parent.area, rel=1e-6)
+    # Pairwise non-overlapping
+    for i in range(len(atoms)):
+        for j in range(i + 1, len(atoms)):
+            assert atoms[i].intersection(atoms[j]).area < 1e-3
