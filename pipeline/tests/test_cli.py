@@ -252,7 +252,7 @@ def test_tiles_with_paper_publishes_both_layers_and_never_rewarps(monkeypatch):
     # the ink layer, the manifest, the review page (which reads that manifest), then the paper layer alone: never
     # `paper`'s re-warp
     assert calls == [("layer", "1921", scores, False, 11, 17), ("manifest", "1921", scores, report),
-                     ("review", "1921"), ("layer", "1921", None, True, 11, 17)]
+                     ("review", "1921"), ("layer", "1921", scores, True, 11, 17)]
     calls.clear()
     res = CliRunner().invoke(cli.app, ["tiles", "--year", "1921"])
     assert res.exit_code == 0 and [c[0] for c in calls] == ["layer", "manifest", "review"]   # the ink layer alone
