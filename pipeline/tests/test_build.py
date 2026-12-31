@@ -185,18 +185,25 @@ def test_publish_tiles_stages_and_multi_layer_books():
     t = build.stages()
     p = t["publish-1921"]
     assert p.command == ("tiles", "--year", "1921", "--with-paper") and not p.gpu and not p.all_cpus
-    assert p.upstream == ("warp-1921", "render-1921", "zonereader-publish-1921", "refdata")
+    assert p.upstream == ("warp-1921", "render-1921", "seam-model", "zonereader-publish-1921", "refdata")
     assert build.stage_outs(p) == [f"data/out/1921/{f}" for f in TILE_FILES]
     deps = build.stage_deps(p)
-    for f in ("stitch.py", "manifest.py", "reviewpage.py", "tiles.py"):
+    for f in ("stitch.py", "seam.py", "manifest.py", "reviewpage.py", "tiles.py"):
         assert f"src/sfzmaps/{f}" in deps, f
+    assert "data/stitch/seam_model.json" in deps
     assert not [d for d in deps if d.startswith("src/sfzmaps/place/")]
 
     # Height and SU series have no districts folder dependency
     for non_use in ("1990-1996-height", "1990-1996-su"):
         pub = t[f"publish-{non_use}"]
-        assert pub.upstream == (f"warp-{non_use}", f"render-{non_use}", "refdata")
+        assert pub.upstream == (f"warp-{non_use}", f"render-{non_use}", "seam-model", "refdata")
         assert f"data/out/{non_use}/districts" not in pub.reads
+
+    # Seam model trains from 2 upstream warps with zero GPU or hand labels
+    sm = t["seam-model"]
+    assert sm.command == ("seam-model",) and not sm.gpu and sm.all_cpus
+    assert build.stage_outs(sm) == ["data/stitch/seam_model.json"]
+    assert sm.upstream == ("warp-2000-digital-zoning", "warp-2000-digital-height")
 
     # Multi-layer books declare their extra stitched PMTiles & inputs.json in publish-<S>
     outs_1972 = build.stage_outs(t["publish-1972"])

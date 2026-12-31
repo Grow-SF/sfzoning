@@ -1,13 +1,17 @@
-"""Stitch a series' warped sheets into one VRT (overlaps resolved by sheet quality).
+"""Stitch a series' warped sheets into one VRT (learned content-aware seam cutting).
 
-Paper is transparent, so overlapping sheets would show both sheets' ink.  Every sheet gets a
-cutline: its footprint (warped.footprint.geojson written by warp.warp_sheet: the inked content
-inside the frame finder's kept region, EPSG:2227; the raster bounds when that file is missing)
-minus the union of the footprints of all higher-priority sheets (draw_order: passed over
-needs_review, then lower holdout_p50_ft on top).  A sheet that overlaps a higher-priority one is re-warped
-with `gdalwarp -cutline` onto its own pixel grid (nearest neighbour, so no resampling) into
-OUT_DIR/<series>/cut/<sheet>.tif; the others are used as they are.  The VRT lists the
-resulting rasters in draw order, so it also stays correct if a cutline is imperfect.
+Paper is transparent, so overlapping sheets would show both sheets' ink.  Many historic map books
+(1960–1975 zoning and 1972–2000 height maps) also draw 2–10 blocks of unzoned surrounding street
+context outside each sheet's thick section boundary; resolving overlaps by registration score alone
+lets a higher-ranked sheet's unzoned context overwrite a neighbour's zoning borders and codes.
+
+When sheets overlap, `sfzmaps.seam.solve_owned_regions` resolves ownership using the learned
+pairwise conditional-logit + Potts MRF model (`data/stitch/seam_model.json`, trained by stage
+`seam-model` with zero hand labels and zero magic weights), falling back to `draw_order` priority
+when no fitted model exists.  Each sheet is then clipped with `gdalwarp -cutline` (nearest
+neighbour, no resampling) into OUT_DIR/<series>/cut[-paper]/<sheet>.tif, preserving exact vector
+footprints outside overlaps and tucking lower-drawn sheets `PAPER_OVERLAP_FT` under higher-drawn
+opaque paper in paper mode so no hairline seam cracks appear.
 
 Placed sheets live under `data/warp/<series>/<sheet>/` (written by `sfzmaps place series`, stage
 `warp-<series>`).  The layer (`build_vrt`, `cut_sources`, `paper_backing`, `layer_inputs`, and so
@@ -154,7 +158,8 @@ def polygonal(geom):
     return MultiPolygon(polys) if polys else Polygon()
 
 
-def _cut(series: str, sheet_id: str, geom, out: Path, paper: bool = False) -> None:
+def _cut(series: str, sheet_id: str, geom, out: Path, paper: bool = False,
+         threads: str | int = "ALL_CPUS") -> None:
     import geopandas as gpd
     import rasterio
 
@@ -163,9 +168,11 @@ def _cut(series: str, sheet_id: str, geom, out: Path, paper: bool = False) -> No
     gpd.GeoDataFrame(geometry=[geom], crs=config.WORK_CRS).to_file(cl, driver="GeoJSON")
     with rasterio.open(src) as ds:
         b, res = ds.bounds, ds.res
+    # Ephemeral scratch raster fed to gdalbuildvrt -> tiles; ZLEVEL=1 cuts compression CPU ~4x
     subprocess.run(["gdalwarp", "-overwrite", "-q", "-r", "near", "-te", str(b.left), str(b.bottom), str(b.right), str(b.top),
-                    "-tr", repr(res[0]), repr(res[1]), "-cutline", str(cl), "-multi", "-wo", "NUM_THREADS=ALL_CPUS",
-                    "-co", "COMPRESS=DEFLATE", "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER",
+                    "-tr", repr(res[0]), repr(res[1]), "-cutline", str(cl), "-multi", "-wo", f"NUM_THREADS={threads}",
+                    "-co", "COMPRESS=DEFLATE", "-co", "ZLEVEL=1", "-co", f"NUM_THREADS={threads}",
+                    "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER",
                     str(src), str(out)], check=True, capture_output=True)
     cl.unlink(missing_ok=True)
 
@@ -176,30 +183,59 @@ def _cut_dir(series: str, paper: bool, map_type: str | None = None) -> Path:
 
 
 def cut_sources(series: str, order: list[str], paper: bool = False, map_type: str | None = None) -> list[Path]:
-    """Raster per sheet of `order` (bottom first) after the cutlines; sheets whose cut
-    footprint is empty are dropped.  With opaque paper the cutlines are what keep a lower
-    sheet's margin from covering a better neighbour."""
+    """Raster per sheet of `order` (bottom first) after learned seam cutlines; sheets whose owned
+    region is empty are dropped.  With opaque paper, lower-drawn sheets tuck `PAPER_OVERLAP_FT`
+    under higher-drawn neighbours' owned regions so seam rasterization never opens a hairline gap,
+    while higher-drawn sheets are cut cleanly at lower-drawn neighbours' owned boundaries so
+    unzoned context never overwrites zoning borders."""
+    from concurrent.futures import ThreadPoolExecutor
+    import os
+
     from shapely.ops import unary_union
+
+    from sfzmaps import seam
 
     cutdir = _cut_dir(series, paper, map_type)
     shutil.rmtree(cutdir, ignore_errors=True)
     fps = {s: footprint(series, s, paper, root=_warp_root(series)) for s in order}
-    out = []
+    owned = seam.solve_owned_regions(series, order, fps, paper)
+    out: list[Path] = []
+    cut_jobs: list[tuple[str, object, Path]] = []
     for i, sid in enumerate(order):
-        above = unary_union([fps[o] for o in order[i + 1:]]) if i + 1 < len(order) else None
+        own = owned[sid]
+        if own.is_empty or own.area < 1.0:
+            continue
         src = _sheet_folder(series, sid) / raster_name(paper)
-        if not paper and (above is None or not fps[sid].intersects(above)):
-            out.append(src)
-            continue
-        if paper:   # always clipped to its content: this is the ink layer over the blank paper
-            geom = polygonal(fps[sid] if above is None else fps[sid].difference(above.buffer(-PAPER_OVERLAP_FT)))
+        if not paper:
+            if fps[sid].area - own.area < 1.0:
+                out.append(src)
+                continue
+            geom = own
         else:
-            geom = polygonal(fps[sid].difference(above))
-        if geom.is_empty or geom.area < 1.0:
-            continue
+            above_list = [owned[o] for o in order[i + 1:] if not owned[o].is_empty and owned[o].area >= 1.0]
+            below_list = [owned[o] for o in order[:i] if not owned[o].is_empty and owned[o].area >= 1.0]
+            cut_parts = []
+            if below_list:
+                cut_parts.append(unary_union(below_list))
+            if above_list:
+                shrunk = unary_union(above_list).buffer(-PAPER_OVERLAP_FT)
+                if not shrunk.is_empty:
+                    cut_parts.append(shrunk)
+            geom = polygonal(fps[sid].difference(unary_union(cut_parts))) if cut_parts else fps[sid]
+            if geom.is_empty or geom.area < 1.0:
+                continue
+        dst = cutdir / f"{sid}.tif"
+        cut_jobs.append((sid, geom, dst))
+        out.append(dst)
+    if cut_jobs:
         cutdir.mkdir(parents=True, exist_ok=True)
-        _cut(series, sid, geom, cutdir / f"{sid}.tif", paper)
-        out.append(cutdir / f"{sid}.tif")
+        if len(cut_jobs) == 1:
+            sid, geom, dst = cut_jobs[0]
+            _cut(series, sid, geom, dst, paper)
+        else:
+            workers = min(len(cut_jobs), max(2, (os.cpu_count() or 4) // 2))
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                list(ex.map(lambda j: _cut(series, j[0], j[1], j[2], paper, threads=2), cut_jobs))
     return out
 
 
@@ -238,7 +274,8 @@ def paper_backing(series: str, order: list[str], map_type: str | None = None) ->
     b = geom.bounds
     subprocess.run(["gdal_rasterize", "-q", *sum((["-burn", str(v)] for v in [*rgb, 255]), []), "-ot", "Byte",
                     "-init", "0", "-a_srs", config.WORK_CRS, "-tr", repr(r), repr(r), "-te", *map(str, b),
-                    "-co", "COMPRESS=DEFLATE", "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", str(cl), str(out)],
+                    "-co", "COMPRESS=DEFLATE", "-co", "ZLEVEL=1", "-co", "NUM_THREADS=ALL_CPUS",
+                    "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", str(cl), str(out)],
                    check=True, capture_output=True)
     cl.unlink(missing_ok=True)
     with rasterio.open(out, "r+") as ds:
@@ -383,7 +420,7 @@ def layer_inputs(series: str, scores: dict[str, SheetScore], paper: bool, params
     """The fingerprint of a layer's inputs, every file hashed by its content (no file times: the stamp is a declared
     output of the publish stage, so it holds what its inputs are, never when they were written). File paths are
     relative to `data/` (`warp/<series>/<sheet>/...`) for known series, and `data/work/` for demo/custom series."""
-    from sfzmaps import tiles
+    from sfzmaps import seam, tiles
     from sfzmaps.districts.series import SERIES
 
     root = _warp_root(series)
@@ -393,10 +430,15 @@ def layer_inputs(series: str, scores: dict[str, SheetScore], paper: bool, params
     for sid in order:
         d = _sheet_folder(series, sid)
         raster = d / raster_name(paper)
-        for p in (raster, raster.with_name(raster.name.replace(".tif", ".footprint.geojson"))):
+        extras = [d / raster_name(False)] if paper else []
+        for p in (raster, raster.with_name(raster.name.replace(".tif", ".footprint.geojson")), *extras):
             if p.exists():
                 files[p.relative_to(keyed_to).as_posix()] = _sha256(p)
-    code = {Path(f).name: _sha256(Path(f)) for f in (__file__, tiles.__file__)}
+    sm = seam.model_path()
+    if sm.is_file():
+        sm_key = sm.relative_to(keyed_to).as_posix() if sm.is_relative_to(keyed_to) else f"stitch/{sm.name}"
+        files[sm_key] = _sha256(sm)
+    code = {Path(f).name: _sha256(Path(f)) for f in (__file__, seam.__file__, tiles.__file__)}
     return {"order": order, "files": files, "code": code, "params": params}
 
 
