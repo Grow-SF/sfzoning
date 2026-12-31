@@ -7,12 +7,11 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sfzmaps import config
+from sfzmaps import config, spawn
 
 TEMPLATE = Path(__file__).parent / "templates" / "review.html"
 
@@ -68,7 +67,8 @@ def ensure_blocks() -> Path | None:
         return None
     if out.exists() and out.stat().st_mtime >= src.stat().st_mtime:
         return out
-    if not shutil.which("ogr2ogr"):
+    ogr = shutil.which("ogr2ogr")
+    if not ogr:
         return None
     import geopandas as gpd
 
@@ -83,9 +83,8 @@ def ensure_blocks() -> Path | None:
         gj = work / "blocks.geojson"
         blocks[["block_num", "geometry"]].to_crs("EPSG:4326").to_file(gj, driver="GeoJSON")
         tmp = work / "blocks.tmp.pmtiles"
-        ogr = shutil.which("ogr2ogr") or "ogr2ogr"
-        subprocess.run([ogr, "-f", "PMTiles", str(tmp), str(gj), "-nln", "blocks",
-                        "-dsco", "MINZOOM=12", "-dsco", "MAXZOOM=17"], close_fds=False, check=True)
+        spawn.run_tool([ogr, "-f", "PMTiles", str(tmp), str(gj), "-nln", "blocks",
+                        "-dsco", "MINZOOM=12", "-dsco", "MAXZOOM=17"], check=True)
         os.replace(tmp, out)
     finally:
         shutil.rmtree(work, ignore_errors=True)

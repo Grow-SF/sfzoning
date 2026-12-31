@@ -702,6 +702,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2063,6 +2064,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2124,6 +2126,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2185,6 +2188,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2246,6 +2250,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2306,6 +2311,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2366,6 +2372,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2426,6 +2433,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2486,6 +2494,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2546,6 +2555,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2607,6 +2617,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2668,6 +2679,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2728,6 +2740,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2788,6 +2801,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2848,6 +2862,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2908,6 +2923,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -2968,6 +2984,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -3028,6 +3045,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -3088,6 +3106,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -3149,6 +3168,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -3209,6 +3229,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -3269,6 +3290,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -3329,6 +3351,7 @@ stages:
       - src/sfzmaps/place/join.py
       - src/sfzmaps/place/streets.py
       - src/sfzmaps/place/warp.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/transform.py
       - src/sfzmaps/warp.py
       - src/sfzmaps/zonereader/__init__.py
@@ -7145,6 +7168,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
@@ -7196,6 +7220,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
@@ -7247,6 +7272,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
@@ -7298,6 +7324,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
@@ -7349,6 +7376,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
@@ -7399,6 +7427,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
@@ -7449,6 +7478,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
@@ -7499,6 +7529,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
@@ -7549,6 +7580,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
@@ -7599,6 +7631,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
@@ -7649,6 +7682,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
@@ -7705,6 +7739,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
@@ -7761,6 +7796,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
@@ -7817,6 +7853,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
@@ -7873,6 +7910,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py
@@ -7899,6 +7937,7 @@ stages:
       - src/sfzmaps/manifest.py
       - src/sfzmaps/score.py
       - src/sfzmaps/seam.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - pyproject.toml
@@ -7932,6 +7971,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -7991,6 +8031,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8050,6 +8091,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8109,6 +8151,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8167,6 +8210,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8224,6 +8268,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8297,6 +8342,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8370,6 +8416,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8443,6 +8490,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8517,6 +8565,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8591,6 +8640,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8647,6 +8697,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8703,6 +8754,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8760,6 +8812,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8816,6 +8869,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8872,6 +8926,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8930,6 +8985,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -8986,6 +9042,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -9059,6 +9116,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -9116,6 +9174,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -9172,6 +9231,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -9244,6 +9304,7 @@ stages:
       - src/sfzmaps/seam.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/stitch.py
       - src/sfzmaps/tiles.py
       - src/sfzmaps/zonereader/__init__.py
@@ -9298,6 +9359,7 @@ stages:
       - src/sfzmaps/parks.py
       - src/sfzmaps/sources/__init__.py
       - src/sfzmaps/sources/datasf.py
+      - src/sfzmaps/spawn.py
       - src/sfzmaps/zonereader/__init__.py
       - src/sfzmaps/zonereader/codes.py
       - src/sfzmaps/zonereader/grid.py

@@ -8,12 +8,11 @@ from __future__ import annotations
 import math
 import shutil
 import sqlite3
-import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from sfzmaps import config
+from sfzmaps import config, spawn
 
 WEB_ORIGIN_RES = 2 * math.pi * 6378137 / 256   # metres per pixel at zoom 0 (256 px tiles)
 
@@ -62,8 +61,7 @@ def set_metadata(path: Path, name: str, attribution: str | None, min_zoom: int) 
 
 
 def _run(cmd: list[str]) -> None:
-    exe = shutil.which(cmd[0]) or cmd[0]
-    r = subprocess.run([exe, *cmd[1:]], close_fds=False, capture_output=True, text=True)
+    r = spawn.run_tool(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"{cmd[0]} failed: {r.stderr.strip() or r.stdout.strip()}")
 
