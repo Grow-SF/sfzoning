@@ -61,7 +61,7 @@ from rasterio.control import GroundControlPoint
 from rasterio.enums import ColorInterp
 from scipy.ndimage import map_coordinates
 
-from sfzmaps import config
+from sfzmaps import config, spawn
 from sfzmaps.transform import Correction, SheetTransform
 
 log = logging.getLogger(__name__)
@@ -430,7 +430,7 @@ def warp_sheet(png: Path, t: SheetTransform, outside: np.ndarray, out: Path,
         fd, tmp_name = tempfile.mkstemp(suffix=".tif", prefix=out.stem + ".", dir=out.parent)
         os.close(fd)
         try:
-            subprocess.run(
+            spawn.run_tool(
                 ["gdalwarp", "-overwrite", "-tps", "-r", "cubic" if paper else "bilinear", "-t_srs", config.WORK_CRS,
                  "-tr", repr(res), repr(res), "-srcalpha", "-dstalpha", "-multi",
                  "-wo", "NUM_THREADS=ALL_CPUS", "-co", "COMPRESS=DEFLATE", "-co", "TILED=YES",

@@ -607,28 +607,104 @@ def test_paper_uses_sibling_ink_for_identical_seams(work):
     assert "warp/1960/west/warped.tif" in fp["files"]
 
 
-def test_run_tool_uses_posix_spawn_and_write_cutline_is_valid_geojson(tmp_path, monkeypatch):
-    """`_run_tool` must resolve the executable path and pass `close_fds=False` so Python 3.12 on
-    macOS uses `posix_spawn` rather than `fork()` (avoiding libproj's `pthread_atfork` SIGSEGV)."""
+def test_spawn_run_tool_dispatches_to_real_posix_spawn(tmp_path, monkeypatch):
+    """`spawn.run_tool`, `tiles._run`, and `reviewpage.ensure_blocks` must actually dispatch through
+    Python's `os.posix_spawn` (never `_fork_exec`), raise `FileNotFoundError` on missing binaries
+    without forking, honour `env['PATH']`, and reject fork-forcing kwargs."""
     import os
+    import shutil
     import subprocess
 
+    from sfzmaps import reviewpage, spawn, tiles
+
+    if not getattr(subprocess, "_USE_POSIX_SPAWN", False):
+        pytest.skip("platform does not use os.posix_spawn")
+
+    real_spawn = os.posix_spawn
+    spawn_calls: list[tuple[str, list[str]]] = []
+
+    def spy_spawn(path, argv, *args, **kwargs):
+        spawn_calls.append((path, list(argv)))
+        return real_spawn(path, argv, *args, **kwargs)
+
+    monkeypatch.setattr(os, "posix_spawn", spy_spawn)
+
+    # 1. Direct spawn.run_tool call
+    res = spawn.run_tool(["sh", "-c", "printf ok"], check=True, capture_output=True, text=True)
+    assert res.stdout == "ok"
+    assert len(spawn_calls) == 1 and os.path.dirname(spawn_calls[0][0])
+
+    # 2. tiles._run uses os.posix_spawn
+    tiles._run(["sh", "-c", "true"])
+    assert len(spawn_calls) == 2
+
+    # 3. Missing tool raises FileNotFoundError before touching subprocess / fork_exec
+    with pytest.raises(FileNotFoundError):
+        spawn.run_tool(["sfzmaps-nonexistent-binary-xyz"])
+    assert len(spawn_calls) == 2
+
+    # 4. env['PATH'] is searched when resolving bare tool names
+    custom_bin = tmp_path / "bin"
+    custom_bin.mkdir()
+    fake_tool = custom_bin / "sfz-custom-tool"
+    fake_tool.write_text("#!/bin/sh\necho custom-ok\n")
+    fake_tool.chmod(0o755)
+    r_env = spawn.run_tool(["sfz-custom-tool"], env={"PATH": str(custom_bin)}, capture_output=True, text=True, check=True)
+    assert r_env.stdout.strip() == "custom-ok"
+    assert spawn_calls[-1][0] == str(fake_tool)
+
+    # 5. Fork-forcing kwargs are rejected
+    for bad in ({"close_fds": True}, {"cwd": str(tmp_path)}, {"shell": True}, {"start_new_session": True}):
+        with pytest.raises(ValueError):
+            spawn.run_tool(["sh", "-c", "true"], **bad)
+
+    # 6. reviewpage.ensure_blocks dispatches ogr2ogr through os.posix_spawn
+    import geopandas as gpd
     from shapely.geometry import box
 
-    seen = {}
+    monkeypatch.setattr(config, "REF_DIR", tmp_path / "ref")
+    monkeypatch.setattr(config, "OUT_DIR", tmp_path / "out")
+    config.REF_DIR.mkdir()
+    gpd.GeoDataFrame(
+        {"blklot": ["1000001"], "block_num": ["1000"], "active": [True]},
+        geometry=[box(6_000_000, 2_100_000, 6_000_100, 2_100_100)],
+        crs="EPSG:2227",
+    ).to_parquet(config.REF_DIR / "parcels.parquet")
+    fake_ogr = custom_bin / "ogr2ogr"
+    fake_ogr.write_text("#!/bin/sh\n# argv: -f PMTiles <out> ...\ntouch \"$3\"\n")
+    fake_ogr.chmod(0o755)
+    monkeypatch.setattr(shutil, "which", lambda name, path=None: str(fake_ogr) if name == "ogr2ogr" else None)
+    before = len(spawn_calls)
+    out = reviewpage.ensure_blocks()
+    assert out is not None and out.exists()
+    assert len(spawn_calls) == before + 1 and spawn_calls[-1][0] == str(fake_ogr)
 
-    def fake_run(cmd, **kwargs):
-        seen["cmd"] = cmd
-        seen["kwargs"] = kwargs
-        return subprocess.CompletedProcess(cmd, 0)
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    stitch._run_tool(["sh", "-c", "true"], check=True)
-    assert os.path.dirname(seen["cmd"][0])  # resolved executable triggers posix_spawn
-    assert seen["kwargs"].get("close_fds") is False
+def test_write_cutline_geojson_parses_in_gdal_for_polygon_with_hole_and_multipolygon(tmp_path):
+    """`_write_cutline` must emit valid EPSG:2227 GeoJSON accepted by GDAL for polygons with holes
+    and multipolygons, without importing/invoking geopandas."""
+    import shutil
 
-    cl = tmp_path / "cut.geojson"
-    stitch._write_cutline(cl, box(6_000_000, 2_100_000, 6_000_100, 2_100_100))
-    doc = json.loads(cl.read_text())
-    assert doc["crs"]["properties"]["name"] == "urn:ogc:def:crs:EPSG::2227"
-    assert len(doc["features"]) == 1 and doc["features"][0]["geometry"]["type"] == "Polygon"
+    from shapely.geometry import MultiPolygon, Polygon, box
+
+    from sfzmaps import spawn
+
+    poly_with_hole = Polygon(
+        [(6_000_000, 2_100_000), (6_000_200, 2_100_000), (6_000_200, 2_100_200), (6_000_000, 2_100_200)],
+        holes=[[(6_000_050, 2_100_050), (6_000_150, 2_100_050), (6_000_150, 2_100_150), (6_000_050, 2_100_150)]],
+    )
+    multi = MultiPolygon([poly_with_hole, box(6_000_300, 2_100_000, 6_000_400, 2_100_100)])
+
+    for name, geom, expected_type in (
+        ("hole.geojson", poly_with_hole, "Polygon"),
+        ("multi.geojson", multi, "MultiPolygon"),
+    ):
+        cl = tmp_path / name
+        stitch._write_cutline(cl, geom)
+        doc = json.loads(cl.read_text())
+        assert doc["crs"]["properties"]["name"] == "urn:ogc:def:crs:EPSG::2227"
+        assert len(doc["features"]) == 1 and doc["features"][0]["geometry"]["type"] == expected_type
+        if shutil.which("ogrinfo"):
+            info = spawn.run_tool(["ogrinfo", "-so", "-al", str(cl)], check=True, capture_output=True, text=True).stdout
+            assert "2227" in info
+            assert "Feature Count: 1" in info

@@ -26,11 +26,10 @@ import json
 import math
 import re
 import shutil
-import subprocess
 
 from pathlib import Path
 
-from sfzmaps import config, inputs, manifest
+from sfzmaps import config, inputs, manifest, spawn
 from sfzmaps.score import SheetScore, load_score
 
 
@@ -158,18 +157,11 @@ def polygonal(geom):
     return MultiPolygon(polys) if polys else Polygon()
 
 
-def _run_tool(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
-    """Run an external CLI tool via `posix_spawn` (resolved executable + `close_fds=False`).
-
-    Avoids `fork()` after multi-threaded `rasterio`/`libproj` use, which otherwise triggers a
-    non-async-signal-safe `pthread_atfork` handler in `libproj` (`sqlite3_log` -> `_os_log`) and
-    crashes with SIGSEGV on macOS under Python 3.12."""
-    exe = shutil.which(cmd[0]) or cmd[0]
-    return subprocess.run([exe, *cmd[1:]], close_fds=False, **kwargs)
-
-
 def _write_cutline(path: Path, geom) -> None:
-    """Write a single-feature GeoJSON cutline in `config.WORK_CRS` without invoking `geopandas`/`libproj`."""
+    """Write a single-feature GeoJSON cutline in `config.WORK_CRS` without invoking `geopandas`/`libproj`.
+
+    Assumes `config.WORK_CRS` is a projected CRS (`EPSG:2227`, easting/northing axis order 1,2);
+    a geographic EPSG URN would flip axis order in GDAL 3+."""
     from shapely.geometry import mapping
 
     auth, _, code = config.WORK_CRS.partition(":")
@@ -183,20 +175,22 @@ def _write_cutline(path: Path, geom) -> None:
 
 
 def _cut(series: str, sheet_id: str, geom, out: Path, paper: bool = False,
-         threads: str | int = "ALL_CPUS") -> None:
-    import rasterio
-
+         threads: str | int = "ALL_CPUS", bounds=None, res=None) -> None:
     src = _sheet_folder(series, sheet_id) / raster_name(paper)
     cl = out.with_suffix(".cutline.geojson")
     _write_cutline(cl, geom)
-    with rasterio.open(src) as ds:
-        b, res = ds.bounds, ds.res
+    if bounds is None or res is None:
+        import rasterio
+
+        with rasterio.open(src) as ds:
+            bounds, res = ds.bounds, ds.res
     # Ephemeral scratch raster fed to gdalbuildvrt -> tiles; ZLEVEL=1 cuts compression CPU ~4x
-    _run_tool(["gdalwarp", "-overwrite", "-q", "-r", "near", "-te", str(b.left), str(b.bottom), str(b.right), str(b.top),
-               "-tr", repr(res[0]), repr(res[1]), "-cutline", str(cl), "-multi", "-wo", f"NUM_THREADS={threads}",
-               "-co", "COMPRESS=DEFLATE", "-co", "ZLEVEL=1", "-co", f"NUM_THREADS={threads}",
-               "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER",
-               str(src), str(out)], check=True, capture_output=True)
+    spawn.run_tool(["gdalwarp", "-overwrite", "-q", "-r", "near",
+                    "-te", str(bounds.left), str(bounds.bottom), str(bounds.right), str(bounds.top),
+                    "-tr", repr(res[0]), repr(res[1]), "-cutline", str(cl), "-multi", "-wo", f"NUM_THREADS={threads}",
+                    "-co", "COMPRESS=DEFLATE", "-co", "ZLEVEL=1", "-co", f"NUM_THREADS={threads}",
+                    "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER",
+                    str(src), str(out)], check=True, capture_output=True)
     cl.unlink(missing_ok=True)
 
 
@@ -251,14 +245,24 @@ def cut_sources(series: str, order: list[str], paper: bool = False, map_type: st
         cut_jobs.append((sid, geom, dst))
         out.append(dst)
     if cut_jobs:
+        import rasterio
+
         cutdir.mkdir(parents=True, exist_ok=True)
+        # Read bounds/res sequentially before ThreadPoolExecutor so no non-O_CLOEXEC rasterio FD
+        # is open in any thread while sibling threads call posix_spawn(..., close_fds=False).
+        meta = {}
+        for sid, _, _ in cut_jobs:
+            with rasterio.open(_sheet_folder(series, sid) / raster_name(paper)) as ds:
+                meta[sid] = (ds.bounds, ds.res)
         if len(cut_jobs) == 1:
             sid, geom, dst = cut_jobs[0]
-            _cut(series, sid, geom, dst, paper)
+            b, r = meta[sid]
+            _cut(series, sid, geom, dst, paper, bounds=b, res=r)
         else:
             workers = min(len(cut_jobs), max(2, (os.cpu_count() or 4) // 2))
             with ThreadPoolExecutor(max_workers=workers) as ex:
-                list(ex.map(lambda j: _cut(series, j[0], j[1], j[2], paper, threads=2), cut_jobs))
+                list(ex.map(lambda j: _cut(series, j[0], j[1], j[2], paper, threads=2,
+                                           bounds=meta[j[0]][0], res=meta[j[0]][1]), cut_jobs))
     return out
 
 
@@ -294,11 +298,11 @@ def paper_backing(series: str, order: list[str], map_type: str | None = None) ->
     cl = out.with_suffix(".geojson")
     _write_cutline(cl, geom)
     b = geom.bounds
-    _run_tool(["gdal_rasterize", "-q", *sum((["-burn", str(v)] for v in [*rgb, 255]), []), "-ot", "Byte",
-               "-init", "0", "-a_srs", config.WORK_CRS, "-tr", repr(r), repr(r), "-te", *map(str, b),
-               "-co", "COMPRESS=DEFLATE", "-co", "ZLEVEL=1", "-co", "NUM_THREADS=ALL_CPUS",
-               "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", str(cl), str(out)],
-              check=True, capture_output=True)
+    spawn.run_tool(["gdal_rasterize", "-q", *sum((["-burn", str(v)] for v in [*rgb, 255]), []), "-ot", "Byte",
+                    "-init", "0", "-a_srs", config.WORK_CRS, "-tr", repr(r), repr(r), "-te", *map(str, b),
+                    "-co", "COMPRESS=DEFLATE", "-co", "ZLEVEL=1", "-co", "NUM_THREADS=ALL_CPUS",
+                    "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", str(cl), str(out)],
+                   check=True, capture_output=True)
     cl.unlink(missing_ok=True)
     with rasterio.open(out, "r+") as ds:
         ds.colorinterp = [ColorInterp.red, ColorInterp.green, ColorInterp.blue, ColorInterp.alpha]
@@ -411,8 +415,8 @@ def build_vrt(series: str, scores: dict[str, SheetScore] | None = None, paper: b
     # The RGBA alpha band is honored as the mask; the last listed source wins in overlaps.
     # -srcnodata/-vrtnodata None: the alpha bands are the masks.  Without them a source with a
     # nodata value makes every (0, 0, 0) pixel, i.e. pure black ink, transparent.
-    _run_tool(["gdalbuildvrt", "-overwrite", "-resolution", "highest", "-srcnodata", "None", "-vrtnodata", "None",
-               "-input_file_list", str(lst), str(out)], check=True, capture_output=True)
+    spawn.run_tool(["gdalbuildvrt", "-overwrite", "-resolution", "highest", "-srcnodata", "None", "-vrtnodata", "None",
+                    "-input_file_list", str(lst), str(out)], check=True, capture_output=True)
     return out
 
 

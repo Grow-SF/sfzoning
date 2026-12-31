@@ -33,7 +33,7 @@ from pathlib import Path
 import geopandas as gpd
 import pandas as pd
 
-from sfzmaps import config, fresh, inputs
+from sfzmaps import config, fresh, inputs, spawn
 from sfzmaps.districts.categories import CATEGORIES, category_for
 from sfzmaps.districts.read import COLUMNS, MEDIUM, load_parcels, series_year  # noqa: F401
 from sfzmaps.districts.series import SERIES
@@ -81,11 +81,10 @@ def height_series_of(series: str) -> str | None:
 def git_rev() -> str:
     """Short HEAD sha, + "-dirty" when the work tree has changes; "unknown" outside git."""
     try:
-        sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=config.PIPELINE_DIR,
+        sha = spawn.run_tool(["git", "-C", str(config.PIPELINE_DIR), "rev-parse", "--short", "HEAD"],
                              capture_output=True, text=True, check=True).stdout.strip()
-        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
-                               cwd=config.PIPELINE_DIR, capture_output=True, text=True,
-                               check=True).stdout.strip()
+        dirty = spawn.run_tool(["git", "-C", str(config.PIPELINE_DIR), "status", "--porcelain", "--untracked-files=no"],
+                               capture_output=True, text=True, check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
     return sha + ("-dirty" if dirty else "")
@@ -496,9 +495,10 @@ def dissolve(g: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
 
 
 def _has_pmtiles() -> bool:
-    if not shutil.which("ogr2ogr"):
+    ogr = shutil.which("ogr2ogr")
+    if not ogr:
         return False
-    r = subprocess.run(["ogr2ogr", "--formats"], capture_output=True, text=True)
+    r = spawn.run_tool([ogr, "--formats"], capture_output=True, text=True)
     return "PMTiles" in r.stdout
 
 
@@ -514,7 +514,7 @@ def write_pmtiles(parcels: gpd.GeoDataFrame, districts: gpd.GeoDataFrame, out: P
     try:
         parcels[TILE_PARCEL_PROPS + ["geometry"]].to_crs("EPSG:3857").to_file(gpkg, layer="parcels", driver="GPKG")
         districts.to_crs("EPSG:3857").to_file(gpkg, layer="districts", driver="GPKG")
-        subprocess.run(["ogr2ogr", "-f", "PMTiles", str(tmp), str(gpkg), "-t_srs", "EPSG:3857",
+        spawn.run_tool(["ogr2ogr", "-f", "PMTiles", str(tmp), str(gpkg), "-t_srs", "EPSG:3857",
                         "-dsco", f"MINZOOM={MIN_ZOOM}", "-dsco", f"MAXZOOM={MAX_ZOOM}",
                         "-dsco", f"NAME={name}", "-dsco", "MAX_SIZE=2000000"],
                        check=True, capture_output=True)

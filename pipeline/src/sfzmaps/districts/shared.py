@@ -18,7 +18,6 @@ import gzip
 import hashlib
 import json
 import logging
-import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -30,7 +29,7 @@ import shapely
 from mapbox_vector_tile.Mapbox import vector_tile_pb2
 from pmtiles.reader import MmapSource, all_tiles
 
-from sfzmaps import config
+from sfzmaps import config, spawn
 from sfzmaps.districts.assemble import MAX_ZOOM, MIN_ZOOM, _has_pmtiles
 
 log = logging.getLogger(__name__)
@@ -493,7 +492,7 @@ def build(series: list[str]) -> Path:
             shapes = gpd.GeoDataFrame({"i": np.arange(len(parcels))}, geometry=parcels.geometry.values, crs=parcels.crs)
             shapes.to_crs("EPSG:3857").to_file(gpkg, layer="parcels", driver="GPKG")
             lines.to_crs("EPSG:3857").to_file(gpkg, layer="districts", driver="GPKG")
-            subprocess.run(["ogr2ogr", "-f", "PMTiles", str(tmp), str(gpkg), "-t_srs", "EPSG:3857",
+            spawn.run_tool(["ogr2ogr", "-f", "PMTiles", str(tmp), str(gpkg), "-t_srs", "EPSG:3857",
                             "-dsco", f"MINZOOM={MIN_ZOOM}", "-dsco", f"MAXZOOM={MAX_ZOOM}",
                             "-dsco", "NAME=SF zoning districts, all eras",
                             "-dsco", f"MAX_SIZE={MAX_TILE_BYTES}",
