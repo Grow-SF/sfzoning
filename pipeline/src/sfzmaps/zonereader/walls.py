@@ -10,6 +10,7 @@ Clean 3-step readout directly from `WallMapNet`'s 2D wall probability grids (`wa
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import tempfile
@@ -100,11 +101,58 @@ def _extract_readout_crossings(lots_: lots_mod.Lots) -> dict[str, np.ndarray]:
     return c
 
 
+def _pool_enclosure_col(reg: np.ndarray, n_reg: int, lots_: lots_mod.Lots) -> np.ndarray:
+    """Pool one citywide connected-component map `reg` onto `lots_` pairs (`float32` indicator)."""
+    inside = lots_.lot >= 0
+    lot_at = lots_.lot[inside]
+    ra = reg[inside]
+    ok = ra > 0
+    lot_reg = np.zeros(lots_.n, dtype=np.int32)
+    if ok.any():
+        keys = lot_at[ok].astype(np.int64) * n_reg + ra[ok].astype(np.int64)
+        u_k, c_k = np.unique(keys, return_counts=True)
+        lu = u_k // n_reg
+        ru = (u_k % n_reg).astype(np.int32)
+        o_k = np.lexsort((-c_k, lu))
+        ls, rs = lu[o_k], ru[o_k]
+        first = np.empty(len(ls), dtype=bool)
+        first[0] = True
+        first[1:] = ls[1:] != ls[:-1]
+        lot_reg[ls[first]] = rs[first]
+    return ((lot_reg[lots_.a] > 0) & (lot_reg[lots_.b] > 0) & (lot_reg[lots_.a] != lot_reg[lots_.b])).astype(np.float32)
+
+
+def _enclosure_cols_multi(
+    wall_grid: np.ndarray,
+    mapped: np.ndarray,
+    lot_targets: list[lots_mod.Lots],
+) -> list[list[np.ndarray]]:
+    """Stream the 6 multiscale 2D connected-component enclosure specs one `int32` raster at a time,
+    pooling each immediately onto every `Lots` in `lot_targets` so peak memory stays 1 raster per thread
+    while computing `cv2.connectedComponents` once per quarter even when scoring both base and sub-lots."""
+    limit = _city_limit(mapped)
+    out: list[list[np.ndarray]] = [[] for _ in lot_targets]
+    for thr, close_r in ENCLOSURE_SPECS:
+        w0 = (limit | (wall_grid >= thr)).astype(np.uint8)
+        if close_r > 0:
+            k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * close_r + 1, 2 * close_r + 1))
+            w_m = cv2.morphologyEx(w0, cv2.MORPH_CLOSE, k)
+        else:
+            w_m = w0
+        n_reg, reg = cv2.connectedComponents(((w_m == 0) & mapped).astype(np.uint8), connectivity=4)
+        for idx, lt in enumerate(lot_targets):
+            out[idx].append(_pool_enclosure_col(reg, n_reg, lt))
+        del reg, w_m, w0
+    return out
+
+
 def score_pairs_from_wall_grid(
     wall_grid: np.ndarray,
     mapped: np.ndarray,
     crossings: dict[str, np.ndarray],
     lots_: lots_mod.Lots,
+    *,
+    enclosure_cols: list[np.ndarray] | None = None,
 ) -> np.ndarray:
     """Read tight crossing stats (mean/median max, top3, frac>0.5) + 2D enclosure directly from `wall_grid`."""
     H, W = wall_grid.shape
@@ -160,33 +208,7 @@ def score_pairs_from_wall_grid(
     q50[u_p] = v_s[st + (c_u - 1) // 2]
 
     # 2D connected-component enclosure directly on `wall_grid` (closed cleanly at `city_limit`)
-    limit = _city_limit(mapped)
-    inside = lots_.lot >= 0
-    lot_at = lots_.lot[inside]
-    enc_cols: list[np.ndarray] = []
-    for thr, close_r in ENCLOSURE_SPECS:
-        w0 = (limit | (wall_grid >= thr)).astype(np.uint8)
-        if close_r > 0:
-            k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * close_r + 1, 2 * close_r + 1))
-            w_m = cv2.morphologyEx(w0, cv2.MORPH_CLOSE, k)
-        else:
-            w_m = w0
-        n_reg, reg = cv2.connectedComponents(((w_m == 0) & mapped).astype(np.uint8), connectivity=4)
-        ra = reg[inside]
-        ok = ra > 0
-        lot_reg = np.zeros(lots_.n, dtype=np.int32)
-        if ok.any():
-            keys = lot_at[ok].astype(np.int64) * n_reg + ra[ok].astype(np.int64)
-            u_k, c_k = np.unique(keys, return_counts=True)
-            lu = u_k // n_reg
-            ru = (u_k % n_reg).astype(np.int32)
-            o_k = np.lexsort((-c_k, lu))
-            ls, rs = lu[o_k], ru[o_k]
-            first = np.empty(len(ls), dtype=bool)
-            first[0] = True
-            first[1:] = ls[1:] != ls[:-1]
-            lot_reg[ls[first]] = rs[first]
-        enc_cols.append(((lot_reg[lots_.a] > 0) & (lot_reg[lots_.b] > 0) & (lot_reg[lots_.a] != lot_reg[lots_.b])).astype(np.float32))
+    enc_cols = enclosure_cols if enclosure_cols is not None else _enclosure_cols_multi(wall_grid, mapped, [lots_])[0]
 
     base = np.stack([
         np.ones(n_pairs, dtype=np.float32),
@@ -320,49 +342,74 @@ def build_walls(
     quarters: dict[str, dict] = {}
     n_features = 0
 
-    for qi, q in enumerate(paths.QUARTERS):
+    expected_feat = 2 * (7 + len(ENCLOSURE_SPECS))
+    if not fit_mode:
+        assert saved_w is not None
+        if saved_w.shape[1] != expected_feat:
+            raise ValueError(
+                f"walls weights shape mismatch: {saved_w.shape[1]} vs {expected_feat} features; "
+                f"rerun `sfzmaps zonereader --series {paths.SERIES_2000} walls`"
+            )
+
+    def _score_one_quarter(qi_q: tuple[int, str]):
+        qi, q = qi_q
         wg = grids[q]
         if fit_mode:
             assert base_crossings is not None and y_base is not None and base_both_mapped is not None
-            X_base = score_pairs_from_wall_grid(wg, mapped, base_crossings, lots_)
-            n_features = int(X_base.shape[1])
+            if was_split and len(base_crossings["pair"]) and len(sub_crossings["pair"]):
+                enc_base, enc_sub = _enclosure_cols_multi(wg, mapped, [lots_, sub])
+            else:
+                enc_base = enc_sub = None
+            X_base = score_pairs_from_wall_grid(wg, mapped, base_crossings, lots_, enclosure_cols=enc_base)
+            n_feat = int(X_base.shape[1])
             train = training_pairs(lots_, qi) & base_both_mapped
             held = held_out_pairs(lots_, qi) & base_both_mapped
             w = fit_quarter(X_base, y_base, train)
             lo_b = X_base @ w
             if not base_both_mapped.all():
                 lo_b = np.where(base_both_mapped, lo_b, np.nan)
-            assert base_odds is not None
-            base_odds[q] = lo_b.astype(np.float32)
-            weights.append(w)
-            quarters[q] = {
+            q_info = {
                 "held_out_log_loss": round(log_loss(lo_b[held], y_base[held]), 6) if held.any() else None,
                 "held_out_pairs": int(held.sum()),
                 "training_log_loss": round(log_loss(lo_b[train], y_base[train]), 6) if train.any() else None,
                 "training_pairs": int(train.sum()),
             }
-            ll = quarters[q]["held_out_log_loss"]
+            ll = q_info["held_out_log_loss"]
             log.info("%s: held-out log loss %s on %d pairs", q, f"{ll:.4f}" if ll is not None else "n/a", held.sum())
-            X_sub = score_pairs_from_wall_grid(wg, mapped, sub_crossings, sub) if was_split else X_base
+            X_sub = (
+                score_pairs_from_wall_grid(wg, mapped, sub_crossings, sub, enclosure_cols=enc_sub)
+                if was_split else X_base
+            )
             lo_s = X_sub @ w
         else:
             assert saved_w is not None
             X_sub = score_pairs_from_wall_grid(wg, mapped, sub_crossings, sub)
-            n_features = int(X_sub.shape[1])
-            if saved_w.shape[1] != n_features:
-                raise ValueError(
-                    f"walls weights shape mismatch: {saved_w.shape[1]} vs {n_features} features; "
-                    f"rerun `sfzmaps zonereader --series {paths.SERIES_2000} walls`"
-                )
+            n_feat = int(X_sub.shape[1])
             lo_s = X_sub @ saved_w[qi]
+            w = None
+            lo_b = None
+            q_info = None
 
         # Mark pairs touching unmapped/missing sheet gaps as `NaN` (unread) so `temporal.blend_walls`
         # ignores them in neighboring eras and `city.wall_odds` treats them as hard `UNREAD_ODDS` walls.
         if not sub_both_mapped.all():
             lo_s = np.where(sub_both_mapped, lo_s, np.nan)
         if not fit_mode:
-            quarters[q] = {"positive_pairs": int(np.sum(np.isfinite(lo_s) & (lo_s > 0)))}
-        odds[q] = lo_s.astype(np.float32)
+            q_info = {"positive_pairs": int(np.sum(np.isfinite(lo_s) & (lo_s > 0)))}
+        return q, n_feat, w, (None if lo_b is None else lo_b.astype(np.float32)), lo_s.astype(np.float32), q_info
+
+    with ThreadPoolExecutor(max_workers=len(paths.QUARTERS)) as pool:
+        results = list(pool.map(_score_one_quarter, list(enumerate(paths.QUARTERS))))
+
+    for q, n_feat, w, lo_b, lo_s, q_info in results:
+        n_features = n_feat
+        if fit_mode:
+            assert base_odds is not None and w is not None and lo_b is not None
+            base_odds[q] = lo_b
+            weights.append(w)
+        assert q_info is not None
+        quarters[q] = q_info
+        odds[q] = lo_s
 
     evaluation = {
         "series": paths.SERIES,

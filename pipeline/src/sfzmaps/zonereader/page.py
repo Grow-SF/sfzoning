@@ -111,7 +111,9 @@ def sheet_px(transform, crop: np.ndarray, shape: tuple[int, int], box: tuple[int
     node_cols = np.arange(nc0, c1 - 1 + STEP, STEP)
     nc, nr = np.meshgrid(node_cols, node_rows)
     centres = grid.to_map(np.c_[nc.ravel() + 0.5, nr.ravel() + 0.5])
-    at_nodes = np.asarray(transform.to_pixel(centres), float).reshape(nr.shape + (2,))
+    grid_fn = getattr(transform, "grid_to_pixel", None)
+    raw_nodes = grid_fn(centres, crop.shape) if grid_fn is not None else transform.to_pixel(centres)
+    at_nodes = np.asarray(raw_nodes, float).reshape(nr.shape + (2,))
     for a0 in range(r0, r1, BAND_ROWS):
         a1 = min(r1, a0 + BAND_ROWS)
         rr, cc = np.mgrid[a0:a1, c0:c1]

@@ -126,28 +126,32 @@ def pack_sheet_4ch(
 
 
 @torch.no_grad()
-def read_page(
-    net: WallMapNet,
+def read_page_multi(
+    nets: list[WallMapNet],
     ink_u8: np.ndarray,
     layers_u8: np.ndarray,
     keep: np.ndarray,
     ft_per_px: float,
     device: torch.device | str,
     tile: int = TILE,
-) -> np.ndarray:
-    """Tiled inference at fixed `3.0 ft/px`, returning float32 `(H, W)` wall probability at native sheet shape."""
+) -> list[np.ndarray]:
+    """Tiled inference at fixed `3.0 ft/px` across multiple `WallMapNet` checkpoints in a single sweep
+    (packing `arr4` and transferring each input tile to `device` once), returning float32 `(H, W)` maps
+    at native sheet shape."""
     if tile % MULTIPLE or tile <= 0:
         raise ValueError(f"tile must be a positive multiple of {MULTIPLE}, not {tile}")
     h0, w0 = ink_u8.shape
     keep = np.asarray(keep, bool)
     if layers_u8.shape[:2] != (h0, w0) or keep.shape != (h0, w0):
         raise ValueError(f"channel shapes must match: ink={ink_u8.shape}, layers={layers_u8.shape}, keep={keep.shape}")
+    if not nets:
+        return []
     arr4, _ = pack_sheet_4ch(ink_u8, layers_u8, ft_per_px)
     _, h, w = arr4.shape
 
     dev = torch.device(device)
-    net = net.to(dev).eval()
-    out3 = np.zeros((h, w), dtype=np.float32)
+    dev_nets = [n.to(dev).eval() for n in nets]
+    outs3 = [np.zeros((h, w), dtype=np.float32) for _ in dev_nets]
 
     for y in range(0, h, tile):
         for x in range(0, w, tile):
@@ -158,14 +162,33 @@ def read_page(
             patch = arr4[:, y0:y1, x0:x1].astype(np.float32) * (1.0 / 255.0)
             if pad_h or pad_w:
                 patch = np.pad(patch, ((0, 0), (0, pad_h), (0, pad_w)), constant_values=0.0)
-            prob = torch.sigmoid(net(torch.from_numpy(np.ascontiguousarray(patch[None])).to(dev)))[0, 0]
-            p_np = prob.cpu().numpy()
+            xt = torch.from_numpy(np.ascontiguousarray(patch[None])).to(dev)
             th, tw = min(tile, h - y), min(tile, w - x)
-            out3[y:y + th, x:x + tw] = p_np[y - y0:y - y0 + th, x - x0:x - x0 + tw]
+            ry0, rx0 = y - y0, x - x0
+            for out3, net in zip(outs3, dev_nets):
+                p_np = torch.sigmoid(net(xt))[0, 0].cpu().numpy()
+                out3[y:y + th, x:x + tw] = p_np[ry0:ry0 + th, rx0:rx0 + tw]
 
-    out = cv2.resize(out3, (w0, h0), interpolation=cv2.INTER_LINEAR) if (h, w) != (h0, w0) else out3
-    out[~keep] = 0.0
-    return out
+    outs: list[np.ndarray] = []
+    for out3 in outs3:
+        out = cv2.resize(out3, (w0, h0), interpolation=cv2.INTER_LINEAR) if (h, w) != (h0, w0) else out3
+        out[~keep] = 0.0
+        outs.append(out)
+    return outs
+
+
+@torch.no_grad()
+def read_page(
+    net: WallMapNet,
+    ink_u8: np.ndarray,
+    layers_u8: np.ndarray,
+    keep: np.ndarray,
+    ft_per_px: float,
+    device: torch.device | str,
+    tile: int = TILE,
+) -> np.ndarray:
+    """Tiled inference at fixed `3.0 ft/px`, returning float32 `(H, W)` wall probability at native sheet shape."""
+    return read_page_multi([net], ink_u8, layers_u8, keep, ft_per_px, device, tile=tile)[0]
 
 
 def save_checkpoint(path: Path, net: WallMapNet, *, quarter: str, step: int, metrics: dict) -> Path:
