@@ -62,7 +62,8 @@ def set_metadata(path: Path, name: str, attribution: str | None, min_zoom: int) 
 
 
 def _run(cmd: list[str]) -> None:
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    exe = shutil.which(cmd[0]) or cmd[0]
+    r = subprocess.run([exe, *cmd[1:]], close_fds=False, capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"{cmd[0]} failed: {r.stderr.strip() or r.stdout.strip()}")
 

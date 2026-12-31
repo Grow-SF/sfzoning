@@ -158,22 +158,45 @@ def polygonal(geom):
     return MultiPolygon(polys) if polys else Polygon()
 
 
+def _run_tool(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
+    """Run an external CLI tool via `posix_spawn` (resolved executable + `close_fds=False`).
+
+    Avoids `fork()` after multi-threaded `rasterio`/`libproj` use, which otherwise triggers a
+    non-async-signal-safe `pthread_atfork` handler in `libproj` (`sqlite3_log` -> `_os_log`) and
+    crashes with SIGSEGV on macOS under Python 3.12."""
+    exe = shutil.which(cmd[0]) or cmd[0]
+    return subprocess.run([exe, *cmd[1:]], close_fds=False, **kwargs)
+
+
+def _write_cutline(path: Path, geom) -> None:
+    """Write a single-feature GeoJSON cutline in `config.WORK_CRS` without invoking `geopandas`/`libproj`."""
+    from shapely.geometry import mapping
+
+    auth, _, code = config.WORK_CRS.partition(":")
+    crs_name = f"urn:ogc:def:crs:{auth}::{code}" if code else config.WORK_CRS
+    doc = {
+        "type": "FeatureCollection",
+        "crs": {"type": "name", "properties": {"name": crs_name}},
+        "features": [{"type": "Feature", "properties": {}, "geometry": mapping(geom)}],
+    }
+    path.write_text(json.dumps(doc))
+
+
 def _cut(series: str, sheet_id: str, geom, out: Path, paper: bool = False,
          threads: str | int = "ALL_CPUS") -> None:
-    import geopandas as gpd
     import rasterio
 
     src = _sheet_folder(series, sheet_id) / raster_name(paper)
     cl = out.with_suffix(".cutline.geojson")
-    gpd.GeoDataFrame(geometry=[geom], crs=config.WORK_CRS).to_file(cl, driver="GeoJSON")
+    _write_cutline(cl, geom)
     with rasterio.open(src) as ds:
         b, res = ds.bounds, ds.res
     # Ephemeral scratch raster fed to gdalbuildvrt -> tiles; ZLEVEL=1 cuts compression CPU ~4x
-    subprocess.run(["gdalwarp", "-overwrite", "-q", "-r", "near", "-te", str(b.left), str(b.bottom), str(b.right), str(b.top),
-                    "-tr", repr(res[0]), repr(res[1]), "-cutline", str(cl), "-multi", "-wo", f"NUM_THREADS={threads}",
-                    "-co", "COMPRESS=DEFLATE", "-co", "ZLEVEL=1", "-co", f"NUM_THREADS={threads}",
-                    "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER",
-                    str(src), str(out)], check=True, capture_output=True)
+    _run_tool(["gdalwarp", "-overwrite", "-q", "-r", "near", "-te", str(b.left), str(b.bottom), str(b.right), str(b.top),
+               "-tr", repr(res[0]), repr(res[1]), "-cutline", str(cl), "-multi", "-wo", f"NUM_THREADS={threads}",
+               "-co", "COMPRESS=DEFLATE", "-co", "ZLEVEL=1", "-co", f"NUM_THREADS={threads}",
+               "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER",
+               str(src), str(out)], check=True, capture_output=True)
     cl.unlink(missing_ok=True)
 
 
@@ -245,7 +268,6 @@ def paper_backing(series: str, order: list[str], map_type: str | None = None) ->
     sheets, and nothing beyond the sheets' outline.  None if there is nothing to fill."""
     import statistics
 
-    import geopandas as gpd
     import rasterio
     from rasterio.enums import ColorInterp
     from shapely.ops import unary_union
@@ -270,13 +292,13 @@ def paper_backing(series: str, order: list[str], map_type: str | None = None) ->
     out = _cut_dir(series, True, map_type) / "_backing.tif"
     out.parent.mkdir(parents=True, exist_ok=True)
     cl = out.with_suffix(".geojson")
-    gpd.GeoDataFrame(geometry=[geom], crs=config.WORK_CRS).to_file(cl, driver="GeoJSON")
+    _write_cutline(cl, geom)
     b = geom.bounds
-    subprocess.run(["gdal_rasterize", "-q", *sum((["-burn", str(v)] for v in [*rgb, 255]), []), "-ot", "Byte",
-                    "-init", "0", "-a_srs", config.WORK_CRS, "-tr", repr(r), repr(r), "-te", *map(str, b),
-                    "-co", "COMPRESS=DEFLATE", "-co", "ZLEVEL=1", "-co", "NUM_THREADS=ALL_CPUS",
-                    "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", str(cl), str(out)],
-                   check=True, capture_output=True)
+    _run_tool(["gdal_rasterize", "-q", *sum((["-burn", str(v)] for v in [*rgb, 255]), []), "-ot", "Byte",
+               "-init", "0", "-a_srs", config.WORK_CRS, "-tr", repr(r), repr(r), "-te", *map(str, b),
+               "-co", "COMPRESS=DEFLATE", "-co", "ZLEVEL=1", "-co", "NUM_THREADS=ALL_CPUS",
+               "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", str(cl), str(out)],
+              check=True, capture_output=True)
     cl.unlink(missing_ok=True)
     with rasterio.open(out, "r+") as ds:
         ds.colorinterp = [ColorInterp.red, ColorInterp.green, ColorInterp.blue, ColorInterp.alpha]
@@ -389,8 +411,8 @@ def build_vrt(series: str, scores: dict[str, SheetScore] | None = None, paper: b
     # The RGBA alpha band is honored as the mask; the last listed source wins in overlaps.
     # -srcnodata/-vrtnodata None: the alpha bands are the masks.  Without them a source with a
     # nodata value makes every (0, 0, 0) pixel, i.e. pure black ink, transparent.
-    subprocess.run(["gdalbuildvrt", "-overwrite", "-resolution", "highest", "-srcnodata", "None", "-vrtnodata", "None",
-                    "-input_file_list", str(lst), str(out)], check=True, capture_output=True)
+    _run_tool(["gdalbuildvrt", "-overwrite", "-resolution", "highest", "-srcnodata", "None", "-vrtnodata", "None",
+               "-input_file_list", str(lst), str(out)], check=True, capture_output=True)
     return out
 
 

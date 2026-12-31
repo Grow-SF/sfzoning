@@ -83,8 +83,9 @@ def ensure_blocks() -> Path | None:
         gj = work / "blocks.geojson"
         blocks[["block_num", "geometry"]].to_crs("EPSG:4326").to_file(gj, driver="GeoJSON")
         tmp = work / "blocks.tmp.pmtiles"
-        subprocess.run(["ogr2ogr", "-f", "PMTiles", str(tmp), str(gj), "-nln", "blocks",
-                        "-dsco", "MINZOOM=12", "-dsco", "MAXZOOM=17"], check=True)
+        ogr = shutil.which("ogr2ogr") or "ogr2ogr"
+        subprocess.run([ogr, "-f", "PMTiles", str(tmp), str(gj), "-nln", "blocks",
+                        "-dsco", "MINZOOM=12", "-dsco", "MAXZOOM=17"], close_fds=False, check=True)
         os.replace(tmp, out)
     finally:
         shutil.rmtree(work, ignore_errors=True)
