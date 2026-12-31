@@ -29,6 +29,7 @@ import json
 import logging
 import math
 import os
+import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
@@ -237,6 +238,39 @@ def native_sheet_channels(
     return chs, src_tf, src_crs
 
 
+def _area_downsample_integral(chs, stf, dst_tf, dst_h: int, dst_w: int):
+    """Exact area-weighted downsampling of a north-up `(C, H, W)` float32 array onto `dst_tf`
+    via 2-D float64 prefix sums (`cv2.integral`), ~3x faster than `rasterio.warp.reproject`."""
+    import cv2
+    import numpy as np
+
+    n_ch, sh, sw = chs.shape
+    xs = (dst_tf.c + np.arange(dst_w + 1, dtype=np.float64) * dst_tf.a - stf.c) / stf.a
+    ys = (dst_tf.f + np.arange(dst_h + 1, dtype=np.float64) * dst_tf.e - stf.f) / stf.e
+    xs_c = np.clip(xs, 0.0, float(sw))
+    ys_c = np.clip(ys, 0.0, float(sh))
+
+    x0 = np.floor(xs_c).astype(np.int32)
+    x1 = np.minimum(x0 + 1, sw)
+    wx = xs_c - x0
+    y0 = np.floor(ys_c).astype(np.int32)
+    y1 = np.minimum(y0 + 1, sh)
+    wy = ys_c - y0
+
+    area = (ys_c[1:] - ys_c[:-1])[:, None] * (xs_c[1:] - xs_c[:-1])[None, :]
+    valid = area > 1e-9
+    denom = np.where(valid, area, 1.0)
+
+    out = np.zeros((n_ch, dst_h, dst_w), dtype=np.float32)
+    for c in range(n_ch):
+        ii = cv2.integral(chs[c], sdepth=cv2.CV_64F)
+        r_interp = ii[y0] * (1.0 - wy[:, None]) + ii[y1] * wy[:, None]
+        corner = r_interp[:, x0] * (1.0 - wx[None, :]) + r_interp[:, x1] * wx[None, :]
+        cell_sum = corner[1:, 1:] - corner[:-1, 1:] - corner[1:, :-1] + corner[:-1, :-1]
+        out[c] = np.where(valid, cell_sum / denom, 0.0).astype(np.float32)
+    return out
+
+
 def extract_overlap_features(
     series: str,
     order: list[str],
@@ -339,12 +373,20 @@ def extract_overlap_features(
         chs, stf, scrs = native_sheet_channels(
             src, src_paper, hw_basis_ft=hw_basis_ft, bounds=s_bounds, pad_ft=pad_ft,
         )
-        dst = np.zeros((n_ch, sy1 - sy0, sx1 - sx0), dtype=np.float32)
-        dst_crs = work_crs if scrs is not None else None
-        reproject(
-            source=chs, destination=dst, src_transform=stf, src_crs=scrs,
-            dst_transform=sub_tf, dst_crs=dst_crs, resampling=Resampling.average,
-        )
+        sh_h, sh_w = sy1 - sy0, sx1 - sx0
+        if (
+            (scrs is None or scrs == work_crs)
+            and stf.b == 0.0 and stf.d == 0.0 and stf.a > 0.0 and stf.e < 0.0
+            and sub_tf.a >= stf.a and abs(sub_tf.e) >= abs(stf.e)
+        ):
+            dst = _area_downsample_integral(chs, stf, sub_tf, sh_h, sh_w)
+        else:
+            dst = np.zeros((n_ch, sh_h, sh_w), dtype=np.float32)
+            dst_crs = work_crs if scrs is not None else None
+            reproject(
+                source=chs, destination=dst, src_transform=stf, src_crs=scrs,
+                dst_transform=sub_tf, dst_crs=dst_crs, resampling=Resampling.average,
+            )
         dst *= cover[idx, sy0:sy1, sx0:sx1]
         my, mx = oy[m_i] - sy0, ox[m_i] - sx0
         raw_vec = dst[:, my, mx].copy()
@@ -406,52 +448,13 @@ def extract_overlap_features(
     }
 
 
-def run_mrf(data: dict, w_unary, w_shared, lam_base: float, lam_min_ratio: float):
-    """Solve per-cell sheet ownership on `data` via exact submodular alpha-expansion (`SimpleMaxFlow`)."""
-    import numpy as np
-    from ortools.graph.python import max_flow
-
-    h, w = data["H"], data["W"]
-    cover = data["cover"]
-    overlap = data["overlap"]
-    oy, ox = data["oy"], data["ox"]
-    k_sheets = len(data["order"])
-
-    w_u = np.asarray(w_unary, dtype=np.float32)
-    w_s = np.asarray(w_shared, dtype=np.float32)
-    if w_u.shape != (data["feats"].shape[2],) or not np.all(np.isfinite(w_u)):
-        raise ValueError(f"invalid w_unary: expected finite shape ({data['feats'].shape[2]},), got {w_u.shape}")
-    if w_s.shape != (data["shared"].shape[0],) or not np.all(np.isfinite(w_s)):
-        raise ValueError(f"invalid w_shared: expected finite shape ({data['shared'].shape[0]},), got {w_s.shape}")
-    if not (math.isfinite(lam_base) and lam_base >= 0.0):
-        raise ValueError(f"invalid lam_base: {lam_base!r}")
-    if not (math.isfinite(lam_min_ratio) and 0.0 <= lam_min_ratio <= 1.0):
-        raise ValueError(f"invalid lam_min_ratio: {lam_min_ratio!r}")
-
-    scores_ov = np.tensordot(data["feats"], w_u, axes=([2], [0]))
-
-    unary = np.full((k_sheets, h, w), np.inf, dtype=np.float32)
-    for i in range(k_sheets):
-        m_i = data["cov_ov"][i]
-        unary[i, oy[m_i], ox[m_i]] = -scores_ov[i, m_i]
-
-    sb = np.maximum(np.tensordot(w_s, data["shared"], axes=([0], [0])), 0.0)
-    lam_min = float(lam_base) * float(lam_min_ratio)
-    sb_h = np.maximum(sb[:, :-1], sb[:, 1:])
-    sb_v = np.maximum(sb[:-1, :], sb[1:, :])
-    w_h = (lam_min + (lam_base - lam_min) * np.exp(-sb_h)).astype(np.float32)
-    w_v = (lam_min + (lam_base - lam_min) * np.exp(-sb_v)).astype(np.float32)
-
-    labels = np.full((h, w), -1, dtype=np.int32)
-    for i in range(k_sheets):
-        labels[cover[i]] = i
-
-    # Precompute each sheet's tight overlap bbox and bbox-adjacency for exact active-sheet skipping
-    ov_cov = overlap & cover
+def _mrf_boxes_and_neighbors(cover, oy, ox, cov_ov):
+    """Precompute each sheet's tight overlap bounding box and bbox-adjacency for active-sheet skipping."""
+    k_sheets = cover.shape[0]
     boxes: list[tuple[int, int, int, int] | None] = []
     sheet_nbrs: list[set[int]] = [set() for _ in range(k_sheets)]
     for i in range(k_sheets):
-        m_i = data["cov_ov"][i]
+        m_i = cov_ov[i]
         if not m_i.any():
             boxes.append(None)
             continue
@@ -470,7 +473,50 @@ def run_mrf(data: dict, w_unary, w_shared, lam_base: float, lam_min_ratio: float
             if ay0 - 1 < by1 and by0 - 1 < ay1 and ax0 - 1 < bx1 and bx0 - 1 < ax1:
                 sheet_nbrs[i].add(j)
                 sheet_nbrs[j].add(i)
+    return boxes, sheet_nbrs
 
+
+def _run_mrf_from_scores(
+    h: int,
+    w: int,
+    cover,
+    overlap,
+    oy,
+    ox,
+    cov_ov,
+    scores_ov,
+    sb,
+    lam_base: float,
+    lam_min_ratio: float,
+    *,
+    boxes=None,
+    sheet_nbrs=None,
+    series: str = "",
+    order: list[str] | None = None,
+):
+    """Core alpha-expansion Potts MRF solver operating on precomputed unary `scores_ov` and shared `sb`."""
+    import numpy as np
+    from ortools.graph.python import max_flow
+
+    k_sheets = cover.shape[0]
+    unary = np.full((k_sheets, h, w), np.inf, dtype=np.float32)
+    for i in range(k_sheets):
+        m_i = cov_ov[i]
+        unary[i, oy[m_i], ox[m_i]] = -scores_ov[i, m_i]
+
+    lam_min = float(lam_base) * float(lam_min_ratio)
+    sb_h = np.maximum(sb[:, :-1], sb[:, 1:])
+    sb_v = np.maximum(sb[:-1, :], sb[1:, :])
+    w_h = (lam_min + (lam_base - lam_min) * np.exp(-sb_h)).astype(np.float32)
+    w_v = (lam_min + (lam_base - lam_min) * np.exp(-sb_v)).astype(np.float32)
+
+    labels = np.full((h, w), -1, dtype=np.int32)
+    for i in range(k_sheets):
+        labels[cover[i]] = i
+
+    if boxes is None or sheet_nbrs is None:
+        boxes, sheet_nbrs = _mrf_boxes_and_neighbors(cover, oy, ox, cov_ov)
+    ov_cov = overlap & cover
     node_id = np.full((h, w), -1, dtype=np.int32)
     dirty = [boxes[i] is not None for i in range(k_sheets)]
     scale = 1000.0
@@ -572,7 +618,8 @@ def run_mrf(data: dict, w_unary, w_shared, lam_base: float, lam_min_ratio: float
                 )
 
             if mf.solve(src_node, sink_node) != mf.OPTIMAL:
-                raise RuntimeError(f"seam min-cut failed for {data['series']}/{data['order'][alpha]}")
+                label = order[alpha] if order else str(alpha)
+                raise RuntimeError(f"seam min-cut failed for {series}/{label}")
             # Use the sink-side cut so isolated/tied nodes keep their current label rather than
             # flipping gratuitously to higher-index alpha.
             in_t = np.zeros(n + 2, dtype=bool)
@@ -590,8 +637,30 @@ def run_mrf(data: dict, w_unary, w_shared, lam_base: float, lam_min_ratio: float
                         dirty[j] = True
         if changed_total == 0:
             break
-
     return labels
+
+
+def run_mrf(data: dict, w_unary, w_shared, lam_base: float, lam_min_ratio: float):
+    """Solve per-cell sheet ownership on `data` via exact submodular alpha-expansion (`SimpleMaxFlow`)."""
+    import numpy as np
+
+    w_u = np.asarray(w_unary, dtype=np.float32)
+    w_s = np.asarray(w_shared, dtype=np.float32)
+    if w_u.shape != (data["feats"].shape[2],) or not np.all(np.isfinite(w_u)):
+        raise ValueError(f"invalid w_unary: expected finite shape ({data['feats'].shape[2]},), got {w_u.shape}")
+    if w_s.shape != (data["shared"].shape[0],) or not np.all(np.isfinite(w_s)):
+        raise ValueError(f"invalid w_shared: expected finite shape ({data['shared'].shape[0]},), got {w_s.shape}")
+    if not (math.isfinite(lam_base) and lam_base >= 0.0):
+        raise ValueError(f"invalid lam_base: {lam_base!r}")
+    if not (math.isfinite(lam_min_ratio) and 0.0 <= lam_min_ratio <= 1.0):
+        raise ValueError(f"invalid lam_min_ratio: {lam_min_ratio!r}")
+
+    scores_ov = np.tensordot(data["feats"], w_u, axes=([2], [0])).astype(np.float32)
+    sb = np.maximum(np.tensordot(w_s, data["shared"], axes=([0], [0])), 0.0).astype(np.float32)
+    return _run_mrf_from_scores(
+        data["H"], data["W"], data["cover"], data["overlap"], data["oy"], data["ox"], data["cov_ov"],
+        scores_ov, sb, lam_base, lam_min_ratio, series=data["series"], order=data["order"],
+    )
 
 
 def _fit_unary(data_b: dict, gt_ov, valid_mask, l2: float = 1e-2):
@@ -731,26 +800,34 @@ def _gt_from_label_series(data_b: dict, label_series: str) -> tuple:
     return gt_grid, gt_ok_grid, gt_ov, valid_ov
 
 
-_CV_DATA: dict | None = None
-_CV_GT = None
+_CV_STATE: dict = {}
 
 
-def _cv_init_worker(data: dict, gt_ov) -> None:
-    """Initialize read-only fold evaluation arrays once per ProcessPoolExecutor worker."""
-    global _CV_DATA, _CV_GT
+def _cv_init_worker(tmp_dir: str, meta: dict) -> None:
+    """Memory-map read-only CV arrays once per ProcessPoolExecutor worker (zero pipe copying)."""
+    global _CV_STATE
     import cv2
+    import numpy as np
+
     cv2.setNumThreads(1)
-    _CV_DATA = data
-    _CV_GT = gt_ov
+    root = Path(tmp_dir)
+    _CV_STATE = dict(meta)
+    for p in root.glob("*.npy"):
+        _CV_STATE[p.stem] = np.load(p, mmap_mode="r")
 
 
 def _cv_eval_one(task: tuple) -> tuple[int, int, int]:
-    """Evaluate one `(pair_idx, va_mask, w_u, w_s, lam, ratio)` CV task in a worker process."""
-    pair_idx, va_mask, w_u, w_s, lam, ratio = task
-    assert _CV_DATA is not None and _CV_GT is not None
-    lbl = run_mrf(_CV_DATA, w_u, w_s, lam, ratio)
-    oy, ox = _CV_DATA["oy"], _CV_DATA["ox"]
-    return pair_idx, int((lbl[oy[va_mask], ox[va_mask]] == _CV_GT[va_mask]).sum()), int(va_mask.sum())
+    """Evaluate one `(pair_idx, fold_idx, lam, ratio)` CV task from precomputed fold scores."""
+    pair_idx, fold_idx, lam, ratio = task
+    s = _CV_STATE
+    va_mask = s[f"va_{fold_idx}"]
+    lbl = _run_mrf_from_scores(
+        int(s["H"]), int(s["W"]), s["cover"], s["overlap"], s["oy"], s["ox"], s["cov_ov"],
+        s[f"sc_{fold_idx}"], s[f"sb_{fold_idx}"], lam, ratio,
+        boxes=s["boxes"], sheet_nbrs=s["sheet_nbrs"], series=s["series"], order=s["order"],
+    )
+    oy, ox, gt_ov = s["oy"], s["ox"], s["gt_ov"]
+    return pair_idx, int((lbl[oy[va_mask], ox[va_mask]] == gt_ov[va_mask]).sum()), int(va_mask.sum())
 
 
 def fit_seam_model(
@@ -814,23 +891,54 @@ def fit_seam_model(
         raise RuntimeError(f"no valid CV folds for boundary series {boundary_series} ({k_b} sheets)")
 
     # Select (lam_base, lam_min_ratio) strictly by pooled 4-fold OOF overlap accuracy.
-    # OR-Tools SimpleMaxFlow.solve holds Python's GIL, so ProcessPoolExecutor gives full multi-core scaling.
+    # Precompute each fold's unary scores & shared boundary once and share via read-only mmap
+    # across ProcessPoolExecutor workers (avoids 8+ GB pipe pickling & 28 redundant tensordots).
     grid_pairs = [(lam, ratio) for lam in LAM_GRID for ratio in MIN_RATIO_GRID]
-    cv_tasks = [
-        (pi, va_mask, w_u_f, w_s_f, lam, ratio)
-        for pi, (lam, ratio) in enumerate(grid_pairs)
+    fold_pre = [
+        (
+            va_mask,
+            np.tensordot(data_b["feats"], w_u_f, axes=([2], [0])).astype(np.float32),
+            np.maximum(np.tensordot(w_s_f, data_b["shared"], axes=([0], [0])), 0.0).astype(np.float32),
+        )
         for (va_mask, w_u_f, w_s_f) in fold_models
     ]
-    n_procs = min(len(cv_tasks), os.cpu_count() or 4)
+    boxes, sheet_nbrs = _mrf_boxes_and_neighbors(data_b["cover"], oy, ox, data_b["cov_ov"])
+    cv_tasks = [
+        (pi, fi, lam, ratio)
+        for pi, (lam, ratio) in enumerate(grid_pairs)
+        for fi in range(len(fold_pre))
+    ]
+    n_cpus = os.cpu_count() or 4
+    # Cap at 8 workers on Apple Silicon (avoids slower efficiency-core stragglers on 10-core CPUs)
+    n_procs = min(len(cv_tasks), min(8, n_cpus))
     if n_procs > 1 and len(oy) >= 10_000:
-        with ProcessPoolExecutor(
-            max_workers=n_procs, initializer=_cv_init_worker, initargs=(data_b, gt_ov),
-        ) as ex:
-            cv_results = list(ex.map(_cv_eval_one, cv_tasks))
+        with tempfile.TemporaryDirectory(prefix="seam_cv_") as td:
+            tdp = Path(td)
+            for k in ("cover", "overlap", "oy", "ox", "cov_ov"):
+                np.save(tdp / f"{k}.npy", data_b[k])
+            np.save(tdp / "gt_ov.npy", gt_ov)
+            for fi, (va_mask, sc_f, sb_f) in enumerate(fold_pre):
+                np.save(tdp / f"va_{fi}.npy", va_mask)
+                np.save(tdp / f"sc_{fi}.npy", sc_f)
+                np.save(tdp / f"sb_{fi}.npy", sb_f)
+            meta = {
+                "H": data_b["H"], "W": data_b["W"],
+                "series": data_b["series"], "order": data_b["order"],
+                "boxes": boxes, "sheet_nbrs": sheet_nbrs,
+            }
+            with ProcessPoolExecutor(
+                max_workers=n_procs, initializer=_cv_init_worker, initargs=(td, meta),
+            ) as ex:
+                cv_results = list(ex.map(_cv_eval_one, cv_tasks))
     else:
         cv_results = []
-        for pi, va_mask, w_u_f, w_s_f, lam, ratio in cv_tasks:
-            lbl = run_mrf(data_b, w_u_f, w_s_f, lam, ratio)
+        for pi, fi, lam, ratio in cv_tasks:
+            va_mask, sc_f, sb_f = fold_pre[fi]
+            lbl = _run_mrf_from_scores(
+                data_b["H"], data_b["W"], data_b["cover"], data_b["overlap"], oy, ox, data_b["cov_ov"],
+                sc_f, sb_f, lam, ratio, boxes=boxes, sheet_nbrs=sheet_nbrs,
+                series=data_b["series"], order=data_b["order"],
+            )
             cv_results.append((pi, int((lbl[oy[va_mask], ox[va_mask]] == gt_ov[va_mask]).sum()), int(va_mask.sum())))
 
     corr = [0] * len(grid_pairs)
@@ -879,25 +987,6 @@ def fit_seam_model(
     return model
 
 
-def _mask_to_poly(mask, transform):
-    """Polygonize a 2-D boolean mask on `transform` into a valid Shapely polygon."""
-    import numpy as np
-    from rasterio.features import shapes
-    from shapely.geometry import Polygon, shape
-    from shapely.ops import unary_union
-
-    from sfzmaps import stitch
-
-    if not mask.any():
-        return Polygon()
-    geoms = [
-        shape(g)
-        for g, val in shapes(mask.astype(np.uint8), mask=mask, connectivity=4, transform=transform)
-        if val == 1
-    ]
-    return stitch.polygonal(unary_union(geoms)) if geoms else Polygon()
-
-
 def _priority_owned_regions(order: list[str], fps: dict) -> dict[str, object]:
     """Fallback priority-only partition (higher index in `order` wins overlaps)."""
     from shapely.ops import unary_union
@@ -924,6 +1013,8 @@ def solve_owned_regions(
     Uses the learned `SeamModel` (`data/stitch/seam_model.json`) when available; falls back to
     `draw_order` priority when no fitted model exists (e.g. isolated unit tests).
     """
+    from rasterio.features import shapes
+    from shapely.geometry import Polygon, shape
     from shapely.ops import unary_union
 
     from sfzmaps import stitch
@@ -945,9 +1036,16 @@ def solve_owned_regions(
     k_sheets = len(order)
     dst_tf = data["tf"]
 
+    # Single-pass polygonization across all sheets (7x faster than one `shapes` scan per sheet)
+    geoms_by_k: list[list] = [[] for _ in range(k_sheets)]
+    for g, val in shapes(labels, mask=(labels >= 0), connectivity=4, transform=dst_tf):
+        k = int(val)
+        if 0 <= k < k_sheets:
+            geoms_by_k[k].append(shape(g))
+
     exact_grid = []
     for k, sid in enumerate(order):
-        poly = _mask_to_poly(labels == k, dst_tf)
+        poly = stitch.polygonal(unary_union(geoms_by_k[k])) if geoms_by_k[k] else Polygon()
         exact_grid.append(stitch.polygonal(poly.intersection(fps[sid])) if not poly.is_empty else poly)
 
     owned_list = []

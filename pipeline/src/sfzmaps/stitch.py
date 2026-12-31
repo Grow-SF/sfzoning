@@ -274,7 +274,8 @@ def paper_backing(series: str, order: list[str], map_type: str | None = None) ->
     b = geom.bounds
     subprocess.run(["gdal_rasterize", "-q", *sum((["-burn", str(v)] for v in [*rgb, 255]), []), "-ot", "Byte",
                     "-init", "0", "-a_srs", config.WORK_CRS, "-tr", repr(r), repr(r), "-te", *map(str, b),
-                    "-co", "COMPRESS=DEFLATE", "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", str(cl), str(out)],
+                    "-co", "COMPRESS=DEFLATE", "-co", "ZLEVEL=1", "-co", "NUM_THREADS=ALL_CPUS",
+                    "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", str(cl), str(out)],
                    check=True, capture_output=True)
     cl.unlink(missing_ok=True)
     with rasterio.open(out, "r+") as ds:
