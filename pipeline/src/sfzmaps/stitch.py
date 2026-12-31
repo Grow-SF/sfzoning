@@ -22,8 +22,11 @@ as a required `root`: the layer passes `data/warp`, and the district readers (`d
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -32,6 +35,36 @@ from pathlib import Path
 
 from sfzmaps import config, inputs, manifest
 from sfzmaps.score import SheetScore, load_score
+
+STAGE_THREADS_ENV = "SFZMAPS_STAGE_THREADS"
+_SEAM_CACHE: contextvars.ContextVar[dict | None] = contextvars.ContextVar("sfzmaps_seam_cache", default=None)
+
+
+def stage_threads(default_cap: int = 8) -> int:
+    """CPU thread budget for this publish/stitch stage.
+
+    Honors `SFZMAPS_STAGE_THREADS` (set by `sfzmaps build` when running stages concurrently so
+    multiple `publish-*` workers don't oversubscribe cores or spike RSS); standalone invocations
+    default to `min(default_cap, os.cpu_count())`."""
+    raw = os.environ.get(STAGE_THREADS_ENV)
+    if raw:
+        try:
+            n = int(raw)
+            if n >= 1:
+                return n
+        except ValueError:
+            pass
+    return max(1, min(default_cap, os.cpu_count() or 4))
+
+
+@contextlib.contextmanager
+def seam_cache():
+    """Share `seam.solve_owned_regions` results across ink and paper layers of the same publish call."""
+    token = _SEAM_CACHE.set({})
+    try:
+        yield
+    finally:
+        _SEAM_CACHE.reset(token)
 
 
 def _warp_root(series: str) -> Path:
@@ -183,21 +216,27 @@ def _write_cutline(path: Path, geom) -> None:
 
 
 def _cut(series: str, sheet_id: str, geom, out: Path, paper: bool = False,
-         threads: str | int = "ALL_CPUS") -> None:
+         threads: str | int | None = None) -> None:
     import rasterio
 
+    t = stage_threads() if threads is None else threads
     src = _sheet_folder(series, sheet_id) / raster_name(paper)
     cl = out.with_suffix(".cutline.geojson")
     _write_cutline(cl, geom)
     with rasterio.open(src) as ds:
         b, res = ds.bounds, ds.res
-    # Ephemeral scratch raster fed to gdalbuildvrt -> tiles; ZLEVEL=1 cuts compression CPU ~4x
-    _run_tool(["gdalwarp", "-overwrite", "-q", "-r", "near", "-te", str(b.left), str(b.bottom), str(b.right), str(b.top),
-               "-tr", repr(res[0]), repr(res[1]), "-cutline", str(cl), "-multi", "-wo", f"NUM_THREADS={threads}",
-               "-co", "COMPRESS=DEFLATE", "-co", "ZLEVEL=1", "-co", f"NUM_THREADS={threads}",
-               "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER",
-               str(src), str(out)], check=True, capture_output=True)
-    cl.unlink(missing_ok=True)
+    # Ephemeral scratch raster fed to gdalbuildvrt -> tiles; ZSTD level 1 is fast to both write and decode
+    cmd = ["gdalwarp", "-overwrite", "-q", "-r", "near", "-te", str(b.left), str(b.bottom), str(b.right), str(b.top),
+           "-tr", repr(res[0]), repr(res[1]), "-cutline", str(cl), "-wo", f"NUM_THREADS={t}",
+           "-co", "COMPRESS=ZSTD", "-co", "ZSTD_LEVEL=1", "-co", f"NUM_THREADS={t}",
+           "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER"]
+    if t != 1 and t != "1":
+        cmd.append("-multi")
+    cmd += [str(src), str(out)]
+    try:
+        _run_tool(cmd, check=True, capture_output=True)
+    finally:
+        cl.unlink(missing_ok=True)
 
 
 def _cut_dir(series: str, paper: bool, map_type: str | None = None) -> Path:
@@ -212,7 +251,6 @@ def cut_sources(series: str, order: list[str], paper: bool = False, map_type: st
     while higher-drawn sheets are cut cleanly at lower-drawn neighbours' owned boundaries so
     unzoned context never overwrites zoning borders."""
     from concurrent.futures import ThreadPoolExecutor
-    import os
 
     from shapely.ops import unary_union
 
@@ -221,7 +259,32 @@ def cut_sources(series: str, order: list[str], paper: bool = False, map_type: st
     cutdir = _cut_dir(series, paper, map_type)
     shutil.rmtree(cutdir, ignore_errors=True)
     fps = {s: footprint(series, s, paper, root=_warp_root(series)) for s in order}
-    owned = seam.solve_owned_regions(series, order, fps, paper)
+    cache = _SEAM_CACHE.get()
+    if cache is not None:
+        all_have_ink = all((_sheet_folder(series, s) / raster_name(False)).is_file() for s in order)
+        sm = seam.model_path()
+        try:
+            st = sm.stat()
+            model_sig: tuple[str, int, int] | None = (str(sm), st.st_mtime_ns, st.st_size)
+        except OSError:
+            model_sig = None
+        # When every sheet has a sibling `warped.tif`, `seam.solve_owned_regions` reads the identical
+        # ink rasters for both `paper=False` and `paper=True`; reuse the solved polygons when footprints match.
+        cache_key = (
+            str(_warp_root(series)),
+            series,
+            model_sig,
+            tuple(order),
+            tuple(fps[s].wkb for s in order),
+            False if all_have_ink else paper,
+        )
+        cached = cache.get(cache_key)
+        if cached is None:
+            cached = seam.solve_owned_regions(series, order, fps, paper)
+            cache[cache_key] = dict(cached)
+        owned = dict(cached)
+    else:
+        owned = seam.solve_owned_regions(series, order, fps, paper)
     out: list[Path] = []
     cut_jobs: list[tuple[str, object, Path]] = []
     for i, sid in enumerate(order):
@@ -252,13 +315,15 @@ def cut_sources(series: str, order: list[str], paper: bool = False, map_type: st
         out.append(dst)
     if cut_jobs:
         cutdir.mkdir(parents=True, exist_ok=True)
-        if len(cut_jobs) == 1:
-            sid, geom, dst = cut_jobs[0]
-            _cut(series, sid, geom, dst, paper)
+        budget = stage_threads()
+        if len(cut_jobs) == 1 or budget <= 1:
+            for sid, geom, dst in cut_jobs:
+                _cut(series, sid, geom, dst, paper, threads=budget)
         else:
-            workers = min(len(cut_jobs), max(2, (os.cpu_count() or 4) // 2))
+            workers = min(len(cut_jobs), budget)
+            per_job = max(1, budget // workers)
             with ThreadPoolExecutor(max_workers=workers) as ex:
-                list(ex.map(lambda j: _cut(series, j[0], j[1], j[2], paper, threads=2), cut_jobs))
+                list(ex.map(lambda j: _cut(series, j[0], j[1], j[2], paper, threads=per_job), cut_jobs))
     return out
 
 
@@ -296,7 +361,7 @@ def paper_backing(series: str, order: list[str], map_type: str | None = None) ->
     b = geom.bounds
     _run_tool(["gdal_rasterize", "-q", *sum((["-burn", str(v)] for v in [*rgb, 255]), []), "-ot", "Byte",
                "-init", "0", "-a_srs", config.WORK_CRS, "-tr", repr(r), repr(r), "-te", *map(str, b),
-               "-co", "COMPRESS=DEFLATE", "-co", "ZLEVEL=1", "-co", "NUM_THREADS=ALL_CPUS",
+               "-co", "COMPRESS=ZSTD", "-co", "ZSTD_LEVEL=1", "-co", f"NUM_THREADS={stage_threads()}",
                "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", str(cl), str(out)],
               check=True, capture_output=True)
     cl.unlink(missing_ok=True)

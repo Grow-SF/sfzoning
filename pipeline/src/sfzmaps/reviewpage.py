@@ -156,21 +156,25 @@ def publish_series(series: str, *, paper: bool = False, min_zoom: int | None = N
     lo = stitch.MIN_ZOOM if min_zoom is None else min_zoom
     hi = stitch.MAX_ZOOM if max_zoom is None else max_zoom
     scores = stitch.load_scores(series)
-    ink = stitch.publish_layer(series, scores, min_zoom=lo, max_zoom=hi)
-    path = manifest.write(series, scores, ink[1])
-    review, skipped = None, None
-    try:
-        review = write(series)
-    except Exception as e:  # noqa: BLE001 - the review page is optional (needs GDAL/parcels) unless required
-        if review_required:
-            raise
-        skipped = f"{type(e).__name__}: {e}"
-    on_paper = stitch.publish_layer(series, paper=True, min_zoom=lo, max_zoom=hi) if paper else None
-    extras: list[tuple[str, tuple, tuple | None]] = []
-    for mt in stitch.extra_layers(series):
-        e_ink = stitch.publish_layer(series, scores, map_type=mt, min_zoom=lo, max_zoom=hi)
-        e_paper = stitch.publish_layer(series, paper=True, map_type=mt, min_zoom=lo, max_zoom=hi) if paper else None
-        extras.append((mt, e_ink, e_paper))
+    with stitch.seam_cache():
+        ink = stitch.publish_layer(series, scores, min_zoom=lo, max_zoom=hi)
+        path = manifest.write(series, scores, ink[1])
+        review, skipped = None, None
+        try:
+            review = write(series)
+        except Exception as e:  # noqa: BLE001 - the review page is optional (needs GDAL/parcels) unless required
+            if review_required:
+                raise
+            skipped = f"{type(e).__name__}: {e}"
+        on_paper = stitch.publish_layer(series, scores, paper=True, min_zoom=lo, max_zoom=hi) if paper else None
+        extras: list[tuple[str, tuple, tuple | None]] = []
+        for mt in stitch.extra_layers(series):
+            e_ink = stitch.publish_layer(series, scores, map_type=mt, min_zoom=lo, max_zoom=hi)
+            e_paper = (
+                stitch.publish_layer(series, scores, paper=True, map_type=mt, min_zoom=lo, max_zoom=hi)
+                if paper else None
+            )
+            extras.append((mt, e_ink, e_paper))
     return Published(ink, path, review, skipped, on_paper, extras)
 
 

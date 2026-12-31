@@ -510,3 +510,60 @@ def test_run_stage_executes_command_and_raises_on_nonzero():
     assert got == [["place", "series", "1921"]]
     with pytest.raises(build.StageFailed, match="exit 2"):
         build.run_stage("warp-1921", run=lambda argv, env: (2, "boom"))
+
+
+def test_run_build_schedules_higher_priority_stages_first():
+    S = build.Stage
+    t = {
+        "small": S("small", ("x",), priority=11),
+        "big": S("big", ("x",), priority=27),
+        "mid": S("mid", ("x",), priority=19),
+    }
+    started = []
+    res = build.run_build(["small", "big", "mid"], t, 1, run_stage=started.append, commit=lambda n: None)
+    assert res.ok and started == ["big", "mid", "small"]
+    # High-priority normal CPU stages must not starve ready all_cpus stages
+    t2 = {
+        "pub1": S("pub1", ("x",), priority=27),
+        "pub2": S("pub2", ("x",), priority=27),
+        "warp": S("warp", ("x",), all_cpus=True, priority=0),
+    }
+    order2 = []
+    res2 = build.run_build(["pub1", "pub2", "warp"], t2, 2, run_stage=order2.append, commit=lambda n: None)
+    assert res2.ok and order2[0] == "warp"
+    # Real table: multi-layer books (1972) have higher priority than 2-layer books (1960)
+    real = build.stages()
+    assert real["publish-1972"].priority > real["publish-1960"].priority
+
+
+def test_build_sets_stage_threads_for_concurrent_non_all_cpus_stages(monkeypatch, tmp_path):
+    import types
+
+    S = build.Stage
+    table = {"a": S("a", ("x",)), "b": S("b", ("x",), all_cpus=True)}
+    yaml = tmp_path / "dvc.yaml"
+    yaml.write_text("stages\n")
+    for name, value in (("stages", lambda: table), ("dvc_yaml", lambda: "stages\n"), ("dvc_yaml_path", lambda: yaml),
+                        ("require_toolchain", lambda system_tools: None), ("git_dirty", lambda *a: []),
+                        ("git_head", lambda: "head")):
+        monkeypatch.setattr(build, name, value)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.delenv("SFZMAPS_STAGE_THREADS", raising=False)
+    monkeypatch.setattr(build.os, "cpu_count", lambda: 10)
+
+    seen_env = {}
+
+    def fake_dvc(*args, check=True):
+        if args == ("status", "--json"):
+            return _Done(0, json.dumps({"a": [], "b": []}))
+        return _Done(0, "")
+
+    def fake_run(argv, **kw):
+        seen_env[argv[-1]] = kw["env"].get("SFZMAPS_STAGE_THREADS")
+        return _Done(0, "")
+
+    monkeypatch.setattr(build, "dvc", fake_dvc)
+    monkeypatch.setattr(build, "subprocess", types.SimpleNamespace(STDOUT=-2, run=fake_run))
+    assert build.build(None, 4, dry_run=False, force=False) == 0
+    assert seen_env["a"] == "3"     # ceil(10 / 4) = 3 threads for concurrent non-all_cpus stages
+    assert seen_env["b"] is None    # all_cpus stages keep full host concurrency

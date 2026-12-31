@@ -60,6 +60,7 @@ class Stage:
     cut: tuple[str, ...] = OUTPUT_NEUTRAL
     gpu: bool = False               # uses the GPU (at most one at a time)
     all_cpus: bool = False          # saturates all CPU cores (blocks other CPU stages)
+    priority: int = 0               # higher runs first among ready stages (longest-job-first)
 
 
 def _present(*rel_paths: str) -> tuple[str, ...]:
@@ -465,6 +466,7 @@ def publish_tiles_stage(s: str) -> Stage:
 
     has_districts = SERIES[s].role == "use"
     upstream = (f"warp-{s}", f"render-{s}", "seam-model", *((solved.stage_name(s),) if s in solved.SOLVED else ()), "refdata")
+    outs = tuple(f"data/out/{s}/{f}" for f in _tile_files(s))
     return Stage(
         f"publish-{s}",
         command=("tiles", "--year", s, "--with-paper"),
@@ -474,8 +476,10 @@ def publish_tiles_stage(s: str) -> Stage:
                *((f"data/out/{s}/districts",) if has_districts else ()),
                "data/ref/parcels.parquet", "src/sfzmaps/templates/review.html",
                "../pixi.toml", "../pixi.lock"),
-        writes=tuple(f"data/out/{s}/{f}" for f in _tile_files(s)),
+        writes=outs,
         code=("sfzmaps.stitch", "sfzmaps.seam", "sfzmaps.manifest", "sfzmaps.reviewpage", "sfzmaps.tiles"),
+        # Schedule multi-layer books (1964-1980, 1996-2000-su, 2000-digital-su) first to eliminate the tail
+        priority=len(outs),
     )
 
 
@@ -746,7 +750,11 @@ def run_build(order: list[str], table: dict[str, Stage], jobs: int, *,
                 skipped.append(n)
             freed = False
             cpu_reserved = False
-            for n in [n for n in todo if ready(n)]:
+            ready_stages = sorted(
+                (n for n in todo if ready(n)),
+                key=lambda n: (not table[n].all_cpus, -table[n].priority),
+            )
+            for n in ready_stages:
                 if len(running) >= max(1, jobs):
                     break
                 st = table[n]
@@ -849,9 +857,15 @@ def build(targets: list[str] | None, jobs: int, dry_run: bool, force: bool,
         from sfzmaps import fresh
         changed = changed_deps(st.stdout)
 
+        n_cpus = os.cpu_count() or 4
+        per_stage_threads = max(1, (n_cpus + max(1, jobs) - 1) // max(1, jobs))
+
         def one(name: str) -> None:
+            st_obj = table[name]
             env = {**os.environ, fresh.CHANGED_DEPS_ENV: json.dumps(changed.get(name, [])),
                    SYSTEM_TOOLS_ENV: "1" if system_tools else "0"}
+            if not st_obj.all_cpus and jobs > 1 and "SFZMAPS_STAGE_THREADS" not in env:
+                env["SFZMAPS_STAGE_THREADS"] = str(per_stage_threads)
             with open(logs / f"{name}.log", "w") as f:
                 p = subprocess.run(["uv", "run", "--frozen", "sfzmaps", "stage", name],
                                    cwd=config.PIPELINE_DIR, stdout=f, stderr=subprocess.STDOUT, env=env)
