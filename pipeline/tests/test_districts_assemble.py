@@ -11,6 +11,7 @@ from shapely.geometry import box as _box
 
 from sfzmaps import config, inputs
 from sfzmaps.districts import assemble
+from sfzmaps.zonereader import paths as zr_paths
 
 X0, Y0 = 6006000, 2110000  # San Francisco, EPSG:2227
 
@@ -23,6 +24,7 @@ def box(a, b, c, d):
 def data(tmp_path, monkeypatch):
     for name in ("DATA_DIR", "OUT_DIR", "WORK_DIR", "REF_DIR"):
         monkeypatch.setattr(config, name, tmp_path / name.lower())
+    monkeypatch.setattr(zr_paths, "ZONEREADER_ROOT", tmp_path / "zonereader")
     config.DATA_DIR.mkdir()
     parcels = gpd.GeoDataFrame(
         {"blklot": ["1000001", "1000002", "1001001", "1001002", "1002001"],

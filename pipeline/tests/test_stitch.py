@@ -605,3 +605,30 @@ def test_paper_uses_sibling_ink_for_identical_seams(work):
 
     fp = stitch.layer_inputs("1960", scores, True, {})
     assert "warp/1960/west/warped.tif" in fp["files"]
+
+
+def test_run_tool_uses_posix_spawn_and_write_cutline_is_valid_geojson(tmp_path, monkeypatch):
+    """`_run_tool` must resolve the executable path and pass `close_fds=False` so Python 3.12 on
+    macOS uses `posix_spawn` rather than `fork()` (avoiding libproj's `pthread_atfork` SIGSEGV)."""
+    import os
+    import subprocess
+
+    from shapely.geometry import box
+
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        seen["kwargs"] = kwargs
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    stitch._run_tool(["sh", "-c", "true"], check=True)
+    assert os.path.dirname(seen["cmd"][0])  # resolved executable triggers posix_spawn
+    assert seen["kwargs"].get("close_fds") is False
+
+    cl = tmp_path / "cut.geojson"
+    stitch._write_cutline(cl, box(6_000_000, 2_100_000, 6_000_100, 2_100_100))
+    doc = json.loads(cl.read_text())
+    assert doc["crs"]["properties"]["name"] == "urn:ogc:def:crs:EPSG::2227"
+    assert len(doc["features"]) == 1 and doc["features"][0]["geometry"]["type"] == "Polygon"
