@@ -344,8 +344,7 @@ def solved_read(raw: pd.DataFrame, parcels, year: int, series: str = SERIES) -> 
     return out
 
 
-def _polygonal_only(geom):
-    import shapely
+def polygonal_only(geom):
     from shapely.ops import unary_union
 
     if geom is None or geom.is_empty:
@@ -359,6 +358,171 @@ def _polygonal_only(geom):
     return None
 
 
+def absorb_into_pieces(pieces: list, extras: list) -> list:
+    """Merge each polygon in `extras` into whichever polygon in `pieces` shares its longest boundary
+    (falling back to nearest distance), returning the updated list of piece geometries."""
+    import shapely
+    from shapely.ops import unary_union
+
+    cur = list(pieces)
+    for extra in extras:
+        if not cur or extra is None or extra.is_empty:
+            continue
+        shared = [float(shapely.length(shapely.intersection(extra, pg))) for pg in cur]
+        tgt = int(np.argmax(shared)) if max(shared) > 0 else int(
+            np.argmin([float(shapely.distance(extra, pg)) for pg in cur])
+        )
+        merged = polygonal_only(shapely.make_valid(unary_union([cur[tgt], extra])))
+        if merged is not None and not merged.is_empty:
+            cur[tgt] = merged
+    return cur
+
+
+def split_by_polygons(
+    sub,
+    tg: np.ndarray,
+    tc: np.ndarray,
+    year: int,
+    *,
+    tv: np.ndarray | None = None,
+    fixed_conf: float | None = None,
+    height_geom: np.ndarray | None = None,
+    height_codes: np.ndarray | None = None,
+    height_overridden: set[str] | None = None,
+):
+    """Split parcels in `sub` wherever reference polygons `(tg, tc)` assign >= 2 distinct codes that
+    genuinely belong inside the parcel (either >= 50% of the reference polygon lies inside the parcel —
+    exact majority ownership — or the overlap's hydraulic thickness `2 * area / perim >= FT_PER_PX = 4 ft`,
+    rejecting 1–2 ft GIS registration slivers without magic area/share cutoffs).
+
+    Shared by both line-map wall-split sub-parcels (`1960`..`2000`) and `today` (DataSF `3i4a-hu95`)."""
+    import geopandas as gpd
+    import shapely
+    from shapely import STRtree
+    from shapely.ops import unary_union
+    from sfzmaps.districts.categories import category_for
+    from sfzmaps.zonereader import grid
+
+    if sub.empty or len(tg) == 0:
+        return sub
+
+    tg = _valid(tg)
+    tc = np.asarray(tc, dtype=str)
+    tg_areas = shapely.area(tg)
+    lg = _valid(sub.geometry.to_numpy())
+
+    tree = STRtree(tg)
+    li, ti = tree.query(lg, predicate="intersects")
+    if len(li) == 0:
+        return sub
+
+    inter = shapely.intersection(lg[li], tg[ti])
+    areas = shapely.area(inter)
+    pos = areas > 0
+    if not pos.any():
+        return sub
+    li, ti, inter, areas = li[pos], ti[pos], inter[pos], areas[pos]
+
+    perims = shapely.length(inter)
+    real_ov = (areas >= 0.5 * tg_areas[ti]) | ((perims > 0) & ((2.0 * areas / np.maximum(perims, 1e-6)) >= grid.FT_PER_PX))
+    if not real_ov.any():
+        return sub
+    li, ti, inter, areas = li[real_ov], ti[real_ov], inter[real_ov], areas[real_ov]
+
+    ov = pd.DataFrame({"lot": li, "code": tc[ti], "area": areas})
+    qual = ov.groupby(["lot", "code"], as_index=False)["area"].sum()
+    counts = qual.groupby("lot")["code"].nunique()
+    split_lots = set(counts[counts >= 2].index.tolist())
+    if not split_lots:
+        return sub
+
+    by_lot_idx: dict[int, list[int]] = {}
+    for k, lot_i in enumerate(li.tolist()):
+        if lot_i in split_lots:
+            by_lot_idx.setdefault(lot_i, []).append(k)
+
+    sub_reset = sub.reset_index(drop=True)
+    out_rows: list[dict] = []
+    split_piece_indices: list[int] = []
+    split_piece_geoms: list = []
+
+    for row_i in range(len(sub_reset)):
+        base_row = sub_reset.iloc[row_i].to_dict()
+        if row_i not in split_lots:
+            out_rows.append(base_row)
+            continue
+
+        g_valid = polygonal_only(lg[row_i])
+        if g_valid is None or g_valid.is_empty:
+            out_rows.append(base_row)
+            continue
+
+        geoms_by_c: dict[str, list] = {}
+        area_by_c: dict[str, float] = {}
+        wpost_by_c: dict[str, float] = {}
+        for k in by_lot_idx.get(row_i, []):
+            c = str(tc[ti[k]])
+            geoms_by_c.setdefault(c, []).append(inter[k])
+            a_k = float(areas[k])
+            area_by_c[c] = area_by_c.get(c, 0.0) + a_k
+            if tv is not None:
+                wpost_by_c[c] = wpost_by_c.get(c, 0.0) + a_k * float(tv[ti[k]])
+
+        pieces: list[tuple[str, object, float]] = []
+        for c in sorted(geoms_by_c):
+            u = polygonal_only(shapely.make_valid(unary_union(geoms_by_c[c])))
+            if u is not None and not u.is_empty and u.area >= 1.0:
+                if c == "UNKNOWN":
+                    conf_c = 0.0
+                elif fixed_conf is not None:
+                    conf_c = float(fixed_conf)
+                elif tv is not None:
+                    conf_c = wpost_by_c[c] / max(area_by_c[c], 1e-9)
+                else:
+                    conf_c = float(base_row["confidence"])
+                pieces.append((c, u, round(conf_c, 3)))
+
+        if len(pieces) < 2:
+            out_rows.append(base_row)
+            continue
+
+        covered = unary_union([p for _, p, _ in pieces])
+        rem = polygonal_only(shapely.make_valid(shapely.difference(g_valid, covered)))
+        if rem is not None and not rem.is_empty and rem.area >= 1.0:
+            rem_parts = [g for g in shapely.get_parts(rem) if g.geom_type == "Polygon" and not g.is_empty]
+            piece_geoms = absorb_into_pieces([p for _, p, _ in pieces], rem_parts)
+            pieces = [(c, pg, cf) for (c, _, cf), pg in zip(pieces, piece_geoms)]
+
+        if len(pieces) < 2 or sum(p.area for _, p, _ in pieces) < 0.99 * g_valid.area:
+            out_rows.append(base_row)
+            continue
+
+        h_ov = height_overridden is not None and str(base_row["blklot"]) in height_overridden
+        for c, pg, cf in pieces:
+            r_new = dict(base_row)
+            if c == "UNKNOWN":
+                r_new["code"] = None
+                r_new["category"] = None
+                r_new["confidence"] = 0.0
+            else:
+                r_new["code"] = c
+                r_new["category"] = category_for(c, year)
+                r_new["confidence"] = cf
+            r_new["geometry"] = pg
+            if not h_ov:
+                split_piece_indices.append(len(out_rows))
+                split_piece_geoms.append(pg)
+            out_rows.append(r_new)
+
+    if split_piece_geoms and height_geom is not None and height_codes is not None:
+        hc_out, _ = majority_codes(split_piece_geoms, height_geom, height_codes)
+        for out_i, hc_val in zip(split_piece_indices, hc_out.tolist()):
+            if hc_val and hc_val != "UNKNOWN":
+                out_rows[out_i]["height_code"] = hc_val
+
+    return gpd.GeoDataFrame(out_rows, geometry="geometry", crs=sub.crs)
+
+
 def _split_line_parcels(
     sub,
     series: str,
@@ -367,17 +531,8 @@ def _split_line_parcels(
     height_series: str | None = None,
     height_overridden: set[str] | None = None,
 ):
-    """Split parcels in `sub` wherever the line-map solve's wall-split sub-parcels assign >= 2 distinct
-    published codes (or a genuine `UNKNOWN` piece alongside a coded piece) that genuinely belong inside the
-    parcel (either >= 50% of the sub-parcel lies inside the parcel — exact majority ownership — or the
-    overlap's hydraulic thickness exceeds 1 grid pixel `FT_PER_PX = 4 ft`, rejecting 1–2 ft GIS
-    polygon-registration slivers without magic area/share cutoffs)."""
+    """Split parcels in `sub` from the line-map solve's wall-split `subtable.parquet`."""
     import geopandas as gpd
-    import shapely
-    from shapely import STRtree
-    from shapely.ops import unary_union
-    from sfzmaps.districts.categories import category_for
-    from sfzmaps.zonereader import grid
 
     s = solve_of(series)
     if not s.table_file().is_file():
@@ -402,9 +557,6 @@ def _split_line_parcels(
     if not keep.any():
         return sub
 
-    tg = _valid(table.geometry.to_numpy()[keep])
-    tc = pub_codes[keep].astype(str)
-    tg_areas = shapely.area(tg)
     source = confidence_source(series)
     tv = None
     if source == "posterior":
@@ -412,42 +564,6 @@ def _split_line_parcels(
         tv = None if p_arr is None else np.asarray(p_arr, dtype=float)[keep]
     fixed_conf = score(series) if source == "score" else None
 
-    lg = _valid(sub.geometry.to_numpy())
-    tree = STRtree(tg)
-    li, ti = tree.query(lg, predicate="intersects")
-    if len(li) == 0:
-        return sub
-
-    inter = shapely.intersection(lg[li], tg[ti])
-    areas = shapely.area(inter)
-    pos = areas > 0
-    if not pos.any():
-        return sub
-    li, ti, inter, areas = li[pos], ti[pos], inter[pos], areas[pos]
-
-    # Discard 1–2 ft GIS polygon-registration slivers: keep any overlap where either the sub-parcel's
-    # majority (>= 50%) lies inside this parcel OR its hydraulic thickness (2 * area / perim) >= 1 grid pixel.
-    perims = shapely.length(inter)
-    real_ov = (areas >= 0.5 * tg_areas[ti]) | ((perims > 0) & ((2.0 * areas / np.maximum(perims, 1e-6)) >= grid.FT_PER_PX))
-    if not real_ov.any():
-        return sub
-    li, ti, inter, areas = li[real_ov], ti[real_ov], inter[real_ov], areas[real_ov]
-
-    # Sum qualifying intersection area per (parcel_row, code) to identify genuinely multi-code parcels
-    ov = pd.DataFrame({"lot": li, "code": tc[ti], "area": areas})
-    qual = ov.groupby(["lot", "code"], as_index=False)["area"].sum()
-    counts = qual.groupby("lot")["code"].nunique()
-    split_lots = set(counts[counts >= 2].index.tolist())
-    if not split_lots:
-        return sub
-
-    # Index intersections for only the ~1-2% of parcels that actually split
-    by_lot_idx: dict[int, list[int]] = {}
-    for k, lot_i in enumerate(li.tolist()):
-        if lot_i in split_lots:
-            by_lot_idx.setdefault(lot_i, []).append(k)
-
-    # Optional height sub-parcel lookup for split pieces
     h_geom = h_codes = None
     if height_series and solve_of(height_series).run_file().is_file():
         hs = solve_of(height_series)
@@ -457,101 +573,11 @@ def _split_line_parcels(
             h_geom = ht.geometry.to_numpy()
             h_codes = hc
 
-    sub_reset = sub.reset_index(drop=True)
-    out_rows: list[dict] = []
-    split_piece_indices: list[int] = []
-    split_piece_geoms: list = []
-
-    for row_i in range(len(sub_reset)):
-        base_row = sub_reset.iloc[row_i].to_dict()
-        if row_i not in split_lots:
-            out_rows.append(base_row)
-            continue
-
-        g_valid = _polygonal_only(lg[row_i])
-        if g_valid is None or g_valid.is_empty:
-            out_rows.append(base_row)
-            continue
-
-        qual_codes = set(qual.loc[qual["lot"] == row_i, "code"].tolist())
-        geoms_by_c: dict[str, list] = {}
-        area_by_c: dict[str, float] = {}
-        wpost_by_c: dict[str, float] = {}
-        for k in by_lot_idx.get(row_i, []):
-            c = str(tc[ti[k]])
-            if c not in qual_codes:
-                continue
-            geoms_by_c.setdefault(c, []).append(inter[k])
-            a_k = float(areas[k])
-            area_by_c[c] = area_by_c.get(c, 0.0) + a_k
-            if tv is not None:
-                wpost_by_c[c] = wpost_by_c.get(c, 0.0) + a_k * float(tv[ti[k]])
-
-        pieces: list[tuple[str, object, float]] = []
-        for c in sorted(geoms_by_c):
-            u = _polygonal_only(shapely.make_valid(unary_union(geoms_by_c[c])))
-            if u is not None and not u.is_empty and u.area >= 1.0:
-                if c == "UNKNOWN":
-                    conf_c = 0.0
-                elif fixed_conf is not None:
-                    conf_c = float(fixed_conf)
-                elif tv is not None:
-                    conf_c = wpost_by_c[c] / max(area_by_c[c], 1e-9)
-                else:
-                    conf_c = float(base_row["confidence"])
-                pieces.append((c, u, round(conf_c, 3)))
-
-        if len(pieces) < 2:
-            out_rows.append(base_row)
-            continue
-
-        # Absorb any small residual sliver (e.g. from 1-ft parcel edge mismatch) into the most-touching piece
-        covered = unary_union([p for _, p, _ in pieces])
-        rem = _polygonal_only(shapely.make_valid(shapely.difference(g_valid, covered)))
-        if rem is not None and not rem.is_empty and rem.area >= 1.0:
-            rem_parts = [g for g in shapely.get_parts(rem) if g.geom_type == "Polygon" and not g.is_empty]
-            piece_geoms = [p for _, p, _ in pieces]
-            for rp in rem_parts:
-                # Prefer longest shared boundary, fall back to nearest distance
-                shared_len = [float(shapely.length(shapely.intersection(rp, pg))) for pg in piece_geoms]
-                if max(shared_len) > 0:
-                    best_k = int(np.argmax(shared_len))
-                else:
-                    best_k = int(np.argmin([float(shapely.distance(rp, pg)) for pg in piece_geoms]))
-                merged = _polygonal_only(shapely.make_valid(unary_union([piece_geoms[best_k], rp])))
-                if merged is not None and not merged.is_empty:
-                    piece_geoms[best_k] = merged
-            pieces = [(c, pg, cf) for (c, _, cf), pg in zip(pieces, piece_geoms)]
-
-        total_area = sum(p.area for _, p, _ in pieces)
-        if len(pieces) < 2 or total_area < 0.99 * g_valid.area:
-            out_rows.append(base_row)
-            continue
-
-        h_ov = height_overridden is not None and str(base_row["blklot"]) in height_overridden
-        for c, pg, cf in pieces:
-            r_new = dict(base_row)
-            if c == "UNKNOWN":
-                r_new["code"] = None
-                r_new["category"] = None
-                r_new["confidence"] = 0.0
-            else:
-                r_new["code"] = c
-                r_new["category"] = category_for(c, year)
-                r_new["confidence"] = cf
-            r_new["geometry"] = pg
-            if not h_ov:
-                split_piece_indices.append(len(out_rows))
-                split_piece_geoms.append(pg)
-            out_rows.append(r_new)
-
-    if split_piece_geoms and h_geom is not None and h_codes is not None:
-        hc_out, _ = majority_codes(split_piece_geoms, h_geom, h_codes)
-        for out_i, hc_val in zip(split_piece_indices, hc_out.tolist()):
-            if hc_val and hc_val != "UNKNOWN":
-                out_rows[out_i]["height_code"] = hc_val
-
-    return gpd.GeoDataFrame(out_rows, geometry="geometry", crs=sub.crs)
+    return split_by_polygons(
+        sub, table.geometry.to_numpy()[keep], pub_codes[keep].astype(str), year,
+        tv=tv, fixed_conf=fixed_conf, height_geom=h_geom, height_codes=h_codes,
+        height_overridden=height_overridden,
+    )
 
 
 def split_historic_parcels(
@@ -583,7 +609,6 @@ def split_historic_parcels(
     cols = list(g.columns)
     if paths.is_pattern(series):
         split_gdf = split_multi_zone_parcels(sub, sub["code"].astype(str).to_numpy(), series)
-        # Preserve metadata columns from each parent parcel row by blklot
         meta_cols = [c for c in cols if c not in ("blklot", "code", "category", "geometry")]
         meta = sub.drop_duplicates("blklot").set_index("blklot")[meta_cols]
         for c in meta_cols:
@@ -597,11 +622,6 @@ def split_historic_parcels(
 
     parts = [g[keep_as_is][cols], split_sub[cols]]
     return gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs=g.crs)
-
-
-def split_multi_zone(g, series: str, year: int):
-    """Historic multi-zone parcel splitting (pattern and line series) for dissolving into `districts.fgb`."""
-    return split_historic_parcels(g, series, year)
 
 
 def solved_height_frame(parcels, height_series: str) -> pd.DataFrame:

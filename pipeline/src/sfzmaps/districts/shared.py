@@ -99,27 +99,11 @@ def _read_parcel_layers(series: list[str], columns: list[str]) -> list[gpd.GeoDa
         return list(pool.map(_one, series))
 
 
-def _polygonal_only(geom):
-    from shapely.ops import unary_union
-
-    if geom is None or geom.is_empty:
-        return None
-    gt = geom.geom_type
-    if gt in ("Polygon", "MultiPolygon"):
-        return geom
-    if gt == "GeometryCollection":
-        polys = [g for g in geom.geoms if g.geom_type in ("Polygon", "MultiPolygon") and not g.is_empty]
-        return unary_union(polys) if polys else None
-    return None
-
-
 def _absorb_tiny_atoms(atoms: list, min_atom_sqft: float = MIN_ATOM_SQFT) -> list:
     """Merge any tiny sliver atom (`< min_atom_sqft`, e.g. from 4-ft wall-ridge jitter between eras) into
     the neighbour sharing the longest boundary so every emitted atom survives z16 tile quantization."""
-    from shapely.ops import unary_union
+    from sfzmaps.districts.solved import absorb_into_pieces
 
-    if len(atoms) <= 1:
-        return atoms
     cur = list(atoms)
     while len(cur) > 1:
         areas = [float(g.area) for g in cur]
@@ -127,14 +111,7 @@ def _absorb_tiny_atoms(atoms: list, min_atom_sqft: float = MIN_ATOM_SQFT) -> lis
         if areas[small_i] >= min_atom_sqft:
             break
         sliver = cur.pop(small_i)
-        shared = [float(shapely.length(shapely.intersection(sliver, g))) for g in cur]
-        if max(shared) > 0:
-            tgt = int(np.argmax(shared))
-        else:
-            tgt = int(np.argmin([float(shapely.distance(sliver, g)) for g in cur]))
-        merged = _polygonal_only(shapely.make_valid(unary_union([cur[tgt], sliver])))
-        if merged is not None and not merged.is_empty:
-            cur[tgt] = merged
+        cur = absorb_into_pieces(cur, [sliver])
     return cur
 
 
@@ -142,14 +119,14 @@ def _atomic_overlay(parent_geom, era_piece_lists: list[list], min_atom_sqft: flo
     """Overlay all split partitions of one parcel across eras into non-overlapping atomic polygons that
     conserve 100% of `parent_geom` (no overlapping duplicates, no dropped remainders, no slivers below
     `min_atom_sqft`)."""
-    from shapely.ops import unary_union
+    from sfzmaps.districts.solved import absorb_into_pieces, polygonal_only
 
-    p_valid = _polygonal_only(shapely.make_valid(parent_geom))
+    p_valid = polygonal_only(shapely.make_valid(parent_geom))
     if p_valid is None or p_valid.is_empty:
         return [parent_geom]
     atoms = [p_valid]
     for pieces in era_piece_lists:
-        valid_p = [_polygonal_only(shapely.make_valid(g)) for g in pieces]
+        valid_p = [polygonal_only(shapely.make_valid(g)) for g in pieces]
         valid_p = [g for g in valid_p if g is not None and not g.is_empty]
         if len(valid_p) < 2:
             continue
@@ -160,21 +137,14 @@ def _atomic_overlay(parent_geom, era_piece_lists: list[list], min_atom_sqft: flo
             for p in valid_p:
                 if remaining is None or remaining.is_empty or remaining.area < 1.0:
                     break
-                inter = _polygonal_only(shapely.make_valid(shapely.intersection(remaining, p)))
+                inter = polygonal_only(shapely.make_valid(shapely.intersection(remaining, p)))
                 if inter is not None and not inter.is_empty and inter.area >= 1.0:
                     parts.append(inter)
-                    remaining = _polygonal_only(shapely.make_valid(shapely.difference(remaining, inter)))
+                    remaining = polygonal_only(shapely.make_valid(shapely.difference(remaining, inter)))
             if parts:
-                # Absorb any leftover uncovered gap back into the part sharing the longest boundary
                 if remaining is not None and not remaining.is_empty and remaining.area >= 1.0:
-                    for rp in [g for g in shapely.get_parts(remaining) if g.geom_type == "Polygon" and not g.is_empty]:
-                        shared = [float(shapely.length(shapely.intersection(rp, pg))) for pg in parts]
-                        tgt = int(np.argmax(shared)) if max(shared) > 0 else int(
-                            np.argmin([float(shapely.distance(rp, pg)) for pg in parts])
-                        )
-                        merged = _polygonal_only(shapely.make_valid(unary_union([parts[tgt], rp])))
-                        if merged is not None and not merged.is_empty:
-                            parts[tgt] = merged
+                    rem_parts = [g for g in shapely.get_parts(remaining) if g.geom_type == "Polygon" and not g.is_empty]
+                    parts = absorb_into_pieces(parts, rem_parts)
                 next_atoms.extend(parts)
             else:
                 next_atoms.append(a)
@@ -247,10 +217,12 @@ def merge(series: list[str]) -> gpd.GeoDataFrame:
                         raise ValueError(f"lot {b} has different geometry in {s_u}; "
                                          "republish every series from the same parcels")
             else:
+                from sfzmaps.districts.solved import polygonal_only
                 first_grp = next(iter(per_era.values()))
-                parent_geom = _polygonal_only(shapely.make_valid(unary_union(first_grp.geometry.tolist())))
+                parent_geom = polygonal_only(shapely.make_valid(unary_union(first_grp.geometry.tolist())))
+            from sfzmaps.districts.solved import polygonal_only
             valid_by_era: dict[str, list] = {
-                s: [_polygonal_only(shapely.make_valid(pg)) or pg for pg in grp.geometry]
+                s: [polygonal_only(shapely.make_valid(pg)) or pg for pg in grp.geometry]
                 for s, grp in per_era.items()
                 if len(grp) >= 2
             }

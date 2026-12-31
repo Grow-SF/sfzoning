@@ -489,12 +489,6 @@ def _fit_split_calibrator(
     return weights, eval_q
 
 
-def default_split_weights_file(series: str | None = None) -> Path:
-    """Default 4-fold calibrated split weights (`2000-digital-zoning`, clean April-2000 GIS supervision)."""
-    del series
-    return paths.zonereader_dir(paths.SERIES_2000) / "walls" / "split_weights.npz"
-
-
 def representative_edge_pixels(
     lot: np.ndarray,
     grown: np.ndarray,
@@ -686,18 +680,9 @@ def build_sublots(
         active_weights = fitted_weights
         log.info("fitted 4-fold split calibrator on %d proposals: %s", len(proposals), cal_eval)
 
-    blklots = base_table["blklot"].astype(str).values
-    has_zoning = "zoning" in base_table.columns
-    has_height = "height_lim" in base_table.columns
-    zoning_vals = base_table["zoning"].astype(str).values if has_zoning else None
-    height_vals = base_table["height_lim"].astype(str).values if has_height else None
-
     rows_parent: list[int] = []
     rows_sub_idx: list[int] = []
-    rows_blklot: list[str] = []
     rows_geom: list = []
-    rows_zoning: list[str] = []
-    rows_height: list[str] = []
     n_split_parents = 0
     next_id = 0
 
@@ -769,12 +754,7 @@ def build_sublots(
                                 new_ids.append(sid)
                                 rows_parent.append(i)
                                 rows_sub_idx.append(sub_k)
-                                rows_blklot.append(blklots[i])
                                 rows_geom.append(piece)
-                                if has_zoning and zoning_vals is not None:
-                                    rows_zoning.append(zoning_vals[i])
-                                if has_height and height_vals is not None:
-                                    rows_height.append(height_vals[i])
                             split_patches.append((i, prop.box, assigned, new_ids))
 
         if not did_split:
@@ -783,12 +763,7 @@ def build_sublots(
             unsplit_remap[i] = sid
             rows_parent.append(i)
             rows_sub_idx.append(0)
-            rows_blklot.append(blklots[i])
             rows_geom.append(g)
-            if has_zoning and zoning_vals is not None:
-                rows_zoning.append(zoning_vals[i])
-            if has_height and height_vals is not None:
-                rows_height.append(height_vals[i])
 
     parent = np.asarray(rows_parent, dtype=np.int32)
     sub_index = np.asarray(rows_sub_idx, dtype=np.int16)
@@ -847,16 +822,10 @@ def build_sublots(
         n_base=base_lots.n,
     )
 
-    cols: dict[str, object] = {
-        "blklot": rows_blklot,
-        "parent_lot": parent,
-        "sub_index": sub_index,
-    }
-    if has_zoning:
-        cols["zoning"] = rows_zoning
-    if has_height:
-        cols["height_lim"] = rows_height
-    sub_gdf = gpd.GeoDataFrame(cols, geometry=rows_geom, crs=base_table.crs)
+    sub_gdf = base_table.iloc[parent].copy().reset_index(drop=True)
+    sub_gdf["parent_lot"] = parent
+    sub_gdf["sub_index"] = sub_index
+    sub_gdf = gpd.GeoDataFrame(sub_gdf, geometry=rows_geom, crs=base_table.crs)
     sub_gdf["area"] = sub_gdf.geometry.area
 
     summary: dict = {
