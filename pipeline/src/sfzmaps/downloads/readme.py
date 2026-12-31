@@ -23,7 +23,7 @@ underlying maps or the DataSF parcels, which keep their own terms. See https://s
 
 # The same fields for the "today" edition, which no scan feeds.
 _TODAY_MEANING = {
-    "code": "zoning district code from DataSF Zoning Districts",
+    "code": "zoning district code from DataSF Zoning Districts (split lots join codes with '|', largest share first)",
     "height_code": "empty (today's height districts are not included)",
     "confidence": "always 1 (see below)",
     "source_sheet": 'always "datasf": no map sheet, the code is from DataSF',
@@ -41,9 +41,11 @@ _SCAN = ("Each sheet was warped onto that grid with GDAL (gdalwarp, thin plate s
          "1-bit black and white are tinted to the paper colour, and printed border rules and "
          "binding shadows are erased. Nothing is vectorized or drawn on the scans.")
 _WHAT = {
-    "lots": "One polygon per San Francisco lot (today's DataSF parcels) with the zoning district "
-            "the {edition} map assigns it. " + _CRS["lots"],
-    "districts": "The {edition} zoning districts: the lots merged by district code. " + _CRS["districts"],
+    "lots": "One polygon per San Francisco lot (era DataSF parcels, unique blklot) with the zoning "
+            "district(s) the {edition} map assigns it; lots split across districts join codes with "
+            "'|' (largest share first), matching DataSF. " + _CRS["lots"],
+    "districts": "The {edition} zoning districts dissolved from exact historic zoning boundaries "
+                 "(splitting consolidated or split-zoned lots along the map's historic borders). " + _CRS["districts"],
     "citywide": "The {edition} {map_kind} sheets stitched into one citywide georeferenced image "
                 "(Cloud Optimized GeoTIFF, California State Plane III, feet, EPSG:2227). " + _SCAN +
                 " In the stitch, plain paper fills the gaps between sheets, and sheets coarser than "
@@ -52,21 +54,21 @@ _WHAT = {
               "resolution (California State Plane III, feet, EPSG:2227). " + _SCAN,
 }
 _WHAT_TODAY = {
-    "lots": "One polygon per San Francisco lot (today's DataSF parcels) with the zoning district "
-            "it is in today, from DataSF Zoning Districts. " + _CRS["lots"],
-    "districts": "Today's zoning districts: the lots merged by district code. " + _CRS["districts"],
+    "lots": "One polygon per San Francisco lot (today's DataSF parcels, unique blklot) with the "
+            "zoning district(s) it is in today from DataSF Zoning Districts; split lots join codes "
+            "with '|' (largest share first). " + _CRS["lots"],
+    "districts": "Today's zoning districts dissolved along DataSF Zoning Districts boundaries. " + _CRS["districts"],
 }
 
-_HOW = ("The zoning maps were read from the scans, one district label per area, and each label was "
-        "assigned to today's lots. The boundaries in the lot and district files are modern lot lines "
-        "from the DataSF parcels layer. They were never traced from the scan, so a district edge is "
-        "only as precise as the lot it falls on. Where a street has moved since the map was drawn, "
-        "the scan keeps the historic position and the data follows today's lot lines.")
+_HOW = ("The zoning maps were read from the scans on era parcel polygons, splitting any parcel "
+        "crossed by a historic zoning boundary before dissolving into the districts file. Following "
+        "DataSF's two-layer convention, the lots file keeps one unique row per blklot (joining "
+        "multiple codes with '|' largest share first on split lots), while the districts file "
+        "carries the exact split historic zoning borders.")
 _HOW_TODAY = ("Today's zoning is not read from a scan. It comes from DataSF Zoning Districts "
-              "(dataset 3i4a-hu95): each of today's lots gets the code of the zoning district that "
-              "covers the largest share of its area. The boundaries in the lot and district files "
-              "are modern lot lines from the DataSF parcels layer, so a district edge follows the "
-              "lot it falls on.")
+              "(dataset 3i4a-hu95). Following DataSF's two-layer convention, the lots file keeps "
+              "one unique row per blklot (joining multiple codes with '|' largest share first on "
+              "split-zoned lots), while the districts file follows DataSF's exact district borders.")
 _CONFIDENCE = ("A number from 0 to 1 for how sure the reading is that the lot belongs to the "
                "district shown. Lots set by a person get 1: those whose district was set by an "
                "override (inputs/<series>/overrides.csv in the source repository), and those whose "

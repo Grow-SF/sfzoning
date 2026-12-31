@@ -278,11 +278,12 @@ def score_split_parcels(series: str, run: str = runs.FINAL_RUN, root: Path | Non
 
 
 def load_published_predictions(series: str) -> dict[str, str]:
-    """Load `blklot -> code` from `data/out/<series>/districts/parcels.fgb`."""
+    """Load `blklot -> primary code` from `data/out/<series>/districts/parcels.fgb` (split lots store
+    pipe-joined codes largest-share-first, e.g. `C-2|R-4`, matching DataSF)."""
     f = config.OUT_DIR / series / "districts" / "parcels.fgb"
     gdf = gpd.read_file(f, ignore_geometry=True)
     return {
-        str(b): codes.canon_for_series(str(c), series)
+        str(b): codes.canon_for_series(str(c).split("|", 1)[0], series)
         for b, c in zip(gdf["blklot"].astype(str), gdf["code"])
         if pd.notna(c) and str(c)
     }
