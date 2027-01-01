@@ -48,21 +48,52 @@ def paths(run_folder: Path, sid: SheetId) -> tuple[Path, Path]:
     return base.with_suffix(".npz"), base.with_suffix(".png")
 
 
-def read_sheet(net: model.FindNet, sid: SheetId, device, run_folder: Path, run: str) -> dict:
-    """Read the sheet whole with `net` and write its stored read and picture (`paths`); returns the page's `shape`,
-    `street_share` (the share of the frame cut's px called street, the more likely answer), `seconds` and the two
-    paths."""
-    t0 = time.perf_counter()
+def load_inputs(sid: SheetId) -> tuple[np.ndarray, np.ndarray]:
+    """Load `(lum, keep)` for `sid` (CPU-only, suitable for prefetching ahead of GPU inference)."""
     lum = pages.load_scan(sid)
     keep = pages.load_keep(sid, lum.shape)
-    chances = read.read_page(net, lum, keep, device)
+    return lum, keep
+
+
+def predict_sheet(
+    net: model.FindNet,
+    sid: SheetId,
+    device,
+    *,
+    lum: np.ndarray | None = None,
+    keep: np.ndarray | None = None,
+) -> tuple[np.ndarray, float]:
+    """Run GPU inference for `sid`, returning `(levels_u8, seconds)` without writing files."""
+    t0 = time.perf_counter()
+    if lum is None or keep is None:
+        lum, keep = load_inputs(sid)
+    lv = read.read_page_levels(net, lum, keep, device)
+    return lv, time.perf_counter() - t0
+
+
+def read_sheet(
+    net: model.FindNet,
+    sid: SheetId,
+    device,
+    run_folder: Path,
+    run: str,
+    *,
+    write_picture: bool = True,
+) -> dict:
+    """Read the sheet whole with `net` and write its stored read and (when `write_picture`) picture (`paths`);
+    returns the page's `shape`, `street_share` (the share of the frame cut's px called street, the more likely
+    answer), `seconds` and the two paths."""
+    t0 = time.perf_counter()
+    lum, keep = load_inputs(sid)
+    lv = read.read_page_levels(net, lum, keep, device)
     f_read, f_pic = paths(run_folder, sid)
-    read.save(f_read, chances)
-    got = read.stored(chances)
-    share = float((got[model.STREET][keep] > 0.5).mean()) if keep.any() else 0.0
-    title = (f"RESULT: the finder's read of {sid[0]} / {sid[1]} with run {run} (what the model answers, not training "
-             f"labels), at the page's own size")
-    f_pic.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(f_pic), look.sheet_picture(lum, got, keep, title))
+    read.save_levels(f_read, lv)
+    share = float((lv[model.STREET][keep] > 127).mean()) if keep.any() else 0.0
+    if write_picture:
+        got = lv.astype(np.float32) / read.LEVELS
+        title = (f"RESULT: the finder's read of {sid[0]} / {sid[1]} with run {run} (what the model answers, not training "
+                 f"labels), at the page's own size")
+        f_pic.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(f_pic), look.sheet_picture(lum, got, keep, title))
     return {"shape": lum.shape, "street_share": share, "seconds": time.perf_counter() - t0, "read": f_read,
-            "picture": f_pic}
+            "picture": f_pic if write_picture else None}

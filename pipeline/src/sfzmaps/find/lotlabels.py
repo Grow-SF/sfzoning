@@ -47,6 +47,17 @@ UNLABELLED = config.INPUTS_DIR / "find" / "unlabelled_lots.csv"
 GRID = "grid.npz"
 
 
+def ground_source_key(series: str) -> tuple[str, ...]:
+    """Identifier for the lot dataset behind `series_lots(series)`: series with the same key produce an identical
+    `Ground` (e.g. the three `2000-digital-*` series all use the April 2000 table)."""
+    src = pages.source(series)
+    if not src.lots:
+        raise ValueError(f"series {series}: its lots do not label it (no `lots` in {pages.SOURCES})")
+    if src.lots == "table":
+        return ("table",)
+    return ("year", str(series_year(series)))
+
+
 def series_lots(series: str) -> gpd.GeoDataFrame:
     """The lots that label a series: the April 2000 table's for `lots` "table", else the lots of its year.  ValueError
     for a series whose `lots` is not set."""
@@ -123,6 +134,17 @@ def grid_path(series: str) -> Path:
     return pages.OUT / "labels" / series / GRID
 
 
+def write_ground(series: str, g: Ground) -> Path:
+    """Write `g` atomically to `data/find/labels/<series>/grid.npz`."""
+    f = grid_path(series)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    part = f.with_name(f".{GRID}.part")
+    save_npz(part, lot=g.lot, block=g.block, street=g.street, weight=g.weight, unlabelled=g.unlabelled,
+             unlabelled_ids=np.array(g.unlabelled_ids, dtype=str))
+    part.replace(f)
+    return f
+
+
 def make_ground(series: str, shape: tuple[int, int] | None = None) -> Ground:
     """The series' `Ground` on the whole grid (or one of `shape` from its corner), made from `series_lots`, today's
     centre lines and the listed lots (`unlabelled_lots`), and written to data/find/labels/<series>/grid.npz
@@ -136,12 +158,7 @@ def make_ground(series: str, shape: tuple[int, int] | None = None) -> Ground:
             raise ValueError(f"{UNLABELLED}: lot {bl} ({name}) is not among the lots of series {series}, so it would "
                              f"not be switched off there; correct the list or the lots")
     g = build_ground(lots, lines_from(config.REF_DIR / "streets.parquet"), shape, [r[0] for r in listed])
-    f = grid_path(series)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    part = f.with_name(f".{GRID}.part")
-    save_npz(part, lot=g.lot, block=g.block, street=g.street, weight=g.weight, unlabelled=g.unlabelled,
-             unlabelled_ids=np.array(g.unlabelled_ids, dtype=str))
-    part.replace(f)
+    write_ground(series, g)
     return g
 
 
@@ -271,7 +288,7 @@ def file_cuts(lab: dict):
     return c.only(lab["cuts_answer"] == OLD_EDGE) if "cuts_answer" in lab else c
 
 
-def sheet_labels(sid: SheetId, which: str = "warp") -> dict:
+def sheet_labels(sid: SheetId, which: str = "warp", *, ground_data: Ground | None = None) -> dict:
     """A sheet's labels through its placement `which`, written to data/find/labels/<series>/<sheet>.npz and returned:
     `street` and `weight` (`page_ground`), `cuts` (`find.cuts.edge_cuts`; in the file as cuts_px, cuts_cut, cuts_prior
     and cuts_weight), `edge_none` (px with a street-or-not label on no block-edge cut), `sigma` (`cuts.spread_px`),
@@ -294,7 +311,7 @@ def sheet_labels(sid: SheetId, which: str = "warp") -> dict:
     keep = pages.load_keep(sid, shape)
     tr = placement(sid, which)
     sigma = cuts.spread_px(sid, which)
-    g = ground(series)
+    g = ground(series) if ground_data is None else ground_data
     pg = page_ground(g, tr, shape, keep)
     street, weight = pg.street, pg.weight
     found = cuts.edge_cuts(g, tr, shape, keep, sigma)

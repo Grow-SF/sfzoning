@@ -105,18 +105,16 @@ def test_the_finders_reads_and_crossings_of_a_sheet_that_left_the_series_are_rem
     monkeypatch.setattr(wholesheet, "check", lambda sid: None)
     monkeypatch.setattr(streets, "_network", lambda path: "net")
 
-    def read_sheet(net, sid, device, run_folder, run_name):
-        f = wholesheet.paths(run_folder, sid)[0]
+    def predict_sheet(net, sid, device, *, lum=None, keep=None):
         street = plus_mask(size, (100, 100), STREET_PX).astype(np.float32)
-        read.save(f, np.stack([street, np.zeros_like(street)]))
-        f.with_suffix(".png").write_bytes(b"picture")
-        return {"seconds": 0.0, "read": f}
-    monkeypatch.setattr(wholesheet, "read_sheet", read_sheet)
+        return read.levels(np.stack([street, np.zeros_like(street)])), 0.0
+    monkeypatch.setattr(wholesheet, "predict_sheet", predict_sheet)
     for folder in (run / "sheets" / "1921", tmp_path / "streets" / "1921", run / "sheets" / "1948"):
         folder.mkdir(parents=True)
         for name in ("s2.npz", "s2.png", "s2.json"):
             (folder / name).write_text("old")
+    (run / "sheets" / "1921" / "s1.png").write_text("stale picture")
     assert streets.streets_series("1921", root=tmp_path, device="cpu") == {"s1": 1}
-    assert sorted(p.name for p in (run / "sheets" / "1921").iterdir()) == ["s1.npz", "s1.png"]
+    assert sorted(p.name for p in (run / "sheets" / "1921").iterdir()) == ["s1.npz"]
     assert sorted(p.name for p in (tmp_path / "streets" / "1921").iterdir()) == ["s1.json", "s1.npz"]
     assert sorted(p.name for p in (run / "sheets" / "1948").iterdir()) == ["s2.json", "s2.npz", "s2.png"]

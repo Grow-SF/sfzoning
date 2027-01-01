@@ -301,11 +301,10 @@ def test_the_swap_puts_the_old_folder_back_when_the_rename_fails(tmp_path):
 
 # ------------------------------------------------------------------------- the streets of a series
 
-def _stub_read(net, sid, device, run_folder, run):
+def _stub_predict(net, sid, device, *, lum=None, keep=None):
     street = plus_mask(SIZE, (100, 100), STREET_PX).astype(np.float32)
-    f = wholesheet.paths(run_folder, sid)[0]
-    read.save(f, np.stack([street, np.zeros_like(street)]))
-    return {"seconds": 0.0, "read": f}
+    lv = read.levels(np.stack([street, np.zeros_like(street)]))
+    return lv, 0.0
 
 
 def test_the_streets_of_a_series_leave_a_duplicate_out_and_refuse_an_uncut_sheet_before_reading(tmp_path, monkeypatch):
@@ -317,7 +316,7 @@ def test_the_streets_of_a_series_leave_a_duplicate_out_and_refuse_an_uncut_sheet
     def never(*a, **k):
         raise AssertionError("read before the refusal")
     monkeypatch.setattr(streets, "_network", never)
-    monkeypatch.setattr(wholesheet, "read_sheet", never)
+    monkeypatch.setattr(wholesheet, "predict_sheet", never)
     with pytest.raises(ValueError) as e:
         streets.streets_series(SERIES, root=data, device="cpu")
     assert "1921/s3: no frame cut" in str(e.value) and "s2" not in str(e.value)
@@ -329,12 +328,28 @@ def test_the_streets_of_a_series_leave_a_duplicate_out_and_refuse_an_uncut_sheet
     for f in ("gone.npz", "gone.json"):
         (data / "streets" / SERIES / f).write_text("old")
     monkeypatch.setattr(streets, "_network", lambda path: "net")
-    monkeypatch.setattr(wholesheet, "read_sheet", _stub_read)
+    monkeypatch.setattr(wholesheet, "predict_sheet", _stub_predict)
     assert streets.streets_series(SERIES, root=data, device="cpu") == {"s1": 1, "s3": 1}
     assert streets.series_sheets(SERIES) == ["s1", "s3"]
     assert sorted(p.name for p in (data / "streets" / SERIES).iterdir()) == ["s1.json", "s1.npz", "s3.json", "s3.npz"]
+    assert sorted(p.name for p in (run / "sheets" / SERIES).iterdir()) == ["s1.npz", "s3.npz"]
     meta = place_data.crossings_meta(place_data.crossings_path(data / "streets", SERIES, "s3"))
     assert meta["frame_cut_sha256"] == streets.sha256(data / "frame" / SERIES / "s3" / "outside.png")
     assert meta["model_sha256"] == streets.sha256(run / "model.pt")
     assert meta["read_sha256"] == streets.sha256(run / "sheets" / SERIES / "s3.npz")
     assert meta["run"] == streets.RUN and meta["crossings"] == 1
+
+    # Parallel workers produce identical bytes to serial workers, and save_reads=False skips persisting heatmaps.
+    data_no_reads = tmp_path / "no_reads"
+    (data_no_reads / "find" / "runs" / streets.RUN).mkdir(parents=True)
+    (data_no_reads / "find" / "runs" / streets.RUN / "model.pt").write_bytes(b"weights")
+    assert streets.streets_series(SERIES, root=data_no_reads, device="cpu", save_reads=False, workers=2) == {
+        "s1": 1, "s3": 1,
+    }
+    assert not (data_no_reads / "find" / "runs" / streets.RUN / "sheets").exists()
+    assert sorted(p.name for p in (data_no_reads / "streets" / SERIES).iterdir()) == [
+        "s1.json", "s1.npz", "s3.json", "s3.npz",
+    ]
+    assert "read_sha256" not in place_data.crossings_meta(
+        place_data.crossings_path(data_no_reads / "streets", SERIES, "s3")
+    )

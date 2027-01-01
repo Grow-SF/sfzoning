@@ -22,6 +22,9 @@ def test_tiled_reading_is_one_pass():
     whole[:, ~keep] = 0
     assert got.shape == (2, h, w) and got.dtype == np.float32
     np.testing.assert_allclose(got, whole, atol=1e-5, rtol=0)
+    lv = read.read_page_levels(net, lum, keep, "cpu", tile=64)
+    assert lv.dtype == np.uint8 and lv.shape == (2, h, w)
+    np.testing.assert_array_equal(lv, read.levels(got))
 
 
 def test_a_read_is_stored_as_levels(tmp_path):
