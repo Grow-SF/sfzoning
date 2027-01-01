@@ -11,6 +11,7 @@
     ensuring one owner per tip and supporting single, dual, and triple leader arrows."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import csv
 import json
 import math
@@ -133,23 +134,27 @@ class ArrowNet(nn.Module):
 
 
 def centernet_focal_loss(logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
-    """Exact CenterNet / CornerNet modified focal loss (`alpha=2, beta=4`) masked to `mask > 0.5`."""
+    """Exact CenterNet / CornerNet modified focal loss (`alpha=2, beta=4`) masked to `mask > 0.5` (zero GPU sync)."""
     p = torch.sigmoid(logits)
-    pos = (target >= 0.999) & (mask > 0.5)
-    neg = (~pos) & (mask > 0.5)
-    loss_p = (-((1.0 - p[pos]) ** 2) * F.logsigmoid(logits[pos])).sum() if pos.any() else logits.new_zeros(())
-    loss_n = (-((1.0 - target[neg]).clamp(0.0, 1.0) ** 4) * (p[neg] ** 2) * F.logsigmoid(-logits[neg])).sum() if neg.any() else logits.new_zeros(())
-    return (loss_p + loss_n) / pos.float().sum().clamp_min(1.0)
+    m = mask > 0.5
+    pos = (target >= 0.999) & m
+    neg = (~pos) & m
+    pos_f = pos.float()
+    loss_p = (-((1.0 - p) ** 2) * F.logsigmoid(logits) * pos_f).sum()
+    loss_n = (-((1.0 - target).clamp(0.0, 1.0) ** 4) * (p ** 2) * F.logsigmoid(-logits) * neg.float()).sum()
+    return (loss_p + loss_n) / pos_f.sum().clamp_min(1.0)
 
 
 def disk_focal_bce(logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
-    """Click-jitter-immune disk focal BCE (`gamma=2.0`) over `mask > 0.5`, normalized by positive cells."""
+    """Click-jitter-immune disk focal BCE (`gamma=2.0`) over `mask > 0.5`, normalized by positive cells (zero GPU sync)."""
     p = torch.sigmoid(logits)
-    pos = (target >= 0.5) & (mask > 0.5)
-    neg = (target < 0.5) & (mask > 0.5)
-    loss_p = (-((1.0 - p[pos]) ** 2) * F.logsigmoid(logits[pos])).sum() if pos.any() else logits.new_zeros(())
-    loss_n = (-(p[neg] ** 2) * F.logsigmoid(-logits[neg])).sum() if neg.any() else logits.new_zeros(())
-    return (loss_p + loss_n) / pos.float().sum().clamp_min(1.0)
+    m = mask > 0.5
+    pos = (target >= 0.5) & m
+    neg = (target < 0.5) & m
+    pos_f = pos.float()
+    loss_p = (-((1.0 - p) ** 2) * F.logsigmoid(logits) * pos_f).sum()
+    loss_n = (-(p ** 2) * F.logsigmoid(-logits) * neg.float()).sum()
+    return (loss_p + loss_n) / pos_f.sum().clamp_min(1.0)
 
 
 def _point_to_obb_dist_ft(
@@ -378,28 +383,35 @@ def predict_sheet_arrows(
             and w7[y0 : min(H3, y0 + tile_px), x0 : min(W3, x0 + tile_px), 0].max() > 0
         ]
         net = arrow_models[fi]
-        for s_i in range(0, len(active), batch_size):
-            chunk = active[s_i : s_i + batch_size]
-            B = len(chunk)
-            batch_u8 = np.zeros((B, ARROW_IN_CH, tile_px, tile_px), dtype=np.uint8)
-            for bi, (y0, x0) in enumerate(chunk):
-                y1, x1 = min(H3, y0 + tile_px), min(W3, x0 + tile_px)
-                batch_u8[bi, :, : y1 - y0, : x1 - x0] = np.transpose(w7[y0:y1, x0:x1], (2, 0, 1))
-            xb = torch.from_numpy(batch_u8).to(dev).to(torch.float32).mul_(1.0 / 255.0)
-            out_b = net.forward_tta4(xb).cpu().numpy()
-            for bi, (y0, x0) in enumerate(chunk):
-                yd0, xd0 = y0 // ARROW_HM_STRIDE, x0 // ARROW_HM_STRIDE
-                yd1, xd1 = min(Hh, yd0 + td), min(Wh, xd0 + td)
-                ph, pw = yd1 - yd0, xd1 - xd0
-                ww = win[:ph, :pw]
-                acc[:, yd0:yd1, xd0:xd1] += out_b[bi, :, :ph, :pw] * ww[None, :, :]
-                wsum[yd0:yd1, xd0:xd1] += ww
+        m_dtype = next((p.dtype for p in net.parameters()), torch.float32)
+        if active:
+            win_t = torch.from_numpy(win).to(device=dev, dtype=torch.float32)
+            acc_t = torch.zeros((4, Hh, Wh), dtype=torch.float32, device=dev)
+            wsum_t = torch.zeros((Hh, Wh), dtype=torch.float32, device=dev)
+            for s_i in range(0, len(active), batch_size):
+                chunk = active[s_i : s_i + batch_size]
+                B = len(chunk)
+                batch_u8 = np.zeros((B, ARROW_IN_CH, tile_px, tile_px), dtype=np.uint8)
+                for bi, (y0, x0) in enumerate(chunk):
+                    y1, x1 = min(H3, y0 + tile_px), min(W3, x0 + tile_px)
+                    batch_u8[bi, :, : y1 - y0, : x1 - x0] = np.transpose(w7[y0:y1, x0:x1], (2, 0, 1))
+                xb = torch.from_numpy(batch_u8).to(dev).to(m_dtype).mul_(1.0 / 255.0)
+                out_t = net.forward_tta4(xb)
+                out_f = out_t.float() if out_t.dtype != torch.float32 else out_t
+                out_w = out_f * win_t
+                for bi, (y0, x0) in enumerate(chunk):
+                    yd0, xd0 = y0 // ARROW_HM_STRIDE, x0 // ARROW_HM_STRIDE
+                    yd1, xd1 = min(Hh, yd0 + td), min(Wh, xd0 + td)
+                    ph, pw = yd1 - yd0, xd1 - xd0
+                    acc_t[:, yd0:yd1, xd0:xd1].add_(out_w[bi, :, :ph, :pw])
+                    wsum_t[yd0:yd1, xd0:xd1].add_(win_t[:ph, :pw])
+            acc = acc_t.cpu().numpy()
+            wsum = wsum_t.cpu().numpy()
+            del acc_t, wsum_t, win_t
         m = f_mask & (wsum > 1e-6)
         inv_w = np.where(m, 1.0 / np.maximum(wsum, 1e-6), 0.0).astype(np.float32)
         for ch in range(4):
             final_out[ch] = np.where(m, acc[ch] * inv_w, final_out[ch])
-    if dev.type == "mps":
-        torch.mps.empty_cache()
 
     return _decode_heatmap_peaks(final_out, minx, maxy, loc_thr=loc_thr, cell_fold=cell_fold)
 
@@ -489,31 +501,20 @@ def load_arrow_training_items(
     if not crops_csv.is_file():
         raise FileNotFoundError(f"missing {crops_csv}: exhaustive arrow crops are required for ArrowNet training")
 
-    sheet_cache: dict[tuple[str, str], tuple[np.ndarray, np.ndarray, object]] = {}
-
-    def _get_sheet(ser: str, sh: str):
-        key = (ser, sh)
-        if key not in sheet_cache:
-            ink_u8, _, tr = inknet_mod.load_ink_and_transform(ser, sh)
-            fpp = inknet_mod.sheet_ft_per_px(tr, ink_u8.shape)
-            l6 = inknet_mod.load_or_predict_ink_layers_6ch(ser, sh, ink_u8, fpp, device=str(dev))
-            sheet_cache[key] = (ink_u8, l6, tr)
-        return sheet_cache[key]
-
-    ex_items: list[dict] = []
+    # Parse all metadata first, then extract crops one `(series, sheet)` at a time so only a single sheet's
+    # ink + 6-ch InkNet arrays live in RAM (avoids 9+ GB peak RSS across ~60 sheets).
+    ex_specs: list[dict] = []
     with crops_csv.open(newline="") as fh:
         for r in csv.DictReader(fh):
             if str(r.get("status", "")).strip() != "ok":
                 continue
             ser, sh = str(r["series"]).strip(), str(r["sheet"]).strip()
             wx, wy = float(r["wx"]), float(r["wy"])
-            ink_u8, l6, tr = _get_sheet(ser, sh)
-            crop7 = extract_arrow_crop_7ch(ink_u8, l6, tr, wx, wy, out_size=ARROW_RAW_SIZE)
             raw_aj = str(r.get("arrows_json", "") or "[]").strip()
             arrs = json.loads(raw_aj) if raw_aj else []
             fov_s = str(r.get("fov_ft", "") or "768.0").strip()
             fold_v = int(grid.ocr_fold_of(np.array([[wx, wy]]))[0])
-            ex_items.append({
+            ex_specs.append({
                 "id": str(r["id"]),
                 "series": ser,
                 "sheet": sh,
@@ -521,7 +522,6 @@ def load_arrow_training_items(
                 "wy": wy,
                 "fov_ft": float(fov_s) if fov_s else 768.0,
                 "fold": fold_v,
-                "crop7": crop7,
                 "arrows": [(float(a["tx_ft"]), float(a["ty_ft"]), float(a["sx_ft"]), float(a["sy_ft"])) for a in arrs],
                 "exhaustive": True,
             })
@@ -532,7 +532,7 @@ def load_arrow_training_items(
     unb = meta["source"].isin(["human_leaders", "human_leaders_none"]) & (is_code_all != 0) if len(meta) else np.zeros(0, dtype=bool)
     pi_map = float(np.clip((meta.loc[unb, "has_leader"] == 1).mean() if int(unb.sum()) >= 20 else 0.0571, 1e-4, 1.0 - 1e-4))
 
-    leg_pos: list[dict] = []
+    leg_specs: list[dict] = []
     if len(meta):
         has_l = meta["has_leader"].to_numpy(dtype=np.int64)
         dx = meta["dx_ft"].to_numpy(dtype=np.float64)
@@ -544,11 +544,9 @@ def load_arrow_training_items(
             tx_r, ty_r = float(r["dx_ft"]), float(r["dy_ft"])
             tip_wx, tip_wy = wx + tx_r, wy + ty_r
             mid_wx, mid_wy = wx + 0.5 * tx_r, wy + 0.5 * ty_r
-            ink_u8, l6, tr = _get_sheet(ser, sh)
-            crop7 = extract_arrow_crop_7ch(ink_u8, l6, tr, mid_wx, mid_wy, out_size=ARROW_RAW_SIZE)
             code_fold = int(grid.ocr_fold_of(np.array([[wx, wy]]))[0])
             tip_fold = int(grid.ocr_fold_of(np.array([[tip_wx, tip_wy]]))[0])
-            leg_pos.append({
+            leg_specs.append({
                 "id": f"leg_{i}",
                 "series": ser,
                 "sheet": sh,
@@ -557,11 +555,45 @@ def load_arrow_training_items(
                 "fov_ft": 768.0,
                 "fold": tip_fold,
                 "code_fold": code_fold,
-                "crop7": crop7,
                 "arrows": [(0.5 * tx_r, 0.5 * ty_r, -0.5 * tx_r, -0.5 * ty_r)],
                 "exhaustive": False,
             })
-    return ex_items, leg_pos, pi_map
+
+    by_sheet: dict[tuple[str, str], list[dict]] = {}
+    for spec in ex_specs:
+        by_sheet.setdefault((spec["series"], spec["sheet"]), []).append(spec)
+    for spec in leg_specs:
+        by_sheet.setdefault((spec["series"], spec["sheet"]), []).append(spec)
+
+    def _extract_arrow_sheet_cached(item: tuple[tuple[str, str], list[dict]]) -> tuple[tuple[str, str], list[dict], bool]:
+        (ser, sh), items_sh = item
+        ink_u8, _, tr = inknet_mod.load_ink_and_transform(ser, sh)
+        l6 = inknet_mod.try_load_cached_ink_layers_6ch(ser, sh, ink_u8.shape)
+        if l6 is None:
+            del ink_u8, tr
+            return (ser, sh), items_sh, False
+        for spec in items_sh:
+            spec["crop7"] = extract_arrow_crop_7ch(ink_u8, l6, tr, spec["wx"], spec["wy"], out_size=ARROW_RAW_SIZE)
+        del ink_u8, l6, tr
+        return (ser, sh), items_sh, True
+
+    sheet_groups = list(by_sheet.items())
+    arrow_misses: list[tuple[tuple[str, str], list[dict]]] = []
+    n_workers = min(4, max(1, len(sheet_groups)))
+    with ThreadPoolExecutor(max_workers=n_workers) as pool:
+        for ss_key, items_sh, hit in pool.map(_extract_arrow_sheet_cached, sheet_groups):
+            if not hit:
+                arrow_misses.append((ss_key, items_sh))
+
+    for (ser, sh), items_sh in arrow_misses:
+        ink_u8, _, tr = inknet_mod.load_ink_and_transform(ser, sh)
+        fpp = inknet_mod.sheet_ft_per_px(tr, ink_u8.shape)
+        l6 = inknet_mod.load_or_predict_ink_layers_6ch(ser, sh, ink_u8, fpp, device=str(dev))
+        for spec in items_sh:
+            spec["crop7"] = extract_arrow_crop_7ch(ink_u8, l6, tr, spec["wx"], spec["wy"], out_size=ARROW_RAW_SIZE)
+        del ink_u8, l6, tr
+
+    return ex_specs, leg_specs, pi_map
 
 
 def _prep_arrow_batch_cpu(items: list[dict], rng: np.random.Generator):
@@ -713,9 +745,11 @@ def _train_one_arrow_fold(
     dev: torch.device,
     steps: int = DEFAULT_ARROW_STEPS,
     rng: np.random.Generator,
+    use_fp16: bool | None = None,
 ) -> None:
     """Train one unconditioned `ArrowNet` fold on real crops (`6 ex_pos + 6 ex_neg + 4 leg_pos`)
-    with overlapped CPU prefetching and CosineAnnealingLR + EMA."""
+    with overlapped CPU prefetching, CosineAnnealingLR + EMA, and FP16-compute + FP32-master
+    mixed precision on MPS (with dynamic loss scaling and FP32 loss/EMA)."""
     import queue
     import threading
 
@@ -725,8 +759,25 @@ def _train_one_arrow_fold(
     if not (ex_pos and ex_neg):
         raise RuntimeError(f"insufficient exhaustive arrow training crops for fold f{val_fold} (pos={len(ex_pos)}, neg={len(ex_neg)})")
 
-    ema = {k: v.detach().clone() for k, v in arrow.state_dict().items()}
-    opt = torch.optim.AdamW(arrow.parameters(), lr=1.3e-3, weight_decay=4e-4)
+    fp16_mps = (dev.type == "mps") if use_fp16 is None else bool(use_fp16)
+    ema = {k: v.detach().float().clone() for k, v in arrow.state_dict().items()}
+    ema_fkeys = [k for k, v in ema.items() if v.is_floating_point()]
+    ema_nfkeys = [k for k, v in ema.items() if not v.is_floating_point()]
+    ema_floats = [ema[k] for k in ema_fkeys]
+
+    if fp16_mps:
+        arrow.half()
+        named_p16 = list(arrow.named_parameters())
+        p16_list = [p for _, p in named_p16]
+        master_by_name = {n: p.detach().float().clone().requires_grad_(True) for n, p in named_p16}
+        master_params = [master_by_name[n] for n, _ in named_p16]
+        opt = torch.optim.AdamW(master_params, lr=1.3e-3, weight_decay=4e-4, foreach=True)
+    else:
+        p16_list = []
+        master_by_name = {}
+        master_params = []
+        opt = torch.optim.AdamW(arrow.parameters(), lr=1.3e-3, weight_decay=4e-4, foreach=True)
+
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(steps, 1), eta_min=3e-5)
     half_out = (ARROW_IN_SIZE * 0.5) * ARROW_FT_PER_PX
     lin_o = torch.linspace(-half_out + 0.5 * ARROW_FT_PER_PX, half_out - 0.5 * ARROW_FT_PER_PX, ARROW_IN_SIZE, device=dev)
@@ -740,7 +791,7 @@ def _train_one_arrow_fold(
             batch_items += [ex_pos[int(i)] for i in rng.integers(len(ex_pos), size=4)]
         return _prep_arrow_batch_cpu(batch_items, rng)
 
-    q: queue.Queue = queue.Queue(maxsize=3)
+    q: queue.Queue = queue.Queue(maxsize=4)
     stop_ev = threading.Event()
     worker_err: list[BaseException] = []
 
@@ -769,6 +820,9 @@ def _train_one_arrow_fold(
     prod = threading.Thread(target=_producer, daemon=True)
     prod.start()
     arrow.train()
+    loss_scale = 256.0
+    good_steps = 0
+    ema_step = 0
     try:
         for step in range(steps):
             prep = q.get()
@@ -779,24 +833,56 @@ def _train_one_arrow_fold(
             x, y_loc, loc_m, y_cls, cls_m, t_src, src_w = _upload_and_warp_arrow_batch(
                 prep, dev, grid_ox_oy=(ox_ft, oy_ft),
             )
-            out = arrow(x)
+            if fp16_mps:
+                out = arrow(x.half()).float()
+            else:
+                out = arrow(x)
             l_loc = centernet_focal_loss(out[:, 0], y_loc, loc_m)
             l_cls = disk_focal_bce(out[:, 1], y_cls, cls_m)
             w_sum = src_w.sum().clamp_min(1.0)
             l_src = (F.smooth_l1_loss(out[:, 2:4], t_src, reduction="none", beta=0.10) * src_w.unsqueeze(1)).sum() / (2.0 * w_sum)
             loss = l_loc + l_cls + 3.0 * l_src
-            opt.zero_grad(set_to_none=True)
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(arrow.parameters(), 2.0)
-            opt.step()
-            sched.step()
-            d = min(0.992, (1.0 + step) / (10.0 + step))
-            with torch.no_grad():
-                for k, v in arrow.state_dict().items():
-                    if v.is_floating_point():
-                        ema[k].mul_(d).add_(v.detach(), alpha=1.0 - d)
+            if fp16_mps:
+                arrow.zero_grad(set_to_none=True)
+                (loss * loss_scale).backward()
+                inv_scale = 1.0 / loss_scale
+                with torch.no_grad():
+                    for pm, p16 in zip(master_params, p16_list):
+                        pm.grad = p16.grad.float().mul_(inv_scale) if p16.grad is not None else None
+                    total_norm = torch.nn.utils.clip_grad_norm_(master_params, 2.0)
+                    if torch.isfinite(total_norm).item():
+                        opt.step()
+                        sched.step()
+                        for pm, p16 in zip(master_params, p16_list):
+                            p16.copy_(pm)
+                        good_steps += 1
+                        if good_steps >= 200:
+                            loss_scale = min(4096.0, loss_scale * 2.0)
+                            good_steps = 0
+                        d = min(0.992, (1.0 + ema_step) / (10.0 + ema_step))
+                        ema_step += 1
+                        sd = arrow.state_dict()
+                        if ema_floats:
+                            src_floats = [master_by_name[k].detach() if k in master_by_name else sd[k].detach().float() for k in ema_fkeys]
+                            torch._foreach_lerp_(ema_floats, src_floats, 1.0 - d)
+                        for k in ema_nfkeys:
+                            ema[k].copy_(sd[k].detach())
                     else:
-                        ema[k].copy_(v.detach())
+                        loss_scale = max(1.0, loss_scale * 0.5)
+                        good_steps = 0
+            else:
+                opt.zero_grad(set_to_none=True)
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(arrow.parameters(), 2.0)
+                opt.step()
+                sched.step()
+                d = min(0.992, (1.0 + step) / (10.0 + step))
+                with torch.no_grad():
+                    sd = arrow.state_dict()
+                    if ema_floats:
+                        torch._foreach_lerp_(ema_floats, [sd[k].detach() for k in ema_fkeys], 1.0 - d)
+                    for k in ema_nfkeys:
+                        ema[k].copy_(sd[k].detach())
     finally:
         stop_ev.set()
         while not q.empty():
@@ -805,6 +891,8 @@ def _train_one_arrow_fold(
             except queue.Empty:
                 break
         prod.join(timeout=2.0)
+        if fp16_mps:
+            arrow.float()
     arrow.load_state_dict(ema)
     arrow.eval()
 
@@ -824,12 +912,22 @@ def eval_oof_arrow_fold(
     src_errs: list[float] = []
     counts = {"gt_total": 0, "gt_matched": 0, "neg_codes": 0, "neg_cand": 0}
     half_in = (ARROW_IN_SIZE * 0.5) * ARROW_FT_PER_PX
+    if not val_ex:
+        return np.asarray(zs, dtype=np.float64), np.asarray(ys, dtype=np.float64), tip_errs, src_errs, counts
+    crops_in = []
     for it in val_ex:
         c7 = it["crop7"]
         off = (c7.shape[-1] - ARROW_IN_SIZE) // 2
-        crop_in = c7[:, off : off + ARROW_IN_SIZE, off : off + ARROW_IN_SIZE]
-        x_c = torch.from_numpy(crop_in.astype(np.float32) * (1.0 / 255.0))[None].to(dev)
-        out = arrow.forward_tta4(x_c)[0].cpu().numpy()
+        crops_in.append(c7[:, off : off + ARROW_IN_SIZE, off : off + ARROW_IN_SIZE])
+    m_dtype = next((p.dtype for p in arrow.parameters()), torch.float32)
+    outs_all: list[np.ndarray] = []
+    for s_i in range(0, len(crops_in), 16):
+        xb = torch.from_numpy(np.stack(crops_in[s_i : s_i + 16], axis=0)).to(dev).to(m_dtype).mul_(1.0 / 255.0)
+        outs_all.append(arrow.forward_tta4(xb).float().cpu().numpy())
+    outs_cat = np.concatenate(outs_all, axis=0)
+    for idx_it, it in enumerate(val_ex):
+        crop_in = crops_in[idx_it]
+        out = outs_cat[idx_it]
         half_box = 0.5 * float(it["fov_ft"])
         preds = [
             p for p in _decode_heatmap_peaks(out, -half_in, half_in, loc_thr=-4.0)

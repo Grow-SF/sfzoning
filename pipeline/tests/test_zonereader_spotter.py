@@ -848,3 +848,167 @@ def test_spot_series_end_to_end_runs_real_models_zero_function_mocks(tmp_path, m
     assert labels.keep_print_mask(df_pr, sc, ser).sum() == out["kept_codes"]
     assert {"sheets", "prints", "in_street", "by_sheet"}.issubset(json.loads((sdir / "prints" / "summary.json").read_text()).keys())
     inknet._MODEL_CACHE.clear()
+
+
+def test_shared_mem_kv_beam_and_greedy_parity():
+    torch.manual_seed(7)
+    net = spotter.ZoneSpotter(width=8).eval()
+    rx = torch.randn(4, spotter_model.ROI_IN_CH, spotter_model.ROI_H, spotter_model.ROI_W)
+    ru = torch.randn(4, net.feat_ch, spotter_model.ROI_H // 2, spotter_model.ROI_W // 2)
+    trie_z = infer.build_era_trie("2000-digital-zoning")
+    with torch.no_grad():
+        mem, _ = net.encode_rois(rx, ru)
+        mem_kvs = net.precompute_mem_kv(mem)
+        beams_a = net.decode_beam_trie(mem, trie_z, beam_trie=6, top_fin=8)
+        beams_b = net.decode_beam_trie(mem, trie_z, beam_trie=6, top_fin=8, mem_kvs=mem_kvs)
+        g_str_a, g_ll_a = net.greedy_decode_mem(mem)
+        g_str_b, g_ll_b = net.greedy_decode_mem(mem, mem_kvs=mem_kvs)
+    assert len(beams_a) == len(beams_b) == 4
+    for ha, hb in zip(beams_a, beams_b):
+        assert len(ha) == len(hb)
+        for (lla, ta, sia), (llb, tb, sib) in zip(ha, hb):
+            assert ta == tb and sia == sib and abs(lla - llb) < 1e-5
+    assert g_str_a == g_str_b
+    assert np.allclose(g_ll_a, g_ll_b, atol=1e-5)
+
+
+def test_recognize_proposals_device_u1_matches_numpy():
+    torch.manual_seed(3)
+    net = spotter.ZoneSpotter(width=8).eval()
+    cal = dict(calibration.DEFAULT_CALIBRATION)
+    # Odd full image dimensions + non-zero `u1_offset` + out-of-ROI proposal (tests P1/P2 fixes!)
+    H, W = 127, 131
+    raw = np.full((H, W), 40, dtype=np.uint8)
+    raw[40:96, 40:96] = 220
+    y_off, x_off = 12, 16
+    u1_np = np.random.default_rng(11).standard_normal((net.feat_ch, 40, 42)).astype(np.float32)
+    props = [
+        {"cx_px": 72.0, "cy_px": 64.0, "w_ft": 80.0, "h_ft": 40.0, "angle_deg": 10.0, "det_logit": 2.0, "det_score": 0.9, "orient_conf": 0.9},
+        {"cx_px": 400.0, "cy_px": 400.0, "w_ft": 80.0, "h_ft": 40.0, "angle_deg": 0.0, "det_logit": 0.5, "det_score": 0.6, "orient_conf": 0.8},
+    ]
+    trie_z = infer.build_era_trie("2000-digital-zoning")
+    dev = torch.device("cpu")
+    out_np = spotter.recognize_proposals_on_features(net, cal, u1_np, raw, props, "2000-digital-zoning", dev, trie=trie_z, u1_offset=(y_off, x_off))
+    out_dev = spotter.recognize_proposals_on_features(net, cal, torch.from_numpy(u1_np), raw, props, "2000-digital-zoning", dev, trie=trie_z, u1_offset=(y_off, x_off))
+    assert len(out_np) == len(out_dev) == 2
+    for a, b in zip(out_np, out_dev):
+        assert a["top_code"] == b["top_code"]
+        assert abs(a["top_prob"] - b["top_prob"]) < 1e-4
+        assert abs(a["p_not"] - b["p_not"]) < 1e-4
+        assert abs(a["angle_deg"] - b["angle_deg"]) < 1e-3
+
+
+def test_warp_sheet_7ch_fp32_parity_and_dedup_edge_cases():
+    tr = SheetTransform(
+        [GCP(0.0, 0.0, 100.0, 400.0, "manual"), GCP(100.0, 0.0, 400.0, 400.0, "manual"),
+         GCP(0.0, 100.0, 100.0, 100.0, "manual"), GCP(100.0, 100.0, 400.0, 100.0, "manual")],
+        1.0,
+    )
+    rng = np.random.default_rng(19)
+    ink = rng.integers(0, 255, size=(100, 100), dtype=np.uint8)
+    l6 = rng.integers(0, 255, size=(100, 100, 6), dtype=np.uint8)
+    w7 = spotter._warp_sheet_7ch_3ft(tr, ink, l6, 90.0, 410.0, 108, 108)
+    assert w7.shape == (108, 108, 7) and w7.dtype == np.uint8
+    assert w7[0, 0].sum() == 0  # out-of-sheet corner masked to 0
+    assert w7[54, 54].sum() > 0
+
+    # `deduplicate_scores` handles NaN/0/inf dims and mixed boxed/unboxed pairs
+    xy = np.array([[0.0, 0.0], [10.0, 0.0], [100.0, 0.0]], dtype=np.float64)
+    tc = np.array(["RH-1", "RH-1", "RH-2"])
+    tp = np.array([0.9, 0.5, 0.8], dtype=np.float32)
+    pn = np.array([0.05, 0.1, 0.05], dtype=np.float32)
+    pl = np.zeros(3, dtype=np.float32)
+    bw = np.array([np.nan, 0.0, 80.0], dtype=np.float32)
+    bh = np.array([np.nan, -5.0, 40.0], dtype=np.float32)
+    ba = np.array([0.0, np.nan, 0.0], dtype=np.float32)
+    out_pn = infer.deduplicate_scores(xy, tc, tp, pn, pl, box_w_ft=bw, box_h_ft=bh, box_angle_deg=ba)
+    assert out_pn[0] == pn[0] and out_pn[1] == 1.0 and out_pn[2] == pn[2]
+
+
+def test_arrow_fp16_train_and_eval_restores_fp32():
+    torch.manual_seed(5)
+    rng = np.random.default_rng(5)
+    ar = arrow.ArrowNet(in_ch=arrow.ARROW_IN_CH, width=8)
+    c7 = rng.integers(0, 255, size=(arrow.ARROW_IN_CH, arrow.ARROW_RAW_SIZE, arrow.ARROW_RAW_SIZE), dtype=np.uint8)
+    ex = [
+        {"id": "p", "fold": 1, "fov_ft": 768.0, "arrows": [(40.0, 20.0, -40.0, -20.0)], "exhaustive": True, "crop7": c7},
+        {"id": "n", "fold": 1, "fov_ft": 768.0, "arrows": [], "exhaustive": True, "crop7": c7},
+        {"id": "v", "fold": 0, "fov_ft": 768.0, "arrows": [(20.0, 10.0, -20.0, -10.0)], "exhaustive": True, "crop7": c7},
+    ]
+    arrow._train_one_arrow_fold(ar, ex, [], 0, dev=torch.device("cpu"), steps=2, rng=rng, use_fp16=True)
+    assert all(p.dtype == torch.float32 and torch.isfinite(p).all() for p in ar.parameters())
+    # `eval_oof_arrow_fold` also handles an FP16 ArrowNet cleanly
+    ar_half = arrow.ArrowNet(in_ch=arrow.ARROW_IN_CH, width=8).half().eval()
+    zs, ys, _, _, _ = arrow.eval_oof_arrow_fold(ar_half, [ex[2]], torch.device("cpu"))
+    assert zs.dtype == np.float64 and ys.dtype == np.float64
+
+
+def test_greedy_and_beam_edge_cases():
+    torch.manual_seed(2)
+    net = spotter.ZoneSpotter(width=8).eval()
+    trie_z = infer.build_era_trie("2000-digital-zoning")
+    with torch.no_grad():
+        empty_mem = torch.zeros(0, 4, net.dm)
+        assert net.greedy_decode_mem(empty_mem)[0] == []
+        assert net.decode_beam_trie(empty_mem, trie_z, beam_trie=1) == []
+        mem2 = torch.randn(2, 8, net.dm)
+        s0, ll0 = net.greedy_decode_mem(mem2, max_steps=0)
+        assert s0 == ["", ""] and len(ll0) == 2
+        b1 = net.decode_beam_trie(mem2, trie_z, beam_trie=1, top_fin=2)
+        assert len(b1) == 2 and all(len(h) >= 1 for h in b1)
+
+
+def test_ink_percentile_lut_and_try_load_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(config, "WORK_DIR", tmp_path / "work")
+    monkeypatch.setattr(paths, "ZONEREADER_DIR", tmp_path / "data" / "zonereader")
+    monkeypatch.setattr(paths, "INKNET_MODEL_DIR", tmp_path / "data" / "zonereader" / "inknet")
+    ser, sh = "2000-digital-zoning", "s01"
+    (tmp_path / "work" / ser / sh).mkdir(parents=True)
+    (tmp_path / "data" / "warp" / ser / sh).mkdir(parents=True)
+    (tmp_path / "data" / "frame" / ser / sh).mkdir(parents=True)
+    rng = np.random.default_rng(5)
+    img = rng.integers(10, 250, size=(64, 64), dtype=np.uint8)
+    outside = np.zeros((64, 64), dtype=np.uint8)
+    outside[:8, :] = 255
+    cv2.imwrite(str(tmp_path / "work" / ser / sh / "page.png"), img)
+    cv2.imwrite(str(tmp_path / "data" / "frame" / ser / sh / "outside.png"), outside)
+    tr = SheetTransform(
+        [GCP(0.0, 0.0, 0.0, 128.0, "manual"), GCP(64.0, 0.0, 128.0, 128.0, "manual"),
+         GCP(0.0, 64.0, 0.0, 0.0, "manual"), GCP(64.0, 64.0, 128.0, 0.0, "manual")],
+        1.0,
+    )
+    (tmp_path / "data" / "warp" / ser / sh / "transform.json").write_text(json.dumps(tr.to_json()))
+
+    ink_u8, crop, _ = inknet.load_ink_and_transform(ser, sh)
+    # Exact bit-level parity against direct `np.percentile` reference formula
+    p_lo, p_hi = np.percentile(img[crop], [1, 90])
+    denom = max(float(p_hi - p_lo), 40.0)
+    ref = np.rint(np.clip((float(p_hi) - img.astype(np.float32)) / denom, 0.0, 1.0) * 255.0).astype(np.uint8)
+    ref[~crop] = 0
+    assert np.array_equal(ink_u8, ref)
+
+    # `try_load_cached_ink_layers_6ch` returns None on cold miss and exact layers on cache hit
+    assert inknet.try_load_cached_ink_layers_6ch(ser, sh, img.shape) is None
+    # Build tiny InkNet checkpoint + populate cache, then verify `try_load_cached_ink_layers_6ch` hits
+    inknet._MODEL_CACHE.clear()
+    inknet._TAG_CACHE.clear()
+    (paths.INKNET_MODEL_DIR).mkdir(parents=True, exist_ok=True)
+    inet = inknet.InkNet(width=8).eval()
+    torch.save({"version": inknet.INKNET_VERSION, "in_ch": 1, "out_ch": 6, "width": 8, "state_dict": inet.state_dict()}, paths.INKNET_MODEL_DIR / "inknet.pt")
+    full6 = inknet.load_or_predict_ink_layers_6ch(ser, sh, ink_u8, 2.0, device="cpu")
+    cached6 = inknet.try_load_cached_ink_layers_6ch(ser, sh, img.shape)
+    assert cached6 is not None and np.array_equal(cached6, full6)
+    inknet._MODEL_CACHE.clear()
+    inknet._TAG_CACHE.clear()
+
+
+def test_masked_bce_dice_ohem_explicit_n_neg_parity():
+    torch.manual_seed(9)
+    lg = torch.randn(3, 32, 32)
+    tg = (torch.rand(3, 32, 32) > 0.85).float()
+    mk = (torch.rand(3, 32, 32) > 0.20).float()
+    n_neg = int(((mk > 0.5) & (tg < 0.5)).sum().item())
+    l_auto = spotter_train._masked_bce_dice_ohem(lg, tg, mk)
+    l_expl = spotter_train._masked_bce_dice_ohem(lg, tg, mk, n_neg=n_neg)
+    assert torch.allclose(l_auto, l_expl, atol=1e-6)

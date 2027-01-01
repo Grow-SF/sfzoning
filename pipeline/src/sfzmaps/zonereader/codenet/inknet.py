@@ -87,6 +87,7 @@ _LINUX_FALLBACK_FONTS = (
 _FONT_CACHE_TLS = threading.local()
 _MODEL_CACHE: dict[tuple[str, str], "InkNet"] = {}
 _TAG_CACHE: dict[tuple[str, int, int], str] = {}
+_TAG_CACHE_LOCK = threading.Lock()
 
 
 def _available_fonts() -> list[str]:
@@ -837,11 +838,38 @@ def _inknet_cache_tag(model_dir: Path | None = None) -> str:
         return f"v{INKNET_VERSION}"
     st = ckpt_p.stat()
     key = (str(ckpt_p.resolve()), int(st.st_mtime_ns), int(st.st_size))
-    tag = _TAG_CACHE.get(key)
+    with _TAG_CACHE_LOCK:
+        tag = _TAG_CACHE.get(key)
     if tag is None:
         tag = hashlib.sha256(ckpt_p.read_bytes()).hexdigest()[:16]
-        _TAG_CACHE[key] = tag
+        with _TAG_CACHE_LOCK:
+            _TAG_CACHE[key] = tag
     return tag
+
+
+def try_load_cached_ink_layers_6ch(
+    series: str,
+    sheet: str,
+    shape: tuple[int, int],
+    model_dir: Path | None = None,
+) -> np.ndarray | None:
+    """Return cached `(H, W, 6)` uint8 `InkNet` layers from disk if present and matching `shape`, else `None`.
+    Pure CPU/IO (never invokes MPS), safe to run on a background prefetch thread."""
+    tag = _inknet_cache_tag(model_dir)
+    cdir = paths.ZONEREADER_ROOT / "_inknet_cache" / tag / series
+    p1 = cdir / f"{sheet}_layers.png"
+    p2 = cdir / f"{sheet}_layers2.png"
+    if p1.is_file() and p2.is_file():
+        b1 = cv2.imread(str(p1), cv2.IMREAD_COLOR)
+        b2 = cv2.imread(str(p2), cv2.IMREAD_COLOR)
+        if b1 is not None and b2 is not None and b1.shape[:2] == shape and b2.shape[:2] == shape:
+            cv2.cvtColor(b1, cv2.COLOR_BGR2RGB, dst=b1)
+            cv2.cvtColor(b2, cv2.COLOR_BGR2RGB, dst=b2)
+            out = np.empty((shape[0], shape[1], 6), dtype=np.uint8)
+            out[..., :3] = b1
+            out[..., 3:6] = b2
+            return out
+    return None
 
 
 def load_or_predict_ink_layers_6ch(
@@ -854,15 +882,13 @@ def load_or_predict_ink_layers_6ch(
 ) -> np.ndarray:
     """Return cached `(H, W, 6)` uint8 `[code_text, other_text, zoning_border, block_line, arrow_shaft, arrow_tip]`
     predicted by `InkNet` for `(series, sheet)` (packed as two lossless RGB PNGs keyed by `inknet.pt` hash)."""
+    cached = try_load_cached_ink_layers_6ch(series, sheet, ink_u8.shape, model_dir=model_dir)
+    if cached is not None:
+        return cached
     tag = _inknet_cache_tag(model_dir)
     cdir = paths.ZONEREADER_ROOT / "_inknet_cache" / tag / series
     p1 = cdir / f"{sheet}_layers.png"
     p2 = cdir / f"{sheet}_layers2.png"
-    if p1.is_file() and p2.is_file():
-        b1 = cv2.imread(str(p1), cv2.IMREAD_COLOR)
-        b2 = cv2.imread(str(p2), cv2.IMREAD_COLOR)
-        if b1 is not None and b2 is not None and b1.shape[:2] == ink_u8.shape and b2.shape[:2] == ink_u8.shape:
-            return np.concatenate([cv2.cvtColor(b1, cv2.COLOR_BGR2RGB), cv2.cvtColor(b2, cv2.COLOR_BGR2RGB)], axis=-1)
     model = load_inknet(model_dir=model_dir, device=device)
     l6 = predict_ink_layers_6ch(model, ink_u8, ft_per_px=ft_per_px, device=device)
     cdir.mkdir(parents=True, exist_ok=True)
@@ -912,12 +938,35 @@ def load_ink_and_transform(series: str, sheet: str):
 
     img = page_mod.load_page(sheet, series=series)
     crop = page_mod.load_crop(sheet, shape=img.shape, series=series)
-    vals = img[crop]
-    p01, p90 = np.percentile(vals, [1, 90])
-    denom = max(float(p90 - p01), 40.0)
-    ink = np.clip((float(p90) - img.astype(np.float32)) / denom, 0.0, 1.0)
-    ink[~crop] = 0.0
-    ink_u8 = np.rint(ink * 255.0).astype(np.uint8)
+    if img.dtype == np.uint8:
+        mask_u8 = crop.view(np.uint8) if crop.dtype == np.bool_ else (crop != 0).astype(np.uint8)
+        hist = cv2.calcHist([img], [0], mask_u8, [256], [0, 256]).ravel().astype(np.int64)
+        n_pix = int(hist.sum())
+        if n_pix > 0:
+            cdf = np.cumsum(hist)
+
+            def _hist_pct(q: float) -> float:
+                pos = (q / 100.0) * (n_pix - 1)
+                lo = int(math.floor(pos))
+                hi = int(math.ceil(pos))
+                v_lo = int(np.searchsorted(cdf, lo + 1))
+                v_hi = int(np.searchsorted(cdf, hi + 1))
+                return v_lo + (pos - lo) * (v_hi - v_lo)
+
+            p01, p90 = _hist_pct(1.0), _hist_pct(90.0)
+        else:
+            p01, p90 = 0.0, 255.0
+        denom = max(float(p90 - p01), 40.0)
+        lut = np.rint(np.clip((float(p90) - np.arange(256, dtype=np.float32)) / denom, 0.0, 1.0) * 255.0).astype(np.uint8)
+        ink_u8 = lut[img]
+        ink_u8[~crop] = 0
+    else:
+        vals = img[crop]
+        p01, p90 = np.percentile(vals, [1, 90])
+        denom = max(float(p90 - p01), 40.0)
+        ink = np.clip((float(p90) - img.astype(np.float32)) / denom, 0.0, 1.0)
+        ink[~crop] = 0.0
+        ink_u8 = np.rint(ink * 255.0).astype(np.uint8)
     folder = config.DATA_DIR / "warp" / series / sheet
     tr = SheetTransform.from_json(json.loads((folder / "transform.json").read_text()), folder=folder)
     return ink_u8, crop, tr

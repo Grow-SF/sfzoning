@@ -12,6 +12,7 @@ All training supervision comes strictly from committed human answers under `pipe
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import csv
 import json
 import logging
@@ -102,16 +103,19 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
     cc_dir = in_root / "code-check-2000"
     lf_path = in_root / "hand-labels-2000" / "label_fixes.csv"
 
-    sheet_cache: dict[tuple[str, str], tuple[np.ndarray, np.ndarray, np.ndarray, SheetTransform]] = {}
+    tr_cache: dict[tuple[str, str], SheetTransform] = {}
 
-    def get_sheet(series: str, sheet: str):
+    def get_transform(series: str, sheet: str) -> SheetTransform:
         key = (series, sheet)
-        if key not in sheet_cache:
-            ink_u8, crop, tr = load_ink_and_transform(series, sheet)
-            fpp = sheet_ft_per_px(tr, ink_u8.shape)
-            layers6 = inknet_mod.load_or_predict_ink_layers_6ch(series, sheet, ink_u8, fpp)
-            sheet_cache[key] = (ink_u8, layers6, crop, tr)
-        return sheet_cache[key]
+        tr = tr_cache.get(key)
+        if tr is None:
+            folder = config.DATA_DIR / "warp" / series / sheet
+            try:
+                tr = SheetTransform.from_json(json.loads((folder / "transform.json").read_text()), folder=folder)
+            except Exception:
+                _, _, tr = load_ink_and_transform(series, sheet)
+            tr_cache[key] = tr
+        return tr
 
     # Collect raw human annotations grouped by `(series, sheet)` so we can deduplicate nearby points cleanly.
     raw_items: list[dict] = []
@@ -189,7 +193,7 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
             sheet = _sheet_name_2000(c["sid"])
             if not (config.DATA_DIR / "warp" / paths.SERIES_2000 / sheet / "transform.json").is_file():
                 continue
-            _, _, _, tr = get_sheet(paths.SERIES_2000, sheet)
+            tr = get_transform(paths.SERIES_2000, sheet)
             wxy = tr.to_world(np.array([[float(c["x"]), float(c["y"])]]))[0]
             if not np.all(np.isfinite(wxy)):
                 continue
@@ -226,7 +230,7 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
             sheet = _sheet_name_2000(c["sheet"])
             if not (config.DATA_DIR / "warp" / paths.SERIES_2000 / sheet / "transform.json").is_file():
                 continue
-            _, _, _, tr = get_sheet(paths.SERIES_2000, sheet)
+            tr = get_transform(paths.SERIES_2000, sheet)
             wxy = tr.to_world(np.array([[float(c["x"]), float(c["y"])]]))[0]
             if not np.all(np.isfinite(wxy)):
                 continue
@@ -260,7 +264,7 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
             sheet = _sheet_name_2000(str(r["sheet"]))
             if not (config.DATA_DIR / "warp" / paths.SERIES_2000 / sheet / "transform.json").is_file():
                 continue
-            _, _, _, tr = get_sheet(paths.SERIES_2000, sheet)
+            tr = get_transform(paths.SERIES_2000, sheet)
             wxy = tr.to_world(np.array([[float(r["x"]), float(r["y"])]]))[0]
             if not np.all(np.isfinite(wxy)):
                 continue
@@ -529,46 +533,102 @@ def build_human_dataset(inputs_dir: Path | None = None) -> tuple[pd.DataFrame, n
             log.info("Deduplicated %d overlapping duplicate boxes on same (series, sheet, code)", len(dedup_drop))
         log.info("Applied ocr_training_boxes.csv: %d ok, %d added, %d not_a_code, %d dropped", n_ok, n_added, n_neg, n_drop)
 
-    # Extract 3-channel single-scale `3.0 ft/px` crops `[raw, text_all, zbd]`
-    records: list[dict] = []
-    crops_list: list[np.ndarray] = []
-    for it in merged:
-        ink_u8, layers6_u8, _, tr = get_sheet(it["series"], it["sheet"])
-        crop = extract_spotter_crop_3ch(ink_u8, layers6_u8, tr, it["wx"], it["wy"], size=SPOTTER_RAW_SIZE)
-        if crop[0].max() < 15 and it["is_code"] != 0:
-            continue
-        q = int(grid.quarter_of(np.array([[it["wx"], it["wy"]]]))[0])
-        ofold = int(grid.ocr_fold_of(np.array([[it["wx"], it["wy"]]]))[0])
-        records.append({
-            "series": it["series"],
-            "sheet": it["sheet"],
-            "wx": float(it["wx"]),
-            "wy": float(it["wy"]),
-            "quarter": q,
-            "ocr_fold": ofold,
-            "is_height": bool(it["is_height"]),
-            "is_code": int(it["is_code"]),
-            "code": str(it["code"]),
-            "ctc_text": str(it.get("ctc_text") or it["code"]),
-            "rot_deg": int(it["rot_deg"]),
-            "has_box": bool(it.get("has_box", False)),
-            "box_w_ft": float(it.get("box_w_ft", np.nan)),
-            "box_h_ft": float(it.get("box_h_ft", np.nan)),
-            "box_angle_deg": float(it.get("box_angle_deg", np.nan)),
-            "stacked": bool(it.get("stacked", False)),
-            "has_leader": int(it["has_leader"]),
-            "dx_ft": float(it["dx_ft"]),
-            "dy_ft": float(it["dy_ft"]),
-            "source": str(it["source"]),
-            "audited": bool(it.get("audited", False)),
-            "audit_id": str(it.get("audit_id", "")),
-            "orig_wx": float(it.get("orig_wx", it["wx"])),
-            "orig_wy": float(it.get("orig_wy", it["wy"])),
-        })
-        crops_list.append(crop)
+    # Extract 3-channel single-scale `3.0 ft/px` crops `[raw, text_all, zbd]` grouped by `(series, sheet)`
+    # with bounded 4-thread CPU parallelism (cache-hit sheets run pure CPU/OpenCV; cache misses fall back
+    # to the main thread for MPS InkNet) so at most 4 sheets live in RAM at once (avoids 26+ GB peak RSS).
+    by_ss_extract: dict[tuple[str, str], list[int]] = {}
+    for idx_m, it in enumerate(merged):
+        by_ss_extract.setdefault((it["series"], it["sheet"]), []).append(idx_m)
 
+    def _extract_for_sheet(
+        ink_u8: np.ndarray,
+        layers6_u8: np.ndarray,
+        tr: SheetTransform,
+        idxs_m: list[int],
+    ) -> list[tuple[int, dict, np.ndarray]]:
+        out_sh: list[tuple[int, dict, np.ndarray]] = []
+        for idx_m in idxs_m:
+            it = merged[idx_m]
+            crop = extract_spotter_crop_3ch(ink_u8, layers6_u8, tr, it["wx"], it["wy"], size=SPOTTER_RAW_SIZE)
+            if crop[0].max() < 15 and it["is_code"] != 0:
+                continue
+            q = int(grid.quarter_of(np.array([[it["wx"], it["wy"]]]))[0])
+            ofold = int(grid.ocr_fold_of(np.array([[it["wx"], it["wy"]]]))[0])
+            rec = {
+                "series": it["series"],
+                "sheet": it["sheet"],
+                "wx": float(it["wx"]),
+                "wy": float(it["wy"]),
+                "quarter": q,
+                "ocr_fold": ofold,
+                "is_height": bool(it["is_height"]),
+                "is_code": int(it["is_code"]),
+                "code": str(it["code"]),
+                "ctc_text": str(it.get("ctc_text") or it["code"]),
+                "rot_deg": int(it["rot_deg"]),
+                "has_box": bool(it.get("has_box", False)),
+                "box_w_ft": float(it.get("box_w_ft", np.nan)),
+                "box_h_ft": float(it.get("box_h_ft", np.nan)),
+                "box_angle_deg": float(it.get("box_angle_deg", np.nan)),
+                "stacked": bool(it.get("stacked", False)),
+                "has_leader": int(it["has_leader"]),
+                "dx_ft": float(it["dx_ft"]),
+                "dy_ft": float(it["dy_ft"]),
+                "source": str(it["source"]),
+                "audited": bool(it.get("audited", False)),
+                "audit_id": str(it.get("audit_id", "")),
+                "orig_wx": float(it.get("orig_wx", it["wx"])),
+                "orig_wy": float(it.get("orig_wy", it["wy"])),
+            }
+            out_sh.append((idx_m, rec, crop))
+        return out_sh
+
+    def _extract_sheet_cached(
+        item: tuple[tuple[str, str], list[int]],
+    ) -> tuple[tuple[str, str], list[int], list[tuple[int, dict, np.ndarray]] | None]:
+        (ser, sh), idxs_m = item
+        ink_u8, _, tr = load_ink_and_transform(ser, sh)
+        layers6_u8 = inknet_mod.try_load_cached_ink_layers_6ch(ser, sh, ink_u8.shape)
+        if layers6_u8 is None:
+            del ink_u8, tr
+            return (ser, sh), idxs_m, None
+        out_sh = _extract_for_sheet(ink_u8, layers6_u8, tr, idxs_m)
+        del ink_u8, layers6_u8, tr
+        return (ser, sh), idxs_m, out_sh
+
+    extracted: list[tuple[dict, np.ndarray] | None] = [None] * len(merged)
+    sheet_items = list(by_ss_extract.items())
+    cache_misses: list[tuple[tuple[str, str], list[int]]] = []
+    n_workers = min(4, max(1, len(sheet_items)))
+    with ThreadPoolExecutor(max_workers=n_workers) as pool:
+        for ss_key, idxs_m, out_sh in pool.map(_extract_sheet_cached, sheet_items):
+            if out_sh is None:
+                cache_misses.append((ss_key, idxs_m))
+            else:
+                for idx_m, rec, crop in out_sh:
+                    extracted[idx_m] = (rec, crop)
+
+    for (ser, sh), idxs_m in cache_misses:
+        ink_u8, _, tr = load_ink_and_transform(ser, sh)
+        fpp = sheet_ft_per_px(tr, ink_u8.shape)
+        layers6_u8 = inknet_mod.load_or_predict_ink_layers_6ch(ser, sh, ink_u8, fpp)
+        for idx_m, rec, crop in _extract_for_sheet(ink_u8, layers6_u8, tr, idxs_m):
+            extracted[idx_m] = (rec, crop)
+        del ink_u8, layers6_u8, tr
+
+    n_kept = sum(1 for item in extracted if item is not None)
+    records: list[dict] = []
+    crops = np.empty((n_kept, 3, SPOTTER_RAW_SIZE, SPOTTER_RAW_SIZE), dtype=np.uint8)
+    dst_i = 0
+    for idx_e in range(len(extracted)):
+        item = extracted[idx_e]
+        if item is None:
+            continue
+        records.append(item[0])
+        crops[dst_i] = item[1]
+        extracted[idx_e] = None
+        dst_i += 1
     meta = pd.DataFrame(records)
-    crops = np.stack(crops_list, axis=0) if crops_list else np.empty((0, 3, SPOTTER_RAW_SIZE, SPOTTER_RAW_SIZE), dtype=np.uint8)
     log.info("Built 100%% human CodeNet dataset: %d crops in %.1fs", len(meta), time.perf_counter() - t0)
     return meta, crops
 
