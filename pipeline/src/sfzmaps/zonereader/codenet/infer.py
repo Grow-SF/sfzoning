@@ -271,56 +271,78 @@ def deduplicate_scores(
     if len(out) <= 1:
         return out
     has_b = box_w_ft is not None and box_h_ft is not None and box_angle_deg is not None
-    sh_arr = np.asarray(sheets, dtype=str) if sheets is not None else None
+    sh_list = [str(s) for s in sheets] if sheets is not None else None
+    code_list = [str(c) for c in top_code]
+    xy_f = np.asarray(xy, dtype=np.float64)
     p_code = 1.0 - out.astype(np.float64)
     order = np.lexsort((-top_prob.astype(np.float64), -p_code))
 
-    kept: list[int] = []
+    if has_b:
+        bw_arr = np.asarray(box_w_ft, dtype=np.float64)
+        bh_arr = np.asarray(box_h_ft, dtype=np.float64)
+        ba_arr = np.asarray(box_angle_deg, dtype=np.float64)
+        valid_b = np.isfinite(bw_arr) & np.isfinite(bh_arr) & np.isfinite(ba_arr) & (bw_arr > 0.0) & (bh_arr > 0.0)
+        rad_arr = np.where(valid_b, 0.55 * np.hypot(bw_arr, bh_arr), 40.0)
+    else:
+        bw_arr = bh_arr = ba_arr = None
+        valid_b = np.zeros(len(out), dtype=bool)
+        rad_arr = np.full(len(out), 40.0, dtype=np.float64)
+
+    kept_idx: list[int] = []
+    kept_x = np.empty(len(out), dtype=np.float64)
+    kept_y = np.empty(len(out), dtype=np.float64)
+    kept_r = np.empty(len(out), dtype=np.float64)
+    n_kept = 0
     for i in order:
         ii = int(i)
         if out[ii] >= cutoff:
             continue
-        xi, yi = float(xy[ii, 0]), float(xy[ii, 1])
-        ci = str(top_code[ii])
-        shi = str(sh_arr[ii]) if sh_arr is not None else ""
-        bwi = float(box_w_ft[ii]) if has_b else float("nan")
-        bhi = float(box_h_ft[ii]) if has_b else float("nan")
-        bai = float(box_angle_deg[ii]) if has_b else float("nan")
-        i_has_b = has_b and np.isfinite(bwi) and np.isfinite(bhi) and np.isfinite(bai) and bwi > 0.0 and bhi > 0.0
+        xi, yi = float(xy_f[ii, 0]), float(xy_f[ii, 1])
+        ri = float(rad_arr[ii])
+        ci = code_list[ii]
+        shi = sh_list[ii] if sh_list is not None else ""
+        i_has_b = bool(valid_b[ii])
+        bwi = float(bw_arr[ii]) if i_has_b else float("nan")
+        bhi = float(bh_arr[ii]) if i_has_b else float("nan")
+        bai = float(ba_arr[ii]) if i_has_b else float("nan")
 
         dup = False
-        for j in kept:
-            xj, yj = float(xy[j, 0]), float(xy[j, 1])
-            cross_sheet = (sh_arr is not None) and (shi != str(sh_arr[j]))
-            if has_b:
-                bwj, bhj, baj = float(box_w_ft[j]), float(box_h_ft[j]), float(box_angle_deg[j])
-                j_has_b = np.isfinite(bwj) and np.isfinite(bhj) and np.isfinite(baj) and bwj > 0.0 and bhj > 0.0
-                if i_has_b and j_has_b:
-                    if math.hypot(xi - xj, yi - yj) > 0.55 * (math.hypot(bwi, bhi) + math.hypot(bwj, bhj)):
-                        continue
+        if n_kept > 0:
+            dx = kept_x[:n_kept] - xi
+            dy = kept_y[:n_kept] - yi
+            rmax = kept_r[:n_kept] + ri
+            near = np.flatnonzero((dx * dx + dy * dy) <= (rmax * rmax))
+            for k_pos in near:
+                j = kept_idx[int(k_pos)]
+                xj, yj = float(kept_x[k_pos]), float(kept_y[k_pos])
+                cross_sheet = (sh_list is not None) and (shi != sh_list[j])
+                if has_b and i_has_b and valid_b[j]:
+                    bwj, bhj, baj = float(bw_arr[j]), float(bh_arr[j]), float(ba_arr[j])
                     iou, iomin = obb_overlap(xj, yj, bwj, bhj, baj, xi, yi, bwi, bhi, bai)
                     ctr_in = point_in_obb(xi, yi, xj, yj, bwj, bhj, baj) or point_in_obb(xj, yj, xi, yi, bwi, bhi, bai)
                     if cross_sheet and (iou >= 0.10 or ctr_in):
                         dup = True
                         break
-                    same_c = ci == str(top_code[j])
-                    if same_c:
+                    if ci == code_list[j]:
                         if iomin >= 0.35 or (ctr_in and iomin >= 0.20):
                             dup = True
                             break
                     else:
-                        # Distinct codes adjacent on the same sheet (`C-2` beside `RC-4`) require heavy overlap!
                         if iomin >= 0.55 or iou >= 0.35 or (ctr_in and iomin >= 0.40):
                             dup = True
                             break
                     continue
-            d = math.hypot(xi - xj, yi - yj)
-            if (cross_sheet and d < 40.0) or (ci == str(top_code[j]) and d < 40.0):
-                dup = True
-                break
+                d = math.hypot(xi - xj, yi - yj)
+                if (cross_sheet and d < 40.0) or (ci == code_list[j] and d < 40.0):
+                    dup = True
+                    break
 
         if dup:
             out[ii] = 1.0
         else:
-            kept.append(ii)
+            kept_idx.append(ii)
+            kept_x[n_kept] = xi
+            kept_y[n_kept] = yi
+            kept_r[n_kept] = ri
+            n_kept += 1
     return out

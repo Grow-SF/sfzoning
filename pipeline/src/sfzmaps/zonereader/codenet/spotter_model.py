@@ -318,8 +318,10 @@ class _CrossAttnBlock(nn.Module):
         mem_kv: tuple[torch.Tensor, torch.Tensor],
         self_kv: tuple[torch.Tensor, torch.Tensor] | None,
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
-        """Decode 1 timestep `(N, 1, dm)` with incremental self-attention KV-cache and precomputed `mem_kv`."""
-        N = y_step.shape[0]
+        """Decode 1 timestep `(N_beams, 1, dm)` with incremental self-attention KV-cache and precomputed `mem_kv`.
+        Supports shared `mem_kv` of batch size `N_items` when `N_beams == N_items * Bt` (`Bt >= 1`), avoiding
+        `Bt`-fold duplication of the `(512, dm)` cross-attention memory K/V tensors."""
+        NB = y_step.shape[0]
         h1 = self.norm1(y_step)
         q, k_new, v_new = self.self_qkv(h1).chunk(3, dim=-1)
         qh, kh, vh = self._split(q), self._split(k_new), self._split(v_new)
@@ -327,12 +329,20 @@ class _CrossAttnBlock(nn.Module):
             kh = torch.cat([self_kv[0], kh], dim=2)
             vh = torch.cat([self_kv[1], vh], dim=2)
         sa = F.scaled_dot_product_attention(qh, kh, vh, is_causal=False, dropout_p=0.0)
-        y = y_step + self.drop(self.self_out(sa.transpose(1, 2).reshape(N, 1, self.dm)))
+        y = y_step + self.drop(self.self_out(sa.transpose(1, 2).reshape(NB, 1, self.dm)))
 
         h2 = self.norm2(y)
         km, vm = mem_kv
-        ca = F.scaled_dot_product_attention(self._split(self.cross_q(h2)), km, vm, is_causal=False, dropout_p=0.0)
-        y = y + self.drop(self.cross_out(ca.transpose(1, 2).reshape(N, 1, self.dm)))
+        n_mem = km.shape[0]
+        if n_mem == NB:
+            ca = F.scaled_dot_product_attention(self._split(self.cross_q(h2)), km, vm, is_causal=False, dropout_p=0.0)
+            ca_flat = ca.transpose(1, 2).reshape(NB, 1, self.dm)
+        else:
+            bt = NB // n_mem
+            q_c = self.cross_q(h2).view(n_mem, bt, self.nhead, self.hd).transpose(1, 2)
+            ca = F.scaled_dot_product_attention(q_c, km, vm, is_causal=False, dropout_p=0.0)
+            ca_flat = ca.transpose(1, 2).reshape(NB, 1, self.dm)
+        y = y + self.drop(self.cross_out(ca_flat))
 
         return y + self.drop(self.ffn(self.norm3(y))), (kh, vh)
 
@@ -635,37 +645,52 @@ class ZoneSpotter(nn.Module):
         return self.out_proj(self.dec_norm(y)).squeeze(1), nxt_kvs
 
     @torch.no_grad()
-    def greedy_decode_mem(self, mem: torch.Tensor, max_steps: int = MAX_DEC_STEPS) -> tuple[list[str], np.ndarray]:
-        """Fast KV-cached batched greedy decode over encoded memory `(N, 512, 256)`.
+    def greedy_decode_mem(
+        self,
+        mem: torch.Tensor,
+        max_steps: int = MAX_DEC_STEPS,
+        mem_kvs: list[tuple[torch.Tensor, torch.Tensor]] | None = None,
+    ) -> tuple[list[str], np.ndarray]:
+        """Fast KV-cached batched greedy decode over encoded memory `(N, 512, 256)` with active-item compaction.
         Masks `ATTN_PAD` and `ATTN_BOS` and bounds `free_ll >= log P(EOS | BOS)` so looping garbage cannot
         produce artificially low `free_ll` (which would falsely clip `seq_llr` to `0.0`)."""
         N = mem.shape[0]
         dev = mem.device
         if N == 0:
             return [], np.empty(0, dtype=np.float64)
-        mem_kvs = self.precompute_mem_kv(mem)
+        cur_mem_kvs = self.precompute_mem_kv(mem) if mem_kvs is None else mem_kvs
         self_kvs = None
+        active_idx = torch.arange(N, dtype=torch.long, device=dev)
         tok = torch.full((N,), ATTN_BOS, dtype=torch.long, device=dev)
-        done = torch.zeros(N, dtype=torch.bool, device=dev)
         ll_tot = torch.zeros(N, dtype=torch.float32, device=dev)
         eos0_ll = torch.full((N,), -1e9, dtype=torch.float32, device=dev)
-        toks_out: list[np.ndarray] = []
+        toks_full = torch.full((N, max_steps), ATTN_EOS, dtype=torch.long, device=dev)
+        steps_run = 0
         for step in range(max_steps):
-            logits, self_kvs = self.decode_step(tok, step, mem_kvs, self_kvs)
-            lp = F.log_softmax(logits, dim=-1)
+            logits, self_kvs = self.decode_step(tok, step, cur_mem_kvs, self_kvs)
+            lp = F.log_softmax(logits.float(), dim=-1)
             if step == 0:
                 eos0_ll = lp[:, ATTN_EOS]
-            lp_v = lp.clone()
-            lp_v[:, ATTN_PAD] = -1e9
-            lp_v[:, ATTN_BOS] = -1e9
-            val, nxt = lp_v.max(dim=-1)
-            ll_tot = ll_tot + torch.where(done, torch.zeros_like(val), val)
-            done = done | (nxt == ATTN_EOS)
-            toks_out.append(nxt.cpu().numpy())
-            tok = nxt
-            if done.all():
+            lp[:, ATTN_PAD] = -1e9
+            lp[:, ATTN_BOS] = -1e9
+            val, nxt = lp.max(dim=-1)
+            ll_tot.index_add_(0, active_idx, val)
+            toks_full[active_idx, step] = nxt
+            steps_run = step + 1
+            keep = nxt != ATTN_EOS
+            n_keep = int(keep.sum().item())
+            if n_keep == 0:
                 break
-        arr = np.stack(toks_out, axis=1) if toks_out else np.empty((N, 0), dtype=np.int64)
+            if n_keep < active_idx.shape[0]:
+                keep_pos = torch.nonzero(keep, as_tuple=False).squeeze(1)
+                active_idx = active_idx[keep_pos]
+                tok = nxt[keep_pos]
+                cur_mem_kvs = [(k.index_select(0, keep_pos), v.index_select(0, keep_pos)) for k, v in cur_mem_kvs]
+                if self_kvs is not None:
+                    self_kvs = [(k.index_select(0, keep_pos), v.index_select(0, keep_pos)) for k, v in self_kvs]
+            else:
+                tok = nxt
+        arr = toks_full[:, :steps_run].cpu().numpy() if steps_run else np.empty((N, 0), dtype=np.int64)
         best_ll = torch.maximum(ll_tot, eos0_ll).cpu().numpy().astype(np.float64)
         return [decode_tokens(row) for row in arr], best_ll
 
@@ -687,7 +712,7 @@ class ZoneSpotter(nn.Module):
                 tout[i, : len(t_c)] = t_c
             tout[i, len(t_c)] = ATTN_EOS
         logits = self.decode_teacher(mem_1.expand(M, -1, -1), torch.from_numpy(tin).to(dev))
-        lp = F.log_softmax(logits, dim=-1)
+        lp = F.log_softmax(logits.float(), dim=-1)
         tgt_t = torch.from_numpy(tout).to(dev)
         mask = tgt_t != ATTN_PAD
         gathered = lp.gather(-1, tgt_t.clamp_min(0).unsqueeze(-1)).squeeze(-1)
@@ -700,89 +725,104 @@ class ZoneSpotter(nn.Module):
         trie: EraTrie,
         beam_trie: int = 6,
         top_fin: int = 12,
+        mem_kvs: list[tuple[torch.Tensor, torch.Tensor]] | None = None,
     ) -> list[list[tuple[float, tuple[int, ...], int]]]:
-        """Single batched KV-cached Trie-constrained beam search over `mem (N, 512, 256)` with a separate
-        `top_fin=12` finished buffer so completed short prefixes (`R-1`, `C-3`, `HAIGHT`) NEVER evict unfinished
-        longer extensions (`R-1-D`, `HAIGHT NCD`). Returns `trie_finished_per_item`."""
+        """Single batched KV-cached Trie-constrained beam search over `mem (N, 512, 256)` with active-beam
+        compaction (step 0 runs `N` instead of `N*Bt`, and finished beams/items drop out immediately) and a
+        separate `top_fin=12` finished buffer so completed short prefixes (`R-1`, `C-3`, `HAIGHT`) NEVER evict
+        unfinished longer extensions (`R-1-D`, `HAIGHT NCD`). Returns `trie_finished_per_item`."""
         N = mem.shape[0]
         dev = mem.device
         if N == 0:
             return []
 
-        base_mem_kvs = self.precompute_mem_kv(mem)
+        base_mem_kvs = self.precompute_mem_kv(mem) if mem_kvs is None else mem_kvs
         trans = trie.transitions
         v_toks = trie.valid_toks
         Bt = beam_trie
-
-        mem_kvs_t = [
-            (
-                k.unsqueeze(1).expand(N, Bt, -1, -1, -1).reshape(N * Bt, k.shape[1], k.shape[2], k.shape[3]),
-                v.unsqueeze(1).expand(N, Bt, -1, -1, -1).reshape(N * Bt, v.shape[1], v.shape[2], v.shape[3]),
-            )
-            for k, v in base_mem_kvs
-        ]
-
-        def _gather_self_kv(self_kvs: list[tuple[torch.Tensor, torch.Tensor]], flat_idx: np.ndarray) -> list[tuple[torch.Tensor, torch.Tensor]]:
-            idx_t = torch.from_numpy(flat_idx).to(device=dev, dtype=torch.long)
-            return [(k.index_select(0, idx_t), v.index_select(0, idx_t)) for k, v in self_kvs]
-
-        self_kvs_t = None
-        tok_t = torch.full((N * Bt,), ATTN_BOS, dtype=torch.long, device=dev)
-        act_scores = np.full((N, Bt), -1e9, dtype=np.float64)
-        act_scores[:, 0] = 0.0
-        act_nodes = np.full((N, Bt), -1, dtype=np.int32)
-        act_nodes[:, 0] = 0
-        act_seqs: list[list[tuple[int, ...]]] = [[() for _ in range(Bt)] for _ in range(N)]
         trie_fin: list[list[tuple[float, tuple[int, ...], int]]] = [[] for _ in range(N)]
 
+        # Step 0 runs 1 root beam per item (batch size N, Bt=1); steps 1+ share mem_kv across Bt beams
+        # per active item (zero Bt-fold mem_kv duplication!) and drop finished items from cur_mem_kvs.
+        act_item_ids = list(range(N))
+        act_scores = np.zeros((N, 1), dtype=np.float64)
+        act_nodes = np.zeros((N, 1), dtype=np.int32)
+        act_seqs: list[list[tuple[int, ...]]] = [[()] for _ in range(N)]
+        cur_mem_kvs = base_mem_kvs
+        cur_self_kvs = None
+        tok_t = torch.full((N,), ATTN_BOS, dtype=torch.long, device=dev)
+
         for step in range(trie.max_len):
-            if not np.any(act_nodes >= 0):
+            n_act = len(act_item_ids)
+            if n_act == 0:
                 break
-            logits, self_kvs_t = self.decode_step(tok_t, step, mem_kvs_t, self_kvs_t)
-            lp = F.log_softmax(logits, dim=-1).view(N, Bt, self.vocab_size).cpu().numpy()
+            cur_bt = act_nodes.shape[1]
+            logits, self_kvs_out = self.decode_step(tok_t, step, cur_mem_kvs, cur_self_kvs)
+            lp = F.log_softmax(logits.float(), dim=-1).view(n_act, cur_bt, self.vocab_size).cpu().numpy()
 
-            nxt_scores = np.full((N, Bt), -1e9, dtype=np.float64)
-            nxt_nodes = np.full((N, Bt), -1, dtype=np.int32)
-            nxt_seqs: list[list[tuple[int, ...]]] = [[() for _ in range(Bt)] for _ in range(N)]
-            nxt_toks = np.full((N, Bt), ATTN_PAD, dtype=np.int64)
-            gather_flat = np.zeros((N, Bt), dtype=np.int64)
+            nxt_item_ids: list[int] = []
+            keep_mem_pos: list[int] = []
+            nxt_scores_rows: list[list[float]] = []
+            nxt_nodes_rows: list[list[int]] = []
+            nxt_seqs_rows: list[list[tuple[int, ...]]] = []
+            nxt_toks_flat: list[int] = []
+            parent_slots: list[int] = []
 
-            for i in range(N):
+            for loc_i, orig_i in enumerate(act_item_ids):
                 cands_act: list[tuple[float, int, int, int]] = []
-                for b in range(Bt):
-                    nd = int(act_nodes[i, b])
+                for b in range(cur_bt):
+                    nd = int(act_nodes[loc_i, b])
                     if nd < 0:
                         continue
-                    sc_b = float(act_scores[i, b])
-                    lp_b = lp[i, b]
+                    sc_b = float(act_scores[loc_i, b])
+                    lp_b = lp[loc_i, b]
                     row_tr = trans[nd]
+                    seq_b = act_seqs[loc_i][b]
                     for tk in v_toks[nd]:
                         nxt_nd = int(row_tr[tk])
                         n_sc = sc_b + float(lp_b[tk])
                         if nxt_nd <= -2:
-                            si = -(nxt_nd + 2)
-                            trie_fin[i].append((n_sc, act_seqs[i][b], si))
+                            trie_fin[orig_i].append((n_sc, seq_b, -(nxt_nd + 2)))
                         else:
                             cands_act.append((n_sc, nxt_nd, b, tk))
-                if len(trie_fin[i]) > top_fin * 2:
-                    trie_fin[i].sort(key=lambda x: -x[0])
-                    trie_fin[i] = trie_fin[i][:top_fin]
+                if len(trie_fin[orig_i]) > top_fin * 2:
+                    trie_fin[orig_i].sort(key=lambda x: -x[0])
+                    trie_fin[orig_i] = trie_fin[orig_i][:top_fin]
+                if not cands_act:
+                    continue
                 cands_act.sort(key=lambda x: -x[0])
-                for nb_i, (n_sc, n_nd, pb, tk) in enumerate(cands_act[:Bt]):
-                    nxt_scores[i, nb_i] = n_sc
-                    nxt_nodes[i, nb_i] = n_nd
-                    nxt_seqs[i][nb_i] = act_seqs[i][pb] + (tk,)
-                    nxt_toks[i, nb_i] = tk
-                    gather_flat[i, nb_i] = i * Bt + pb
-                for nb_i in range(len(cands_act[:Bt]), Bt):
-                    gather_flat[i, nb_i] = i * Bt
+                top_c = cands_act[:Bt]
+                nxt_item_ids.append(orig_i)
+                keep_mem_pos.append(loc_i)
+                sc_row = [-1e9] * Bt
+                nd_row = [-1] * Bt
+                sq_row: list[tuple[int, ...]] = [() for _ in range(Bt)]
+                base_slot = loc_i * cur_bt
+                for nb_i, (n_sc, n_nd, pb, tk) in enumerate(top_c):
+                    sc_row[nb_i] = n_sc
+                    nd_row[nb_i] = n_nd
+                    sq_row[nb_i] = act_seqs[loc_i][pb] + (tk,)
+                    nxt_toks_flat.append(tk)
+                    parent_slots.append(base_slot + pb)
+                for _ in range(len(top_c), Bt):
+                    nxt_toks_flat.append(ATTN_PAD)
+                    parent_slots.append(base_slot)
+                nxt_scores_rows.append(sc_row)
+                nxt_nodes_rows.append(nd_row)
+                nxt_seqs_rows.append(sq_row)
 
-            act_scores = nxt_scores
-            act_nodes = nxt_nodes
-            act_seqs = nxt_seqs
-            if np.any(act_nodes >= 0):
-                self_kvs_t = _gather_self_kv(self_kvs_t, gather_flat.reshape(-1))
-                tok_t = torch.from_numpy(nxt_toks.reshape(-1)).to(device=dev, dtype=torch.long)
+            act_item_ids = nxt_item_ids
+            if not act_item_ids or step + 1 >= trie.max_len:
+                break
+            act_scores = np.asarray(nxt_scores_rows, dtype=np.float64)
+            act_nodes = np.asarray(nxt_nodes_rows, dtype=np.int32)
+            act_seqs = nxt_seqs_rows
+            p_idx_t = torch.tensor(parent_slots, dtype=torch.long, device=dev)
+            cur_self_kvs = [(k.index_select(0, p_idx_t), v.index_select(0, p_idx_t)) for k, v in self_kvs_out]
+            if len(keep_mem_pos) < n_act:
+                m_idx_t = torch.tensor(keep_mem_pos, dtype=torch.long, device=dev)
+                cur_mem_kvs = [(k.index_select(0, m_idx_t), v.index_select(0, m_idx_t)) for k, v in cur_mem_kvs]
+            tok_t = torch.tensor(nxt_toks_flat, dtype=torch.long, device=dev)
 
         for i in range(N):
             trie_fin[i].sort(key=lambda x: -x[0])
