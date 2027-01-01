@@ -83,7 +83,7 @@ whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, 
 `uv tool run --from dvc==3.67.1 dvc status`).
 
 - **Stages** (`sfzmaps build --list`): one unified non-frozen DAG covering every year from
-  scratch — `fetch`, `refdata`, `render-<S>` (22 series), `frame-model`, `frame`, `find-model`,
+  scratch — `fetch`, `refdata`, `render-<S>` (22 series), `frame-calibrate`, `frame-model`, `frame`, `find-model`,
   `place-reference`, `streets-<S>`, `warp-<S>`, `zonereader-*` (training `InkNet`, `WallMapNet`,
   `ZoneSpotter`+`ArrowNet`, `PatternNet` and reading/assembling all 18 zoning & height series),
   `zonereader-publish-<S>` (all 14 zoning series), `today`, `publish-<S>` (all 22 series), and
@@ -91,8 +91,10 @@ whether its data matches its code and inputs (`uv run sfzmaps build --dry-run`, 
   `sfzmaps.build` (`sfzmaps build --write-dvc-yaml`); a test keeps them equal.
 - **Placement and warping.** Every series is placed by `sfzmaps.place.join` + coupled
   crossing-TPS warp (`sfzmaps place series <series>`, stage `warp-<series>`), into
-  `data/warp/<series>/` and `data/stitch/<series>/`. Before it: `frame-model` trains the frame
-  cutter on `inputs/frame-labels` (`sfzmaps frame --train-only`), `frame` cuts every series' pages,
+  `data/warp/<series>/` and `data/stitch/<series>/`. Before it: `frame-calibrate` runs 4-fold OOF
+  CV into the git+DVC-tracked `artifacts/frame-calibration.json` (`sfzmaps frame --calibrate-only`),
+  `frame-model` trains the 2-seed `FrameNet` cutter on `inputs/frame-labels` (`sfzmaps frame --train-only`),
+  `frame` cuts every series' pages,
   `find-boot-model` → `find-boot-labels` → `find-model` trains the street-and-block finder in two
   passes (Pass-1 hand crops → transforms-only boot placements & 7 lot-labelled sheets → Pass-2
   scale-normalized `all-pieces` model), `streets-<series>` extracts street crossings, and

@@ -522,16 +522,19 @@ def frame(
                                                     "models; prints the table and draws the pictures."),
     predict_only: bool = typer.Option(False, "--predict-only", help="Decide every page with the saved model, then "
                                                                     "the pictures."),
-    train_only: bool = typer.Option(False, "--train-only", help="Fit the frame model (data/frame/model) "
-                                                                "without predicting every series (stage `frame-model`)."),
+    calibrate_only: bool = typer.Option(False, "--calibrate-only", help="Run 4-fold OOF CV to update the git-tracked "
+                                                                        "calibration artifact (stage `frame-calibrate`)."),
+    train_only: bool = typer.Option(False, "--train-only", help="Fit the production frame models (data/frame/model) "
+                                                                "from the saved calibration (stage `frame-model`)."),
     series: list[str] = typer.Option(None, "--series", help="With --predict-only: decide only this series' pages "
                                                             "(repeatable; stage `frame`)."),
 ) -> None:
-    """The frame finder (issue #71), $0.  Every mode fits the model first when it is stale (new labels),
-    except `--predict-only`, which refuses.  No flag: decide every map page with the model, draw the pictures.
-    FrameNet training and inference run on the device in an exclusive GPU turn (`sfzmaps.gpu`); the shape decisions
-    run on cpu worker processes, after it.  A sheet labelled both for training and for testing is refused first.
-    `--predict-only --series S ...` decides only those series' pages and writes no pages.json (build stage `frame`)."""
+    """The frame finder (issue #71), $0.  Every mode calibrates and fits the model first when stale (new labels),
+    except `--predict-only` (and `--train-only` when calibration is stale), which refuse.  No flag: decide every map
+    page with the model, draw the pictures.  FrameNet training and inference run on the device in an exclusive GPU
+    turn (`sfzmaps.gpu`); the shape decisions run on cpu worker processes, after it.  A sheet labelled both for
+    training and for testing is refused first.  `--predict-only --series S ...` decides only those series' pages and
+    writes no pages.json (build stage `frame`)."""
     import logging
 
     from sfzmaps import gpu
@@ -540,8 +543,8 @@ def frame(
     from sfzmaps.frame import run as fr
     from sfzmaps.find.device import default_device
 
-    if dev + test + predict_only + train_only > 1:
-        raise typer.BadParameter("--dev, --test, --predict-only and --train-only exclude each other")
+    if dev + test + predict_only + calibrate_only + train_only > 1:
+        raise typer.BadParameter("--dev, --test, --predict-only, --calibrate-only and --train-only exclude each other")
     if series and not predict_only:
         raise typer.BadParameter("--series needs --predict-only (only a prediction can leave the other series out)")
     given = device                      # the stage's own default decides when none is given (`fr.predict_stage`)
@@ -555,8 +558,19 @@ def frame(
         raise typer.Exit(1)
     out = fd.OUT
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+
+    def turn():
+        return gpu.gpu_turn(True, device)
+
+    if calibrate_only:
+        fr.calibrate_model(device, out, turn=turn)
+        return
     if train_only:
-        fr.fit(device, out, turn=lambda: gpu.gpu_turn(True, device))
+        try:
+            fr.fit(device, out, turn=turn)
+        except fr.StaleFeatures as e:
+            typer.echo(f"error: {e}", err=True)
+            raise typer.Exit(1)
         return
     if series:                          # stage `frame`: what it decides is in frame.run (its tracked code)
         try:
@@ -568,26 +582,34 @@ def frame(
         look.closeups(out)
         return
     shown, where = None, out
-
-    def turn():
-        return gpu.gpu_turn(True, device)
-
     try:
         if not (dev or test):
             fr.check_disk(out)
-        stale = fr.model_stale(out)
-        if stale is not None and predict_only:
-            typer.echo(f"error: {stale}: fit the model first (`sfzmaps frame`)", err=True)
-            raise typer.Exit(1)
-        if stale is not None:
-            typer.echo(f"fitting the model first: {stale}")
-            fr.fit(device, out, turn=turn)
-        if dev:
-            shown, where = fr.format_split(fr.score_dev(out)), out / fr.DEV_DIR
-        elif test:
-            shown, where = fr.format_split(fr.score_test(out, device, turn=turn)), out / fr.TEST_DIR
-        else:
+        if predict_only:
+            stale = fr.model_stale(out)
+            if stale is not None:
+                typer.echo(f"error: {stale}: fit the model first (`sfzmaps frame`)", err=True)
+                raise typer.Exit(1)
             fr.predict_all(device, out, turn=turn)
+        elif dev:
+            dev_stale = fr.dev_logits_stale(out)
+            if dev_stale is not None:
+                typer.echo(f"calibrating first: {dev_stale}")
+                fr.calibrate_model(device, out, turn=turn)
+            shown, where = fr.format_split(fr.score_dev(out)), out / fr.DEV_DIR
+        else:
+            cal_stale = fr.calibration_stale()
+            if cal_stale is not None:
+                typer.echo(f"calibrating first: {cal_stale}")
+                fr.calibrate_model(device, out, turn=turn)
+            stale = fr.model_stale(out)
+            if stale is not None:
+                typer.echo(f"fitting the model first: {stale}")
+                fr.fit(device, out, turn=turn)
+            if test:
+                shown, where = fr.format_split(fr.score_test(out, device, turn=turn)), out / fr.TEST_DIR
+            else:
+                fr.predict_all(device, out, turn=turn)
     except (fr.DiskFull, fr.StaleFeatures, fr.NoMapPage) as e:
         typer.echo(f"error: {e}", err=True)
         raise typer.Exit(1)

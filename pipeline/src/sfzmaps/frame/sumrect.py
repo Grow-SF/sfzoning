@@ -264,6 +264,48 @@ def log_odds(zs: Sequence[np.ndarray], temperature: float, lat: Lattice) -> np.n
     return out
 
 
+def _frame_lo_vals(p1_c: np.ndarray, lum_c: np.ndarray, c0: np.float32, c1: np.float32,
+                   eps: np.float32, one_m_eps: np.float32, lo_const: bool, hi_const: bool,
+                   l_lo: np.float32, l_hi: np.float32) -> np.ndarray:
+    """Exact calibrated frame log odds `log((1 - c_mix) / c_mix)`, fast-pathing saturated `p1 <= eps` / `>= 1 - eps`
+    regions (~80% of every page) without running `log` or `exp` on constant cells."""
+    one = np.float32(1.0)
+    zero = np.float32(0.0)
+    m30, p30 = np.float32(-30.0), np.float32(30.0)
+    if not (lo_const or hi_const):
+        p1_b = np.clip(p1_c, eps, one_m_eps)
+        ink_b = np.clip(one - lum_c, zero, one)
+        z_b = np.clip(c0 + c1 * np.log(p1_b / (one - p1_b)), m30, p30)
+        c_ink = one / (one + np.exp(-z_b))
+        c_mix = np.clip(ink_b * c_ink + (one - ink_b) * p1_b, eps, one_m_eps)
+        return np.log((one - c_mix) / c_mix)
+    lo = (p1_c <= eps) if lo_const else None
+    hi = (p1_c >= one_m_eps) if hi_const else None
+    if lo is not None and lo.all():
+        return np.full(p1_c.shape, l_lo, dtype=np.float32)
+    if hi is not None and hi.all():
+        return np.full(p1_c.shape, l_hi, dtype=np.float32)
+    out = np.empty(p1_c.shape, dtype=np.float32)
+    if lo is not None and hi is not None:
+        out[lo] = l_lo
+        out[hi] = l_hi
+        mid = ~(lo | hi)
+    elif lo is not None:
+        out[lo] = l_lo
+        mid = ~lo
+    else:
+        out[hi] = l_hi
+        mid = ~hi
+    if mid.any():
+        p1_m = np.clip(p1_c[mid], eps, one_m_eps)
+        ink_m = np.clip(one - lum_c[mid], zero, one)
+        z_m = np.clip(c0 + c1 * np.log(p1_m / (one - p1_m)), m30, p30)
+        c_ink = one / (one + np.exp(-z_m))
+        c_mix = np.clip(ink_m * c_ink + (one - ink_m) * p1_m, eps, one_m_eps)
+        out[mid] = np.log((one - c_mix) / c_mix)
+    return out
+
+
 def frame_log_odds(zs: Sequence[np.ndarray], temperature: float, lum: np.ndarray, chances: learned.Chances,
                    lat: Lattice) -> np.ndarray:
     """(nj, ni) float32 per cell on `lat`: calibrated inside-vs-outside log odds combining bilinearly-upsampled patch
@@ -305,18 +347,17 @@ def frame_log_odds(zs: Sequence[np.ndarray], temperature: float, lum: np.ndarray
     one_m_eps = np.float32(1.0 - learned.EPS)
     c0, c1 = np.float32(chances.frame_ink[0]), np.float32(chances.frame_ink[1])
     one = np.float32(1.0)
-    zero = np.float32(0.0)
-    m30, p30 = np.float32(-30.0), np.float32(30.0)
+    z_lo = np.float32(np.clip(float(c0) + float(c1) * math.log(float(eps) / float(one_m_eps)), -30.0, 30.0))
+    z_hi = np.float32(np.clip(float(c0) + float(c1) * math.log(float(one_m_eps) / float(eps)), -30.0, 30.0))
+    lo_const = bool(1.0 / (1.0 + math.exp(-float(z_lo))) <= 0.5 * float(eps))
+    hi_const = bool(1.0 / (1.0 + math.exp(-float(z_hi))) >= 1.0 - 0.5 * float(eps))
+    l_lo = np.float32(np.log((one - eps) / eps))
+    l_hi = np.float32(np.log((one - one_m_eps) / one_m_eps))
     for a in range(0, lat.nj, step):
         b = min(lat.nj, a + step)
         v = lat.v_edge(np.arange(a, b) + 0.5)
         if _chunk_fully_inside(lat, u0, u1, float(v[0]), float(v[-1]), c, s, hx, hy):
-            p1_b = np.clip(p1[a:b], eps, one_m_eps)
-            ink_b = np.clip(one - lum_w[a:b], zero, one)
-            z_b = np.clip(c0 + c1 * np.log(p1_b / (one - p1_b)), m30, p30)
-            c_ink = one / (one + np.exp(-z_b))
-            c_mix = np.clip(ink_b * c_ink + (one - ink_b) * p1_b, eps, one_m_eps)
-            out[a:b] = np.log((one - c_mix) / c_mix)
+            out[a:b] = _frame_lo_vals(p1[a:b], lum_w[a:b], c0, c1, eps, one_m_eps, lo_const, hi_const, l_lo, l_hi)
             continue
         x = (w * 0.5 - s * v)[:, None] + cu[None, :]
         y = (h * 0.5 + c * v)[:, None] + su[None, :]
@@ -325,22 +366,12 @@ def frame_log_odds(zs: Sequence[np.ndarray], temperature: float, lum: np.ndarray
         if not on.any():
             continue
         if on.all():
-            p1_b = np.clip(p1[a:b], eps, one_m_eps)
-            ink_b = np.clip(one - lum_w[a:b], zero, one)
-            z_b = np.clip(c0 + c1 * np.log(p1_b / (one - p1_b)), m30, p30)
-            c_ink = one / (one + np.exp(-z_b))
-            c_mix = np.clip(ink_b * c_ink + (one - ink_b) * p1_b, eps, one_m_eps)
-            val = np.log((one - c_mix) / c_mix)
+            val = _frame_lo_vals(p1[a:b], lum_w[a:b], c0, c1, eps, one_m_eps, lo_const, hi_const, l_lo, l_hi)
             if not (share == 1.0).all():
                 val *= share.astype(np.float32)
             out[a:b] = val
         else:
-            p1_b = np.clip(p1[a:b][on], eps, one_m_eps)
-            ink_b = np.clip(one - lum_w[a:b][on], zero, one)
-            z_b = np.clip(c0 + c1 * np.log(p1_b / (one - p1_b)), m30, p30)
-            c_ink = one / (one + np.exp(-z_b))
-            c_mix = np.clip(ink_b * c_ink + (one - ink_b) * p1_b, eps, one_m_eps)
-            val = np.log((one - c_mix) / c_mix)
+            val = _frame_lo_vals(p1[a:b][on], lum_w[a:b][on], c0, c1, eps, one_m_eps, lo_const, hi_const, l_lo, l_hi)
             block = np.zeros((b - a, lat.ni), np.float32)
             block[on] = val * share[on].astype(np.float32)
             out[a:b] = block

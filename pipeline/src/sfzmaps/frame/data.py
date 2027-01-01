@@ -15,13 +15,14 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from sfzmaps.config import DATA_DIR, INPUTS_DIR
+from sfzmaps.config import DATA_DIR, INPUTS_DIR, PIPELINE_DIR
 
 SheetId = tuple[str, str]  # (series, sheet)
 
 LABELS = INPUTS_DIR / "frame-labels"
 TEST_LABELS = INPUTS_DIR / "frame-labels-test"
 PAGE_KINDS = INPUTS_DIR / "page_kinds.csv"
+CALIBRATION = PIPELINE_DIR / "artifacts" / "frame-calibration.json"
 WORK = DATA_DIR / "work"
 OUT = DATA_DIR / "frame"
 

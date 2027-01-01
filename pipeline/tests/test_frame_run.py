@@ -36,11 +36,14 @@ def test_the_stage_writes_the_cut_placement_reads(tmp_path):
     ol = json.loads((d / run.OUTLINE_FILE).read_text())
     assert ol["maps"] == 1 and ol["shape"] is not None
     assert not (d / "erased.png").exists() and not (d / "outside_prob.npz").exists()
+    assert (tmp_path / "out" / "look" / "s" / "p.png").exists()
 
 
-def test_learned_frame_curve_and_corner_bounds_trigger_staleness(tmp_path):
+def test_learned_frame_curve_and_calibration_staleness(tmp_path, monkeypatch):
     # At the border (p1 = 0.4), ink is frame (cls 1) while paper is map (cls 0); far inside (p1 = 0.05) both are map,
     # far outside (p1 = 0.95) both are outside. The fitted frame_ink curve must call ink at p1=0.4 outside.
+    from sfzmaps.frame import layout, train
+
     p1 = np.array([[0.05, 0.05, 0.40, 0.40, 0.95, 0.95]] * 20, np.float32)
     lum = np.array([[0.0, 1.0, 0.0, 1.0, 0.0, 1.0]] * 20, np.float32)
     cls = np.array([[0, 0, 1, 0, 1, 1]] * 20, np.uint8)
@@ -49,16 +52,39 @@ def test_learned_frame_curve_and_corner_bounds_trigger_staleness(tmp_path):
     ch = learned.fit(learned.ink_rows(p, lum, cls), f_ink)
     assert learned.outside_chance(0.40, ch.frame_ink) > 0.6
     assert learned.Chances.from_json(ch.to_json()) == ch
-    cb = {"min_short_frac": 0.17, "max_aspect": 1.85}
-    # Older model.json missing frame_ink or corner_bounds is flagged as stale by _chances_stale
-    assert run._chances_stale(tmp_path, {"chances": {"ink": [0.0, 1.0], "fitted_on": {}}, "corner_bounds": cb}) is not None
-    assert run._chances_stale(tmp_path, {"chances": {**ch.to_json(), "fitted_on": {}}}) is not None
-    assert run._chances_stale(tmp_path, {"chances": {**ch.to_json(), "fitted_on": {}}, "corner_bounds": cb}) is None
+
+    # Calibration staleness detects missing file, legacy chances (missing frame_ink), or changed sheet list
+    labels, test_labels = tmp_path / "labels", tmp_path / "test_labels"
+    (labels / "s").mkdir(parents=True)
+    test_labels.mkdir(parents=True)
+    (labels / "s" / "p0.json").write_text(json.dumps({"polygons": [[[0, 0], [10, 0], [10, 10], [0, 10]]]}))
+    monkeypatch.setattr(data, "LABELS", labels)
+    monkeypatch.setattr(data, "TEST_LABELS", test_labels)
+    cal = tmp_path / "frame-calibration.json"
+    assert train.calibration_stale(cal) is not None
+    base = {
+        "architecture": "FrameNet",
+        "input_size": [layout.IN_H, layout.IN_W],
+        "oof_seed": layout.OOF_SEED,
+        "temperature": 0.7,
+        "temperature_interval": [0.5, 0.9],
+        "reliability": [],
+        "chances": {"ink": [0.0, 1.0], "fitted_on": {}},
+        "folds": [[["s", "p0"]]],
+        "sheets": [["s", "p0"]],
+    }
+    cal.write_text(json.dumps(base))
+    assert train.calibration_stale(cal) is not None  # missing frame_ink
+    base["chances"] = {**ch.to_json(), "fitted_on": {}}
+    cal.write_text(json.dumps(base))
+    assert train.calibration_stale(cal) is None
 
 
-def test_fit_chances_and_partial_refit_on_non_square_pages(tmp_path, monkeypatch):
-    # Exercises run.chance_rows (including cv2.resize on a non-square H != W scan), run.fit_chances, corner_bounds,
-    # and the chances-only fast path of run.fit when FrameNet checkpoints are already current.
+def test_fit_chances_and_model_staleness_on_non_square_pages(tmp_path, monkeypatch):
+    # Exercises train.chance_rows (including cv2.resize on a non-square H != W scan), train.fit_chances,
+    # corners.corner_bounds, and calibration -> model staleness propagation.
+    from sfzmaps.frame import corners, layout, train
+
     work, labels, test_labels, out = tmp_path / "work", tmp_path / "labels", tmp_path / "test_labels", tmp_path / "out"
     test_labels.mkdir(parents=True)
     sids = [("s", f"p{i}") for i in range(4)]
@@ -84,35 +110,78 @@ def test_fit_chances_and_partial_refit_on_non_square_pages(tmp_path, monkeypatch
     kinds = tmp_path / "page_kinds.csv"
     kinds.write_text("series,sheet,kind,maps\n" + "\n".join(f"{s},{h_},map,1" for s, h_ in sids) + "\n")
 
-    model_dir = out / run.MODEL_DIR
-    model_dir.mkdir(parents=True)
-    (model_dir / "model-0.pt").write_bytes(b"stub-model")
-    np.savez(model_dir / run.DEV_LOGITS, **{f"{s}/{h_}": z for (s, h_), z in dev.items()})
-    (model_dir / "model.json").write_text(json.dumps({
-        "architecture": "FrameNet",
-        "model_seeds": [0], "folds": [[list(s)] for s in sids], "sheets": [list(s) for s in sids],
-        "temperature": 1.0,
-        "chances": {"ink": [0.0, 1.0], "fitted_on": {"sheets": 4, "ink": 1.0}},
-    }))
-
     monkeypatch.setattr(data, "WORK", work)
     monkeypatch.setattr(data, "LABELS", labels)
     monkeypatch.setattr(data, "TEST_LABELS", test_labels)
     monkeypatch.setattr(data, "PAGE_KINDS", kinds)
-    monkeypatch.setattr(run, "PROCESSES", 1)
+    monkeypatch.setattr(train, "PROCESSES", 1)
 
-    assert run._models_stale(out) is None
-    assert run.model_stale(out) is not None
-    meta = run.fit("cpu", out=out)
-    assert run.model_stale(out) is None
-    ch = learned.Chances.from_json(meta["chances"])
+    fitted = train.fit_chances(sids, dev, 1.0)
+    ch = learned.Chances.from_json(fitted)
     assert len(ch.frame_ink) == 2
     assert learned.outside_chance(0.9, ch.frame_ink) > learned.outside_chance(0.1, ch.frame_ink)
-    cb = run._corner_bounds(meta["corner_bounds"])
+    cb = corners.corner_bounds(sids, root=labels, page_kinds=kinds)
     assert cb.min_short_frac > 0.2 and cb.max_aspect is not None and cb.max_aspect < 2.0
+
+    cal_path = tmp_path / "frame-calibration.json"
+    cal = {
+        "architecture": "FrameNet",
+        "input_size": [layout.IN_H, layout.IN_W],
+        "oof_seed": layout.OOF_SEED,
+        "temperature": 0.7,
+        "temperature_interval": [0.5, 0.9],
+        "reliability": [],
+        "chances": fitted,
+        "folds": [[list(s)] for s in sids],
+        "sheets": [list(s) for s in sids],
+    }
+    cal_path.write_text(json.dumps(cal))
+    monkeypatch.setattr(data, "CALIBRATION", cal_path)
+
+    model_dir = out / run.MODEL_DIR
+    model_dir.mkdir(parents=True)
+    for seed in layout.MODEL_SEEDS:
+        (model_dir / f"model-{seed}.pt").write_bytes(b"stub-model")
+    meta = {
+        "architecture": "FrameNet",
+        "input_size": [layout.IN_H, layout.IN_W],
+        "model_seeds": list(layout.MODEL_SEEDS),
+        "temperature": cal["temperature"],
+        "temperature_interval": cal["temperature_interval"],
+        "reliability": [],
+        "chances": fitted,
+        "folds": cal["folds"],
+        "sheets": cal["sheets"],
+    }
+    (model_dir / "model.json").write_text(json.dumps(meta))
+    assert run.model_stale(out) is None
+    # dev_logits_stale validates calibration digest + sheet keys, and rejects missing/mismatched archives
+    assert train.dev_logits_stale(out, cal_path) is not None
+    np.savez(
+        out / train.DEV_LOGITS,
+        _calibration_sha256=np.array(train.calibration_digest(cal)),
+        **{f"{s}/{h_}": z for (s, h_), z in dev.items()},
+    )
+    assert train.dev_logits_stale(out, cal_path) is None
+    assert set(train.load_dev_logits(out)) == set(sids)
+    # Updating calibration temperature invalidates both the model and dev_logits.npz automatically
+    cal["temperature"] = 0.85
+    cal_path.write_text(json.dumps(cal))
+    assert run.model_stale(out) is not None
+    assert train.dev_logits_stale(out, cal_path) is not None
+    # fit() refuses with StaleFeatures when calibration is stale (missing reliability key)
+    del cal["reliability"]
+    cal_path.write_text(json.dumps(cal))
+    assert train.calibration_stale(cal_path) is not None
+    try:
+        train.fit("cpu", out=out, cal_path=cal_path)
+        assert False, "expected StaleFeatures when calibration is stale"
+    except train.StaleFeatures:
+        pass
+
     # Verify fitted frame_ink and corner_bounds flow end-to-end through PageJob -> _decide -> outline.json
     job = run.PageJob(sid=sids[0], page=work / sids[0][0] / sids[0][1] / "page.png", zs=tuple(dev[sids[0]]),
-                      temperature=float(meta["temperature"]), maps=1,
+                      temperature=0.7, maps=1,
                       bounds=blocks.BlockBounds((0.0, 0.0), (0.0, 0.0)), chances=ch, corner_bounds=cb)
     run._decide(job, run.PARAMS, out)
     ol = json.loads((run.sheet_dir(out, sids[0]) / run.OUTLINE_FILE).read_text())
@@ -247,14 +316,62 @@ def test_review_edge_cases_sumrect_calibrate_strips_and_legacy(tmp_path):
     assert D_part is not None and p2_part[-10:].any()
     assert np.allclose(D_part[:100], decide.COST_MAP * (1.0 - lum_part[:100]), atol=1e-5)
 
-    # 5. _models_stale and load_model reject legacy head_seeds model.json
+    # 5. model_stale and load_model reject legacy head_seeds model.json
     mdir = tmp_path / run.MODEL_DIR
     mdir.mkdir(parents=True)
     (mdir / "model.json").write_text(json.dumps({"head_seeds": [0], "folds": [], "sheets": []}))
-    assert run._models_stale(tmp_path) is not None
+    assert run.model_stale(tmp_path) is not None
     try:
         run.load_model(tmp_path)
         assert False, "expected FileNotFoundError for legacy model.json"
     except FileNotFoundError:
         pass
+
+
+def test_frame_lo_vals_bit_exact_and_mosaic_reuses_saved_look_png(tmp_path, monkeypatch):
+    import math
+    from sfzmaps.frame import look, sumrect
+
+    # 1. _frame_lo_vals matches full formula bit-for-bit across all 4 (lo_const, hi_const) saturation regimes
+    rng = np.random.default_rng(0)
+    p1 = np.concatenate([np.zeros(100), np.full(100, 1.0), rng.uniform(0, 1, 200)]).astype(np.float32).reshape(20, 20)
+    lum = rng.uniform(0, 1, (20, 20)).astype(np.float32)
+    one, eps, ome = np.float32(1.0), np.float32(learned.EPS), np.float32(1.0 - learned.EPS)
+    for c0, c1 in [(1.575, 1.594), (0.0, 1.0), (5.0, 0.2), (-5.0, 0.2)]:
+        c0f, c1f = np.float32(c0), np.float32(c1)
+        p1_b = np.clip(p1, eps, ome)
+        ink_b = np.clip(one - lum, np.float32(0.0), one)
+        z_b = np.clip(c0f + c1f * np.log(p1_b / (one - p1_b)), np.float32(-30.0), np.float32(30.0))
+        c_mix = np.clip(ink_b * (one / (one + np.exp(-z_b))) + (one - ink_b) * p1_b, eps, ome)
+        ref = np.log((one - c_mix) / c_mix)
+        z_lo = np.float32(np.clip(c0 + c1 * math.log(float(eps) / float(ome)), -30.0, 30.0))
+        z_hi = np.float32(np.clip(c0 + c1 * math.log(float(ome) / float(eps)), -30.0, 30.0))
+        got = sumrect._frame_lo_vals(
+            p1, lum, c0f, c1f, eps, ome,
+            bool(1.0 / (1.0 + math.exp(-float(z_lo))) <= float(eps)),
+            bool(1.0 / (1.0 + math.exp(-float(z_hi))) >= float(ome)),
+            np.float32(np.log((one - eps) / eps)),
+            np.float32(np.log((one - ome) / ome)),
+        )
+        assert np.array_equal(got, ref), (c0, c1)
+
+    # 2. look._render_mosaic_page reuses fresh out/look/<series>/<sheet>.png without decoding page.png,
+    #    and falls back cleanly to page.png when corrupt or older than outside.png
+    out = tmp_path / "out"
+    sid = ("s", "p")
+    d = run.sheet_dir(out, sid)
+    d.mkdir(parents=True)
+    page_png = tmp_path / "page.png"
+    Image.fromarray(np.full((64, 48), 128, dtype=np.uint8)).save(page_png)
+    Image.fromarray(np.zeros((64, 48), dtype=bool)).save(d / run.OUTSIDE_PNG)
+    full = look.save_sheet_picture(out, sid, np.full((64, 48), 0.5, dtype=np.float32), np.zeros((64, 48), dtype=bool))
+    real_load = data.load_luminance
+    monkeypatch.setattr(data, "load_luminance", lambda _p: (_ for _ in ()).throw(AssertionError("should not decode page.png")))
+    res = look._render_mosaic_page(sid, page_png, out, None)
+    assert res is not None and res[0] == sid and max(res[1].size) <= look.MOSAIC_SIDE
+    # Corrupt look PNG falls back cleanly to re-rendering from page.png
+    full.write_bytes(b"corrupt")
+    monkeypatch.setattr(data, "load_luminance", real_load)
+    res2 = look._render_mosaic_page(sid, page_png, out, None)
+    assert res2 is not None and res2[0] == sid and max(res2[1].size) <= look.MOSAIC_SIDE
 
