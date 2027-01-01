@@ -97,9 +97,10 @@ def blend_walls(
     unc_thresh: float = 2.0,
     alpha: float = 0.25,
 ) -> np.ndarray:
-    """Blend uncertain border log-odds (`|lo_self| < unc_thresh`) with the mean of chronologically adjacent era(s):
-      lo_out = (1 - alpha) * lo_self + alpha * mean(neighbours)  where |lo_self| < unc_thresh
-               lo_self                                           otherwise."""
+    """Smoothly blend uncertain border log-odds with the mean of chronologically adjacent era(s) via a
+    continuous Gaussian uncertainty weight (no binary cutoff at `unc_thresh`):
+      w = alpha * exp(-0.5 * (lo_self / unc_thresh)**2)
+      lo_out = (1 - w) * lo_self + w * mean(neighbours)."""
     lo = np.asarray(lo_self, dtype=np.float64)
     if not neighbours or alpha <= 0.0:
         return lo
@@ -110,47 +111,52 @@ def blend_walls(
     fin = np.isfinite(stack)
     cnt = fin.sum(axis=0)
     nbr_mean = np.divide(np.where(fin, stack, 0.0).sum(axis=0), cnt, out=np.zeros_like(lo), where=cnt > 0)
-    unc = np.isfinite(lo) & (np.abs(lo) < unc_thresh) & (cnt > 0)
-    out = lo.copy()
-    out[unc] = (1.0 - alpha) * lo[unc] + alpha * nbr_mean[unc]
-    return out
+    ok = np.isfinite(lo) & (cnt > 0)
+    scale = max(float(unc_thresh), 1e-6)
+    safe_lo = np.where(ok, lo, 0.0)
+    w = np.where(ok, float(alpha) * np.exp(-0.5 * (safe_lo / scale) ** 2), 0.0)
+    return np.where(ok, (1.0 - w) * safe_lo + w * nbr_mean, lo)
 
 
 def blend_pattern_posteriors(
     prob_self: np.ndarray,
     neighbours: list[np.ndarray],
-    unc_thresh: float = 0.55,
-    nbr_conf: float = 0.90,
     alpha: float = 0.40,
 ) -> np.ndarray:
-    """Tightly gated log-probability blend for pattern maps (`1921`..`1948`):
-    Only updates parcels where `max(prob_self) < unc_thresh` AND at least one adjacent era has `max(prob_nbr) >= nbr_conf`."""
+    """Smoothly gated log-probability blend for pattern maps (`1921`..`1948`) with no binary cliffs:
+    weight rises continuously as target uncertainty `(1 - max(prob_self))` and neighbour confidence `max(prob_nbr)` grow."""
     p = np.clip(np.asarray(prob_self, dtype=np.float64), 1e-6, 1.0)
     p = p / p.sum(axis=1, keepdims=True)
     if not neighbours or alpha <= 0.0:
         return p
-    valid_nbrs = [
-        np.clip(np.asarray(n, dtype=np.float64), 1e-6, 1.0)
-        for n in neighbours
-        if n.shape == p.shape
-    ]
+    valid_nbrs = []
+    for n in neighbours:
+        arr = np.asarray(n, dtype=np.float64)
+        if arr.shape != p.shape:
+            continue
+        row_ok = np.all(np.isfinite(arr), axis=1)
+        safe = np.where(row_ok[:, None], np.clip(arr, 1e-6, 1.0), 1.0)
+        safe = safe / safe.sum(axis=1, keepdims=True)
+        valid_nbrs.append((safe, row_ok))
     if not valid_nbrs:
         return p
 
-    # Pick the most confident adjacent era per parcel
-    best_p = valid_nbrs[0]
-    best_c = best_p.max(axis=1)
-    for nb in valid_nbrs[1:]:
-        nc = nb.max(axis=1)
-        better = nc > best_c
+    # Pick the most confident finite adjacent era per parcel
+    best_p = p.copy()
+    best_c = np.zeros(len(p), dtype=np.float64)
+    has_nbr = np.zeros(len(p), dtype=bool)
+    for nb, row_ok in valid_nbrs:
+        nc = np.where(row_ok, nb.max(axis=1), -1.0)
+        better = row_ok & ((~has_nbr) | (nc > best_c))
         if better.any():
             best_p = np.where(better[:, None], nb, best_p)
             best_c = np.where(better, nc, best_c)
+            has_nbr |= better
 
-    gate = (p.max(axis=1) < unc_thresh) & (best_c >= nbr_conf)
-    if not gate.any():
-        return p
-    out = p.copy()
-    out[gate] = np.exp((1.0 - alpha) * np.log(p[gate]) + alpha * np.log(best_p[gate]))
-    out[gate] /= out[gate].sum(axis=1, keepdims=True)
+    k = max(p.shape[1], 2)
+    p_max = p.max(axis=1)
+    unc = np.clip((1.0 - p_max) / (1.0 - 1.0 / k), 0.0, 1.0)
+    w = np.where(has_nbr, float(alpha) * (unc ** 2) * (best_c ** 4), 0.0)
+    out = np.exp((1.0 - w)[:, None] * np.log(p) + w[:, None] * np.log(best_p))
+    out /= out.sum(axis=1, keepdims=True)
     return out

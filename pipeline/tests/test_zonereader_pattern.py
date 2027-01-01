@@ -195,15 +195,20 @@ def test_temporal_blending_walls_and_pattern_posteriors():
     assert blended[1] > lo[1] + 0.5
     assert blended[3] == lo[3]
 
-    cur = np.full((2, N_CLASSES), 0.01)
+    cur = np.full((3, N_CLASSES), 0.01)
     cur[0] = [0.95, 0.01, 0.01, 0.01, 0.01, 0.01]
     cur[1] = [0.46, 0.46, 0.02, 0.02, 0.02, 0.02]
-    nb = np.full((2, N_CLASSES), 0.01)
+    cur[2] = [0.45, 0.45, 0.025, 0.025, 0.025, 0.025]
+    nb = np.full((3, N_CLASSES), 0.01)
     nb[0] = [0.01, 0.95, 0.01, 0.01, 0.01, 0.01]
     nb[1] = [0.01, 0.95, 0.01, 0.01, 0.01, 0.01]
+    nb[2] = [np.nan, 0.95, 0.01, 0.01, 0.01, 0.01]  # NaN neighbour row must be safely ignored
     pb = temporal.blend_pattern_posteriors(cur, [nb])
+    assert np.all(np.isfinite(pb))
+    np.testing.assert_allclose(pb.sum(axis=1), 1.0, atol=1e-6)
     assert int(pb[0].argmax()) == 0 and pb[0, 0] > 0.90
     assert int(pb[1].argmax()) == 1 and pb[1, 1] > pb[1, 0]
+    np.testing.assert_allclose(pb[2], cur[2] / cur[2].sum(), atol=1e-6)
 
 
 def test_review_constraints_lock_block_and_blklot_overrides(tmp_path, monkeypatch):

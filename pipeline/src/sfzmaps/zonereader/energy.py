@@ -35,30 +35,47 @@ def label_costs(n_lots, n_codes, rd, options=None, weight=1.0):
     for r in range(len(rd.lot)):
         own_r, far_r = by_label.setdefault(int(rd.label[r]), ([], []))
         (far_r if bool(rd.far[r]) else own_r).append(r)
+    p_code_arr = getattr(rd, "p_code", None)
     terms = 0
     for label, (own_r, far_r) in by_label.items():
         rows = own_r if own_r else far_r
+        if p_code_arr is not None:
+            raw_pc = float(p_code_arr[rows[0]])
+            p_code = float(np.clip(raw_pc, 0.0, 1.0)) if np.isfinite(raw_pc) else 0.0
+        else:
+            p_code = 1.0
+        if p_code <= 1e-4:
+            continue
         T = np.zeros(K)
         for r in rows:
             T[rd.code[r]] = max(T[rd.code[r]], rd.trust[r])
-        top = int(np.argmax(T))
-        q = float(np.clip(T[top], 1e-3, 1.0 - 1e-3))
-        rest = T.copy()
+        v_cond = np.clip(T / p_code, 0.0, 1.0) if p_code > 1e-6 else T
+        c_sum = float(v_cond.sum())
+        if c_sum > 1.0:
+            v_cond = v_cond / c_sum
+        top = int(np.argmax(v_cond))
+        q = float(np.clip(v_cond[top], 1e-3, 1.0 - 1e-3))
+        rest = v_cond.copy()
         rest[top] = 0.0
         rest = (rest + 1.0 / K) / (rest.sum() + 1.0)
         P = q * np.eye(K)[top] + (1 - q) * rest
         own = int(rd.lot[rows[0]])
+        opp = int(rd.lot[far_r[0]]) if (own_r and far_r and int(rd.lot[far_r[0]]) != own) else None
         where = [(own, 1.0)]
         if own_r and options is not None and label in options:
             stay = [o for o in options[label] if o[2]]
+            tips = [(int(o[0]), float(o[1])) for o in options[label] if not o[2]]
             if stay and stay[0][0] == own:
-                where = [(o[0], o[1]) for o in options[label]]
-        elif own_r and far_r:
-            opp = int(rd.lot[far_r[0]])
-            if opp != own:
-                where = [(own, 0.5), (opp, 0.5)]
+                stay_p = float(stay[0][1])
+                where = (tips + [(own, 0.5 * stay_p), (opp, 0.5 * stay_p)]) if opp is not None else (tips + [(own, stay_p)])
+        elif opp is not None:
+            where = [(own, 0.5), (opp, 0.5)]
+        pi_per_lot: dict[int, float] = {}
         for lot, pi in where:
-            if 0 <= lot < n_lots:
-                U[lot] -= weight * np.log(pi * P + (1 - pi) / K)
-                terms += 1
+            pi_eff = pi * p_code
+            if pi_eff > 1e-4 and 0 <= lot < n_lots:
+                pi_per_lot[lot] = min(p_code, pi_per_lot.get(lot, 0.0) + pi_eff)
+        for lot, pi_eff in pi_per_lot.items():
+            U[lot] -= weight * np.log(pi_eff * P + (1 - pi_eff) / K)
+            terms += 1
     return U, len(by_label), terms

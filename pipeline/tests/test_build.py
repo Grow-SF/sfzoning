@@ -178,10 +178,17 @@ def test_zonereader_line_and_pattern_stages_wire_temporal_neighbours_and_height_
     st_a = t[f"zonereader-assemble-{s2000}"]
     assert f"zonereader-walls-{s2000}" in st_a.upstream
     assert f"zonereader-codenet-score-{s2000}" in st_a.upstream
+    assert f"zonereader-assemble-{s2000}" not in st_a.upstream
     assert f"{r2000}/page" in st_a.reads
     for nb in zr_paths.temporal_neighbours(s2000):
         assert f"zonereader-walls-{nb}" in st_a.upstream
         assert f"data/zonereader/{nb}/walls" in st_a.reads
+
+    # Non-2000 line assemble stages depend on April-2000's fitted placement_weights.npz
+    for other_line in ("1972", "2000-digital-height"):
+        st_other = t[f"zonereader-assemble-{other_line}"]
+        assert f"zonereader-assemble-{s2000}" in st_other.upstream
+        assert f"{r2000}/assemble/placement_weights.npz" in st_other.reads
 
     # Pattern series: pattern-infer reads streets + page_kinds -> assemble (including temporal neighbor pattern-infer!)
     st_pi = t["zonereader-pattern-infer-1929"]

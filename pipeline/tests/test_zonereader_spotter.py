@@ -700,7 +700,7 @@ def test_prints_under_keep_mask_opposite_street_lots_and_arrow_options(tmp_path,
     )
     assert mask.tolist() == [True, False, True, False]
 
-    # 4. Multi-arrow `arrow_options` + `readings` suppressing opposite-side street copy when ANY tip >= 0.50
+    # 4. Cliff-free continuous multi-arrow `arrow_options` (no 0.50 cliff!) + continuous `p_code = 1 - p_not`
     ser = "2000-digital-zoning"
     monkeypatch.setattr(paths, "ZONEREADER_ROOT", tmp_path)
     grown_m = np.full((30, 30), 10, dtype=np.int32)
@@ -722,38 +722,44 @@ def test_prints_under_keep_mask_opposite_street_lots_and_arrow_options(tmp_path,
     p_t2 = grid.to_map(np.array([[8.0, 21.0]]))[0] - p_ctr
     pdir = paths.zonereader_dir(ser) / "prints"; ldir = paths.zonereader_dir(ser) / "codenet"
     pdir.mkdir(parents=True); ldir.mkdir(parents=True)
-    pd.DataFrame({"sheet": ["sh1", "sh1"], "x": [float(p_ctr[0])] * 2, "y": [float(p_ctr[1])] * 2, "lab_lot": [10, 10], "street": [True, True]}).to_parquet(pdir / "prints.parquet", index=False)
+    pd.DataFrame({
+        "sheet": ["sh1", "sh1", "sh1", "sh2", "sh1"],
+        "x": [float(p_ctr[0]), float(p_ctr[0]) + 8.0, float(p_ctr[0]), float(p_ctr[0]) + 9.0, float(p_ctr[0]) - 8.0],
+        "y": [float(p_ctr[1])] * 5,
+        "lab_lot": [10, 10, 10, 10, 10],
+        "street": [True, True, False, True, False],
+        "box_w_ft": [6.0, 6.0, 6.0, 6.0, 6.0],
+        "box_h_ft": [6.0, 6.0, 6.0, 6.0, 6.0],
+        "box_angle_deg": [0.0, 0.0, 0.0, 0.0, 0.0],
+    }).to_parquet(pdir / "prints.parquet", index=False)
     np.savez(
         ldir / "scores.npz",
-        p_not=np.array([0.05, 0.05], dtype=np.float32),
-        top_code=np.array(["RH-3", "RM-2"]),
-        top_prob=np.array([0.95, 0.95], dtype=np.float32),
-        p_leader=np.array([0.90, 0.05], dtype=np.float32),
-        arrow_ft=np.array([[p_t1[0], p_t1[1]], [p_t1[0], p_t1[1]]], dtype=np.float32),
-        arrow_tips_ft=np.array([[[p_t1[0], p_t1[1]], [p_t2[0], p_t2[1]], [0.0, 0.0]]] * 2, dtype=np.float32),
-        arrow_tips_p=np.array([[0.90, 0.78, 0.02], [0.05, 0.84, 0.01]], dtype=np.float32),
+        p_not=np.array([0.05, 0.60, np.nan, 0.65, 0.20], dtype=np.float32),
+        top_code=np.array(["RH-3", "RM-2", "P", "RM-2", "P"]),
+        top_prob=np.array([0.90, 0.36, 0.99, 0.30, np.nan], dtype=np.float32),
+        p_leader=np.array([0.90, 0.35, 0.50, 0.35, 0.0], dtype=np.float32),
+        arrow_ft=np.array([[p_t1[0], p_t1[1]]] * 5, dtype=np.float32),
+        arrow_tips_ft=np.array([[[p_t1[0], p_t1[1]], [p_t2[0], p_t2[1]], [0.0, 0.0]]] * 5, dtype=np.float32),
+        arrow_tips_p=np.array([[0.90, 0.78, np.nan], [0.35, 0.25, 0.005], [0.50, 0.0, 0.0], [0.35, 0.0, 0.0], [0.0, 0.0, 0.0]], dtype=np.float32),
     )
     src = labels.assemble_source(ser)
     opts = labels.arrow_options("NE", source=src, series=ser)
-    assert sorted((tl, round(pl, 2), is_own) for tl, pl, is_own in opts[0]) == [(10, 0.10, True), (21, 0.90, False), (22, 0.78, False)]
-    assert sorted((tl, round(pl, 2), is_own) for tl, pl, is_own in opts[1]) == [(10, 0.16, True), (22, 0.84, False)]
+    # Union stay probability: (1-0.90)*(1-0.78) = 0.022 (NaN slot safely ignored!); print 1: (1-0.35)*(1-0.25) = 0.4875
+    # Print 2 has NaN p_not -> excluded; print 3 is a cross-sheet duplicate of print 1 (p_not=0.65 > 0.60) -> suppressed!
+    assert 2 not in opts and 3 not in opts
+    assert sorted((tl, round(pl, 3), is_own) for tl, pl, is_own in opts[0]) == [(10, 0.022, True), (21, 0.90, False), (22, 0.78, False)]
+    assert sorted((tl, round(pl, 4), is_own) for tl, pl, is_own in opts[1]) == [(10, 0.4875, True), (21, 0.35, False), (22, 0.25, False)]
 
-    # Print 1 has p_leader=0.05 < 0.50, but arrow_tips_p[1, 1]=0.84 >= 0.50 -> must suppress opposite-side copy!
-    rd_sup = labels.readings("NW", source=src, series=ser)
-    assert (~rd_sup.far).all() and len(rd_sup.lot) == 2
-    # Control: dropping arrow_tips_p < 0.50 emits opposite-side street copy (lot 22)
-    np.savez(
-        ldir / "scores.npz",
-        p_not=np.array([0.05, 0.05], dtype=np.float32),
-        top_code=np.array(["RH-3", "RM-2"]),
-        top_prob=np.array([0.95, 0.95], dtype=np.float32),
-        p_leader=np.array([0.05, 0.05], dtype=np.float32),
-        arrow_ft=np.zeros((2, 2), dtype=np.float32),
-        arrow_tips_ft=np.zeros((2, 3, 2), dtype=np.float32),
-        arrow_tips_p=np.full((2, 3), 0.10, dtype=np.float32),
-    )
-    rd_unsup = labels.readings("NW", source=src, series=ser)
-    assert rd_unsup.far.sum() == 2 and set(rd_unsup.lot[rd_unsup.far].tolist()) == {22}
+    # Prints 0 & 1 emitted continuously with p_code = 1 - p_not; print 2 (NaN p_not), print 3 (cross-sheet dup),
+    # and print 4 (NaN top_prob) are all excluded with zero NaNs leaking into `rd_cont.trust`!
+    rd_cont = labels.readings("NW", source=src, series=ser)
+    own_rows = ~rd_cont.far
+    assert own_rows.sum() == 2 and np.all(np.isfinite(rd_cont.trust))
+    pcode_by_lbl = {int(rd_cont.label[i]): float(rd_cont.p_code[i]) for i in np.flatnonzero(own_rows)}
+    assert abs(pcode_by_lbl[0] - 0.95) < 1e-5 and abs(pcode_by_lbl[1] - 0.40) < 1e-5
+    assert 2 not in pcode_by_lbl and 3 not in pcode_by_lbl and 4 not in pcode_by_lbl
+    # Opposite-side street copies are emitted continuously (assemble splits remaining stay_p 50/50)
+    assert rd_cont.far.sum() >= 1 and 22 in set(rd_cont.lot[rd_cont.far].tolist())
 
 
 def test_spot_series_end_to_end_runs_real_models_zero_function_mocks(tmp_path, monkeypatch):
