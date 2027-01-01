@@ -516,24 +516,22 @@ def frame_labels(top: int = typer.Option(30, "--top", help="Stretches per sheet 
 @app.command("frame")
 def frame(
     device: str = typer.Option(None, "--device", help="cpu or mps (default: mps where available)."),
-    dev: bool = typer.Option(False, "--dev", help="Score the training sheets, each cut by heads that did not train "
+    dev: bool = typer.Option(False, "--dev", help="Score the training sheets, each cut by models that did not train "
                                                   "on it; prints the table and draws the pictures."),
     test: bool = typer.Option(False, "--test", help="Score the test sheets (never trained on), cut by the final "
-                                                    "heads; prints the table and draws the pictures."),
+                                                    "models; prints the table and draws the pictures."),
     predict_only: bool = typer.Option(False, "--predict-only", help="Decide every page with the saved model, then "
                                                                     "the pictures."),
-    train_only: bool = typer.Option(False, "--train-only", help="Fit the frame model (data/frame/model and reducer.npz) "
+    train_only: bool = typer.Option(False, "--train-only", help="Fit the frame model (data/frame/model) "
                                                                 "without predicting every series (stage `frame-model`)."),
     series: list[str] = typer.Option(None, "--series", help="With --predict-only: decide only this series' pages "
-                                                            "(repeatable; stage `frame`). The model is still checked "
-                                                            "against every page and label."),
+                                                            "(repeatable; stage `frame`)."),
 ) -> None:
-    """The frame finder (issue #71), $0.  Every mode fits the model first when it is stale (new labels, new pages),
-    except `--predict-only`, which refuses.  No flag: decide every map page with the model, draw the pictures.  The
-    layout features and heads run on the device in an exclusive GPU turn (`sfzmaps.gpu`); the shape decisions run on
-    cpu worker processes, after it.  A sheet labelled both for training and for testing is refused first.
-    `--predict-only --series S ...` decides only those series' pages, extracting every one of their pages' features
-    again from the page as it is, with the recorded reducer, and writes no pages.json (build stage `frame`)."""
+    """The frame finder (issue #71), $0.  Every mode fits the model first when it is stale (new labels),
+    except `--predict-only`, which refuses.  No flag: decide every map page with the model, draw the pictures.
+    FrameNet training and inference run on the device in an exclusive GPU turn (`sfzmaps.gpu`); the shape decisions
+    run on cpu worker processes, after it.  A sheet labelled both for training and for testing is refused first.
+    `--predict-only --series S ...` decides only those series' pages and writes no pages.json (build stage `frame`)."""
     import logging
 
     from sfzmaps import gpu
@@ -587,7 +585,7 @@ def frame(
         if dev:
             shown, where = fr.format_split(fr.score_dev(out)), out / fr.DEV_DIR
         elif test:
-            shown, where = fr.format_split(fr.score_test(out)), out / fr.TEST_DIR
+            shown, where = fr.format_split(fr.score_test(out, device, turn=turn)), out / fr.TEST_DIR
         else:
             fr.predict_all(device, out, turn=turn)
     except (fr.DiskFull, fr.StaleFeatures, fr.NoMapPage) as e:

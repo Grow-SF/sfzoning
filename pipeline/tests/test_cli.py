@@ -176,9 +176,9 @@ def test_cli_frame_predict_only_refuses_a_stale_model_before_any_gpu_work(monkey
     from sfzmaps import cli
     from sfzmaps.frame import run as fr
 
-    calls = _frame_stubs(monkeypatch, tmp_path, stale="the reducer changed")
+    calls = _frame_stubs(monkeypatch, tmp_path, stale="the training sheets changed")
     res = CliRunner().invoke(cli.app, ["frame", "--device", "cpu", "--predict-only"])
-    assert res.exit_code == 1 and "the reducer changed" in res.output and "sfzmaps frame" in res.output
+    assert res.exit_code == 1 and "the training sheets changed" in res.output and "sfzmaps frame" in res.output
     assert calls == ["check_disk", "model_stale"]
 
     def full(out):

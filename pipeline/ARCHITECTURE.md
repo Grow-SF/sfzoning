@@ -19,7 +19,7 @@ flowchart TD
     refdata["refdata (DataSF parcels, streets, zoning, parks, NPS)"] --> placeref["place-reference (today.npz crossings)"]
     refdata --> today["today (current zoning districts)"]
 
-    render --> framem["frame-model (DINOv2 + PCA-128 + 3-seed head)"]
+    render --> framem["frame-model (3-seed FrameNet U-Net)"]
     framem --> frame["frame (cut frames, corners, interior blocks)"]
 
     frame --> findbootm["find-boot-model (Pass-1 FindNet on 36 hand crops)"]
@@ -86,11 +86,11 @@ flowchart TD
 
 ## 2. Summary of All Learned Models
 
-Every model below is trained locally during `sfzmaps build` (with the sole external pretrained checkpoint being Apache-2.0 `facebook/dinov2-with-registers-base`, pinned by commit revision and SHA-256, used frozen as a visual feature extractor for frame cutting).
+Every model below is trained locally from scratch during `sfzmaps build` (zero external pretrained checkpoints).
 
 | # | Model | Build Stage(s) | Architecture & Size | Input → Output | Training Data & Holdout | Primary Loss | Calibration |
 |---|---|---|---|---|---|---|---|
-| 1 | **Frame Cutter** | `frame-model` → `frame` | Frozen DINOv2 ViT-B/14 (last 4 layers = 3,072-d) → 128-d streaming PCA → 3-seed CNN head (`36,995` params) | Grayscale page (`max 111×14 px`) → 3 classes (`map`, `outside`, `removed block`) | 56 train / 24 test hand-labelled sheets across all 22 series | Ink-weighted soft-target CE | 4-fold OOF multiclass temp scaling + 2-param ink-conditioned logistic recalibration |
+| 1 | **FrameNet** | `frame-model` → `frame` | 5-level BN+ReLU U-Net + axial row/col strip context (`527K` params, `ch=[16,32,48,64,96]`, 3 seeds, 4× flip TTA) | Canonical `384×512` 6-ch `[ink_mean, ink_max, ink_std, grad_hf, dy, dx]` → `96×128` 3 classes (`map`, `outside`, `removed block`) | 56 train / 24 test hand-labelled sheets across all 22 series | Ink-weighted soft-target CE + `0.25` macro SoftDice | 4-fold OOF multiclass temp scaling + 2-param ink-conditioned logistic recalibration |
 | 2 | **FindNet (Pass 1 & 2)** | `find-boot-model` → `find-boot-labels` → `find-model` | 5-level BN+ReLU U-Net (`1.23M` params, `ch=[16,32,64,128,128]`, RF `245×245 px`) | Native-res luminance `(1, H, W)` → 2 logits (`STREET`, `EDGE`) | Pass 1: 36 hand crops. Pass 2: 36 hand crops + 7 projected lot-labelled sheets (8 choose / 14 test held out with `122 px` buffer) | Unweighted joint NLL: dense BCE + log-space noisy-OR block-edge cut NLL | None needed (threshold `0.5` for skeleton; raw probs fed to `PatternNet`) |
 | 3 | **InkNet (v5)** | `zonereader-inknet` | 4-level GN+SiLU U-Net + ASPP (`2.29M` params, RF `>700 ft`) | `3.0 ft/px` normalized ink `(1, H, W)` → 6 independent sigmoids (`code_text`, `other_text`, `zoning_border`, `block_line`, `arrow_shaft`, `arrow_tip`) | **100% synthetic tiles (`320×320`)** — zero real map pixels or hand labels | Masked ink-only `mean_c(BCE_c + SoftDice_c)` | None (feeds downstream models alongside raw ink) |
 | 4 | **WallMapNet (v2)** | `zonereader-boundary` → `zonereader-walls-<S>` | 5-level GN+SiLU residual U-Net (`ch=[16,32,64,128,128]`) + learnable `InkNet` border logit shortcut | `3.0 ft/px` 4-ch `[raw, zbd, blk, txt]` → wall logit map | April 2000 parcel district borders on `2000-digital-zoning`, **4-fold quarter-held-out CV** | `BCEWithLogitsLoss` on length-invariant crossing score `0.5 max + 0.5 top3_mean` | 4-fold OOF Ridge Logistic Regression (`RIDGE=1.0`) over 26 border features (transferred to all 14 line series) |
@@ -122,13 +122,12 @@ Builds `data/placeref/today.npz` (reference street crossings in `EPSG:2227`) wit
 
 Files: `src/sfzmaps/frame/{layout,data,calibrate,learned,sumrect,corners,blocks,shape,decide,run}.py`.
 
-### Representation & Head Training
-1. **Frozen DINOv2 features**: each page's Rec. 601 luminance is box-downsampled so its long edge equals `111` ViT-B/14 patches (`1,554 px`), replicated to 3 channels, and passed through frozen `facebook/dinov2-with-registers-base` (weights verified by SHA-256). The last 4 transformer layers (each layer-normed, `768`-d, class and register tokens stripped) are concatenated into a `(3072, rows, cols)` patch tensor.
-2. **Streaming unsupervised correlation PCA (`reducer.npz`)**: a float64 streaming pass over every map page across all 22 series accumulates the exact mean, standard deviation, and `3072×3072` correlation matrix, keeping the top **`128`** eigenvectors (`float16` per-page feature caches).
-3. **3-seed CNN head**: `Conv2d(128→32, 3×3) → ReLU → Conv2d(32→3, 1×1)` (`36,995` parameters) predicting 3 classes: `0 = map`, `1 = outside frame`, `2 = removed interior block` (legends, title blocks, compass roses, `SECTION N` badges). Trained full-batch on all 56 labelled training pages (`inputs/frame-labels/`, disjoint from 24 held-out test sheets in `inputs/frame-labels-test/`) with Adam (`lr = 1e-3`, relative-plateau early stopping at `< 0.2%` over 100 steps) minimizing ink-weighted soft-target cross-entropy (where $`s_{n,k,r,c}`$ are box-downsampled pixel class shares; 3 random seeds `(0, 1, 2)` are probability-averaged after temperature scaling):
+### Single-Stage `FrameNet` Representation & Training
+1. **Canonical 6-channel page input (`384×512`)**: each page's Rec. 601 luminance (transposed to landscape if portrait, with output logits transposed back) is summarized into 6 physical channels: area-averaged ink `ink_mean`, block-max ink `ink_max` (preserving 1-px frame rules and box outlines), `2×` local ink standard deviation `ink_std`, `2×`-grid high-frequency spatial gradient density `grad_hf` (preserving thin scale bars and compass ticks), and canonical page-edge distances `dy_edge`, `dx_edge`.
+2. **3-seed `FrameNet` (`527K` params)**: a compact 5-level `3×3 Conv → BN → ReLU` U-Net (`ch=[16, 32, 48, 64, 96]`) with `AxialContext` row/column mean+max strip pooling and global pooling at `1/16` and `1/32` scales so straight borders span the full page, emitting `(3, 96, 128)` logits for `0 = map`, `1 = outside frame`, `2 = removed interior block` (legends, title blocks, compass roses, scale bars, `SECTION N` badges). Trained from scratch on all 56 labelled training pages (`inputs/frame-labels/`, disjoint from 24 held-out test sheets in `inputs/frame-labels-test/`) across 3 random seeds `(0, 1, 2)` for `240` epochs (`AdamW`, `lr = 3e-3 → 1e-4` cosine, `wd = 3e-4`, batch `14`, H/V flips + border-padded mild affine jitter + ink gamma/scale jitter), minimizing ink-weighted soft-target cross-entropy plus `0.25 ×` ink-weighted macro SoftDice (evaluated with 4-way flip TTA and probability-averaged across the 3 seeds after temperature scaling):
 
 ```math
-\mathcal{L} = \frac{\sum_{n,r,c} w_{n,r,c}\left(-\sum_{k=0}^{2} s_{n,k,r,c}\log\mathrm{softmax}(z_{n,:,r,c})_k\right)}{\sum_{n,r,c} w_{n,r,c}}, \qquad w = 0.1 + \mathrm{mean}(1 - \mathrm{lum})
+\mathcal{L} = \frac{\sum_{n,r,c} w_{n,r,c}\left(-\sum_{k=0}^{2} s_{n,k,r,c}\log p_{n,k,r,c}\right)}{\sum_{n,r,c} w_{n,r,c}} + 0.25\left(1 - \frac{1}{3}\sum_{k=0}^{2}\frac{2\sum w\,p_k s_k + 1}{\sum w\,(p_k + s_k) + 1}\right), \qquad w = 0.1 + \mathrm{mean}(1 - \mathrm{lum})
 ```
 
 ### Calibration & Structured Geometric Cutting
@@ -412,7 +411,7 @@ Operates strictly within 3 disjoint chronological chains (`PATTERN_SERIES`, `LIN
 
 ### Leakage & Reproducibility Safeguards
 - **Strict spatial holdout**: every benchmark metric below is strictly out-of-fold (`4-quarter` for `WallMapNet`/`PatternNet`/`assemble`, `16-leaf K-D tree` for `ZoneSpotter`/`ArrowNet`/`GlyphBank`, `122 px` world-projected halo around `choose`/`test` crops for `FindNet`).
-- **Pinned toolchain & content hashing**: `pixi.lock` pins GDAL/poppler/Node, `uv.lock` pins Python/PyTorch, DINOv2 is SHA-256 verified, and `pipeline/dvc.lock` hashes every input, code import closure, and output of all 208 stages.
+- **Pinned toolchain & content hashing**: `pixi.lock` pins GDAL/poppler/Node, `uv.lock` pins Python/PyTorch, every learned model trains locally from scratch, and `pipeline/dvc.lock` hashes every input, code import closure, and output of all 208 stages.
 
 ---
 

@@ -58,7 +58,7 @@ def test_learned_frame_curve_and_corner_bounds_trigger_staleness(tmp_path):
 
 def test_fit_chances_and_partial_refit_on_non_square_pages(tmp_path, monkeypatch):
     # Exercises run.chance_rows (including cv2.resize on a non-square H != W scan), run.fit_chances, corner_bounds,
-    # and the chances-only fast path of run.fit when heads/reducer are already current.
+    # and the chances-only fast path of run.fit when FrameNet checkpoints are already current.
     work, labels, test_labels, out = tmp_path / "work", tmp_path / "labels", tmp_path / "test_labels", tmp_path / "out"
     test_labels.mkdir(parents=True)
     sids = [("s", f"p{i}") for i in range(4)]
@@ -86,14 +86,12 @@ def test_fit_chances_and_partial_refit_on_non_square_pages(tmp_path, monkeypatch
 
     model_dir = out / run.MODEL_DIR
     model_dir.mkdir(parents=True)
-    reducer = out / run.REDUCER_FILE
-    reducer.write_bytes(b"stub-reducer")
-    (model_dir / "head-0.pt").write_bytes(b"stub-head")
+    (model_dir / "model-0.pt").write_bytes(b"stub-model")
     np.savez(model_dir / run.DEV_LOGITS, **{f"{s}/{h_}": z for (s, h_), z in dev.items()})
     (model_dir / "model.json").write_text(json.dumps({
-        "head_seeds": [0], "folds": [[list(s)] for s in sids], "sheets": [list(s) for s in sids],
+        "architecture": "FrameNet",
+        "model_seeds": [0], "folds": [[list(s)] for s in sids], "sheets": [list(s) for s in sids],
         "temperature": 1.0,
-        "reducer": {"file": run.REDUCER_FILE, "sha256": run._sha256(reducer), "pages": [f"{s}/{h_}" for s, h_ in sids]},
         "chances": {"ink": [0.0, 1.0], "fitted_on": {"sheets": 4, "ink": 1.0}},
     }))
 
@@ -103,7 +101,7 @@ def test_fit_chances_and_partial_refit_on_non_square_pages(tmp_path, monkeypatch
     monkeypatch.setattr(data, "PAGE_KINDS", kinds)
     monkeypatch.setattr(run, "PROCESSES", 1)
 
-    assert run._heads_stale(out) is None
+    assert run._models_stale(out) is None
     assert run.model_stale(out) is not None
     meta = run.fit("cpu", out=out)
     assert run.model_stale(out) is None
@@ -119,4 +117,131 @@ def test_fit_chances_and_partial_refit_on_non_square_pages(tmp_path, monkeypatch
     run._decide(job, run.PARAMS, out)
     ol = json.loads((run.sheet_dir(out, sids[0]) / run.OUTLINE_FILE).read_text())
     assert ol["shape"] is not None and all(v != "page edge" for v in ol["shape"]["frame"]["sides"].values())
+
+
+def test_framenet_train_predict_and_orientation_roundtrip():
+    from sfzmaps.frame import layout
+
+    rng = np.random.default_rng(7)
+    # Portrait page (H > W) and landscape page (W > H)
+    lum_p = rng.uniform(0.2, 1.0, (180, 120)).astype(np.float32)
+    lum_l = rng.uniform(0.2, 1.0, (120, 180)).astype(np.float32)
+    cls_p = rng.integers(0, 3, lum_p.shape, dtype=np.uint8)
+    cls_l = rng.integers(0, 3, lum_l.shape, dtype=np.uint8)
+
+    xp, trp = layout.make_input(lum_p, "cpu")
+    xl, trl = layout.make_input(lum_l, "cpu")
+    assert trp is True and trl is False
+    assert xp.shape == (layout.IN_CHANNELS, layout.IN_H, layout.IN_W)
+    assert xl.shape == (layout.IN_CHANNELS, layout.IN_H, layout.IN_W)
+
+    tp = layout.make_targets(cls_p, lum_p, trp)
+    tl = layout.make_targets(cls_l, lum_l, trl)
+    assert tp[0].shape == (layout.CLASSES, layout.OUT_H, layout.OUT_W)
+    assert np.allclose(tp[0].sum(axis=0), 1.0, atol=1e-5)
+
+    m = layout.train_model([xp, xl], [tp, tl], seed=0, device="cpu", epochs=1)
+    zp = layout.predict_logits([m], xp, trp, "cpu")
+    zl = layout.predict_logits([m], xl, trl, "cpu")
+    # Portrait logits are transposed back to (OUT_W, OUT_H); landscape stay (OUT_H, OUT_W)
+    assert zp.shape == (1, layout.CLASSES, layout.OUT_W, layout.OUT_H)
+    assert zl.shape == (1, layout.CLASSES, layout.OUT_H, layout.OUT_W)
+    assert np.isfinite(zp).all() and np.isfinite(zl).all()
+
+
+def test_sample_page_logits_uint8_median_and_on_page_matches_shapely():
+    import shapely
+    from sfzmaps.frame import layout, sumrect
+
+    rng = np.random.default_rng(11)
+    zs = [rng.standard_normal((3, 12, 10)).astype(np.float32) for _ in range(3)]
+    shape_ = (120, 100)
+    idx = rng.integers(0, shape_[0] * shape_[1], size=500)
+    ref = np.stack([layout.page_logits(a, shape_).reshape(3, -1)[:, idx] for a in zs]).astype(np.float32)
+    got = layout.sample_page_logits(zs, shape_, idx)
+    assert np.allclose(ref, got, atol=1e-5)
+
+    for arr in (rng.integers(0, 256, (31, 29), dtype=np.uint8), rng.integers(0, 256, (20, 20, 3), dtype=np.uint8)):
+        mask = rng.random(arr.shape[:2]) > 0.3
+        expected = np.round(np.median(arr[mask], axis=0)).astype(np.uint8)
+        assert np.array_equal(run._uint8_median(arr, mask), expected)
+
+    lat = sumrect.Lattice.of(17.5, 4.3, 3.1, (40, 35))
+    t = np.radians(lat.phi)
+    c, s = np.cos(t), np.sin(t)
+    u = lat.u_edge(np.arange(lat.ni) + 0.5)
+    v = lat.v_edge(np.arange(lat.nj) + 0.5)
+    U, V = np.meshgrid(u, v)
+    x = 35 / 2 + c * U - s * V
+    y = 40 / 2 + s * U + c * V
+    got_area = sumrect.on_page(lat, x, y)
+    corners = []
+    for du, dv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+        a, b = du * lat.su / 2, dv * lat.sv / 2
+        corners.append(np.stack([x.ravel() + c * a - s * b, y.ravel() + s * a + c * b], -1))
+    cells = shapely.polygons(np.stack(corners, 1))
+    ref_area = (shapely.area(shapely.intersection(cells, shapely.box(0, 0, 35, 40))) / (lat.su * lat.sv)).reshape(x.shape)
+    assert np.allclose(got_area, ref_area, atol=1e-12)
+
+
+def test_review_edge_cases_median_sumrect_calibrate_strips_and_legacy(tmp_path):
+    from sfzmaps.frame import calibrate, decide, layout, shape, sumrect
+
+    # 1. _uint8_median stays exact even when a single bin exceeds float32's 2^24 exact integer limit
+    big = np.full((16_820, 2_000), 200, dtype=np.uint8)
+    big.ravel()[:16_820_001] = 100
+    assert int(run._uint8_median(big, None)) == 100
+    del big
+
+    # 2. sumrect.max_sum_rect on zero-padded all-negative array returns 0.0 (not negative), and handles tall R > C
+    neg_pad = np.pad(np.full((3, 4), -2.0, dtype=np.float32), 2)
+    val, r0, r1, c0, c1 = sumrect.max_sum_rect(neg_pad)
+    assert val == 0.0 and neg_pad[r0:r1 + 1, c0:c1 + 1].sum() == 0.0
+    tall = np.full((9, 4), -1.0, dtype=np.float32)
+    tall[3:7, 1:3] = 2.5
+    assert sumrect.max_sum_rect(tall) == (20.0, 3, 6, 1, 2)
+
+    # 3. sumrect.on_page handles cells wider than the page (w < 2 * hx) via exact Shapely fallback
+    narrow_lat = sumrect.Lattice.of(0.0, 20.0, 2.0, (100, 10))
+    assert np.isclose(sumrect.on_page(narrow_lat, np.array([[5.0]]), np.array([[50.0]]))[0, 0], 0.5, atol=1e-12)
+
+    # 4. calibrate.draw chunked path (> 2^18 px), CPU device honoring, and fit_temperature / interval / reliability
+    rng = np.random.default_rng(5)
+    lum_big = np.full((600, 500), 1.0, dtype=np.float32)
+    lum_big[100:200, 100:200] = 0.0
+    idx = calibrate.draw(lum_big, rng, 1000)
+    assert idx.size == 1000 and np.all(lum_big.ravel()[idx] == 0.0)
+    z_cal = np.array([[[2.0, -2.0, -2.0], [-2.0, 2.0, -2.0], [-2.0, -2.0, 2.0]]], dtype=np.float32)
+    z_cal = np.repeat(z_cal, 200, axis=2)
+    y_cal = np.repeat(np.array([0, 1, 2], dtype=np.uint8), 200)
+    samples = [(z_cal, y_cal), (z_cal, y_cal)]
+    assert calibrate._cal_device(samples, device="cpu") == "cpu"
+    t = calibrate.fit_temperature(samples, device="cpu")
+    lo, hi = calibrate.temperature_interval(samples, n=10, centre=t, device="cpu")
+    rel = calibrate.reliability(samples, t, bins=5)
+    assert 0.0 < lo <= t <= hi and sum(r["n"] for r in rel) == 1200
+
+    # 5. Strip-boundary crossing (H > 512): _chances_learned_compact matches full learned.apply + cost_field
+    h, w = 600, 64
+    zs = [rng.standard_normal((3, 16, 12)).astype(np.float32) for _ in range(2)]
+    lum_s = rng.uniform(0.0, 1.0, (h, w)).astype(np.float32)
+    ch = learned.Chances(ink=(0.3, 1.2), frame_ink=(0.5, 1.1))
+    p_full = learned.apply(run.chances(zs, (h, w), 0.8), ch)
+    D_ref = shape.cost_field(p_full, lum_s)
+    p2_ref = p_full[2] > decide.cut_level()
+    q_ref = np.round(np.clip(p_full[1] + p_full[2], 0.0, 1.0) * 255.0).astype(np.uint8)
+    D_got, p2_got, q_got = run._chances_learned_compact(zs, lum_s, 0.8, ch)
+    assert np.allclose(D_got, D_ref, atol=1e-5)
+    assert np.array_equal(p2_got, p2_ref) and np.array_equal(q_got, q_ref)
+
+    # 6. _models_stale and load_model reject legacy head_seeds model.json
+    mdir = tmp_path / run.MODEL_DIR
+    mdir.mkdir(parents=True)
+    (mdir / "model.json").write_text(json.dumps({"head_seeds": [0], "folds": [], "sheets": []}))
+    assert run._models_stale(tmp_path) is not None
+    try:
+        run.load_model(tmp_path)
+        assert False, "expected FileNotFoundError for legacy model.json"
+    except FileNotFoundError:
+        pass
 

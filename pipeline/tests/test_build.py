@@ -110,16 +110,14 @@ def test_placement_and_bootstrap_stages_break_find_warp_cycle():
     assert {"data/find/boot", "data/find/labels"} <= set(fm.reads)
     assert not any(r.startswith("data/warp/") for r in fm.reads)
     assert fm.writes == (f"{build.FIND_RUN}/model.pt",)
-    # frame-model trains on inputs/frame-labels + rendered pages; frame predicts all 22 series
+    # frame-model trains FrameNet on inputs/frame-labels + rendered pages; frame predicts all 22 series
     fr_m = t["frame-model"]
     assert fr_m.command == ("frame", "--train-only") and fr_m.gpu and fr_m.all_cpus
     assert set(fr_m.upstream) == {f"render-{s}" for s in SERIES}
+    assert build.stage_outs(fr_m) == ["data/frame/model"]
     fr = t["frame"]
     assert fr.upstream[0] == "frame-model" and fr.gpu and fr.all_cpus
-    assert build.stage_outs(fr) == [
-        *(f"data/frame/{s}" for s in sorted(SERIES)),
-        *(f"data/frame/features/{s}" for s in sorted(SERIES)),
-    ]
+    assert build.stage_outs(fr) == [f"data/frame/{s}" for s in sorted(SERIES)]
     # place-reference runs from refdata alone
     ref = t["place-reference"]
     assert ref.upstream == ("refdata",) and ref.reads == ("data/ref",) and ref.writes == ("data/placeref",)
