@@ -29,6 +29,7 @@ import os
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -461,6 +462,71 @@ def _process_sheet_levels(
     return sheet, len(c.xy), time.perf_counter() - t
 
 
+def stream_sheet_predictions(
+    net,
+    items: list[tuple[str, str]],
+    device,
+    inflight: threading.Semaphore,
+    on_sheet: Callable[[str, str, list[np.ndarray], float], None],
+    *,
+    on_after: Callable[[str, str], None] | None = None,
+    abort: threading.Event | None = None,
+) -> float:
+    """Run GPU inference across `items` (`(series, sheet)`) in one exclusive `gpu_turn`, prefetching
+    `(lum, keep)` 2 sheets ahead on CPU when using the real `wholesheet.predict_sheet`.
+
+    Acquires `inflight` before each prediction and hands `[lv]` to `on_sheet`, which takes ownership of
+    releasing `inflight` (released automatically if prediction or `on_sheet` raises). `on_after`, when given,
+    runs after `on_sheet` succeeds. Returns GPU-turn wall seconds.
+    """
+    from sfzmaps import gpu
+
+    use_prefetch = wholesheet.predict_sheet is _ORIG_PREDICT_SHEET and len(items) > 1
+    with gpu.gpu_turn(True, device):
+        if isinstance(net, model.FindNet):
+            net = net.to(device).eval()
+        t_gpu = time.perf_counter()
+
+        def _dispatch(s: str, sh: str, lum=None, keep=None) -> None:
+            inflight.acquire()
+            submitted = False
+            try:
+                if lum is None or keep is None:
+                    lv, sec = wholesheet.predict_sheet(net, (s, sh), device)
+                else:
+                    lv, sec = wholesheet.predict_sheet(net, (s, sh), device, lum=lum, keep=keep)
+                del lum, keep
+                on_sheet(s, sh, [lv], sec)
+                del lv
+                submitted = True
+            finally:
+                if not submitted:
+                    inflight.release()
+            if on_after is not None:
+                on_after(s, sh)
+
+        if use_prefetch:
+            with ThreadPoolExecutor(max_workers=2) as io_pool:
+                prefetched: list[Future | None] = [
+                    io_pool.submit(wholesheet.load_inputs, items[i]) for i in range(min(2, len(items)))
+                ]
+                for idx, (s, sh) in enumerate(items):
+                    if abort is not None and abort.is_set():
+                        break
+                    if idx + 2 < len(items):
+                        prefetched.append(io_pool.submit(wholesheet.load_inputs, items[idx + 2]))
+                    lum, keep = prefetched[idx].result()
+                    prefetched[idx] = None
+                    _dispatch(s, sh, lum, keep)
+                    del lum, keep
+        else:
+            for s, sh in items:
+                if abort is not None and abort.is_set():
+                    break
+                _dispatch(s, sh)
+        return time.perf_counter() - t_gpu
+
+
 def streets_series(
     series: str,
     root: Path = config.DATA_DIR,
@@ -476,7 +542,6 @@ def streets_series(
     (`model_path` or `root/find/runs/<run>/model.pt`; the reads written to `root/find/runs/<run>/sheets/<series>/`
     when `save_reads=True`, all GPU inference in one exclusive GPU turn), pipelined with parallel CPU crossings
     (`street_mask_from_levels`, `street_crossings`) written to `root/streets/<series>/<sheet>.npz`."""
-    from sfzmaps import gpu
     from sfzmaps.find.device import default_device
     sheets = series_sheets(series)
     if not sheets:
@@ -512,49 +577,13 @@ def streets_series(
         finally:
             inflight.release()
 
-    use_prefetch = wholesheet.predict_sheet is _ORIG_PREDICT_SHEET and len(sheets) > 1
+    def _on_sheet(_series: str, s: str, lv_box: list[np.ndarray], sec: float) -> None:
+        log.info("%s/%s: read in %.1f s", series, s, sec)
+        futures[s] = cpu_pool.submit(_run_cpu, s, lv_box)
 
     with ThreadPoolExecutor(max_workers=n_workers) as cpu_pool:
-        with gpu.gpu_turn(True, device):
-            if isinstance(net, model.FindNet):
-                net = net.to(device).eval()
-            t_gpu = time.perf_counter()
-            if use_prefetch:
-                with ThreadPoolExecutor(max_workers=2) as io_pool:
-                    prefetched: list[Future | None] = []
-                    for i in range(min(2, len(sheets))):
-                        prefetched.append(io_pool.submit(wholesheet.load_inputs, (series, sheets[i])))
-                    for idx, s in enumerate(sheets):
-                        if idx + 2 < len(sheets):
-                            prefetched.append(io_pool.submit(wholesheet.load_inputs, (series, sheets[idx + 2])))
-                        lum, keep = prefetched[idx].result()
-                        prefetched[idx] = None  # release reference early
-                        inflight.acquire()
-                        submitted = False
-                        try:
-                            lv, sec = wholesheet.predict_sheet(net, (series, s), device, lum=lum, keep=keep)
-                            del lum, keep
-                            log.info("%s/%s: read in %.1f s", series, s, sec)
-                            futures[s] = cpu_pool.submit(_run_cpu, s, [lv])
-                            del lv
-                            submitted = True
-                        finally:
-                            if not submitted:
-                                inflight.release()
-            else:
-                for s in sheets:
-                    inflight.acquire()
-                    submitted = False
-                    try:
-                        lv, sec = wholesheet.predict_sheet(net, (series, s), device)
-                        log.info("%s/%s: read in %.1f s", series, s, sec)
-                        futures[s] = cpu_pool.submit(_run_cpu, s, [lv])
-                        del lv
-                        submitted = True
-                    finally:
-                        if not submitted:
-                            inflight.release()
-            log.info("%s: %d sheets read in %.1f s", series, len(sheets), time.perf_counter() - t_gpu)
+        gpu_sec = stream_sheet_predictions(net, [(series, s) for s in sheets], device, inflight, _on_sheet)
+        log.info("%s: %d sheets read in %.1f s", series, len(sheets), gpu_sec)
 
         found: dict[str, int] = {}
         for s in sheets:

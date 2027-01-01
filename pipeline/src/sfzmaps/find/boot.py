@@ -30,7 +30,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
-from sfzmaps import config, gpu
+from sfzmaps import config
 from sfzmaps.find import data as find_data, lotlabels, model, read, wholesheet
 from sfzmaps.find.device import default_device
 from sfzmaps.place import streets, warp
@@ -140,7 +140,6 @@ def run_boot_labels(device: str | None = None, *, root: Path | None = None) -> N
     run_folder = boot_root / "find" / "runs" / "boot"
 
     flat_items = [(s, sh) for s in order for sh in sheets_by_series[s]]
-    use_prefetch = wholesheet.predict_sheet is streets._ORIG_PREDICT_SHEET and len(flat_items) > 1
 
     place_futs: list[Future] = []
     label_futs: list[Future] = []
@@ -222,64 +221,26 @@ def run_boot_labels(device: str | None = None, *, root: Path | None = None) -> N
                 abort.set()
                 raise
 
+        series_futs: dict[str, list[Future]] = {}
+        series_start: dict[str, float] = {}
+
+        def _on_sheet(s: str, sh: str, lv_box: list, sec: float) -> None:
+            if s not in series_futs:
+                series_futs[s] = []
+                series_start[s] = time.perf_counter()
+            log.info("%s/%s: read in %.1f s", s, sh, sec)
+            series_futs[s].append(cross_pool.submit(_cross_one, s, sh, lv_box))
+
+        def _on_after(s: str, _sh: str) -> None:
+            if len(series_futs[s]) == len(sheets_by_series[s]):
+                place_futs.append(place_pool.submit(_place_one, s, series_futs.pop(s), series_start.pop(s)))
+
         # Single continuous GPU turn across all 15 series, overlapped with prefetch + CPU crossings + placement.
         try:
-            with gpu.gpu_turn(True, device):
-                if isinstance(net, model.FindNet):
-                    net = net.to(device).eval()
-                t_gpu = time.perf_counter()
-                series_futs: dict[str, list[Future]] = {}
-                series_start: dict[str, float] = {}
-
-                def _submit_sheet(s: str, sh: str, lv, sec: float) -> None:
-                    if s not in series_futs:
-                        series_futs[s] = []
-                        series_start[s] = time.perf_counter()
-                    log.info("%s/%s: read in %.1f s", s, sh, sec)
-                    series_futs[s].append(cross_pool.submit(_cross_one, s, sh, [lv]))
-                    if len(series_futs[s]) == len(sheets_by_series[s]):
-                        place_futs.append(place_pool.submit(_place_one, s, series_futs.pop(s), series_start.pop(s)))
-
-                if use_prefetch:
-                    with ThreadPoolExecutor(max_workers=2) as io_pool:
-                        prefetched: list[Future | None] = [
-                            io_pool.submit(wholesheet.load_inputs, flat_items[i])
-                            for i in range(min(2, len(flat_items)))
-                        ]
-                        for idx, (s, sh) in enumerate(flat_items):
-                            if abort.is_set():
-                                break
-                            if idx + 2 < len(flat_items):
-                                prefetched.append(io_pool.submit(wholesheet.load_inputs, flat_items[idx + 2]))
-                            lum, keep = prefetched[idx].result()
-                            prefetched[idx] = None
-                            inflight.acquire()
-                            submitted = False
-                            try:
-                                lv, sec = wholesheet.predict_sheet(net, (s, sh), device, lum=lum, keep=keep)
-                                del lum, keep
-                                _submit_sheet(s, sh, lv, sec)
-                                del lv
-                                submitted = True
-                            finally:
-                                if not submitted:
-                                    inflight.release()
-                else:
-                    for s, sh in flat_items:
-                        if abort.is_set():
-                            break
-                        inflight.acquire()
-                        submitted = False
-                        try:
-                            lv, sec = wholesheet.predict_sheet(net, (s, sh), device)
-                            _submit_sheet(s, sh, lv, sec)
-                            del lv
-                            submitted = True
-                        finally:
-                            if not submitted:
-                                inflight.release()
-                log.info("boot-gpu: %d sheets across %d series read in %.1f s",
-                         len(flat_items), len(order), time.perf_counter() - t_gpu)
+            gpu_sec = streets.stream_sheet_predictions(
+                net, flat_items, device, inflight, _on_sheet, on_after=_on_after, abort=abort,
+            )
+            log.info("boot-gpu: %d sheets across %d series read in %.1f s", len(flat_items), len(order), gpu_sec)
 
             # Wait for every placement, ground build, and lot-label sheet to finish (propagating any error).
             for pf in place_futs:
