@@ -435,7 +435,7 @@ def _default_workers(n_sheets: int) -> int:
 def _process_sheet_levels(
     series: str,
     sheet: str,
-    lv: np.ndarray,
+    lv_box: list[np.ndarray],
     *,
     run: str,
     run_folder: Path,
@@ -443,8 +443,10 @@ def _process_sheet_levels(
     model_sha: str,
     save_reads: bool,
 ) -> tuple[str, int, float]:
-    """Save optional `.npz` read and compute + save crossings for one sheet from its uint8 `lv` `(2, h, w)`."""
+    """Save optional `.npz` read and compute + save crossings for one sheet from its uint8 `lv` `(2, h, w)`.
+    `lv_box` is a 1-element list popped immediately so the ~88 MB buffer is freed before `street_crossings`."""
     t = time.perf_counter()
+    lv = lv_box.pop()
     read_sha: str | None = None
     if save_reads:
         f_read = wholesheet.paths(run_folder, (series, sheet))[0]
@@ -492,7 +494,7 @@ def streets_series(
     if net is None:
         net = _network(model_path)
     if isinstance(net, model.FindNet):
-        net = read.fuse_net(net).to(device).eval()
+        net = read.fuse_net(net)
 
     out_dir = Path(root) / "streets" / series
     n_workers = max(1, workers) if workers is not None else _default_workers(len(sheets))
@@ -501,10 +503,10 @@ def streets_series(
     futures: dict[str, Future[tuple[str, int, float]]] = {}
     t0 = time.perf_counter()
 
-    def _run_cpu(s: str, lv: np.ndarray) -> tuple[str, int, float]:
+    def _run_cpu(s: str, lv_box: list[np.ndarray]) -> tuple[str, int, float]:
         try:
             return _process_sheet_levels(
-                series, s, lv, run=run, run_folder=run_folder, out_dir=out_dir,
+                series, s, lv_box, run=run, run_folder=run_folder, out_dir=out_dir,
                 model_sha=model_sha, save_reads=save_reads,
             )
         finally:
@@ -514,10 +516,12 @@ def streets_series(
 
     with ThreadPoolExecutor(max_workers=n_workers) as cpu_pool:
         with gpu.gpu_turn(True, device):
+            if isinstance(net, model.FindNet):
+                net = net.to(device).eval()
             t_gpu = time.perf_counter()
             if use_prefetch:
                 with ThreadPoolExecutor(max_workers=2) as io_pool:
-                    prefetched: list[Future] = []
+                    prefetched: list[Future | None] = []
                     for i in range(min(2, len(sheets))):
                         prefetched.append(io_pool.submit(wholesheet.load_inputs, (series, sheets[i])))
                     for idx, s in enumerate(sheets):
@@ -526,24 +530,30 @@ def streets_series(
                         lum, keep = prefetched[idx].result()
                         prefetched[idx] = None  # release reference early
                         inflight.acquire()
+                        submitted = False
                         try:
                             lv, sec = wholesheet.predict_sheet(net, (series, s), device, lum=lum, keep=keep)
-                        except BaseException:
-                            inflight.release()
-                            raise
-                        del lum, keep
-                        log.info("%s/%s: read in %.1f s", series, s, sec)
-                        futures[s] = cpu_pool.submit(_run_cpu, s, lv)
+                            del lum, keep
+                            log.info("%s/%s: read in %.1f s", series, s, sec)
+                            futures[s] = cpu_pool.submit(_run_cpu, s, [lv])
+                            del lv
+                            submitted = True
+                        finally:
+                            if not submitted:
+                                inflight.release()
             else:
                 for s in sheets:
                     inflight.acquire()
+                    submitted = False
                     try:
                         lv, sec = wholesheet.predict_sheet(net, (series, s), device)
-                    except BaseException:
-                        inflight.release()
-                        raise
-                    log.info("%s/%s: read in %.1f s", series, s, sec)
-                    futures[s] = cpu_pool.submit(_run_cpu, s, lv)
+                        log.info("%s/%s: read in %.1f s", series, s, sec)
+                        futures[s] = cpu_pool.submit(_run_cpu, s, [lv])
+                        del lv
+                        submitted = True
+                    finally:
+                        if not submitted:
+                            inflight.release()
             log.info("%s: %d sheets read in %.1f s", series, len(sheets), time.perf_counter() - t_gpu)
 
         found: dict[str, int] = {}

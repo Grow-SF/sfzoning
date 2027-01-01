@@ -339,7 +339,12 @@ def test_the_streets_of_a_series_leave_a_duplicate_out_and_refuse_an_uncut_sheet
     assert meta["read_sha256"] == streets.sha256(run / "sheets" / SERIES / "s3.npz")
     assert meta["run"] == streets.RUN and meta["crossings"] == 1
 
-    # Parallel workers produce identical bytes to serial workers, and save_reads=False skips persisting heatmaps.
+    # Parallel workers produce identical crossings bytes to serial workers, and save_reads=False skips heatmaps.
+    data_serial = tmp_path / "serial"
+    (data_serial / "find" / "runs" / streets.RUN).mkdir(parents=True)
+    (data_serial / "find" / "runs" / streets.RUN / "model.pt").write_bytes(b"weights")
+    assert streets.streets_series(SERIES, root=data_serial, device="cpu", workers=1) == {"s1": 1, "s3": 1}
+
     data_no_reads = tmp_path / "no_reads"
     (data_no_reads / "find" / "runs" / streets.RUN).mkdir(parents=True)
     (data_no_reads / "find" / "runs" / streets.RUN / "model.pt").write_bytes(b"weights")
@@ -350,6 +355,10 @@ def test_the_streets_of_a_series_leave_a_duplicate_out_and_refuse_an_uncut_sheet
     assert sorted(p.name for p in (data_no_reads / "streets" / SERIES).iterdir()) == [
         "s1.json", "s1.npz", "s3.json", "s3.npz",
     ]
+    for sh in ("s1", "s3"):
+        assert (data_no_reads / "streets" / SERIES / f"{sh}.npz").read_bytes() == (
+            data_serial / "streets" / SERIES / f"{sh}.npz"
+        ).read_bytes()
     assert "read_sha256" not in place_data.crossings_meta(
         place_data.crossings_path(data_no_reads / "streets", SERIES, "s3")
     )

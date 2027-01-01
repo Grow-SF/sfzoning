@@ -116,3 +116,87 @@ def test_run_boot_labels_loads_model_once_dedups_grounds_and_cleans_throwaways(t
     assert (boot_root / "warp" / "s_other" / "p1" / "transform.json").is_file()
     assert (boot_root / "warp" / "s_tab1" / "p1" / "transform.json").is_file()
     assert (boot_root / "warp" / "s_tab2" / "p2" / "transform.json").is_file()
+
+
+def test_run_boot_labels_refuses_missing_sheet_before_loading_model_or_touching_stale(tmp_path, monkeypatch):
+    import pytest
+
+    data_root = tmp_path / "data"
+    boot_root = data_root / "find" / "boot"
+    model_path = data_root / "find" / "runs" / "boot" / "model.pt"
+    model_path.parent.mkdir(parents=True)
+    model_path.write_bytes(b"boot-weights")
+    stale = boot_root / "find" / "stale.npz"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"keep-on-refusal")
+
+    monkeypatch.setattr(find_data, "BOOT_SERIES", ("s1",))
+    monkeypatch.setattr(find_data, "TRAIN_SHEETS", (("s1", "p1"),))
+    monkeypatch.setattr(streets, "series_sheets", lambda s: ["p1"])
+    monkeypatch.setattr(wholesheet, "check", lambda sid: f"{sid[0]}/{sid[1]}: no frame cut")
+    monkeypatch.setattr(streets, "_network", lambda p: (_ for _ in ()).throw(AssertionError("loaded model")))
+
+    with pytest.raises(ValueError, match="s1/p1: no frame cut"):
+        boot.run_boot_labels(device="cpu", root=data_root)
+    assert stale.is_file()
+
+
+def test_run_boot_labels_tears_down_cleanly_when_gpu_fails_mid_flight(tmp_path, monkeypatch):
+    import threading
+    import time
+    import pytest
+
+    data_root = tmp_path / "data"
+    model_path = data_root / "find" / "runs" / "boot" / "model.pt"
+    model_path.parent.mkdir(parents=True)
+    model_path.write_bytes(b"boot-weights")
+    cut = tmp_path / "outside.png"
+    cut.write_bytes(b"cut")
+    sources_csv = tmp_path / "label_sources.csv"
+    sources_csv.write_text("series,era,lots\ns_train,lined-1bit,table\ns_fail,hatched-grey,\n")
+    monkeypatch.setattr(pages, "SOURCES", sources_csv)
+    monkeypatch.setattr(pages, "OUT", data_root / "find")
+    monkeypatch.setattr(find_data, "BOOT_SERIES", ("s_train", "s_fail"))
+    monkeypatch.setattr(find_data, "TRAIN_SHEETS", (("s_train", "p1"),))
+    monkeypatch.setattr(streets, "series_sheets", lambda s: ["p1"])
+    monkeypatch.setattr(streets, "frame_cut_path", lambda s, sh: cut)
+    monkeypatch.setattr(wholesheet, "check", lambda sid: None)
+    monkeypatch.setattr(streets, "_network", lambda p: "fake-net")
+
+    place_started = threading.Event()
+    label_called = False
+
+    def fake_predict(net, sid, device, *, lum=None, keep=None):
+        if sid[0] == "s_fail":
+            place_started.wait(timeout=2.0)
+            raise RuntimeError("boom on GPU")
+        street = plus_mask(SIZE, (100, 100), STREET_PX).astype(np.float32)
+        return read.levels(np.stack([street, np.zeros_like(street)])), 0.0
+
+    def fake_place(series, *, out_root, streets_root, write_rasters=True):
+        place_started.set()
+        time.sleep(0.05)  # stay in-flight while s_fail raises on the main thread
+        return {"series": series}
+
+    def fake_make_ground(series):
+        g = lotlabels.Ground(
+            lot=np.zeros((2, 2), np.int32), block=np.zeros((2, 2), bool),
+            street=np.zeros((2, 2), np.uint8), weight=np.zeros((2, 2), np.float16),
+            unlabelled=np.zeros((2, 2), bool), unlabelled_ids=(),
+        )
+        lotlabels.write_ground(series, g)
+        return g
+
+    def fake_sheet_labels(*a, **k):
+        nonlocal label_called
+        label_called = True
+        return {"sigma": 1.0, "cuts": type("C", (), {"weight": []})()}
+
+    monkeypatch.setattr(wholesheet, "predict_sheet", fake_predict)
+    monkeypatch.setattr(warp, "place_series", fake_place)
+    monkeypatch.setattr(lotlabels, "make_ground", fake_make_ground)
+    monkeypatch.setattr(lotlabels, "sheet_labels", fake_sheet_labels)
+
+    with pytest.raises(RuntimeError, match="boom on GPU"):
+        boot.run_boot_labels(device="cpu", root=data_root)
+    assert not label_called

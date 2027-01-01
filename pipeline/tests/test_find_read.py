@@ -13,7 +13,7 @@ def test_tiled_reading_is_one_pass():
     rng = np.random.default_rng(0)
     lum = rng.uniform(0, 1, (200, 150)).astype(np.float32)
     keep = np.ones(lum.shape, bool)
-    keep[:, :7] = False
+    keep[:, :64] = False                                     # whole left column of 64 px tiles is outside keep
     got = read.read_page(net, lum, keep, "cpu", tile=64)
     h, w = lum.shape
     padded = np.pad(lum, ((0, -h % model.MULTIPLE), (0, -w % model.MULTIPLE)), constant_values=1.0)
@@ -25,6 +25,12 @@ def test_tiled_reading_is_one_pass():
     lv = read.read_page_levels(net, lum, keep, "cpu", tile=64)
     assert lv.dtype == np.uint8 and lv.shape == (2, h, w)
     np.testing.assert_array_equal(lv, read.levels(got))
+    # fuse_net is idempotent and leaves the caller's original FindNet unfused
+    assert isinstance(net.down[0][1], torch.nn.BatchNorm2d)
+    fused = read.fuse_net(net)
+    assert isinstance(net.down[0][1], torch.nn.BatchNorm2d)
+    assert isinstance(fused.down[0][1], torch.nn.Identity)
+    assert read.fuse_net(fused) is fused
 
 
 def test_a_read_is_stored_as_levels(tmp_path):

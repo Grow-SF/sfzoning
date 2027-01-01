@@ -97,8 +97,9 @@ def _read_tiles(
 @torch.no_grad()
 def read_page(net: model.FindNet, lum: np.ndarray, keep: np.ndarray, device, tile: int = TILE) -> np.ndarray:
     """Float32 (2, h, w): the chance of each answer (model.ANSWERS order) at every px of the page `lum` (1 paper, 0 ink,
-    as stored), 0 off `keep` (the frame cut's map area; the scan is shown there all the same).  The network is moved
-    to `device` and put in eval mode.  ValueError for a `tile` that is not a multiple of model.MULTIPLE."""
+    as stored), 0 off `keep` (the frame cut's map area; the scan is shown there all the same).  Runs an eval fused copy
+    of `net` on `device` (leaving an unfused caller `net` untouched).  ValueError for a `tile` that is not a multiple
+    of model.MULTIPLE."""
     return _read_tiles(net, lum, keep, device, tile, levels_out=False)
 
 

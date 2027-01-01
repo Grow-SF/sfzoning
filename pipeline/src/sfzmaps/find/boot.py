@@ -88,7 +88,12 @@ def _make_grounds(by_series: dict[str, list[str]]) -> dict[str, lotlabels.Ground
 
 
 def run_boot_labels(device: str | None = None, *, root: Path | None = None) -> None:
-    """Run Pass-1 streets + transforms-only placement for `BOOT_SERIES`, then build `TRAIN_SHEETS` lot labels."""
+    """Run Pass-1 streets + transforms-only placement for `BOOT_SERIES`, then build `TRAIN_SHEETS` lot labels.
+
+    `root` overrides where `find/boot` and `find/runs/boot/model.pt` live (default `config.DATA_DIR`); lot-label
+    reads/writes follow `pages.OUT` and `lotlabels.PLACEMENTS["boot"]`, so isolated runs should set `SFZMAPS_DATA_DIR`
+    or override those paths accordingly.
+    """
     data_root = Path(root) if root is not None else config.DATA_DIR
     boot_root = data_root / "find" / "boot"
     model_path = data_root / "find" / "runs" / "boot" / "model.pt"
@@ -100,6 +105,10 @@ def run_boot_labels(device: str | None = None, *, root: Path | None = None) -> N
     # Validate every series & sheet upfront before loading the model or touching outputs.
     sheets_by_series: dict[str, list[str]] = {}
     refused: list[str] = []
+    boot_set = set(find_data.BOOT_SERIES)
+    for s, _ in find_data.TRAIN_SHEETS:
+        if s not in boot_set:
+            refused.append(f"{s}: in TRAIN_SHEETS but missing from BOOT_SERIES")
     for s in find_data.BOOT_SERIES:
         shs = streets.series_sheets(s)
         if not shs:
@@ -119,7 +128,7 @@ def run_boot_labels(device: str | None = None, *, root: Path | None = None) -> N
     device = device or default_device()
     net = streets._network(model_path)
     if isinstance(net, model.FindNet):
-        net = read.fuse_net(net).to(device).eval()
+        net = read.fuse_net(net)
 
     # Remove any throwaway Pass-1 heatmaps left behind by earlier builds (DVC persist: true).
     shutil.rmtree(boot_root / "find", ignore_errors=True)
@@ -136,112 +145,153 @@ def run_boot_labels(device: str | None = None, *, root: Path | None = None) -> N
     place_futs: list[Future] = []
     label_futs: list[Future] = []
     label_lock = threading.Lock()
+    abort = threading.Event()
     remaining_labels = len(find_data.TRAIN_SHEETS)
 
+    # Teardown order (reverse of context entry): place_pool -> cross_pool -> label_pool -> ground_pool.
+    # This guarantees every `_place_one` finishes before `label_pool` shuts down.
     with (
         ThreadPoolExecutor(max_workers=1) as ground_pool,
+        ThreadPoolExecutor(max_workers=max(1, min(2, len(find_data.TRAIN_SHEETS)))) as label_pool,
         ThreadPoolExecutor(max_workers=cross_workers) as cross_pool,
         ThreadPoolExecutor(max_workers=2) as place_pool,
-        ThreadPoolExecutor(max_workers=max(1, min(2, len(find_data.TRAIN_SHEETS)))) as label_pool,
     ):
         grounds_fut: Future[dict[str, lotlabels.Ground]] = ground_pool.submit(_make_grounds, by_series)
 
-        def _cross_one(series: str, sheet: str, lv) -> tuple[str, int, float]:
+        def _cross_one(series: str, sheet: str, lv_box: list) -> tuple[str, int, float] | None:
             try:
+                if abort.is_set():
+                    lv_box.clear()
+                    return None
                 return streets._process_sheet_levels(
                     series,
                     sheet,
-                    lv,
+                    lv_box,
                     run="boot",
                     run_folder=run_folder,
                     out_dir=boot_root / "streets" / series,
                     model_sha=model_sha,
                     save_reads=False,
                 )
+            except BaseException:
+                abort.set()
+                raise
             finally:
                 inflight.release()
 
         def _label_one(series: str, sheet: str, g: lotlabels.Ground) -> None:
             nonlocal remaining_labels
-            lab = lotlabels.sheet_labels((series, sheet), which="boot", ground_data=g)
-            log.info("boot-labels %s/%s: sigma %.3f px, %d cuts", series, sheet, lab["sigma"], len(lab["cuts"].weight))
-            with label_lock:
-                remaining_labels -= 1
-                if remaining_labels == 0 and grounds_fut.done():
-                    grounds_fut.result().clear()
+            if abort.is_set():
+                return
+            try:
+                lab = lotlabels.sheet_labels((series, sheet), which="boot", ground_data=g)
+                log.info("boot-labels %s/%s: sigma %.3f px, %d cuts", series, sheet, lab["sigma"], len(lab["cuts"].weight))
+                should_gc = False
+                with label_lock:
+                    remaining_labels -= 1
+                    if remaining_labels == 0 and grounds_fut.done():
+                        grounds_fut.result().clear()
+                        should_gc = True
+                if should_gc:
                     gc.collect()
+            except BaseException:
+                abort.set()
+                raise
 
         def _place_one(series: str, sheet_futs: list[Future], ts: float) -> None:
-            n_sheets = 0
-            for f in sheet_futs:
-                _, _, _ = f.result()
-                n_sheets += 1
-            warp.place_series(
-                series, out_root=boot_root, streets_root=boot_root / "streets", write_rasters=False,
-            )
-            shutil.rmtree(boot_root / "streets" / series, ignore_errors=True)
-            log.info("boot-place %s: %d sheets placed in %.1f s", series, n_sheets, time.perf_counter() - ts)
-            if series in by_series:
-                grounds = grounds_fut.result()
-                g = grounds[series]
-                with label_lock:
-                    for sh in by_series[series]:
-                        label_futs.append(label_pool.submit(_label_one, series, sh, g))
+            try:
+                n_sheets = 0
+                for f in sheet_futs:
+                    f.result()
+                    n_sheets += 1
+                if abort.is_set():
+                    return
+                warp.place_series(
+                    series, out_root=boot_root, streets_root=boot_root / "streets", write_rasters=False,
+                )
+                shutil.rmtree(boot_root / "streets" / series, ignore_errors=True)
+                log.info("boot-place %s: %d sheets placed in %.1f s", series, n_sheets, time.perf_counter() - ts)
+                if series in by_series and not abort.is_set():
+                    grounds = grounds_fut.result()
+                    g = grounds[series]
+                    with label_lock:
+                        if not abort.is_set():
+                            for sh in by_series[series]:
+                                label_futs.append(label_pool.submit(_label_one, series, sh, g))
+            except BaseException:
+                abort.set()
+                raise
 
         # Single continuous GPU turn across all 15 series, overlapped with prefetch + CPU crossings + placement.
-        with gpu.gpu_turn(True, device):
-            t_gpu = time.perf_counter()
-            series_futs: dict[str, list[Future]] = {}
-            series_start: dict[str, float] = {}
+        try:
+            with gpu.gpu_turn(True, device):
+                if isinstance(net, model.FindNet):
+                    net = net.to(device).eval()
+                t_gpu = time.perf_counter()
+                series_futs: dict[str, list[Future]] = {}
+                series_start: dict[str, float] = {}
 
-            def _submit_sheet(s: str, sh: str, lv, sec: float) -> None:
-                if s not in series_futs:
-                    series_futs[s] = []
-                    series_start[s] = time.perf_counter()
-                log.info("%s/%s: read in %.1f s", s, sh, sec)
-                series_futs[s].append(cross_pool.submit(_cross_one, s, sh, lv))
-                if len(series_futs[s]) == len(sheets_by_series[s]):
-                    place_futs.append(place_pool.submit(_place_one, s, series_futs.pop(s), series_start.pop(s)))
+                def _submit_sheet(s: str, sh: str, lv, sec: float) -> None:
+                    if s not in series_futs:
+                        series_futs[s] = []
+                        series_start[s] = time.perf_counter()
+                    log.info("%s/%s: read in %.1f s", s, sh, sec)
+                    series_futs[s].append(cross_pool.submit(_cross_one, s, sh, [lv]))
+                    if len(series_futs[s]) == len(sheets_by_series[s]):
+                        place_futs.append(place_pool.submit(_place_one, s, series_futs.pop(s), series_start.pop(s)))
 
-            if use_prefetch:
-                with ThreadPoolExecutor(max_workers=2) as io_pool:
-                    prefetched: list[Future | None] = [
-                        io_pool.submit(wholesheet.load_inputs, flat_items[i])
-                        for i in range(min(2, len(flat_items)))
-                    ]
-                    for idx, (s, sh) in enumerate(flat_items):
-                        if idx + 2 < len(flat_items):
-                            prefetched.append(io_pool.submit(wholesheet.load_inputs, flat_items[idx + 2]))
-                        lum, keep = prefetched[idx].result()
-                        prefetched[idx] = None
+                if use_prefetch:
+                    with ThreadPoolExecutor(max_workers=2) as io_pool:
+                        prefetched: list[Future | None] = [
+                            io_pool.submit(wholesheet.load_inputs, flat_items[i])
+                            for i in range(min(2, len(flat_items)))
+                        ]
+                        for idx, (s, sh) in enumerate(flat_items):
+                            if abort.is_set():
+                                break
+                            if idx + 2 < len(flat_items):
+                                prefetched.append(io_pool.submit(wholesheet.load_inputs, flat_items[idx + 2]))
+                            lum, keep = prefetched[idx].result()
+                            prefetched[idx] = None
+                            inflight.acquire()
+                            submitted = False
+                            try:
+                                lv, sec = wholesheet.predict_sheet(net, (s, sh), device, lum=lum, keep=keep)
+                                del lum, keep
+                                _submit_sheet(s, sh, lv, sec)
+                                del lv
+                                submitted = True
+                            finally:
+                                if not submitted:
+                                    inflight.release()
+                else:
+                    for s, sh in flat_items:
+                        if abort.is_set():
+                            break
                         inflight.acquire()
+                        submitted = False
                         try:
-                            lv, sec = wholesheet.predict_sheet(net, (s, sh), device, lum=lum, keep=keep)
-                        except BaseException:
-                            inflight.release()
-                            raise
-                        del lum, keep
-                        _submit_sheet(s, sh, lv, sec)
-            else:
-                for s, sh in flat_items:
-                    inflight.acquire()
-                    try:
-                        lv, sec = wholesheet.predict_sheet(net, (s, sh), device)
-                    except BaseException:
-                        inflight.release()
-                        raise
-                    _submit_sheet(s, sh, lv, sec)
-            log.info("boot-gpu: %d sheets across %d series read in %.1f s",
-                     len(flat_items), len(order), time.perf_counter() - t_gpu)
+                            lv, sec = wholesheet.predict_sheet(net, (s, sh), device)
+                            _submit_sheet(s, sh, lv, sec)
+                            del lv
+                            submitted = True
+                        finally:
+                            if not submitted:
+                                inflight.release()
+                log.info("boot-gpu: %d sheets across %d series read in %.1f s",
+                         len(flat_items), len(order), time.perf_counter() - t_gpu)
 
-        # Wait for every placement and every lot-label sheet to finish.
-        for pf in place_futs:
-            pf.result()
-        grounds_fut.result()
-        with label_lock:
-            pending_labels = list(label_futs)
-        for lf in pending_labels:
-            lf.result()
+            # Wait for every placement, ground build, and lot-label sheet to finish (propagating any error).
+            for pf in place_futs:
+                pf.result()
+            grounds_fut.result()
+            with label_lock:
+                pending_labels = list(label_futs)
+            for lf in pending_labels:
+                lf.result()
+        except BaseException:
+            abort.set()
+            raise
 
     # Clean up the now-empty throwaway boot/streets tree (and ensure no boot/find exists).
     shutil.rmtree(boot_root / "streets", ignore_errors=True)
