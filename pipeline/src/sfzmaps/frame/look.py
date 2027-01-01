@@ -5,7 +5,7 @@ ink it deletes in `DELETED_RGB`, each shaded by the ink's darkness only, nothing
 colour of most of its ink).  The outline of the kept region (the fitted frame, its corner boxes and the removed
 blocks' holes) is drawn on top in magenta, as straight lines: the polygons of `outline.json` simplified within
 `OUTLINE_TOLERANCE` px (a px staircase along a straight fitted line becomes that line).  Where a label is given, its
-frame and boxes are drawn in green, wider, beneath the outline.  Pages are shrunk (Pillow BOX) and never enlarged.
+frame and boxes are drawn in green, wider, beneath the outline.  Pages are shrunk (area box filter) and never enlarged.
 
 Under `out/look/`: one picture per map page at `LONG_SIDE` (`<series>/<sheet>.png`), one mosaic per series
 (`<series>.png`; a scored sheet's caption shows its shares of frame ink and label-box ink left in and of map ink
@@ -20,6 +20,7 @@ import math
 from collections.abc import Sequence
 from pathlib import Path
 
+import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
@@ -61,11 +62,11 @@ CLOSEUPS: list[tuple[str, str, tuple[int, int, int, int], str]] = [
 
 
 def _shrink(a: np.ndarray, size: tuple[int, int]) -> np.ndarray:
-    """`a` resized (Pillow BOX) to `size` = (width, height), float32."""
+    """`a` resized (area box filter) to `size` = (width, height), float32."""
     a = np.ascontiguousarray(a, np.float32)
     if (a.shape[1], a.shape[0]) == size:
         return a
-    return np.asarray(Image.fromarray(a).resize(size, Image.BOX), np.float32)
+    return cv2.resize(a, size, interpolation=cv2.INTER_AREA)
 
 
 def rings(polygons: list[dict], tolerance: float = OUTLINE_TOLERANCE) -> list[list[tuple[float, float]]]:
@@ -164,9 +165,72 @@ def _mosaic(tiles: list[tuple[Image.Image, Sequence[str]]], side: int, columns: 
             draw.text((x, y + side + 2 + k * (FONT_PX + 4)), line, fill=(0, 0, 0), font=font)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.stem + ".tmp.png")
-    canvas.save(tmp)
+    canvas.save(tmp, compress_level=1)
     tmp.replace(path)
     return path
+
+
+def _resize_tile(im: Image.Image) -> Image.Image:
+    w, h = im.size
+    s = min(1.0, MOSAIC_SIDE / max(h, w))
+    size = (max(1, round(w * s)), max(1, round(h * s)))
+    return im.copy() if (w, h) == size else im.resize(size, Image.BOX)
+
+
+def _write_sheet_picture(out: Path, sid: SheetId, lum: np.ndarray, deleted: np.ndarray,
+                         polygons: list[dict] | None = None) -> tuple[Path, Image.Image]:
+    full = out / "look" / sid[0] / f"{sid[1]}.png"
+    full.parent.mkdir(parents=True, exist_ok=True)
+    tmp = full.with_name(full.stem + ".tmp.png")
+    img = sheet_picture(lum, deleted, LONG_SIDE, polygons)
+    img.save(tmp, compress_level=1)
+    tmp.replace(full)
+    return full, img
+
+
+def save_sheet_picture(out: Path, sid: SheetId, lum: np.ndarray, deleted: np.ndarray,
+                       polygons: list[dict] | None = None) -> Path:
+    """Save `out/look/<series>/<sheet>.png` at `LONG_SIDE` atomically while `lum` and `deleted` are already in RAM."""
+    full, _ = _write_sheet_picture(out, sid, lum, deleted, polygons)
+    return full
+
+
+def _mosaic_tile_from_full(full: Path) -> Image.Image:
+    with Image.open(full) as im:
+        im.load()
+        return _resize_tile(im)
+
+
+def _render_mosaic_page(sid: SheetId, page: Path, out: Path, sc: dict | None) -> tuple[SheetId, Image.Image, str] | None:
+    """Worker for `series_mosaics`: reuse fresh `out/look/<series>/<sheet>.png` written during `_decide` (avoiding a
+    redundant 44 MP PNG decode), or render from `page.png` + `outside.png` when missing, stale, or unreadable."""
+    d = run.sheet_dir(out, sid)
+    outside = d / run.OUTSIDE_PNG
+    if not outside.exists():
+        log.info("no outputs for %s/%s; left out of the pictures", *sid)
+        return None
+    line2 = ("" if sc is None else f"frame {scores.percent(sc['frame_left_share'])} boxes "
+             f"{scores.percent(sc['box_left_share'])} cut "
+             f"{scores.percent(sc['map_cut_frame_share'] + sc['map_cut_boxes_share'])}")
+    full = out / "look" / sid[0] / f"{sid[1]}.png"
+    outline = d / run.OUTLINE_FILE
+    newest_out = max(outside.stat().st_mtime_ns, outline.stat().st_mtime_ns if outline.exists() else 0)
+    if full.exists() and full.stat().st_mtime_ns >= newest_out:
+        try:
+            return sid, _mosaic_tile_from_full(full), line2
+        except (OSError, ValueError):
+            log.warning("unreadable %s; re-rendering from page scan", full)
+    loaded = _load_outputs(out, sid)
+    if loaded is None:
+        return None
+    lum = data.load_luminance(page)
+    deleted, polygons = loaded
+    _, img = _write_sheet_picture(out, sid, lum, deleted, polygons)
+    return sid, _resize_tile(img), line2
+
+
+def _render_mosaic_item(item: tuple[SheetId, Path, dict | None], out: Path) -> tuple[SheetId, Image.Image, str] | None:
+    return _render_mosaic_page(item[0], item[1], out, item[2])
 
 
 def series_mosaics(out: Path = OUT, only: set[str] | None = None) -> list[Path]:
@@ -177,23 +241,17 @@ def series_mosaics(out: Path = OUT, only: set[str] | None = None) -> list[Path]:
     for sid in data.map_pages(data.PAGE_KINDS, data.WORK):
         if only is None or sid[0] in only:
             by_series.setdefault(sid[0], []).append(sid)
+    items = [(sid, data.page_path(*sid, work=data.WORK), scored.get(sid))
+             for series in sorted(by_series) for sid in by_series[series]]
+    rendered = run.pool_map(_render_mosaic_item, items, out)
+    tiles_by_series: dict[str, list[tuple[Image.Image, Sequence[str]]]] = {s: [] for s in by_series}
+    for res in rendered:
+        if res is not None:
+            sid, tile, line2 = res
+            tiles_by_series[sid[0]].append((tile, (sid[1], line2)))
     paths = []
-    for series, sids in sorted(by_series.items()):
-        tiles = []
-        for sid in sids:
-            loaded = _load_outputs(out, sid)
-            if loaded is None:
-                continue
-            lum = data.load_luminance(data.page_path(*sid, work=data.WORK))
-            full = out / "look" / series / f"{sid[1]}.png"
-            full.parent.mkdir(parents=True, exist_ok=True)
-            deleted, polygons = loaded
-            sheet_picture(lum, deleted, LONG_SIDE, polygons).save(full)
-            sc = scored.get(sid)
-            line2 = ("" if sc is None else f"frame {scores.percent(sc['frame_left_share'])} boxes "
-                     f"{scores.percent(sc['box_left_share'])} cut "
-                     f"{scores.percent(sc['map_cut_frame_share'] + sc['map_cut_boxes_share'])}")
-            tiles.append((sheet_picture(lum, deleted, MOSAIC_SIDE, polygons), (sid[1], line2)))
+    for series in sorted(by_series):
+        tiles = tiles_by_series[series]
         if not tiles:
             log.info("series %s has no outputs; no mosaic", series)
             continue

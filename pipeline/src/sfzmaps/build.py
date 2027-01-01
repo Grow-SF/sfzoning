@@ -10,7 +10,8 @@ entire pipeline from scratch for every year:
   fetch                        public raw map scans from Google Drive (`data/raw`)
   refdata                      public DataSF parcels, streets, today's zoning, parks (`data/ref`)
   render-<S>                   render raw scans to `data/work/<S>/<sheet>/page.png` (all 22 series)
-  frame-model -> frame         train frame cutter on `inputs/frame-labels` and cut all 22 series
+  frame-calibrate -> frame-model -> frame
+                               OOF-calibrate 5 scalar constants (git+DVC tracked), train FrameNet, cut 22 series
   find-model                   train street-and-block finder on `inputs/find-labels/train`
   place-reference              today's street crossings (`data/placeref`)
   streets-<S> -> warp-<S>      find streets & coupled crossing-TPS warp (all 22 series)
@@ -55,7 +56,8 @@ class Stage:
     command: tuple[str, ...]
     upstream: tuple[str, ...] = ()
     reads: tuple[str, ...] = ()     # data and input deps relative to pipeline/
-    writes: tuple[str, ...] = ()    # output paths relative to pipeline/
+    writes: tuple[str, ...] = ()    # DVC-cached output paths relative to pipeline/ (`persist: true`)
+    git_writes: tuple[str, ...] = ()  # git-tracked DVC outputs (`cache: false`, `persist: true`)
     code: tuple[str, ...] = ()      # entry modules (import closure tracked by DVC)
     cut: tuple[str, ...] = OUTPUT_NEUTRAL
     gpu: bool = False               # uses the GPU (at most one at a time)
@@ -111,25 +113,34 @@ def _placement_stages(all_series: tuple[str, ...]) -> dict[str, Stage]:
             writes=(f"data/work/{s}",),
             code=("sfzmaps.runner",),
         )
+    out["frame-calibrate"] = Stage(
+        "frame-calibrate",
+        command=("frame", "--calibrate-only"),
+        upstream=renders,
+        reads=("inputs/frame-labels", "inputs/frame-labels-test",
+               *(f"data/work/{s}" for s in all_series)),
+        git_writes=("artifacts/frame-calibration.json",),
+        code=("sfzmaps.frame.train",),
+        gpu=True,
+        all_cpus=True,
+    )
     out["frame-model"] = Stage(
         "frame-model",
         command=("frame", "--train-only"),
-        upstream=renders,
-        reads=("inputs/frame-labels", "inputs/frame-labels-test", "inputs/page_kinds.csv",
+        upstream=("frame-calibrate", *renders),
+        reads=("artifacts/frame-calibration.json", "inputs/frame-labels", "inputs/frame-labels-test",
                *(f"data/work/{s}" for s in all_series)),
-        writes=("data/frame/model", "data/frame/reducer.npz"),
-        code=("sfzmaps.frame.run",),
+        writes=("data/frame/model",),
+        code=("sfzmaps.frame.train",),
         gpu=True,
-        all_cpus=True,
     )
     out["frame"] = Stage(
         "frame",
         command=("frame", "--predict-only", *(a for s in all_series for a in ("--series", s))),
         upstream=("frame-model", *renders),
-        reads=("data/frame/model", "data/frame/reducer.npz",
-               "inputs/frame-labels", "inputs/frame-labels-test", "inputs/page_kinds.csv",
+        reads=("data/frame/model", "inputs/frame-labels", "inputs/frame-labels-test", "inputs/page_kinds.csv",
                *(f"data/work/{s}" for s in all_series)),
-        writes=(*(f"data/frame/{s}" for s in all_series), *(f"data/frame/features/{s}" for s in all_series)),
+        writes=tuple(f"data/frame/{s}" for s in all_series),
         code=("sfzmaps.frame.run",),
         gpu=True,
         all_cpus=True,
@@ -588,7 +599,7 @@ def stage_deps(st: Stage) -> list[str]:
 
 
 def stage_outs(st: Stage) -> list[str]:
-    return list(st.writes)
+    return [*st.writes, *st.git_writes]
 
 
 def dvc_yaml() -> str:
@@ -602,8 +613,10 @@ def dvc_yaml() -> str:
         if deps:
             lines += ["    deps:"] + [f"      - {d}" for d in deps]
         lines += ["    outs:"]
-        for o in stage_outs(st):
+        for o in st.writes:
             lines += [f"      - {o}:", "          persist: true"]
+        for o in st.git_writes:
+            lines += [f"      - {o}:", "          cache: false", "          persist: true"]
     return "\n".join(lines) + "\n"
 
 
@@ -679,8 +692,10 @@ def changed_deps(status_json: str) -> dict[str, list[str]]:
     return out
 
 
-def git_dirty(paths: tuple[str, ...] = ("src", "inputs", "dvc.yaml", "pyproject.toml", "uv.lock",
-                                        "../pixi.toml", "../pixi.lock")) -> list[str]:
+_GUARD_PATHS = ("src", "inputs", "dvc.yaml", "pyproject.toml", "uv.lock", "../pixi.toml", "../pixi.lock")
+
+
+def git_dirty(paths: tuple[str, ...] = (*_GUARD_PATHS, "artifacts")) -> list[str]:
     p = subprocess.run(["git", "status", "--porcelain", "--", *paths], cwd=config.PIPELINE_DIR,
                        check=True, capture_output=True, text=True)
     return [line for line in p.stdout.splitlines() if line.strip()]
@@ -870,7 +885,7 @@ def build(targets: list[str] | None, jobs: int, dry_run: bool, force: bool,
         def guard() -> str | None:
             if git_head() != head:
                 return "HEAD moved during the build"
-            if git_dirty():
+            if git_dirty(_GUARD_PATHS):
                 return "code or inputs changed during the build"
             return None
 
@@ -888,6 +903,9 @@ def build(targets: list[str] | None, jobs: int, dry_run: bool, force: bool,
         res = run_build(order, table, jobs, run_stage=one, commit=commit, guard=guard, recheck=recheck,
                         must_run=must_run)
         print(f"built {len(res.ran)} stage(s) in {(time.monotonic() - t0) / 60:.1f} min")
+        git_updated = [o for n in res.ran for o in table[n].git_writes]
+        if git_updated:
+            print(f"updated git-tracked artifact(s): {', '.join(git_updated)} (commit alongside dvc.lock)")
         for n in res.fresh:
             print(f"up to date after its upstreams: {n}")
         for n, msg in res.failed.items():

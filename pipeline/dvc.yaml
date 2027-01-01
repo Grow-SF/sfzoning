@@ -373,30 +373,65 @@ stages:
     outs:
       - data/work/2000-digital-zoning:
           persist: true
+  frame-calibrate:
+    cmd: uv run --frozen sfzmaps stage frame-calibrate
+    deps:
+      - src/sfzmaps/__init__.py
+      - src/sfzmaps/config.py
+      - src/sfzmaps/frame/__init__.py
+      - src/sfzmaps/frame/calibrate.py
+      - src/sfzmaps/frame/data.py
+      - src/sfzmaps/frame/layout.py
+      - src/sfzmaps/frame/learned.py
+      - src/sfzmaps/frame/train.py
+      - src/sfzmaps/threads.py
+      - pyproject.toml
+      - uv.lock
+      - inputs/frame-labels
+      - inputs/frame-labels-test
+      - data/work/1921
+      - data/work/1929
+      - data/work/1935
+      - data/work/1948
+      - data/work/1960
+      - data/work/1964
+      - data/work/1968
+      - data/work/1972
+      - data/work/1975
+      - data/work/1980
+      - data/work/1980-1990-height
+      - data/work/1980-1990-su
+      - data/work/1980-1990-zoning
+      - data/work/1990-1996-height
+      - data/work/1990-1996-su
+      - data/work/1990-1996-zoning
+      - data/work/1996-2000-height
+      - data/work/1996-2000-su
+      - data/work/1996-2000-zoning
+      - data/work/2000-digital-height
+      - data/work/2000-digital-su
+      - data/work/2000-digital-zoning
+    outs:
+      - artifacts/frame-calibration.json:
+          cache: false
+          persist: true
   frame-model:
     cmd: uv run --frozen sfzmaps stage frame-model
     deps:
       - src/sfzmaps/__init__.py
       - src/sfzmaps/config.py
       - src/sfzmaps/frame/__init__.py
-      - src/sfzmaps/frame/blocks.py
       - src/sfzmaps/frame/calibrate.py
-      - src/sfzmaps/frame/corners.py
       - src/sfzmaps/frame/data.py
-      - src/sfzmaps/frame/decide.py
-      - src/sfzmaps/frame/geometry.py
       - src/sfzmaps/frame/layout.py
       - src/sfzmaps/frame/learned.py
-      - src/sfzmaps/frame/run.py
-      - src/sfzmaps/frame/scores.py
-      - src/sfzmaps/frame/shape.py
-      - src/sfzmaps/frame/sumrect.py
+      - src/sfzmaps/frame/train.py
       - src/sfzmaps/threads.py
       - pyproject.toml
       - uv.lock
+      - artifacts/frame-calibration.json
       - inputs/frame-labels
       - inputs/frame-labels-test
-      - inputs/page_kinds.csv
       - data/work/1921
       - data/work/1929
       - data/work/1935
@@ -422,8 +457,6 @@ stages:
     outs:
       - data/frame/model:
           persist: true
-      - data/frame/reducer.npz:
-          persist: true
   frame:
     cmd: uv run --frozen sfzmaps stage frame
     deps:
@@ -438,15 +471,16 @@ stages:
       - src/sfzmaps/frame/geometry.py
       - src/sfzmaps/frame/layout.py
       - src/sfzmaps/frame/learned.py
+      - src/sfzmaps/frame/look.py
       - src/sfzmaps/frame/run.py
       - src/sfzmaps/frame/scores.py
       - src/sfzmaps/frame/shape.py
       - src/sfzmaps/frame/sumrect.py
+      - src/sfzmaps/frame/train.py
       - src/sfzmaps/threads.py
       - pyproject.toml
       - uv.lock
       - data/frame/model
-      - data/frame/reducer.npz
       - inputs/frame-labels
       - inputs/frame-labels-test
       - inputs/page_kinds.csv
@@ -516,50 +550,6 @@ stages:
       - data/frame/2000-digital-su:
           persist: true
       - data/frame/2000-digital-zoning:
-          persist: true
-      - data/frame/features/1921:
-          persist: true
-      - data/frame/features/1929:
-          persist: true
-      - data/frame/features/1935:
-          persist: true
-      - data/frame/features/1948:
-          persist: true
-      - data/frame/features/1960:
-          persist: true
-      - data/frame/features/1964:
-          persist: true
-      - data/frame/features/1968:
-          persist: true
-      - data/frame/features/1972:
-          persist: true
-      - data/frame/features/1975:
-          persist: true
-      - data/frame/features/1980:
-          persist: true
-      - data/frame/features/1980-1990-height:
-          persist: true
-      - data/frame/features/1980-1990-su:
-          persist: true
-      - data/frame/features/1980-1990-zoning:
-          persist: true
-      - data/frame/features/1990-1996-height:
-          persist: true
-      - data/frame/features/1990-1996-su:
-          persist: true
-      - data/frame/features/1990-1996-zoning:
-          persist: true
-      - data/frame/features/1996-2000-height:
-          persist: true
-      - data/frame/features/1996-2000-su:
-          persist: true
-      - data/frame/features/1996-2000-zoning:
-          persist: true
-      - data/frame/features/2000-digital-height:
-          persist: true
-      - data/frame/features/2000-digital-su:
-          persist: true
-      - data/frame/features/2000-digital-zoning:
           persist: true
   place-reference:
     cmd: uv run --frozen sfzmaps stage place-reference

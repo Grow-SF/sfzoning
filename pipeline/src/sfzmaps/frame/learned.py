@@ -5,7 +5,7 @@ on the blurry edge between patches, while blank paper just inside the frame read
     c = sigmoid(i0 + i1 logit(q))
 are fitted on those sheets, summed in `INK_BINS` equal bins of the reading, each bin at its weighted mean reading,
 weighted by its ink, its target the share the label calls deleted:
-- `ink`: P(frame or box | p1 + p2, ink) on the logit-upsampled chances (`apply`, for `blocks` and `outside_prob.npz`);
+- `ink`: P(frame or box | p1 + p2, ink) on the logit-upsampled chances (`apply`, for `blocks`);
 - `frame_ink`: P(outside the frame | p1, ink) on the bilinearly upsampled patch probability p1 (`frame_ink_rows`,
   `outside_chance`, for `sumrect` and `corners`).
 Nothing here is set by hand: the curves are refitted whenever the labels change.
@@ -19,6 +19,7 @@ from scipy.optimize import minimize
 
 EPS = 1e-4  # numerical: readings are clipped to [EPS, 1 - EPS] before the logit
 INK_BINS = 100  # computational: weights are summed in this many equal bins of the reading
+_CHUNK_ROWS = 512  # computational (memory only): rows processed at a time to bound peak RSS
 
 
 @dataclass(frozen=True)
@@ -71,16 +72,31 @@ def _binned_rows(q: np.ndarray, weight: np.ndarray, target: np.ndarray) -> np.nd
 def ink_rows(p: np.ndarray, lum: np.ndarray, cls: np.ndarray) -> np.ndarray:
     """(INK_BINS, 3) float64: per equal bin of the reading p1 + p2, its ink (1 - lum), the ink-weighted sum of the
     reading, and the ink the label `cls` calls frame or box (cls != 0)."""
-    ink = (1.0 - np.asarray(lum, np.float32)).astype(np.float64)
-    q = np.asarray(p[1], np.float64) + np.asarray(p[2], np.float64)
-    return _binned_rows(q, ink, np.asarray(cls) != 0)
+    lum_a = np.asarray(lum, np.float32)
+    cls_a = np.asarray(cls)
+    h = lum_a.shape[0]
+    acc = np.zeros((INK_BINS, 3), dtype=np.float64)
+    for y0 in range(0, h, _CHUNK_ROWS):
+        y1 = min(h, y0 + _CHUNK_ROWS)
+        ink = (1.0 - lum_a[y0:y1]).astype(np.float64)
+        q = np.asarray(p[1, y0:y1], np.float64) + np.asarray(p[2, y0:y1], np.float64)
+        acc += _binned_rows(q, ink, cls_a[y0:y1] != 0)
+    return acc
 
 
 def frame_ink_rows(p1: np.ndarray, lum: np.ndarray, cls: np.ndarray) -> np.ndarray:
     """(INK_BINS, 3) float64: per equal bin of the bilinearly-upsampled patch probability `p1` of class 1 (outside the
     frame), weighted by ink (1 - lum), target `cls == 1`."""
-    ink = 1.0 - np.clip(np.asarray(lum, np.float32).astype(np.float64), 0.0, 1.0)
-    return _binned_rows(p1, ink, np.asarray(cls) == 1)
+    lum_a = np.asarray(lum, np.float32)
+    cls_a = np.asarray(cls)
+    p1_a = np.asarray(p1)
+    h = lum_a.shape[0]
+    acc = np.zeros((INK_BINS, 3), dtype=np.float64)
+    for y0 in range(0, h, _CHUNK_ROWS):
+        y1 = min(h, y0 + _CHUNK_ROWS)
+        ink = 1.0 - np.clip(lum_a[y0:y1].astype(np.float64), 0.0, 1.0)
+        acc += _binned_rows(p1_a[y0:y1], ink, cls_a[y0:y1] == 1)
+    return acc
 
 
 def _fit_logistic(X: np.ndarray, y: np.ndarray, w: np.ndarray) -> np.ndarray:
@@ -112,12 +128,22 @@ def fit(ink_rows: np.ndarray, frame_ink_rows: np.ndarray | None = None) -> Chanc
     return Chances(ink=ink, frame_ink=frame_ink)
 
 
-def apply(p: np.ndarray, chances: Chances) -> np.ndarray:
+def apply(p: np.ndarray, chances: Chances, out: np.ndarray | None = None) -> np.ndarray:
     """The page's chances `p` (3, h, w) after the learned curve, float32 (3, h, w): the chance of deletion c is the
     curve's at every px; then p0 = 1 - c, and c is split between classes 1 and 2 as the network split p1 + p2 (class 1
-    where p1 + p2 is ~0). Does not modify `p`."""
+    where p1 + p2 is ~0). Does not modify `p` unless `out is p`."""
     p = np.asarray(p)
-    q = np.asarray(p[1], np.float64) + np.asarray(p[2], np.float64)
-    c = outside_chance(q, chances.ink)
-    share2 = np.where(q > 1e-6, np.asarray(p[2], np.float64) / np.maximum(q, 1e-6), 0.0)
-    return np.stack([1.0 - c, c * (1.0 - share2), c * share2]).astype(np.float32)
+    if out is None:
+        out = np.empty(p.shape, dtype=np.float32)
+    h = p.shape[1]
+    for y0 in range(0, h, _CHUNK_ROWS):
+        y1 = min(h, y0 + _CHUNK_ROWS)
+        p1 = np.asarray(p[1, y0:y1], np.float64)
+        p2 = np.asarray(p[2, y0:y1], np.float64)
+        q = p1 + p2
+        c = outside_chance(q, chances.ink)
+        share2 = np.where(q > 1e-6, p2 / np.maximum(q, 1e-6), 0.0)
+        out[0, y0:y1] = (1.0 - c).astype(np.float32)
+        out[1, y0:y1] = (c * (1.0 - share2)).astype(np.float32)
+        out[2, y0:y1] = (c * share2).astype(np.float32)
+    return out

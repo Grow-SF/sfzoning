@@ -17,8 +17,8 @@ import logging
 import math
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
-from scipy import ndimage as ndi
 
 from sfzmaps.frame import blocks as blk
 from sfzmaps.frame import corners
@@ -62,12 +62,59 @@ def frame_of(rect: Rect) -> Frame:
 def _one_region(K: np.ndarray, removed: np.ndarray) -> np.ndarray:
     """The largest 8-connected piece of `K & ~removed` (a box or block can cut a piece off; the map is one region)."""
     inside = K & ~removed
-    comp, m = ndi.label(inside, structure=ndi.generate_binary_structure(2, 2))
-    if m <= 1:
+    n_cc, comp, stats, _ = cv2.connectedComponentsWithStats(inside.view(np.uint8), connectivity=8)
+    if n_cc <= 2:
         return inside
-    sizes = np.bincount(comp.ravel(), minlength=m + 1)
-    sizes[0] = 0
-    return comp == int(np.argmax(sizes))
+    return comp == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+
+
+def fit_frame_and_corners(fit: Fit | None, corner_bounds: corners.CornerBounds | None = None) -> tuple[Frame, dict]:
+    """Extract the `(Frame, {corner: Corner})` from `fit` so `fit` (including `fit.L`) can be freed before allocating
+    full-page learned chances."""
+    if fit is None:
+        log.info("no map region in the network's chances: the frame is the four page edges")
+        return Frame(), {c: corners.Corner(c, "square") for c in CORNERS}
+    frame = frame_of(fit.rect)
+    cs = corners.decide(fit, frame, bounds=corner_bounds) if any(frame.framed(s) for s in SIDES) else \
+        {c: corners.Corner(c, "square") for c in CORNERS}
+    for c, ch in cs.items():
+        if ch.kind == "rounded":
+            frame.arc[c] = ch.radius
+    return frame, cs
+
+
+def decide_from_frame(frame: Frame, cs: dict, p_learned: np.ndarray | None, lum: np.ndarray, params: Params,
+                      bounds: blk.BlockBounds, *, D: np.ndarray | None = None,
+                      p2_hi: np.ndarray | None = None) -> tuple[pixel.Decision, Cut]:
+    """Finish a single-map page's decision given its fitted `frame` and corners `cs`.  Accepts either full
+    `p_learned` `(3, h, w)` or precomputed `(D, p2_hi)` to avoid holding a 3-plane float32 array in RAM."""
+    lum = np.asarray(lum, np.float32)
+    shape = lum.shape
+    boxes = [ch.box for ch in cs.values() if ch.kind == "box"]
+
+    K = frame.mask(shape) & ~boxes_mask(boxes, shape)
+    if p2_hi is not None and not p2_hi.any():
+        removed = np.zeros(shape, bool)
+        bs: list[blk.Block] = []
+    else:
+        if (D is None or p2_hi is None) and p_learned is None:
+            raise ValueError("decide_from_frame requires p_learned when D or p2_hi is omitted")
+        if D is None:
+            D = cost_field(p_learned, lum)
+        cands = blk.candidates(p_learned if p2_hi is None else p2_hi, D, K, frame, bounds)
+        removed, bs = blk.accept(cands, D, K, params.lam_block)
+        removed &= K
+
+    kept = _one_region(K, removed) if (bs or boxes) else K
+    outside = ~kept & ~removed
+    dropped = K & ~removed & ~kept
+    ink = 1.0 - lum
+    dec = pixel.Decision(outside, removed, 0.0, float(ink[dropped].sum(dtype=np.float64)),
+                         float(ink[removed].sum(dtype=np.float64)))
+    log.info("frame: sides %s; corners %s; %d blocks",
+             ", ".join(f"{s} {'frame' if frame.framed(s) else 'page edge'}" for s in SIDES),
+             ", ".join(cs[c].kind for c in CORNERS), len(bs))
+    return dec, Cut(frame, boxes, bs, cs)
 
 
 def decide(p_net: np.ndarray, p_learned: np.ndarray, lum: np.ndarray, fit: Fit | None, params: Params,
@@ -81,34 +128,5 @@ def decide(p_net: np.ndarray, p_learned: np.ndarray, lum: np.ndarray, fit: Fit |
     if maps > 1:
         log.info("%d maps on the page: the per-pixel decision (the frame cut fits one map)", maps)
         return pixel.decide(p_net, lum, maps), None
-    lum = np.asarray(lum, np.float32)
-    shape = lum.shape
-    if fit is None:
-        log.info("no map region in the network's chances: the frame is the four page edges")
-        frame = Frame()
-        cs = {c: corners.Corner(c, "square") for c in CORNERS}
-    else:
-        frame = frame_of(fit.rect)
-        cs = corners.decide(fit, frame, bounds=corner_bounds) if any(frame.framed(s) for s in SIDES) else \
-            {c: corners.Corner(c, "square") for c in CORNERS}
-        for c, ch in cs.items():
-            if ch.kind == "rounded":
-                frame.arc[c] = ch.radius
-    boxes = [ch.box for ch in cs.values() if ch.kind == "box"]
-
-    K = frame.mask(shape) & ~boxes_mask(boxes, shape)
-    D = cost_field(p_learned, lum)
-    cands = blk.candidates(p_learned, D, K, frame, bounds)
-    removed, bs = blk.accept(cands, D, K, params.lam_block)
-    removed &= K
-
-    kept = _one_region(K, removed)
-    outside = ~kept & ~removed
-    dropped = K & ~removed & ~kept
-    ink = 1.0 - lum
-    dec = pixel.Decision(outside, removed, 0.0, float(ink[dropped].sum(dtype=np.float64)),
-                         float(ink[removed].sum(dtype=np.float64)))
-    log.info("frame: sides %s; corners %s; %d blocks",
-             ", ".join(f"{s} {'frame' if frame.framed(s) else 'page edge'}" for s in SIDES),
-             ", ".join(cs[c].kind for c in CORNERS), len(bs))
-    return dec, Cut(frame, boxes, bs, cs)
+    frame, cs = fit_frame_and_corners(fit, corner_bounds)
+    return decide_from_frame(frame, cs, p_learned, lum, params, bounds)
