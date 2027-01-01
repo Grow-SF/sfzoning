@@ -285,7 +285,8 @@ def candidates(p: np.ndarray, D: np.ndarray, kept: np.ndarray, frame: Frame, bou
     h, w = D.shape
     L, S = bounds.rect_max
     amax, bmax = bounds.ellipse_max
-    lab, n = ndi.label((np.asarray(p[2]) > cut_level()) & kept, structure=_EIGHT)
+    p2_hi = p if (isinstance(p, np.ndarray) and p.ndim == 2 and p.dtype == bool) else (np.asarray(p[2]) > cut_level())
+    lab, n = ndi.label(p2_hi & kept, structure=_EIGHT)
     if n == 0:
         return []
     sizes = np.bincount(lab.ravel(), minlength=n + 1)

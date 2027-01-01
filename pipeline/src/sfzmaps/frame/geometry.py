@@ -133,15 +133,22 @@ class Frame:
     def framed(self, side: str) -> bool:
         return self.offset[side] > 0
 
-    def mask(self, shape: tuple[int, int], chunk: int = 1024) -> np.ndarray:
+    def mask(self, shape: tuple[int, int], chunk: int = 512) -> np.ndarray:
         """Bool, True = kept by the frame (before corner boxes and blocks), by the pixel-centre rule."""
         h, w = shape
         g = Lines(self, h, w)
+        cv = g.cv
+        dx = (np.arange(w, dtype=np.float32) + np.float32(0.5 - cv.cx))
+        c, sn = np.float32(cv.c), np.float32(cv.sn)
+        c_dx = c * dx
+        sn_dx = -sn * dx
         K = np.zeros((h, w), bool)
         for y0 in range(0, h, chunk):
             y1 = min(h, y0 + chunk)
-            y, x = np.mgrid[y0:y1, 0:w]
-            K[y0:y1] = g.kept(*g.cv.uv(x, y))
+            dy = (np.arange(y0, y1, dtype=np.float32) + np.float32(0.5 - cv.cy))
+            u = c_dx[None, :] + (sn * dy)[:, None]
+            v = sn_dx[None, :] + (c * dy)[:, None]
+            K[y0:y1] = g.kept(u, v)
         return K
 
 
@@ -200,16 +207,21 @@ class CornerBox:
     inner: dict[str, float]
 
 
-def boxes_mask(boxes: list[CornerBox], shape: tuple[int, int], chunk: int = 1024) -> np.ndarray:
+def boxes_mask(boxes: list[CornerBox], shape: tuple[int, int], chunk: int = 512) -> np.ndarray:
     """Bool, True = cut by any of `boxes`, by the pixel-centre rule; `chunk` rows at a time."""
     h, w = shape
     out = np.zeros((h, w), bool)
     for bx in boxes:
         cv = Canvas.page(bx.phi, h, w)
+        dx = np.arange(w, dtype=np.float32) + np.float32(0.5 - cv.cx)
+        c, sn = np.float32(cv.c), np.float32(cv.sn)
+        c_dx = c * dx
+        sn_dx = -sn * dx
         for y0 in range(0, h, chunk):
             y1 = min(h, y0 + chunk)
-            y, x = np.mgrid[y0:y1, 0:w]
-            u, v = cv.uv(x, y)
+            dy = np.arange(y0, y1, dtype=np.float32) + np.float32(0.5 - cv.cy)
+            u = c_dx[None, :] + (sn * dy)[:, None]
+            v = sn_dx[None, :] + (c * dy)[:, None]
             cut = np.ones(u.shape, bool)
             for s in bx.corner:
                 cut &= e_along(s, u, v)[0] < bx.inner[s]

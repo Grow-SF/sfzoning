@@ -70,35 +70,36 @@ def _one_region(K: np.ndarray, removed: np.ndarray) -> np.ndarray:
     return comp == int(np.argmax(sizes))
 
 
-def decide(p_net: np.ndarray, p_learned: np.ndarray, lum: np.ndarray, fit: Fit | None, params: Params,
-           bounds: blk.BlockBounds, maps: int = 1,
-           corner_bounds: corners.CornerBounds | None = None) -> tuple[pixel.Decision, Cut | None]:
-    """(Decision, Cut) of a page of luminance `lum` in [0, 1] (see the module).
-
-    `p_net` (3, h, w): the network's calibrated chances (map, outside, removed block), for the per-pixel cut of a page
-    of `maps` > 1 maps (Cut None); `p_learned`: the learned chances (`learned.apply`), for the removed blocks. `fit`:
-    the page's `sumrect.fit` (None: no map region, the frame is the four page edges, every corner square)."""
-    if maps > 1:
-        log.info("%d maps on the page: the per-pixel decision (the frame cut fits one map)", maps)
-        return pixel.decide(p_net, lum, maps), None
-    lum = np.asarray(lum, np.float32)
-    shape = lum.shape
+def fit_frame_and_corners(fit: Fit | None, corner_bounds: corners.CornerBounds | None = None) -> tuple[Frame, dict]:
+    """Extract the `(Frame, {corner: Corner})` from `fit` so `fit` (including `fit.L`) can be freed before allocating
+    full-page learned chances."""
     if fit is None:
         log.info("no map region in the network's chances: the frame is the four page edges")
-        frame = Frame()
-        cs = {c: corners.Corner(c, "square") for c in CORNERS}
-    else:
-        frame = frame_of(fit.rect)
-        cs = corners.decide(fit, frame, bounds=corner_bounds) if any(frame.framed(s) for s in SIDES) else \
-            {c: corners.Corner(c, "square") for c in CORNERS}
-        for c, ch in cs.items():
-            if ch.kind == "rounded":
-                frame.arc[c] = ch.radius
+        return Frame(), {c: corners.Corner(c, "square") for c in CORNERS}
+    frame = frame_of(fit.rect)
+    cs = corners.decide(fit, frame, bounds=corner_bounds) if any(frame.framed(s) for s in SIDES) else \
+        {c: corners.Corner(c, "square") for c in CORNERS}
+    for c, ch in cs.items():
+        if ch.kind == "rounded":
+            frame.arc[c] = ch.radius
+    return frame, cs
+
+
+def decide_from_frame(frame: Frame, cs: dict, p_learned: np.ndarray | None, lum: np.ndarray, params: Params,
+                      bounds: blk.BlockBounds, *, D: np.ndarray | None = None,
+                      p2_hi: np.ndarray | None = None) -> tuple[pixel.Decision, Cut]:
+    """Finish a single-map page's decision given its fitted `frame` and corners `cs`.  Accepts either full
+    `p_learned` `(3, h, w)` or precomputed `(D, p2_hi)` to avoid holding a 3-plane float32 array in RAM."""
+    lum = np.asarray(lum, np.float32)
+    shape = lum.shape
     boxes = [ch.box for ch in cs.values() if ch.kind == "box"]
 
     K = frame.mask(shape) & ~boxes_mask(boxes, shape)
-    D = cost_field(p_learned, lum)
-    cands = blk.candidates(p_learned, D, K, frame, bounds)
+    if (D is None or p2_hi is None) and p_learned is None:
+        raise ValueError("decide_from_frame requires p_learned when D or p2_hi is omitted")
+    if D is None:
+        D = cost_field(p_learned, lum)
+    cands = blk.candidates(p_learned if p2_hi is None else p2_hi, D, K, frame, bounds)
     removed, bs = blk.accept(cands, D, K, params.lam_block)
     removed &= K
 
@@ -112,3 +113,18 @@ def decide(p_net: np.ndarray, p_learned: np.ndarray, lum: np.ndarray, fit: Fit |
              ", ".join(f"{s} {'frame' if frame.framed(s) else 'page edge'}" for s in SIDES),
              ", ".join(cs[c].kind for c in CORNERS), len(bs))
     return dec, Cut(frame, boxes, bs, cs)
+
+
+def decide(p_net: np.ndarray, p_learned: np.ndarray, lum: np.ndarray, fit: Fit | None, params: Params,
+           bounds: blk.BlockBounds, maps: int = 1,
+           corner_bounds: corners.CornerBounds | None = None) -> tuple[pixel.Decision, Cut | None]:
+    """(Decision, Cut) of a page of luminance `lum` in [0, 1] (see the module).
+
+    `p_net` (3, h, w): the network's calibrated chances (map, outside, removed block), for the per-pixel cut of a page
+    of `maps` > 1 maps (Cut None); `p_learned`: the learned chances (`learned.apply`), for the removed blocks. `fit`:
+    the page's `sumrect.fit` (None: no map region, the frame is the four page edges, every corner square)."""
+    if maps > 1:
+        log.info("%d maps on the page: the per-pixel decision (the frame cut fits one map)", maps)
+        return pixel.decide(p_net, lum, maps), None
+    frame, cs = fit_frame_and_corners(fit, corner_bounds)
+    return decide_from_frame(frame, cs, p_learned, lum, params, bounds)

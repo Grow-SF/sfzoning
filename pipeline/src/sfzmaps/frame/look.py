@@ -164,9 +164,30 @@ def _mosaic(tiles: list[tuple[Image.Image, Sequence[str]]], side: int, columns: 
             draw.text((x, y + side + 2 + k * (FONT_PX + 4)), line, fill=(0, 0, 0), font=font)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.stem + ".tmp.png")
-    canvas.save(tmp)
+    canvas.save(tmp, compress_level=1)
     tmp.replace(path)
     return path
+
+
+def _render_mosaic_page(sid: SheetId, page: Path, out: Path, sc: dict | None) -> tuple[SheetId, Image.Image, str] | None:
+    """Worker for `series_mosaics`: load page & cut once, save full-res look PNG, return mosaic tile + caption."""
+    loaded = _load_outputs(out, sid)
+    if loaded is None:
+        return None
+    lum = data.load_luminance(page)
+    full = out / "look" / sid[0] / f"{sid[1]}.png"
+    full.parent.mkdir(parents=True, exist_ok=True)
+    deleted, polygons = loaded
+    sheet_picture(lum, deleted, LONG_SIDE, polygons).save(full, compress_level=1)
+    line2 = ("" if sc is None else f"frame {scores.percent(sc['frame_left_share'])} boxes "
+             f"{scores.percent(sc['box_left_share'])} cut "
+             f"{scores.percent(sc['map_cut_frame_share'] + sc['map_cut_boxes_share'])}")
+    tile = sheet_picture(lum, deleted, MOSAIC_SIDE, polygons)
+    return sid, tile, line2
+
+
+def _render_mosaic_item(item: tuple[SheetId, Path, dict | None], out: Path) -> tuple[SheetId, Image.Image, str] | None:
+    return _render_mosaic_page(item[0], item[1], out, item[2])
 
 
 def series_mosaics(out: Path = OUT, only: set[str] | None = None) -> list[Path]:
@@ -177,23 +198,17 @@ def series_mosaics(out: Path = OUT, only: set[str] | None = None) -> list[Path]:
     for sid in data.map_pages(data.PAGE_KINDS, data.WORK):
         if only is None or sid[0] in only:
             by_series.setdefault(sid[0], []).append(sid)
+    items = [(sid, data.page_path(*sid, work=data.WORK), scored.get(sid))
+             for series in sorted(by_series) for sid in by_series[series]]
+    rendered = run.pool_map(_render_mosaic_item, items, out)
+    tiles_by_series: dict[str, list[tuple[Image.Image, Sequence[str]]]] = {s: [] for s in by_series}
+    for res in rendered:
+        if res is not None:
+            sid, tile, line2 = res
+            tiles_by_series[sid[0]].append((tile, (sid[1], line2)))
     paths = []
-    for series, sids in sorted(by_series.items()):
-        tiles = []
-        for sid in sids:
-            loaded = _load_outputs(out, sid)
-            if loaded is None:
-                continue
-            lum = data.load_luminance(data.page_path(*sid, work=data.WORK))
-            full = out / "look" / series / f"{sid[1]}.png"
-            full.parent.mkdir(parents=True, exist_ok=True)
-            deleted, polygons = loaded
-            sheet_picture(lum, deleted, LONG_SIDE, polygons).save(full)
-            sc = scored.get(sid)
-            line2 = ("" if sc is None else f"frame {scores.percent(sc['frame_left_share'])} boxes "
-                     f"{scores.percent(sc['box_left_share'])} cut "
-                     f"{scores.percent(sc['map_cut_frame_share'] + sc['map_cut_boxes_share'])}")
-            tiles.append((sheet_picture(lum, deleted, MOSAIC_SIDE, polygons), (sid[1], line2)))
+    for series in sorted(by_series):
+        tiles = tiles_by_series[series]
         if not tiles:
             log.info("series %s has no outputs; no mosaic", series)
             continue

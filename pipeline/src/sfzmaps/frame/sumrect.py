@@ -103,62 +103,170 @@ class Lattice:
         return r0, r1, c0, c1
 
 
-def on_page(lat: Lattice, x: np.ndarray, y: np.ndarray) -> np.ndarray:
-    """Each cell's share of its area on the page, cells centred at page points (x, y): 1 or 0 for cells wholly on or
-    off it (centre farther than half the cell's diagonal from the page's edge), else the exact share of the turned
-    cell inside [0, w] x [0, h] (polygon clipping)."""
-    h, w = lat.shape
-    r = math.hypot(lat.su, lat.sv) / 2
-    out = ((x > r) & (x < w - r) & (y > r) & (y < h - r)).astype(np.float64)
-    near = ~((x < -r) | (x > w + r) | (y < -r) | (y > h + r)) & (out == 0)
-    if near.any():
-        t = math.radians(lat.phi)
-        c, s = math.cos(t), math.sin(t)
-        corners = []
-        for du, dv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):  # the cell's corners, turned as `Canvas.xy`
-            a, b = du * lat.su / 2, dv * lat.sv / 2
-            corners.append(np.stack([x[near] + c * a - s * b, y[near] + s * a + c * b], -1))
-        cells = shapely.polygons(np.stack(corners, 1))
-        out[near] = shapely.area(shapely.intersection(cells, shapely.box(0, 0, w, h))) / (lat.su * lat.sv)
+def _single_edge_share(dist: np.ndarray, a: float, b: float) -> np.ndarray:
+    """Exact area fraction of a rotated rectangle (half-extents `a >= b >= 0` normal to a line) on the positive side
+    of the line at signed distance `dist` from its centre."""
+    s = a + b
+    out = np.empty_like(dist, dtype=np.float64)
+    out[dist >= s] = 1.0
+    out[dist <= -s] = 0.0
+    mid = (dist > -s) & (dist < s)
+    if not mid.any():
+        return out
+    t = dist[mid]
+    at = np.abs(t)
+    res = np.empty_like(t)
+    flat = at <= (a - b)
+    if flat.any():
+        res[flat] = 0.5 + t[flat] / (2.0 * a)
+    tip = ~flat
+    if tip.any():
+        u = s - at[tip]
+        tri = (u * u) / (8.0 * a * b)
+        res[tip] = np.where(t[tip] > 0.0, 1.0 - tri, tri)
+    out[mid] = res
     return out
 
 
+def on_page(lat: Lattice, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Each cell's share of its area on the page, cells centred at page points (x, y): 1 or 0 for cells wholly on or
+    off it, exact analytic trapezoid/triangle formula for cells crossing one page edge, and exact polygon clipping for
+    the <= 4 cells crossing two edges at a page corner."""
+    h, w = lat.shape
+    t = math.radians(lat.phi)
+    ac, as_ = abs(math.cos(t)), abs(math.sin(t))
+    hx = 0.5 * (lat.su * ac + lat.sv * as_)
+    hy = 0.5 * (lat.su * as_ + lat.sv * ac)
+    inside = (x >= hx) & (x <= w - hx) & (y >= hy) & (y <= h - hy)
+    out = inside.astype(np.float64)
+    outside = (x <= -hx) | (x >= w + hx) | (y <= -hy) | (y >= h + hy)
+    near = ~inside & ~outside
+    if not near.any():
+        return out
+    xn, yn = x[near], y[near]
+    nx = (xn < hx) | (xn > w - hx)
+    ny = (yn < hy) | (yn > h - hy)
+    narrow = (w < 2.0 * hx) | (h < 2.0 * hy)
+    both = (nx & ny) | narrow
+    only_x = nx & ~both
+    only_y = ny & ~both
+    vals = np.empty_like(xn, dtype=np.float64)
+    if only_x.any():
+        p, q = 0.5 * lat.su * ac, 0.5 * lat.sv * as_
+        ax, bx = (p, q) if p >= q else (q, p)
+        dx = np.minimum(xn[only_x], w - xn[only_x])
+        vals[only_x] = _single_edge_share(dx, ax, bx)
+    if only_y.any():
+        p, q = 0.5 * lat.su * as_, 0.5 * lat.sv * ac
+        ay, by = (p, q) if p >= q else (q, p)
+        dy = np.minimum(yn[only_y], h - yn[only_y])
+        vals[only_y] = _single_edge_share(dy, ay, by)
+    if both.any():
+        c, s = math.cos(t), math.sin(t)
+        xb, yb = xn[both], yn[both]
+        corners = []
+        for du, dv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):  # the cell's corners, turned as `Canvas.xy`
+            a_c, b_c = du * lat.su / 2, dv * lat.sv / 2
+            corners.append(np.stack([xb + c * a_c - s * b_c, yb + s * a_c + c * b_c], -1))
+        cells = shapely.polygons(np.stack(corners, 1))
+        vals[both] = shapely.area(shapely.intersection(cells, shapely.box(0, 0, w, h))) / (lat.su * lat.sv)
+    out[near] = vals
+    return out
+
+
+def _log_odds_from_q(q: torch.Tensor) -> torch.Tensor:
+    """Log odds log(mean_s P_in / mean_s P_out) from `q` of shape `(n, 3, ...)`, float32; falls back to logsumexp only
+    where exp underflows."""
+    m = q.amax(dim=1, keepdim=True)
+    e = torch.exp(q - m)
+    s = e.sum(dim=1)
+    p_in = ((e[:, 0] + e[:, 2]) / s).sum(dim=0)
+    p_out = (e[:, 1] / s).sum(dim=0)
+    bad = (p_in <= 1e-30) | (p_out <= 1e-30)
+    if not bad.any():
+        return torch.log(p_in) - torch.log(p_out)
+    out = torch.log(p_in.clamp(min=1e-30)) - torch.log(p_out.clamp(min=1e-30))
+    qb = q[:, :, bad]
+    norm = torch.logsumexp(qb, dim=1)
+    inside = torch.logsumexp(torch.logaddexp(qb[:, 0], qb[:, 2]) - norm, dim=0)
+    outside = torch.logsumexp(qb[:, 1] - norm, dim=0)
+    out[bad] = inside - outside
+    return out
+
+
+def _chunk_fully_inside(lat: Lattice, u0: float, u1: float, v0: float, v1: float,
+                        c: float, s: float, hx: float, hy: float) -> bool:
+    """True iff all 4 corners of the convex cell-centre box `[u0, u1] x [v0, v1]` lie strictly inside `[hx, w-hx] x [hy, h-hy]`."""
+    h, w = lat.shape
+    cx, cy = w * 0.5, h * 0.5
+    for uu in (u0, u1):
+        for vv in (v0, v1):
+            xx = cx + c * uu - s * vv
+            yy = cy + s * uu + c * vv
+            if xx < hx or xx > w - hx or yy < hy or yy > h - hy:
+                return False
+    return True
+
+
 def log_odds(zs: Sequence[np.ndarray], temperature: float, lat: Lattice) -> np.ndarray:
-    """(nj, ni) float64 per cell: L at its centre (module docstring) times its share on the page (`on_page`), so the
+    """(nj, ni) float32 per cell: L at its centre (module docstring) times its share on the page (`on_page`), so the
     page's edge adds nothing at any tilt and off the page is 0. `zs`: each head's (3, rows, cols) patch logits."""
     h, w = lat.shape
     z = torch.from_numpy(np.concatenate([np.asarray(a, np.float32) for a in zs]))[None] / float(temperature)
     n = len(zs)
     t = math.radians(lat.phi)
     c, s = math.cos(t), math.sin(t)
+    ac, as_ = abs(c), abs(s)
+    hx = 0.5 * (lat.su * ac + lat.sv * as_)
+    hy = 0.5 * (lat.su * as_ + lat.sv * ac)
     u = lat.u_edge(np.arange(lat.ni) + 0.5)
-    out = np.zeros((lat.nj, lat.ni))
+    out = np.zeros((lat.nj, lat.ni), dtype=np.float32)
     step = max(1, CHUNK // max(lat.ni, 1))
+    cu = c * u
+    su = s * u
+    u0, u1 = float(u[0]), float(u[-1])
+    inv_w2 = 2.0 / w
+    inv_h2 = 2.0 / h
     for a in range(0, lat.nj, step):
-        v = lat.v_edge(np.arange(a, min(lat.nj, a + step)) + 0.5)
-        U, V = np.meshgrid(u, v)
-        x, y = w / 2 + c * U - s * V, h / 2 + s * U + c * V  # `Canvas.xy`
+        b = min(lat.nj, a + step)
+        v = lat.v_edge(np.arange(a, b) + 0.5)
+        if _chunk_fully_inside(lat, u0, u1, float(v[0]), float(v[-1]), c, s, hx, hy):
+            gx = (inv_w2 * ((w * 0.5 - s * v)[:, None] + cu[None, :]) - 1.0).astype(np.float32)
+            gy = (inv_h2 * ((h * 0.5 + c * v)[:, None] + su[None, :]) - 1.0).astype(np.float32)
+            g = torch.from_numpy(np.stack([gx, gy], -1))[None]
+            q = F.grid_sample(z, g, mode="bilinear", padding_mode="border", align_corners=False)
+            out[a:b] = _log_odds_from_q(q[0].reshape(n, 3, b - a, lat.ni)).numpy()
+            continue
+        x = (w * 0.5 - s * v)[:, None] + cu[None, :]
+        y = (h * 0.5 + c * v)[:, None] + su[None, :]
         share = on_page(lat, x, y)
         on = share > 0
         if not on.any():
             continue
-        # grid_sample's x = -1 / +1 are the page's outer edges (align_corners False): page x maps to 2 x / w - 1;
-        # a centre off the page reads the edge's logits (border padding, as `layout.page_logits` clamps)
-        g = torch.from_numpy(np.stack([2 * x[on] / w - 1, 2 * y[on] / h - 1], -1).astype(np.float32))
-        q = F.grid_sample(z, g[None, None], mode="bilinear", padding_mode="border", align_corners=False)
-        q = q[0, :, 0].reshape(n, 3, -1)
-        norm = torch.logsumexp(q, dim=1)  # float32: logits to ~1e-6, far below a cell's L
-        inside = torch.logsumexp(torch.logaddexp(q[:, 0], q[:, 2]) - norm, dim=0)
-        outside = torch.logsumexp(q[:, 1] - norm, dim=0)
-        block = np.zeros(U.shape)
-        block[on] = (inside - outside).numpy() * share[on]
-        out[a:a + len(v)] = block
+        if on.all():
+            gx = (inv_w2 * x - 1.0).astype(np.float32)
+            gy = (inv_h2 * y - 1.0).astype(np.float32)
+            g = torch.from_numpy(np.stack([gx, gy], -1))[None]
+            q = F.grid_sample(z, g, mode="bilinear", padding_mode="border", align_corners=False)
+            lo = _log_odds_from_q(q[0].reshape(n, 3, b - a, lat.ni)).numpy()
+            if not (share == 1.0).all():
+                lo *= share.astype(np.float32)
+            out[a:b] = lo
+        else:
+            gx = (inv_w2 * x[on] - 1.0).astype(np.float32)
+            gy = (inv_h2 * y[on] - 1.0).astype(np.float32)
+            g = torch.from_numpy(np.stack([gx, gy], -1))
+            q = F.grid_sample(z, g[None, None], mode="bilinear", padding_mode="border", align_corners=False)
+            lo = _log_odds_from_q(q[0, :, 0].reshape(n, 3, -1)).numpy()
+            block = np.zeros((b - a, lat.ni), dtype=np.float32)
+            block[on] = lo * share[on].astype(np.float32)
+            out[a:b] = block
     return out
 
 
 def frame_log_odds(zs: Sequence[np.ndarray], temperature: float, lum: np.ndarray, chances: learned.Chances,
                    lat: Lattice) -> np.ndarray:
-    """(nj, ni) float64 per cell on `lat`: calibrated inside-vs-outside log odds combining bilinearly-upsampled patch
+    """(nj, ni) float32 per cell on `lat`: calibrated inside-vs-outside log odds combining bilinearly-upsampled patch
     probability p1 = P(outside) with the scan's luminance `lum` through the learned `frame_ink` curve
     (`c = ink * c_ink(p1) + (1 - ink) * p1`, `L = log((1 - c) / c)`), times each cell's share on the page
     (`on_page`)."""
@@ -167,6 +275,9 @@ def frame_log_odds(zs: Sequence[np.ndarray], temperature: float, lum: np.ndarray
     rows, cols = p1_patch.shape
     t = math.radians(lat.phi)
     c, s = math.cos(t), math.sin(t)
+    ac, as_ = abs(c), abs(s)
+    hx = 0.5 * (lat.su * ac + lat.sv * as_)
+    hy = 0.5 * (lat.su * as_ + lat.sv * ac)
     pw, ph = w / cols, h / rows
     # Affine from patch pixel centres ((pc + 0.5)*pw, (pr + 0.5)*ph) to lattice cell centres (i, j)
     ox, oy = 0.5 * pw - w / 2.0, 0.5 * ph - h / 2.0
@@ -185,60 +296,114 @@ def frame_log_odds(zs: Sequence[np.ndarray], temperature: float, lum: np.ndarray
     lum_w = cv2.warpAffine(np.ascontiguousarray(lum, np.float32), M_l, (lat.ni, lat.nj),
                            flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     u = lat.u_edge(np.arange(lat.ni) + 0.5)
-    out = np.zeros((lat.nj, lat.ni), np.float64)
+    cu = c * u
+    su = s * u
+    u0, u1 = float(u[0]), float(u[-1])
+    out = np.zeros((lat.nj, lat.ni), np.float32)
     step = max(1, CHUNK // max(lat.ni, 1))
+    eps = np.float32(learned.EPS)
+    one_m_eps = np.float32(1.0 - learned.EPS)
+    c0, c1 = np.float32(chances.frame_ink[0]), np.float32(chances.frame_ink[1])
+    one = np.float32(1.0)
+    zero = np.float32(0.0)
+    m30, p30 = np.float32(-30.0), np.float32(30.0)
     for a in range(0, lat.nj, step):
         b = min(lat.nj, a + step)
         v = lat.v_edge(np.arange(a, b) + 0.5)
-        U, V = np.meshgrid(u, v)
-        x, y = w / 2 + c * U - s * V, h / 2 + s * U + c * V
+        if _chunk_fully_inside(lat, u0, u1, float(v[0]), float(v[-1]), c, s, hx, hy):
+            p1_b = np.clip(p1[a:b], eps, one_m_eps)
+            ink_b = np.clip(one - lum_w[a:b], zero, one)
+            z_b = np.clip(c0 + c1 * np.log(p1_b / (one - p1_b)), m30, p30)
+            c_ink = one / (one + np.exp(-z_b))
+            c_mix = np.clip(ink_b * c_ink + (one - ink_b) * p1_b, eps, one_m_eps)
+            out[a:b] = np.log((one - c_mix) / c_mix)
+            continue
+        x = (w * 0.5 - s * v)[:, None] + cu[None, :]
+        y = (h * 0.5 + c * v)[:, None] + su[None, :]
         share = on_page(lat, x, y)
         on = share > 0
         if not on.any():
             continue
-        p1_b = np.clip(p1[a:b][on].astype(np.float64), learned.EPS, 1.0 - learned.EPS)
-        ink_b = np.clip(1.0 - lum_w[a:b][on].astype(np.float64), 0.0, 1.0)
-        c_ink = learned.outside_chance(p1_b, chances.frame_ink)
-        c_mix = np.clip(ink_b * c_ink + (1.0 - ink_b) * p1_b, learned.EPS, 1.0 - learned.EPS)
-        val = np.log((1.0 - c_mix) / c_mix)
-        block = np.zeros(U.shape, np.float64)
-        block[on] = val * share[on]
-        out[a:b] = block
+        if on.all():
+            p1_b = np.clip(p1[a:b], eps, one_m_eps)
+            ink_b = np.clip(one - lum_w[a:b], zero, one)
+            z_b = np.clip(c0 + c1 * np.log(p1_b / (one - p1_b)), m30, p30)
+            c_ink = one / (one + np.exp(-z_b))
+            c_mix = np.clip(ink_b * c_ink + (one - ink_b) * p1_b, eps, one_m_eps)
+            val = np.log((one - c_mix) / c_mix)
+            if not (share == 1.0).all():
+                val *= share.astype(np.float32)
+            out[a:b] = val
+        else:
+            p1_b = np.clip(p1[a:b][on], eps, one_m_eps)
+            ink_b = np.clip(one - lum_w[a:b][on], zero, one)
+            z_b = np.clip(c0 + c1 * np.log(p1_b / (one - p1_b)), m30, p30)
+            c_ink = one / (one + np.exp(-z_b))
+            c_mix = np.clip(ink_b * c_ink + (one - ink_b) * p1_b, eps, one_m_eps)
+            val = np.log((one - c_mix) / c_mix)
+            block = np.zeros((b - a, lat.ni), np.float32)
+            block[on] = val * share[on].astype(np.float32)
+            out[a:b] = block
+    del p1, lum_w
     return out
 
 
 def max_sum_rect(L: np.ndarray) -> tuple[float, int, int, int, int]:
     """(sum, r0, r1, c0, c1), inclusive, of the maximum-sum sub-rectangle of `L`, exact: every top row against every
     bottom row, the best column interval by prefix sums; then `trim` (ties to the smaller)."""
-    R, C = L.shape
-    S = np.vstack([np.zeros((1, C)), np.cumsum(L, axis=0)])  # running sums down the rows
-    best = (-math.inf, 0, 0, 0, 0)
-    step = max(1, CHUNK // max(R * C, 1))
-    for a in range(0, R, step):
-        r0 = np.arange(a, min(R, a + step))
-        col = S[None, 1:, :] - S[r0, None, :]  # (k, R, C): rows r0..r1 summed per column
-        P = np.concatenate([np.zeros(col.shape[:2] + (1,)), np.cumsum(col, axis=2)], axis=2)
-        m = np.minimum.accumulate(P[:, :, :-1], axis=2)
-        val = P[:, :, 1:] - m  # the best interval ending at each column
-        val = np.where((np.arange(R)[None, :] >= r0[:, None])[:, :, None], val, -np.inf)
-        k, r1, c1 = np.unravel_index(int(np.argmax(val)), val.shape)
-        if val[k, r1, c1] > best[0]:
-            p = P[k, r1, :c1 + 1]
+    nz_r = np.flatnonzero(np.any(L != 0, axis=1))
+    nz_c = np.flatnonzero(np.any(L != 0, axis=0))
+    if nz_r.size == 0 or nz_c.size == 0:
+        return (float(L[0, 0]), 0, 0, 0, 0)
+    ro, r_end = int(nz_r[0]), int(nz_r[-1]) + 1
+    co, c_end = int(nz_c[0]), int(nz_c[-1]) + 1
+    sub = L[ro:r_end, co:c_end]
+    trans = sub.shape[0] > sub.shape[1]
+    M = torch.from_numpy(np.ascontiguousarray(sub.T if trans else sub, dtype=np.float64))
+    R2, C2 = M.shape
+    S = torch.zeros((R2 + 1, C2), dtype=torch.float64)
+    torch.cumsum(M, dim=0, out=S[1:])
+    r0s, r1s = torch.triu_indices(R2, R2)
+    n_pairs = int(r0s.numel())
+    step = max(1, (CHUNK // 2) // max(C2, 1))
+    best_val = -math.inf
+    best_idx = (0, 0, 0, 0)
+    for a in range(0, n_pairs, step):
+        b = min(n_pairs, a + step)
+        col = S[r1s[a:b] + 1] - S[r0s[a:b]]
+        P = torch.zeros((b - a, C2 + 1), dtype=torch.float64)
+        torch.cumsum(col, dim=1, out=P[:, 1:])
+        m = torch.cummin(P[:, :-1], dim=1).values
+        val = P[:, 1:] - m
+        flat = int(torch.argmax(val).item())
+        k, c1 = divmod(flat, C2)
+        v = float(val[k, c1].item())
+        if v > best_val:
+            p = P[k, :c1 + 1].numpy()
             c0 = int(np.flatnonzero(p == p.min())[-1])
-            best = (float(val[k, r1, c1]), int(r0[k]), int(r1), c0, int(c1))
-    return (best[0], *trim(L, *best[1:]))
+            best_val = v
+            best_idx = (int(r0s[a + k].item()), int(r1s[a + k].item()), c0, int(c1))
+    r0, r1, c0, c1 = best_idx
+    if trans:
+        r0, r1, c0, c1 = c0, c1, r0, r1
+    r0, r1, c0, c1 = r0 + ro, r1 + ro, c0 + co, c1 + co
+    if best_val < 0.0 and (ro > 0 or r_end < L.shape[0] or co > 0 or c_end < L.shape[1]):
+        zr = 0 if ro > 0 else (r_end if r_end < L.shape[0] else 0)
+        zc = 0 if co > 0 else (c_end if c_end < L.shape[1] else 0)
+        return (0.0, zr, zr, zc, zc)
+    return (best_val, *trim(L, r0, r1, c0, c1))
 
 
 def trim(L: np.ndarray, r0: int, r1: int, c0: int, c1: int) -> tuple[int, int, int, int]:
     """The rectangle less every edge row or column summing to exactly 0 (it adds nothing), one cell at least."""
     while True:
-        if r1 > r0 and L[r0, c0:c1 + 1].sum() == 0:
+        if r1 > r0 and L[r0, c0:c1 + 1].sum(dtype=np.float64) == 0:
             r0 += 1
-        elif r1 > r0 and L[r1, c0:c1 + 1].sum() == 0:
+        elif r1 > r0 and L[r1, c0:c1 + 1].sum(dtype=np.float64) == 0:
             r1 -= 1
-        elif c1 > c0 and L[r0:r1 + 1, c0].sum() == 0:
+        elif c1 > c0 and L[r0:r1 + 1, c0].sum(dtype=np.float64) == 0:
             c0 += 1
-        elif c1 > c0 and L[r0:r1 + 1, c1].sum() == 0:
+        elif c1 > c0 and L[r0:r1 + 1, c1].sum(dtype=np.float64) == 0:
             c1 -= 1
         else:
             return r0, r1, c0, c1
@@ -248,9 +413,9 @@ def _best_span(x: np.ndarray, lo: int, hi: int, move_lo: bool) -> int:
     """With the other end held, the end maximising sum(x[lo..hi]): `move_lo` picks lo in [0, hi], else hi in
     [lo, len(x) - 1]; ties to the shorter span."""
     if move_lo:
-        s = np.cumsum(x[hi::-1])[::-1]  # s[k] = sum x[k..hi]
+        s = np.cumsum(x[hi::-1], dtype=np.float64)[::-1]  # s[k] = sum x[k..hi]
         return int(np.flatnonzero(s == s.max())[-1])
-    s = np.cumsum(x[lo:])
+    s = np.cumsum(x[lo:], dtype=np.float64)
     return lo + int(np.flatnonzero(s == s.max())[0])
 
 
@@ -259,14 +424,14 @@ def ascend(L: np.ndarray, r0: int, r1: int, c0: int, c1: int) -> tuple[float, in
     (`_best_span`), until no side moves. The sum never falls, and at an equal sum the rectangle only shrinks."""
     while True:
         old = (r0, r1, c0, c1)
-        rows = L[:, c0:c1 + 1].sum(axis=1)
+        rows = L[:, c0:c1 + 1].sum(axis=1, dtype=np.float64)
         r0 = _best_span(rows, r0, r1, True)
         r1 = _best_span(rows, r0, r1, False)
-        cols = L[r0:r1 + 1].sum(axis=0)
+        cols = L[r0:r1 + 1].sum(axis=0, dtype=np.float64)
         c0 = _best_span(cols, c0, c1, True)
         c1 = _best_span(cols, c0, c1, False)
         if (r0, r1, c0, c1) == old:
-            return float(L[r0:r1 + 1, c0:c1 + 1].sum()), r0, r1, c0, c1
+            return float(L[r0:r1 + 1, c0:c1 + 1].sum(dtype=np.float64)), r0, r1, c0, c1
 
 
 def _upright(phi: float, beta: dict[str, float]) -> tuple[float, dict[str, float]]:
