@@ -1,9 +1,9 @@
 """The frame finder's run: fit the model, score the dev and test sheets, cut every map page.
 
 `fit`: prepare 6-channel canonical inputs for the training sheets (`data.LABELS`), dealt into `TEMPERATURE_FOLDS`
-folds; per fold `layout.MODEL_SEEDS` `FrameNet` models trained on the other folds give the held-out dev logits; final
-models on every training sheet; then the temperature (`calibrate`) and the learned chances (`learned.fit`), on the dev
-logits; `model/model.json` last. Test sheets (`data.TEST_LABELS`) fit nothing (`data.check_split`).
+folds; per fold one `FrameNet` (`layout.OOF_SEED`) trained on the other folds gives the held-out dev logits; final
+`layout.MODEL_SEEDS` models on every training sheet; then the temperature (`calibrate`) and the learned chances
+(`learned.fit`), on the dev logits; `model/model.json` last. Test sheets (`data.TEST_LABELS`) fit nothing (`data.check_split`).
 Each page on its own (`shape.decide`): the rectangle from the network's logits, refined on page px with the learned
 frame-ink curve (`sumrect.fit`), and its corners on the same field (`corners`, boxes bounded by the training labels),
 the removed blocks on the learned chances (`learned.apply`).
@@ -20,11 +20,11 @@ import gc
 import hashlib
 import json
 import logging
+import math
 import multiprocessing
 import os
 import shutil
 import time
-import zipfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -54,11 +54,9 @@ TEST_DIR = "test"
 SCORES_FILE = "scores.json"           # per sheet and pooled (`scores.split_scores`)
 FITS_FILE = "fits.json"               # per sheet `fit_json`
 OUTSIDE_PNG = "outside.png"           # 1-bit: deleted (outside the frame or a removed block)
-PROB_FILE = "outside_prob.npz"        # key q: learned p1 + p2 as uint8 round(255 q), for weighing ink downstream
-ERASED_PNG = "erased.png"             # the scan in its mode (1-bit as 8-bit grey), deleted px the kept px's median
 OUTLINE_FILE = "outline.json"         # {"polygons": `decide.outline`, "maps": n, "shape": `fit_json` or null}
 PAGES_FILE = "pages.json"             # every map page's corners, ink and seconds, in page order
-PAGE_FILES = (OUTSIDE_PNG, PROB_FILE, ERASED_PNG, OUTLINE_FILE)
+PAGE_FILES = (OUTSIDE_PNG, OUTLINE_FILE)
 
 
 class DiskFull(RuntimeError):
@@ -216,19 +214,21 @@ def _model_device(device: str) -> str:
     return "mps" if device == "mps" else "cpu"
 
 
-def _chances_strips(zs: Sequence[np.ndarray], shape_: tuple[int, int], temperature: float, chunk: int = 512):
-    """Yield `(y0, y1, p0, p1, p2)` float32 `(ch, w)` strips of calibrated network chances without materialising
-    full-page upsampled logits (~35 MB working set vs ~1 GB).  Uses `cv2.warpAffine` (`INTER_LINEAR |
-    WARP_INVERSE_MAP`, matching PyTorch `align_corners=False`)."""
+def _chances_strips(zs: Sequence[np.ndarray], shape_: tuple[int, int], temperature: float, chunk: int = 512,
+                    y_start: int = 0, y_end: int | None = None):
+    """Yield `(y0, y1, p0, p1, p2)` float32 `(ch, w)` strips of calibrated network chances over `[y_start, y_end)`
+    without materialising full-page upsampled logits (~35 MB working set vs ~1 GB).  Uses `cv2.warpAffine`
+    (`INTER_LINEAR | WARP_INVERSE_MAP`, matching PyTorch `align_corners=False`)."""
     h, w = int(shape_[0]), int(shape_[1])
+    y_stop = h if y_end is None else min(h, int(y_end))
     inv_t = np.float32(1.0 / float(temperature))
     zs_c = [np.ascontiguousarray(z, np.float32) for z in zs]
     rows, cols = zs_c[0].shape[1:]
     sx, sy = cols / w, rows / h
     inv_n = np.float32(1.0 / len(zs_c))
     flags = cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP
-    for y0 in range(0, h, chunk):
-        y1 = min(h, y0 + chunk)
+    for y0 in range(max(0, int(y_start)), y_stop, chunk):
+        y1 = min(y_stop, y0 + chunk)
         ch = y1 - y0
         M = np.array([[sx, 0.0, 0.5 * sx - 0.5],
                       [0.0, sy, (y0 + 0.5) * sy - 0.5]], dtype=np.float64)
@@ -270,17 +270,59 @@ def chances(zs: Sequence[np.ndarray], shape_: tuple[int, int], temperature: floa
     return total
 
 
+def _coarse_p2_upper_bound(zs: Sequence[np.ndarray], temperature: float) -> np.ndarray:
+    """Provable per-`2x2`-cell upper bound on bilinearly interpolated `softmax(z / temperature)[2]`, averaged across
+    seeds.  Because bilinear logits in a 2x2 cell satisfy `z0 >= min_2x2(z0)`, `z1 >= min_2x2(z1)`, `z2 <= max_2x2(z2)`,
+    evaluating softmax at `(min z0, min z1, max z2)` upper-bounds `p2` at every interior sub-pixel."""
+    inv_t = 1.0 / float(temperature)
+    total = None
+    for z in zs:
+        z0 = np.asarray(z[0], dtype=np.float64)
+        z1 = np.asarray(z[1], dtype=np.float64)
+        z2 = np.asarray(z[2], dtype=np.float64)
+        z0_lo = np.minimum(np.minimum(z0[:-1, :-1], z0[:-1, 1:]), np.minimum(z0[1:, :-1], z0[1:, 1:]))
+        z1_lo = np.minimum(np.minimum(z1[:-1, :-1], z1[:-1, 1:]), np.minimum(z1[1:, :-1], z1[1:, 1:]))
+        z2_hi = np.maximum(np.maximum(z2[:-1, :-1], z2[:-1, 1:]), np.maximum(z2[1:, :-1], z2[1:, 1:]))
+        m = np.maximum(z0_lo, np.maximum(z1_lo, z2_hi))
+        e0 = np.exp((z0_lo - m) * inv_t)
+        e1 = np.exp((z1_lo - m) * inv_t)
+        e2 = np.exp((z2_hi - m) * inv_t)
+        p2_ub = e2 / (e0 + e1 + e2)
+        total = p2_ub if total is None else total + p2_ub
+    return total / float(len(zs))
+
+
 def _chances_learned_compact(zs: Sequence[np.ndarray], lum: np.ndarray, temperature: float,
-                             curve: learned.Chances) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """`(D float32, p2_hi bool, q_u8 uint8)` directly from 512-row strips without allocating a full-page `(3, h, w)`
-    float32 array (saves ~530 MB per worker on 44 MP sheets)."""
+                             curve: learned.Chances) -> tuple[np.ndarray | None, np.ndarray]:
+    """`(D float32 or None, p2_hi bool)` for single-map interior block removal without allocating full-page `(3, h, w)`.
+
+    Gates on a provable 2x2-cell upper bound on `p2` (catching bilinear logit-interpolation spikes between adjacent
+    coarse cells): when no cell can exceed the threshold (~80% of pages), returns `(None, empty)` in <1 ms; otherwise
+    evaluates only the vertical row band covering candidate cells (padded by `max(200, 0.15 * h)`) and initializes
+    rows outside that band to full map-ink keep cost `COST_MAP * (1 - lum)` so blocks cannot expand into uncomputed
+    map rows."""
     h, w = lum.shape
-    D = np.empty((h, w), dtype=np.float32)
-    p2_hi = np.empty((h, w), dtype=bool)
-    q_u8 = np.empty((h, w), dtype=np.uint8)
-    level = decide.cut_level()
+    rows_c, cols_c = zs[0].shape[1], zs[0].shape[2]
+    if rows_c >= 2 and cols_c >= 2:
+        p2_ub = _coarse_p2_upper_bound(zs, temperature)
+        p2_gate = np.maximum(p2_ub, learned.outside_chance(p2_ub, curve.ink))
+        ys_c = np.flatnonzero(p2_gate.max(axis=1) > 0.05)
+        if ys_c.size == 0:
+            return None, np.zeros((0, 0), dtype=bool)
+        pad_px = max(200, int(0.15 * h))
+        y_start = max(0, int(math.floor(int(ys_c[0]) * h / rows_c)) - pad_px)
+        y_end = min(h, int(math.ceil((int(ys_c[-1]) + 2) * h / rows_c)) + pad_px)
+    else:
+        y_start, y_end = 0, h
     c_map, c_frame = np.float32(decide.COST_MAP), np.float32(decide.COST_FRAME)
-    for y0, y1, _, s1, s2 in _chances_strips(zs, (h, w), temperature):
+    D = np.empty((h, w), dtype=np.float32)
+    if y_start > 0:
+        D[:y_start] = c_map * (np.float32(1.0) - lum[:y_start])
+    if y_end < h:
+        D[y_end:] = c_map * (np.float32(1.0) - lum[y_end:])
+    p2_hi = np.zeros((h, w), dtype=bool)
+    level = decide.cut_level()
+    for y0, y1, _, s1, s2 in _chances_strips(zs, (h, w), temperature, y_start=y_start, y_end=y_end):
         p1 = s1.astype(np.float64)
         p2 = s2.astype(np.float64)
         q = p1 + p2
@@ -292,8 +334,7 @@ def _chances_learned_compact(zs: Sequence[np.ndarray], lum: np.ndarray, temperat
         ink = np.float32(1.0) - lum[y0:y1]
         D[y0:y1] = ink * (c_map * p0 - c_frame * (p1_l + p2_l))
         p2_hi[y0:y1] = p2_l > level
-        q_u8[y0:y1] = np.round(np.clip(p1_l + p2_l, np.float32(0.0), np.float32(1.0)) * np.float32(255.0)).astype(np.uint8)
-    return D, p2_hi, q_u8
+    return D, p2_hi
 
 
 def sample_patch_logits(zs: Sequence[np.ndarray], cls: np.ndarray, lum: np.ndarray, rng,
@@ -323,19 +364,6 @@ class PageJob:
     chances: learned.Chances
     corner_bounds: corners.CornerBounds = corners.CornerBounds()
     labels: Path | None = None
-
-
-def _load_page(page: Path) -> tuple[np.ndarray, np.ndarray]:
-    """Decode `page` once: `(lum float32 [0, 1], scan array)` where `scan` matches `write_outputs`'s converted mode."""
-    with Image.open(page) as im:
-        mode = {"1": "L", "P": "RGB"}.get(im.mode, im.mode)
-        conv = im if mode == im.mode else im.convert(mode)
-        scan = np.array(conv)
-        if mode == "L":
-            lum = scan.astype(np.float32) * np.float32(1.0 / 255.0)
-        else:
-            lum = np.asarray(im.convert("L"), dtype=np.float32) * np.float32(1.0 / 255.0)
-    return lum, scan
 
 
 def _r(x) -> float:
@@ -368,25 +396,22 @@ def fit_json(cut: shape.Cut) -> dict:
 def _decide(job: PageJob, params: shape.Params, out: Path) -> tuple:
     """`shape.decide` of the job's page on its rectangle (`sumrect.fit`), outputs written under `out`: (lum, Decision,
     Cut or None).  For single-map pages, fits the frame and corners and frees `fit` (`fit.L` + integral image) before
-    computing compact `(D, p2_hi, q_u8)` in strips so full-page probability planes never exist in RAM."""
-    lum, scan = _load_page(job.page)
+    computing row-cropped `(D, p2_hi)` for interior block removal."""
+    lum = data.load_luminance(job.page)
     if job.maps > 1:
         p_net = chances(job.zs, lum.shape, job.temperature)
-        p_learned = learned.apply(p_net, job.chances)
-        dec, cut = shape.decide(p_net, p_learned, lum, None, params, job.bounds, job.maps,
-                                corner_bounds=job.corner_bounds)
+        dec = decide.decide(p_net, lum, job.maps)
+        cut = None
         del p_net
-        write_outputs(out, job.sid, p_learned, dec, job.maps, page=job.page, cut=cut, scan=scan)
-        del p_learned, scan
+        write_outputs(out, job.sid, dec, job.maps, cut=cut)
     else:
         fit = sumrect.fit(job.zs, job.temperature, lum.shape, lum=lum, chances=job.chances)
         frame, cs = shape.fit_frame_and_corners(fit, job.corner_bounds)
         del fit
-        D, p2_hi, q_u8 = _chances_learned_compact(job.zs, lum, job.temperature, job.chances)
+        D, p2_hi = _chances_learned_compact(job.zs, lum, job.temperature, job.chances)
         dec, cut = shape.decide_from_frame(frame, cs, None, lum, params, job.bounds, D=D, p2_hi=p2_hi)
         del D, p2_hi
-        write_outputs(out, job.sid, None, dec, job.maps, page=job.page, cut=cut, scan=scan, q_u8=q_u8)
-        del q_u8, scan
+        write_outputs(out, job.sid, dec, job.maps, cut=cut)
     return lum, dec, cut
 
 
@@ -415,49 +440,12 @@ def predict_page(job: PageJob, params: shape.Params, out: Path) -> dict:
     return res
 
 
-def _uint8_median(a: np.ndarray, keep_mask: np.ndarray | None) -> np.ndarray:
-    """Exact `np.round(np.median(kept, axis=0)).astype(np.uint8)` via chunked 256-bin OpenCV histograms (O(N), 0 extra
-    RAM). Row chunking keeps each `cv2.calcHist` float32 bin strictly below 2^23 so counts stay exact on 44+ MP scans."""
-    mask_u8 = None if keep_mask is None else keep_mask.view(np.uint8)
-    h, w = a.shape[:2]
-    n_ch = 1 if a.ndim == 2 else a.shape[2]
-    chunk_rows = max(1, (1 << 23) // max(1, w))
-    vals = []
-    for c in range(n_ch):
-        hist = np.zeros(256, dtype=np.int64)
-        for y0 in range(0, h, chunk_rows):
-            y1 = min(h, y0 + chunk_rows)
-            m_sub = None if mask_u8 is None else mask_u8[y0:y1]
-            hist += cv2.calcHist([a[y0:y1]], [c], m_sub, [256], [0, 256]).ravel().astype(np.int64)
-        cdf = np.cumsum(hist)
-        total = int(cdf[-1])
-        if total % 2 == 1:
-            med = float(np.searchsorted(cdf, total // 2 + 1, side="left"))
-        else:
-            lo = int(np.searchsorted(cdf, total // 2, side="left"))
-            hi = int(np.searchsorted(cdf, total // 2 + 1, side="left"))
-            med = 0.5 * (lo + hi)
-        vals.append(np.uint8(np.round(med)))
-    return vals[0] if a.ndim == 2 else np.array(vals, dtype=np.uint8)
-
-
-def _save_npz_fast(path: Path, **arrays: np.ndarray) -> None:
-    """Standard `.npz` compressed with zlib level 1 (readable by `np.load`, 2-3x faster than default level 6)."""
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
-        for name, arr in arrays.items():
-            with zf.open(f"{name}.npy", "w", force_zip64=True) as fh:
-                np.lib.format.write_array(fh, arr, allow_pickle=False)
-
-
-def write_outputs(out: Path, sid: SheetId, p: np.ndarray | None, decision: decide.Decision, maps: int,
-                  page: Path | None = None, cut: shape.Cut | None = None,
-                  scan: np.ndarray | None = None, q_u8: np.ndarray | None = None) -> None:
-    """Write `PAGE_FILES` (see the constants). `p`: (3, h, w) learned chances (or pass precomputed `q_u8`); `page`:
-    the scan (default under `data.WORK`); `cut`: None for the per-pixel cut."""
+def write_outputs(out: Path, sid: SheetId, decision: decide.Decision, maps: int,
+                  cut: shape.Cut | None = None) -> None:
+    """Write `PAGE_FILES` (`outside.png` and `outline.json`) under `out/<series>/<sheet>/`."""
     d = sheet_dir(out, sid)
     d.mkdir(parents=True, exist_ok=True)
     deleted = decision.deleted
-    page = data.page_path(*sid, work=data.WORK) if page is None else page
 
     def replace(name: str, write) -> None:
         tmp = d / (name + ".tmp")
@@ -465,30 +453,11 @@ def write_outputs(out: Path, sid: SheetId, p: np.ndarray | None, decision: decid
         os.replace(tmp, d / name)
 
     replace(OUTSIDE_PNG, lambda f: Image.fromarray(deleted).save(f, format="PNG", compress_level=1))
-    q = np.round(np.clip(p[1] + p[2], 0.0, 1.0) * 255.0).astype(np.uint8) if q_u8 is None else q_u8
-    replace(PROB_FILE, lambda f: _save_npz_fast(f, q=q))
-    del q
-
-    if scan is None:
-        with Image.open(page) as im:
-            # 1-bit as 8-bit grey (the median may fall between 0 and 1); palette as RGB (no median of indices)
-            a = np.array(im.convert({"1": "L", "P": "RGB"}.get(im.mode, im.mode)))
-    else:
-        a = scan.copy()
-    if a.shape[:2] != deleted.shape:
-        raise ValueError(f"{sid}: page is {a.shape[:2]}, the decision {deleted.shape}")
-    if a.dtype == np.uint8:
-        fill = _uint8_median(a, None if deleted.all() else ~deleted)
-    else:
-        kept = a[~deleted] if not deleted.all() else a.reshape(-1, *a.shape[2:])
-        fill = np.round(np.median(kept, axis=0)).astype(a.dtype)
-    a[deleted] = fill
-    replace(ERASED_PNG, lambda f: Image.fromarray(a).save(f, format="PNG", compress_level=1))
-    del a
-
     outline = {"polygons": decide.outline(deleted), "maps": maps,
                "shape": fit_json(cut) if cut is not None else None}
     replace(OUTLINE_FILE, lambda f: f.write_text(json.dumps(outline, default=_json_default)))
+    for legacy in ("erased.png", "outside_prob.npz"):
+        (d / legacy).unlink(missing_ok=True)
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
@@ -601,26 +570,23 @@ def fit(device: str, out: Path = OUT,
         for k, held in enumerate(folds):
             rest = [s for s in train if s not in set(held)]
             tf = time.perf_counter()
-            fold_models = []
-            for seed in seeds:
-                ts = time.perf_counter()
-                m = layout.train_model([xs[s] for s in rest], [targets[s] for s in rest], k * 10 + seed, mdev)
-                seconds.append({"fold": k, "seed": seed, "seconds": time.perf_counter() - ts})
-                fold_models.append(m)
-            log.info("fold %d/%d (%d seeds): FrameNet on %d sheets, %.1f s on %s", k + 1, TEMPERATURE_FOLDS, len(seeds),
-                     len(rest), time.perf_counter() - tf, mdev)
-            dev_models = [m.to(mdev) for m in fold_models]
+            m = layout.train_model([xs[s] for s in rest], [targets[s] for s in rest], k * 10 + layout.OOF_SEED, mdev)
+            seconds.append({"fold": k, "seed": layout.OOF_SEED, "seconds": time.perf_counter() - tf})
+            log.info("fold %d/%d (OOF seed %d): FrameNet on %d sheets, %.1f s on %s", k + 1, TEMPERATURE_FOLDS,
+                     layout.OOF_SEED, len(rest), time.perf_counter() - tf, mdev)
+            m_dev = m.to(mdev)
             for sid in held:
-                dev[sid] = layout.predict_logits(dev_models, xs[sid], trans[sid], mdev)
-            for m in dev_models:
-                m.to("cpu")
-            del dev_models, fold_models
+                dev[sid] = layout.predict_logits([m_dev], xs[sid], trans[sid], mdev)
+            m_dev.to("cpu")
+            del m_dev, m
             gc.collect()
             layout._empty_mps_cache(mdev)
         d.mkdir(parents=True, exist_ok=True)
-        # Clean up any legacy head-*.pt files when replacing older models
-        for old_head in d.glob("head-*.pt"):
-            old_head.unlink(missing_ok=True)
+        # Clean up any legacy head-*.pt or extra model-*.pt files
+        keep_ckpt = {f"model-{s}.pt" for s in seeds}
+        for old_ckpt in list(d.glob("head-*.pt")) + list(d.glob("model-*.pt")):
+            if old_ckpt.name not in keep_ckpt:
+                old_ckpt.unlink(missing_ok=True)
         tf = time.perf_counter()
         for seed in seeds:
             ts = time.perf_counter()

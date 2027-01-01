@@ -1,6 +1,6 @@
 """Map-frame finder (issue #71): which px of each scanned page are map, frame, or a block to remove.
 
-`layout`: a single-stage pure-PyTorch U-Net (`FrameNet`, 3 seeds) gives three chances per px: map, outside the frame
+`layout`: a single-stage pure-PyTorch U-Net (`FrameNet`, 2 final seeds) gives three chances per px: map, outside the frame
 (rules, corner boxes) and removed block (legends, title blocks, compass roses, "SECTION N" badges inside the frame).
 `shape`: the frame cut from the network's output: the rectangle holding the most log odds of "inside the frame"
 (`sumrect`), refined on page px with the learned frame-ink curve (`learned`) so frame-border ink sits outside while

@@ -24,7 +24,6 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from scipy import ndimage as ndi
 from shapely import affinity
 from shapely.geometry import Point, Polygon
 
@@ -38,7 +37,6 @@ BLOCK_MIN_PX = 50  # px: smaller pieces of p2 > level are not candidates (noise 
 FRAME_ANGLES = (-0.5, -0.25, 0, 0.25, 0.5)  # degrees around the frame's angle, for rectangles
 CROP_MARGIN = (24, 0.3)  # px and share: the search crop around a piece, at least 24 px or 30% of its larger side
 ELLIPSE_CELLS = 300  # the ellipse's coarse pass works on cells making the crop at most this many across
-_EIGHT = ndi.generate_binary_structure(2, 2)
 
 
 @dataclass
@@ -286,21 +284,24 @@ def candidates(p: np.ndarray, D: np.ndarray, kept: np.ndarray, frame: Frame, bou
     L, S = bounds.rect_max
     amax, bmax = bounds.ellipse_max
     p2_hi = p if (isinstance(p, np.ndarray) and p.ndim == 2 and p.dtype == bool) else (np.asarray(p[2]) > cut_level())
-    lab, n = ndi.label(p2_hi & kept, structure=_EIGHT)
-    if n == 0:
+    mask = (p2_hi & kept).view(np.uint8)
+    n_cc, lab, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    if n_cc <= 1:
         return []
-    sizes = np.bincount(lab.ravel(), minlength=n + 1)
     out = []
-    for k, sl in enumerate(ndi.find_objects(lab), start=1):
-        if sl is None or sizes[k] < BLOCK_MIN_PX:
+    for k in range(1, n_cc):
+        if int(stats[k, cv2.CC_STAT_AREA]) < BLOCK_MIN_PX:
             continue
-        ys, xs = np.nonzero(lab[sl] == k)
-        ys = ys + sl[0].start
-        xs = xs + sl[1].start
-        bh, bw = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
+        x_s = int(stats[k, cv2.CC_STAT_LEFT])
+        y_s = int(stats[k, cv2.CC_STAT_TOP])
+        bw = int(stats[k, cv2.CC_STAT_WIDTH])
+        bh = int(stats[k, cv2.CC_STAT_HEIGHT])
+        ys, xs = np.nonzero(lab[y_s:y_s + bh, x_s:x_s + bw] == k)
+        ys = ys + y_s
+        xs = xs + x_s
         mg = max(CROP_MARGIN[0], int(CROP_MARGIN[1] * max(bh, bw)))
-        y0, y1 = max(0, sl[0].start - mg), min(h, sl[0].stop + mg)
-        x0, x1 = max(0, sl[1].start - mg), min(w, sl[1].stop + mg)
+        y0, y1 = max(0, y_s - mg), min(h, y_s + bh + mg)
+        x0, x1 = max(0, x_s - mg), min(w, x_s + bw + mg)
         Gc = np.where(kept[y0:y1, x0:x1], -D[y0:y1, x0:x1], np.float32(0))
         cx, cy = xs.mean() + 0.5, ys.mean() + 0.5
         cov = np.cov(np.stack([xs, ys])) if len(xs) > 2 else np.eye(2)

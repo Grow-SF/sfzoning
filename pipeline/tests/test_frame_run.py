@@ -12,7 +12,7 @@ BETA = {"top": -120.0, "bottom": -125.0, "left": -95.0, "right": -100.0}
 
 def test_the_stage_writes_the_cut_placement_reads(tmp_path):
     # a frame turned 0.5 degrees, map inside, the network sure of it: outside.png deletes outside the frame,
-    # erased.png keeps the page inside it
+    # and outline.json records the fitted frame shape (no legacy erased.png or outside_prob.npz written)
     cv = Canvas.page(0.5, H, W)
     y, x = np.mgrid[0:H, 0:W]
     u, v = cv.uv(x, y)
@@ -33,9 +33,9 @@ def test_the_stage_writes_the_cut_placement_reads(tmp_path):
     with Image.open(d / run.OUTSIDE_PNG) as im:
         deleted = np.asarray(im.convert("L")) != 0
     assert (deleted != ~inside).mean() < 2 * (H + W) * (W / COLS) / (H * W)   # wrong only along the edge, a patch
-    with Image.open(d / run.ERASED_PNG) as im:
-        erased = np.asarray(im)
-    assert (erased[~deleted] == np.round(lum * 255).astype(np.uint8)[~deleted]).all()
+    ol = json.loads((d / run.OUTLINE_FILE).read_text())
+    assert ol["maps"] == 1 and ol["shape"] is not None
+    assert not (d / "erased.png").exists() and not (d / "outside_prob.npz").exists()
 
 
 def test_learned_frame_curve_and_corner_bounds_trigger_staleness(tmp_path):
@@ -149,7 +149,7 @@ def test_framenet_train_predict_and_orientation_roundtrip():
     assert np.isfinite(zp).all() and np.isfinite(zl).all()
 
 
-def test_sample_page_logits_uint8_median_and_on_page_matches_shapely():
+def test_sample_page_logits_and_on_page_matches_shapely():
     import shapely
     from sfzmaps.frame import layout, sumrect
 
@@ -160,11 +160,6 @@ def test_sample_page_logits_uint8_median_and_on_page_matches_shapely():
     ref = np.stack([layout.page_logits(a, shape_).reshape(3, -1)[:, idx] for a in zs]).astype(np.float32)
     got = layout.sample_page_logits(zs, shape_, idx)
     assert np.allclose(ref, got, atol=1e-5)
-
-    for arr in (rng.integers(0, 256, (31, 29), dtype=np.uint8), rng.integers(0, 256, (20, 20, 3), dtype=np.uint8)):
-        mask = rng.random(arr.shape[:2]) > 0.3
-        expected = np.round(np.median(arr[mask], axis=0)).astype(np.uint8)
-        assert np.array_equal(run._uint8_median(arr, mask), expected)
 
     lat = sumrect.Lattice.of(17.5, 4.3, 3.1, (40, 35))
     t = np.radians(lat.phi)
@@ -184,16 +179,10 @@ def test_sample_page_logits_uint8_median_and_on_page_matches_shapely():
     assert np.allclose(got_area, ref_area, atol=1e-12)
 
 
-def test_review_edge_cases_median_sumrect_calibrate_strips_and_legacy(tmp_path):
-    from sfzmaps.frame import calibrate, decide, layout, shape, sumrect
+def test_review_edge_cases_sumrect_calibrate_strips_and_legacy(tmp_path):
+    from sfzmaps.frame import calibrate, decide, shape, sumrect
 
-    # 1. _uint8_median stays exact even when a single bin exceeds float32's 2^24 exact integer limit
-    big = np.full((16_820, 2_000), 200, dtype=np.uint8)
-    big.ravel()[:16_820_001] = 100
-    assert int(run._uint8_median(big, None)) == 100
-    del big
-
-    # 2. sumrect.max_sum_rect on zero-padded all-negative array returns 0.0 (not negative), and handles tall R > C
+    # 1. sumrect.max_sum_rect on zero-padded all-negative array returns 0.0 (not negative), and handles tall R > C
     neg_pad = np.pad(np.full((3, 4), -2.0, dtype=np.float32), 2)
     val, r0, r1, c0, c1 = sumrect.max_sum_rect(neg_pad)
     assert val == 0.0 and neg_pad[r0:r1 + 1, c0:c1 + 1].sum() == 0.0
@@ -201,11 +190,11 @@ def test_review_edge_cases_median_sumrect_calibrate_strips_and_legacy(tmp_path):
     tall[3:7, 1:3] = 2.5
     assert sumrect.max_sum_rect(tall) == (20.0, 3, 6, 1, 2)
 
-    # 3. sumrect.on_page handles cells wider than the page (w < 2 * hx) via exact Shapely fallback
+    # 2. sumrect.on_page handles cells wider than the page (w < 2 * hx) via exact Shapely fallback
     narrow_lat = sumrect.Lattice.of(0.0, 20.0, 2.0, (100, 10))
     assert np.isclose(sumrect.on_page(narrow_lat, np.array([[5.0]]), np.array([[50.0]]))[0, 0], 0.5, atol=1e-12)
 
-    # 4. calibrate.draw chunked path (> 2^18 px), CPU device honoring, and fit_temperature / interval / reliability
+    # 3. calibrate.draw chunked path (> 2^18 px), CPU device honoring, and fit_temperature / interval / reliability
     rng = np.random.default_rng(5)
     lum_big = np.full((600, 500), 1.0, dtype=np.float32)
     lum_big[100:200, 100:200] = 0.0
@@ -221,20 +210,44 @@ def test_review_edge_cases_median_sumrect_calibrate_strips_and_legacy(tmp_path):
     rel = calibrate.reliability(samples, t, bins=5)
     assert 0.0 < lo <= t <= hi and sum(r["n"] for r in rel) == 1200
 
-    # 5. Strip-boundary crossing (H > 512): _chances_learned_compact matches full learned.apply + cost_field
+    # 4. Strip-boundary crossing (H > 512): _chances_learned_compact matches full learned.apply + cost_field
     h, w = 600, 64
     zs = [rng.standard_normal((3, 16, 12)).astype(np.float32) for _ in range(2)]
+    # Force strong class-2 signal across all rows so compact path evaluates the full height
+    for z in zs:
+        z[2, :, :] += 3.0
     lum_s = rng.uniform(0.0, 1.0, (h, w)).astype(np.float32)
     ch = learned.Chances(ink=(0.3, 1.2), frame_ink=(0.5, 1.1))
     p_full = learned.apply(run.chances(zs, (h, w), 0.8), ch)
     D_ref = shape.cost_field(p_full, lum_s)
     p2_ref = p_full[2] > decide.cut_level()
-    q_ref = np.round(np.clip(p_full[1] + p_full[2], 0.0, 1.0) * 255.0).astype(np.uint8)
-    D_got, p2_got, q_got = run._chances_learned_compact(zs, lum_s, 0.8, ch)
-    assert np.allclose(D_got, D_ref, atol=1e-5)
-    assert np.array_equal(p2_got, p2_ref) and np.array_equal(q_got, q_ref)
+    D_got, p2_got = run._chances_learned_compact(zs, lum_s, 0.8, ch)
+    assert D_got is not None and np.allclose(D_got, D_ref, atol=1e-5)
+    assert np.array_equal(p2_got, p2_ref)
+    # And when class-2 is absent everywhere, coarse gate skips allocation completely
+    zs_no2 = [np.stack([np.full((16, 12), 4.0), np.full((16, 12), -4.0), np.full((16, 12), -8.0)]).astype(np.float32)]
+    D_skip, p2_skip = run._chances_learned_compact(zs_no2, lum_s, 0.8, ch)
+    assert D_skip is None and not p2_skip.any()
+    # Provable 2x2 upper bound catches bilinear logit-interpolation p2 spikes even when coarse cell centres are <= 0.05
+    z_spike = np.zeros((3, 4, 4), dtype=np.float32)
+    z_spike[0, :, :2] = 0.0
+    z_spike[0, :, 2:] = 7.5
+    z_spike[1, :, :2] = 7.5
+    z_spike[1, :, 2:] = 0.0
+    z_spike[2, :, :] = 3.9
+    D_sp, p2_sp = run._chances_learned_compact([z_spike], np.zeros((64, 64), np.float32), 0.7,
+                                               learned.Chances(ink=(1.35, 0.9)))
+    assert D_sp is not None and p2_sp.any()
+    # Partial row band initializes uncomputed map rows to positive COST_MAP * (1 - lum), preventing block expansion
+    z_bot = np.stack([np.full((20, 12), 6.0), np.full((20, 12), -6.0), np.full((20, 12), -8.0)]).astype(np.float32)
+    z_bot[0, -1, :] = -6.0
+    z_bot[2, -1, :] = 6.0
+    lum_part = np.full((1200, 64), 0.2, dtype=np.float32)
+    D_part, p2_part = run._chances_learned_compact([z_bot], lum_part, 0.8, ch)
+    assert D_part is not None and p2_part[-10:].any()
+    assert np.allclose(D_part[:100], decide.COST_MAP * (1.0 - lum_part[:100]), atol=1e-5)
 
-    # 6. _models_stale and load_model reject legacy head_seeds model.json
+    # 5. _models_stale and load_model reject legacy head_seeds model.json
     mdir = tmp_path / run.MODEL_DIR
     mdir.mkdir(parents=True)
     (mdir / "model.json").write_text(json.dumps({"head_seeds": [0], "folds": [], "sheets": []}))

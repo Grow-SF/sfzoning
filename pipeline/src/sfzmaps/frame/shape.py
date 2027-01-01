@@ -17,8 +17,8 @@ import logging
 import math
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
-from scipy import ndimage as ndi
 
 from sfzmaps.frame import blocks as blk
 from sfzmaps.frame import corners
@@ -62,12 +62,10 @@ def frame_of(rect: Rect) -> Frame:
 def _one_region(K: np.ndarray, removed: np.ndarray) -> np.ndarray:
     """The largest 8-connected piece of `K & ~removed` (a box or block can cut a piece off; the map is one region)."""
     inside = K & ~removed
-    comp, m = ndi.label(inside, structure=ndi.generate_binary_structure(2, 2))
-    if m <= 1:
+    n_cc, comp, stats, _ = cv2.connectedComponentsWithStats(inside.view(np.uint8), connectivity=8)
+    if n_cc <= 2:
         return inside
-    sizes = np.bincount(comp.ravel(), minlength=m + 1)
-    sizes[0] = 0
-    return comp == int(np.argmax(sizes))
+    return comp == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
 
 
 def fit_frame_and_corners(fit: Fit | None, corner_bounds: corners.CornerBounds | None = None) -> tuple[Frame, dict]:
@@ -95,15 +93,19 @@ def decide_from_frame(frame: Frame, cs: dict, p_learned: np.ndarray | None, lum:
     boxes = [ch.box for ch in cs.values() if ch.kind == "box"]
 
     K = frame.mask(shape) & ~boxes_mask(boxes, shape)
-    if (D is None or p2_hi is None) and p_learned is None:
-        raise ValueError("decide_from_frame requires p_learned when D or p2_hi is omitted")
-    if D is None:
-        D = cost_field(p_learned, lum)
-    cands = blk.candidates(p_learned if p2_hi is None else p2_hi, D, K, frame, bounds)
-    removed, bs = blk.accept(cands, D, K, params.lam_block)
-    removed &= K
+    if p2_hi is not None and not p2_hi.any():
+        removed = np.zeros(shape, bool)
+        bs: list[blk.Block] = []
+    else:
+        if (D is None or p2_hi is None) and p_learned is None:
+            raise ValueError("decide_from_frame requires p_learned when D or p2_hi is omitted")
+        if D is None:
+            D = cost_field(p_learned, lum)
+        cands = blk.candidates(p_learned if p2_hi is None else p2_hi, D, K, frame, bounds)
+        removed, bs = blk.accept(cands, D, K, params.lam_block)
+        removed &= K
 
-    kept = _one_region(K, removed)
+    kept = _one_region(K, removed) if (bs or boxes) else K
     outside = ~kept & ~removed
     dropped = K & ~removed & ~kept
     ink = 1.0 - lum

@@ -5,7 +5,7 @@ on the blurry edge between patches, while blank paper just inside the frame read
     c = sigmoid(i0 + i1 logit(q))
 are fitted on those sheets, summed in `INK_BINS` equal bins of the reading, each bin at its weighted mean reading,
 weighted by its ink, its target the share the label calls deleted:
-- `ink`: P(frame or box | p1 + p2, ink) on the logit-upsampled chances (`apply`, for `blocks` and `outside_prob.npz`);
+- `ink`: P(frame or box | p1 + p2, ink) on the logit-upsampled chances (`apply`, for `blocks`);
 - `frame_ink`: P(outside the frame | p1, ink) on the bilinearly upsampled patch probability p1 (`frame_ink_rows`,
   `outside_chance`, for `sumrect` and `corners`).
 Nothing here is set by hand: the curves are refitted whenever the labels change.

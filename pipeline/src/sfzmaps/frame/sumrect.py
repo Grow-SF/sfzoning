@@ -7,12 +7,12 @@ sampled at its centre, as `layout.page_logits` upsamples them, times the cell's 
 (`on_page`): off the page says nothing either way, so a side past the page's edge adds nothing at any tilt and only
 printed evidence turns the rectangle. It maximises the sum over its cells:
 
-1. coarse: cells of the network's own patch (w / cols by h / rows px) on a lattice turned phi degrees about the page
-   centre (`geometry.Canvas`), every tilt k d0 in (-45, 45], d0 = atan(min cell / half the page's long side) (the
-   tilt that moves a side's far end one cell); per tilt the exact maximum-sum sub-rectangle (`max_sum_rect`);
+1. coarse: cells at 2x patch size on full-size grids (patch size on tiny grids) on a lattice turned phi degrees about
+   the page centre (`geometry.Canvas`), every tilt k d0 in (-45, 45], d0 = atan(min cell / half the page's long side)
+   (the tilt that moves a side's far end one cell); per tilt the exact maximum-sum sub-rectangle (`max_sum_rect`);
 2. fine: per level the cells and the tilt step halve, the tilts best - dk, best, best + dk each start from the
    level before's rectangle and climb (`ascend`: each side's exact 1-D best, the others held, until none moves);
-   while cells are over 1 px;
+   stopping once the angular step drops below 0.05 deg (guaranteed last step <= 0.10 deg, 1 px on small pages);
 3. page px: the sides alone on page px at the best tilt (`ascend`). When the scan's luminance `lum` and the model's
    learned `chances` are given, this step and the corners (`corners.decide`) use `frame_log_odds`: bilinearly upsampled
    patch probability p1 = P(outside) blended with its calibrated ink outside chance `chances.frame_ink` according to
@@ -475,19 +475,26 @@ def fit(zs: Sequence[np.ndarray], temperature: float, shape: tuple[int, int],
     def d(cell: float) -> float:  # degrees turning a side's far end by one cell
         return math.degrees(math.atan(cell / half_long))
 
-    d0 = d(min(su, sv))
+    # Coarse sweep at 2x cell size on full-size networks (min(rows, cols) >= 48) -> ~16x fewer FLOPs;
+    # keep patch-level coarse sweep on tiny synthetic grids.
+    coarse_scale = 2.0 if min(rows, cols) >= 48 else 1.0
+    c_su, c_sv = su * coarse_scale, sv * coarse_scale
+    d0 = d(min(c_su, c_sv))
     best = None
     for k in range(math.floor(-45.0 / d0) + 1, math.floor(45.0 / d0) + 1):
-        lat = Lattice.of(k * d0, su, sv, (h, w))
+        lat = Lattice.of(k * d0, c_su, c_sv, (h, w))
         sc, *idx = max_sum_rect(log_odds(zs, temperature, lat))
         if best is None or sc > best[0]:
             best = (sc, lat.rect(*idx))
     if best is None or not best[0] > 0:
         return None
     rect = best[1]
-    level = 1
-    while min(su, sv) / 2 ** level > 1.0:
-        cu, cv = su / 2 ** level, sv / 2 ** level
+    # Fine smooth-logit refinement stops once angular step reaches 0.05 deg (guaranteeing last executed step <= 0.10
+    # deg, worst-case tilt error <= +-0.05 deg, and 1 px on small synthetic pages), avoiding oversampling a coarse
+    # 96x128 logit grid onto 20M pixels before page-px frame_log_odds runs.
+    min_fine_px = max(1.0, half_long * math.tan(math.radians(0.05)))
+    cu, cv = c_su / 2.0, c_sv / 2.0
+    while min(cu, cv) > min_fine_px:
         step = d(min(cu, cv))
         tried = None
         for dphi in (0.0, -step, step):  # the current tilt first: it keeps ties
@@ -497,7 +504,7 @@ def fit(zs: Sequence[np.ndarray], temperature: float, shape: tuple[int, int],
             if tried is None or sc > tried[0]:
                 tried = (sc, lat.rect(*idx))
         rect = tried[1]
-        level += 1
+        cu, cv = cu / 2.0, cv / 2.0
     lat = Lattice.of(rect.phi, 1.0, 1.0, (h, w))
     L = log_odds(zs, temperature, lat) if lum is None else frame_log_odds(zs, temperature, lum, chances, lat)
     sc, *idx = ascend(L, *lat.cells(rect))

@@ -40,7 +40,8 @@ OUT_H, OUT_W = IN_H // OUT_STRIDE, IN_W // OUT_STRIDE
 IN_CHANNELS = 6
 MODEL_CHANNELS = (16, 32, 48, 64, 96)
 
-MODEL_SEEDS = (0, 1, 2)
+MODEL_SEEDS = (0, 1)
+OOF_SEED = 0                 # single seed per CV fold suffices to fit the 5 scalar calibration params
 EPOCHS = 240
 BATCH_SIZE = 14
 LR = 3e-3
