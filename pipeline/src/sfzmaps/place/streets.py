@@ -25,18 +25,22 @@ import csv
 import hashlib
 import logging
 import math
+import os
+import threading
 import time
+from collections import defaultdict
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
-from scipy import ndimage
 from skimage.filters import threshold_otsu
 from skimage.morphology import skeletonize
 
 from sfzmaps import config
-from sfzmaps.find import pages, read, wholesheet
+from sfzmaps.find import model, pages, read, wholesheet
 from sfzmaps.frame import data as frame_data
 from sfzmaps.place import data as place_data
 from sfzmaps.place.data import Crossings
@@ -63,16 +67,12 @@ def read_chance(series: str, sheet: str, run_folder: Path) -> np.ndarray:
     return read.load(wholesheet.paths(run_folder, (series, sheet))[0])[0]
 
 
-def street_mask(p_street: np.ndarray) -> tuple[np.ndarray, dict]:
-    """The street area: `p_street` over one half, with its small holes (lettering, specks) filled. A hole is a
-    connected non-street piece not touching the page's border; small and large (blocks) are split at the page's own
-    Otsu point of log hole area. Info: `holes`, `hole_split_px` (the split, px area; None with two holes or fewer,
-    when nothing is filled) and `holes_filled`."""
-    street = p_street > 0.5
-    # holes: connected non-street pieces not touching the page's border
-    lab, n = ndimage.label(~street)
+def _street_mask_from_bool(street: np.ndarray) -> tuple[np.ndarray, dict]:
+    # holes: 4-connected non-street pieces not touching the page's border
+    n_plus_1, lab, stats, _ = cv2.connectedComponentsWithStats((~street).astype(np.uint8), connectivity=4)
+    n = n_plus_1 - 1
     border = np.unique(np.r_[lab[0], lab[-1], lab[:, 0], lab[:, -1]])
-    area = ndimage.sum_labels(np.ones_like(lab, np.int32), lab, index=np.arange(1, n + 1))
+    area = stats[1:, cv2.CC_STAT_AREA].astype(np.int64)
     hole = np.ones(n, bool)
     hole[border[border > 0] - 1] = False
     la = np.log(area[hole])
@@ -83,6 +83,19 @@ def street_mask(p_street: np.ndarray) -> tuple[np.ndarray, dict]:
     info = {"holes": int(hole.sum()), "hole_split_px": float(math.exp(split)) if np.isfinite(split) else None,
             "holes_filled": int(small.sum())}
     return filled, info
+
+
+def street_mask(p_street: np.ndarray) -> tuple[np.ndarray, dict]:
+    """The street area: `p_street` over one half, with its small holes (lettering, specks) filled. A hole is a
+    connected non-street piece not touching the page's border; small and large (blocks) are split at the page's own
+    Otsu point of log hole area. Info: `holes`, `hole_split_px` (the split, px area; None with two holes or fewer,
+    when nothing is filled) and `holes_filled`."""
+    return _street_mask_from_bool(np.asarray(p_street) > 0.5)
+
+
+def street_mask_from_levels(lv_street: np.ndarray) -> tuple[np.ndarray, dict]:
+    """Same as `street_mask`, directly on stored uint8 levels (`lv / 255 > 0.5` <=> `lv > 127`)."""
+    return _street_mask_from_bool(np.asarray(lv_street) > 127)
 
 
 @dataclass
@@ -162,13 +175,14 @@ def skeleton_graph(skel: np.ndarray) -> SkeletonGraph:
     The paths of the first kind are found together: each step from a node to a degree-2 neighbour continues to that
     neighbour's other neighbour, so the walks are chains of steps, followed by pointer doubling.
     """
-    sk = np.asarray(skel).astype(bool)
+    sk = np.asarray(skel, dtype=bool)
     h, w = sk.shape
     rows, cols = np.nonzero(sk)
     m = len(rows)
+    idx_dtype = np.int32 if m < (1 << 30) else np.int64
     coords = np.stack([rows, cols], axis=1).astype(np.int64)
-    ids = np.full((h + 2, w + 2), -1, np.int64)
-    ids[1:-1, 1:-1][sk] = np.arange(m)
+    ids = np.full((h + 2, w + 2), -1, idx_dtype)
+    ids[1:-1, 1:-1][sk] = np.arange(m, dtype=idx_dtype)
     nb = np.stack([ids[1 + dr + rows, 1 + dc + cols] for dr, dc in _STEPS], axis=1).reshape(m, 8)
     deg0 = (nb >= 0).sum(axis=1)
     keep = _kept_junction_edges(nb, deg0)
@@ -176,27 +190,31 @@ def skeleton_graph(skel: np.ndarray) -> SkeletonGraph:
     deg = keep.sum(axis=1)
 
     # steps (half edges) in (node, neighbour id) order, the order the walk tries them
-    step_of = np.full((m, 8), -1, np.int64)
     n_steps = int(keep.sum())
-    step_of[keep] = np.arange(n_steps)
+    step_dtype = np.int32 if n_steps < (1 << 30) else np.int64
+    step_of = np.full((m, 8), -1, step_dtype)
+    step_of[keep] = np.arange(n_steps, dtype=step_dtype)
     tail, slot = np.nonzero(keep)
     head = nb[tail, slot]
     # a step into a degree-2 node continues to that node's other neighbour
     two = deg == 2
     s1 = np.argmax(keep, axis=1)                                   # a node's first and last neighbour slot
     s2 = 7 - np.argmax(keep[:, ::-1], axis=1)
-    nxt = np.full(n_steps, -1, np.int64)
+    nxt = np.full(n_steps, -1, step_dtype)
     go = two[head]
     hv = head[go]
     other = np.where(nb[hv, s1[hv]] != tail[go], s1[hv], s2[hv])
     nxt[go] = step_of[hv, other]
     # pointer doubling: `last` the chain's final step (its head not of degree 2), `left` the steps to it
-    me = np.arange(n_steps)
+    me = np.arange(n_steps, dtype=step_dtype)
     last = np.where(nxt >= 0, nxt, me)
-    left = (nxt >= 0).astype(np.int64)
+    left = (nxt >= 0).astype(step_dtype)
     for _ in range(max(1, int(n_steps).bit_length() + 1)):
+        new_last = last[last]
+        if np.array_equal(new_last, last):
+            break
         left = left + left[last]
-        last = last[last]
+        last = new_last
     ends = nxt[last] < 0                                           # False only on isolated cycles
 
     # the walks from nodes of degree 1 or 3+: a walk's first step is skipped when its reverse ends the walk from the
@@ -205,30 +223,39 @@ def skeleton_graph(skel: np.ndarray) -> SkeletonGraph:
     back_of_last = step_of[head[last[first]], _BACK[slot[last[first]]]]
     first = first[first < back_of_last]
     n_paths = len(first)
-    path_of_last = np.full(n_steps, -1, np.int64)
-    path_of_last[last[first]] = np.arange(n_paths)
-    n_edges = left[first] + 1                                      # steps per path
+    path_of_last = np.full(n_steps, -1, step_dtype)
+    path_of_last[last[first]] = np.arange(n_paths, dtype=step_dtype)
+    n_edges = (left[first] + 1).astype(np.int64)                   # steps per path
     edge_off = np.concatenate([[0], np.cumsum(n_edges)])
     on = np.flatnonzero(ends)
     on = on[path_of_last[last[on]] >= 0]
     pid = path_of_last[last[on]]
     pos = left[first[pid]] - left[on]                              # a step's place along its path, 0 first
-    edge_step = np.empty(int(edge_off[-1]), np.int64)
+    edge_step = np.empty(int(edge_off[-1]), step_dtype)
     edge_step[edge_off[pid] + pos] = on
-    # each path's length, its steps added one by one from the src end, as skan's _path_distance adds them
+    # each path's length, its steps added left-to-right from the src end, as skan's _path_distance adds them
     lengths = _STEP_LEN[slot[edge_step]]
-    dist = np.zeros(n_paths)
-    by_len = np.argsort(-n_edges, kind="stable")
-    sorted_len = n_edges[by_len]
-    for j in range(int(sorted_len[0]) if n_paths else 0):
-        live = by_len[:int(np.searchsorted(-sorted_len, -j, side="left"))]
-        dist[live] += lengths[edge_off[live] + j]
+    dist = np.add.reduceat(lengths, edge_off[:-1]) if n_paths else np.zeros(0, np.float64)
 
-    branches = []
+    all_heads = head[edge_step]
+    first_tails = tail[edge_step[edge_off[:-1]]] if n_paths else np.zeros(0, np.int64)
+    out = []
     for i in range(n_paths):
-        steps = edge_step[edge_off[i]:edge_off[i + 1]]
-        nodes = np.concatenate([[tail[steps[0]]], head[steps]])
-        branches.append((int(nodes[0]), int(nodes[-1]), np.float64(dist[i]), nodes))
+        a, b = int(edge_off[i]), int(edge_off[i + 1])
+        src_i = int(first_tails[i])
+        hs = all_heads[a:b]
+        dst_i = int(hs[-1])
+        path = np.empty((b - a + 1, 2), np.int64)
+        path[0] = coords[src_i]
+        path[1:] = coords[hs]
+        kind = 2
+        if deg[src_i] == 1 or deg[dst_i] == 1:
+            kind = 1
+        if deg[src_i] == 1 and deg[dst_i] == 1:
+            kind = 0
+        if src_i == dst_i:
+            kind = 3
+        out.append(Branch(src=src_i, dst=dst_i, kind=kind, distance=np.float64(dist[i]), path=path))
     # isolated cycles: walked node by node (rare), from each one's lowest id
     seen = np.zeros(n_steps, bool)
     for start in np.unique(tail[~ends]).tolist():
@@ -244,18 +271,8 @@ def skeleton_graph(skel: np.ndarray) -> SkeletonGraph:
             if head[e] == start:
                 break
             e = int(nxt[e])
-        branches.append((start, start, d, np.array(nodes, np.int64)))
+        out.append(Branch(src=start, dst=start, kind=3, distance=d, path=coords[np.array(nodes, np.int64)]))
 
-    out = []
-    for src, dst, d, nodes in branches:
-        kind = 2
-        if deg[src] == 1 or deg[dst] == 1:
-            kind = 1
-        if deg[src] == 1 and deg[dst] == 1:
-            kind = 0
-        if src == dst:
-            kind = 3
-        out.append(Branch(src=src, dst=dst, kind=kind, distance=d, path=coords[nodes]))
     return SkeletonGraph(coordinates=coords.astype(float), degrees=deg, branches=out)
 
 
@@ -294,11 +311,9 @@ def street_crossings(street: np.ndarray) -> tuple[Crossings, dict]:
                                f"(PRUNE_ROUNDS = {PRUNE_ROUNDS}, the engineering stop; the measured sheets settle in "
                                "3-4 rounds): the centre lines are not settled, so no crossings are read")
         sk = skeletonize(sk)
-    g = skeleton_graph(sk)
+    # Reuse `g`, `src`, `dst` from the last round (cut == 0 means `sk` is unchanged).
     coords = g.coordinates.astype(float)                    # node / pixel coordinates (row, col)
     deg = g.degrees
-    src = np.array([b.src for b in g.branches], int)
-    dst = np.array([b.dst for b in g.branches], int)
     # junction nodes: node ids with degree >= 3 (a set: its order is the spike's, and the crossings' order with it)
     junction = {int(n) for n in np.r_[src, dst] if deg[int(n)] >= 3}
     parent = {n: n for n in junction}
@@ -320,6 +335,11 @@ def street_crossings(street: np.ndarray) -> tuple[Crossings, dict]:
     groups: dict[int, list[int]] = {}
     for n in junction:
         groups.setdefault(root(n), []).append(n)
+    adj: dict[int, list[int]] = defaultdict(list)
+    for i, (a, b) in enumerate(zip(src.tolist(), dst.tolist())):
+        adj[a].append(i)
+        if b != a:
+            adj[b].append(i)
     xy, arms, widths, reaches = [], [], [], []
     crossing_of: dict[int, int] = {}
     for members in groups.values():
@@ -328,7 +348,7 @@ def street_crossings(street: np.ndarray) -> tuple[Crossings, dict]:
         w = 2 * max(half[tuple(coords[m].astype(int))] for m in members)
         reach = max(np.hypot(*(coords[m] - c)) for m in members) + w
         dirs = []
-        for i in np.flatnonzero(np.isin(src, members) | np.isin(dst, members)):
+        for i in sorted({bi for m in members for bi in adj[m]}):
             if src[i] in ms and dst[i] in ms:
                 continue                                     # inside the crossing
             path = g.branches[i].path
@@ -400,13 +420,128 @@ def _network(model_path: Path):
     return counts.network(saved["state_dict"])
 
 
-def streets_series(series: str, root: Path = config.DATA_DIR, device: str | None = None, *,
-                   run: str = RUN, model_path: Path | None = None) -> dict[str, int]:
-    """Stage `streets-<series>`: every sheet of `series_sheets` read whole by the finder's run `run`
-    (`model_path` or `root/find/runs/<run>/model.pt`; the reads written to `root/find/runs/<run>/sheets/<series>/`,
-    all in one exclusive GPU turn), then each sheet's crossings on the CPU (`street_mask`, `street_crossings`),
-    written to `root/streets/<series>/<sheet>.npz`."""
+def _default_workers(n_sheets: int) -> int:
+    """Bounded CPU worker count for sheet crossings + .npz writes (respects `SFZMAPS_STAGE_THREADS` when set)."""
+    env_threads = os.environ.get("SFZMAPS_STAGE_THREADS")
+    if env_threads:
+        try:
+            limit = max(1, int(env_threads))
+        except ValueError:
+            limit = max(1, (os.cpu_count() or 1) - 2)
+    else:
+        limit = max(1, (os.cpu_count() or 1) - 2)
+    return max(1, min(n_sheets, limit))
+
+
+def _process_sheet_levels(
+    series: str,
+    sheet: str,
+    lv_box: list[np.ndarray],
+    *,
+    run: str,
+    run_folder: Path,
+    out_dir: Path,
+    model_sha: str,
+    save_reads: bool,
+) -> tuple[str, int, float]:
+    """Save optional `.npz` read and compute + save crossings for one sheet from its uint8 `lv` `(2, h, w)`.
+    `lv_box` is a 1-element list popped immediately so the ~88 MB buffer is freed before `street_crossings`."""
+    t = time.perf_counter()
+    lv = lv_box.pop()
+    read_sha: str | None = None
+    if save_reads:
+        f_read = wholesheet.paths(run_folder, (series, sheet))[0]
+        read.save_levels(f_read, lv)
+        read_sha = sha256(f_read)
+    mask, mask_info = street_mask_from_levels(lv[model.STREET])
+    del lv
+    c, info = street_crossings(mask)
+    meta = {"run": run, "model_sha256": model_sha, "frame_cut_sha256": sha256(frame_cut_path(series, sheet)),
+            **({"read_sha256": read_sha} if read_sha is not None else {}), **mask_info, **info}
+    place_data.save_crossings(place_data.crossings_path(out_dir.parent, series, sheet), c, meta)
+    return sheet, len(c.xy), time.perf_counter() - t
+
+
+def stream_sheet_predictions(
+    net,
+    items: list[tuple[str, str]],
+    device,
+    inflight: threading.Semaphore,
+    on_sheet: Callable[[str, str, list[np.ndarray], float], None],
+    *,
+    on_after: Callable[[str, str], None] | None = None,
+    abort: threading.Event | None = None,
+) -> float:
+    """Run GPU inference across `items` (`(series, sheet)`) in one exclusive `gpu_turn`, prefetching
+    `(lum, keep)` 2 sheets ahead on CPU when using the real `wholesheet.predict_sheet`.
+
+    Acquires `inflight` before each prediction and hands `[lv]` to `on_sheet`, which takes ownership of
+    releasing `inflight` (released automatically if prediction or `on_sheet` raises). `on_after`, when given,
+    runs after `on_sheet` succeeds. Returns GPU-turn wall seconds.
+    """
     from sfzmaps import gpu
+
+    use_prefetch = wholesheet.predict_sheet is _ORIG_PREDICT_SHEET and len(items) > 1
+    with gpu.gpu_turn(True, device):
+        if isinstance(net, model.FindNet):
+            net = net.to(device).eval()
+        t_gpu = time.perf_counter()
+
+        def _dispatch(s: str, sh: str, lum=None, keep=None) -> None:
+            inflight.acquire()
+            submitted = False
+            try:
+                if lum is None or keep is None:
+                    lv, sec = wholesheet.predict_sheet(net, (s, sh), device)
+                else:
+                    lv, sec = wholesheet.predict_sheet(net, (s, sh), device, lum=lum, keep=keep)
+                del lum, keep
+                on_sheet(s, sh, [lv], sec)
+                del lv
+                submitted = True
+            finally:
+                if not submitted:
+                    inflight.release()
+            if on_after is not None:
+                on_after(s, sh)
+
+        if use_prefetch:
+            with ThreadPoolExecutor(max_workers=2) as io_pool:
+                prefetched: list[Future | None] = [
+                    io_pool.submit(wholesheet.load_inputs, items[i]) for i in range(min(2, len(items)))
+                ]
+                for idx, (s, sh) in enumerate(items):
+                    if abort is not None and abort.is_set():
+                        break
+                    if idx + 2 < len(items):
+                        prefetched.append(io_pool.submit(wholesheet.load_inputs, items[idx + 2]))
+                    lum, keep = prefetched[idx].result()
+                    prefetched[idx] = None
+                    _dispatch(s, sh, lum, keep)
+                    del lum, keep
+        else:
+            for s, sh in items:
+                if abort is not None and abort.is_set():
+                    break
+                _dispatch(s, sh)
+        return time.perf_counter() - t_gpu
+
+
+def streets_series(
+    series: str,
+    root: Path = config.DATA_DIR,
+    device: str | None = None,
+    *,
+    run: str = RUN,
+    model_path: Path | None = None,
+    net=None,
+    save_reads: bool = True,
+    workers: int | None = None,
+) -> dict[str, int]:
+    """Stage `streets-<series>`: every sheet of `series_sheets` read whole by the finder's run `run`
+    (`model_path` or `root/find/runs/<run>/model.pt`; the reads written to `root/find/runs/<run>/sheets/<series>/`
+    when `save_reads=True`, all GPU inference in one exclusive GPU turn), pipelined with parallel CPU crossings
+    (`street_mask_from_levels`, `street_crossings`) written to `root/streets/<series>/<sheet>.npz`."""
     from sfzmaps.find.device import default_device
     sheets = series_sheets(series)
     if not sheets:
@@ -420,31 +555,50 @@ def streets_series(series: str, root: Path = config.DATA_DIR, device: str | None
     if refused:
         raise ValueError("\n".join(refused) + "\nnothing read")
     model_sha = sha256(model_path)
-    net = _network(model_path)
     device = device or default_device()
-    t0 = time.perf_counter()
-    with gpu.gpu_turn(True, device):
-        for s in sheets:
-            got = wholesheet.read_sheet(net, (series, s), device, run_folder, run)
-            log.info("%s/%s: read in %.1f s", series, s, got["seconds"])
-    log.info("%s: %d sheets read in %.1f s", series, len(sheets), time.perf_counter() - t0)
+    if net is None:
+        net = _network(model_path)
+    if isinstance(net, model.FindNet):
+        net = read.fuse_net(net)
+
     out_dir = Path(root) / "streets" / series
-    found = {}
-    t1 = time.perf_counter()
-    for s in sheets:
-        t = time.perf_counter()
-        f_read = wholesheet.paths(run_folder, (series, s))[0]
-        mask, mask_info = street_mask(read_chance(series, s, run_folder))
-        c, info = street_crossings(mask)
-        meta = {"run": run, "model_sha256": model_sha, "frame_cut_sha256": sha256(frame_cut_path(series, s)),
-                "read_sha256": sha256(f_read), **mask_info, **info}
-        place_data.save_crossings(place_data.crossings_path(out_dir.parent, series, s), c, meta)
-        found[s] = len(c.xy)
-        log.info("%s/%s: %d crossings in %.1f s", series, s, found[s], time.perf_counter() - t)
-    log.info("%s: crossings of %d sheets in %.1f s", series, len(sheets), time.perf_counter() - t1)
+    n_workers = max(1, workers) if workers is not None else _default_workers(len(sheets))
+    # Cap in-flight predictions in memory to keep peak RSS low (~88 MB per uint8 prediction).
+    inflight = threading.Semaphore(n_workers + 2)
+    futures: dict[str, Future[tuple[str, int, float]]] = {}
+    t0 = time.perf_counter()
+
+    def _run_cpu(s: str, lv_box: list[np.ndarray]) -> tuple[str, int, float]:
+        try:
+            return _process_sheet_levels(
+                series, s, lv_box, run=run, run_folder=run_folder, out_dir=out_dir,
+                model_sha=model_sha, save_reads=save_reads,
+            )
+        finally:
+            inflight.release()
+
+    def _on_sheet(_series: str, s: str, lv_box: list[np.ndarray], sec: float) -> None:
+        log.info("%s/%s: read in %.1f s", series, s, sec)
+        futures[s] = cpu_pool.submit(_run_cpu, s, lv_box)
+
+    with ThreadPoolExecutor(max_workers=n_workers) as cpu_pool:
+        gpu_sec = stream_sheet_predictions(net, [(series, s) for s in sheets], device, inflight, _on_sheet)
+        log.info("%s: %d sheets read in %.1f s", series, len(sheets), gpu_sec)
+
+        found: dict[str, int] = {}
+        for s in sheets:
+            _, n_xings, sec = futures[s].result()
+            found[s] = n_xings
+            log.info("%s/%s: %d crossings in %.1f s", series, s, n_xings, sec)
+
+    log.info("%s: %d sheets read+crossings in %.1f s", series, len(sheets), time.perf_counter() - t0)
     _remove_unlisted(out_dir, set(found), series)
-    _remove_unlisted(run_folder / "sheets" / series, set(found), series)     # the reads' folder (`wholesheet.paths`)
+    if save_reads:
+        _remove_unlisted_reads(run_folder / "sheets" / series, set(found), series)
     return found
+
+
+_ORIG_PREDICT_SHEET = wholesheet.predict_sheet
 
 
 def _remove_unlisted(folder: Path, sheets: set[str], series: str) -> None:
@@ -454,3 +608,12 @@ def _remove_unlisted(folder: Path, sheets: set[str], series: str) -> None:
         if f.is_file() and f.name.split(".", 1)[0] not in sheets:
             f.unlink()
             log.info("%s: removed %s (no longer a sheet of the series)", series, f)
+
+
+def _remove_unlisted_reads(folder: Path, sheets: set[str], series: str) -> None:
+    """Keep only `<sheet>.npz` for active `sheets` in the reads folder (pruning removed sheets and stale `.png`s)."""
+    keep_names = {f"{s}.npz" for s in sheets}
+    for f in sorted(folder.iterdir()):
+        if f.is_file() and f.name not in keep_names:
+            f.unlink()
+            log.info("%s: removed %s", series, f)

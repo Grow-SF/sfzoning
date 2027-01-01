@@ -64,8 +64,30 @@ def test_two_junctions_closer_than_a_street_width_are_one_crossing():
 def test_small_holes_in_a_street_are_filled_and_blocks_kept():
     # four one-px specks (lettering) and four 55 px blocks (277 ft, the 1921 crossing spacing, data/place/
     # stitch-first's test layout, at 5.0 ft/px) in a street chance of 1 everywhere else
-    mask, info = streets.street_mask(chance_with_holes(specks=4, blocks=4, block_px=55))
+    chance = chance_with_holes(specks=4, blocks=4, block_px=55)
+    mask, info = streets.street_mask(chance)
     assert info["holes"] == 8 and info["holes_filled"] == 4
+    # uint8 levels path matches float path identically, including 127/128 threshold boundary and zero-hole masks
+    lv = np.rint(np.clip(chance, 0, 1) * 255).astype(np.uint8)
+    lv[0, 0] = 127
+    lv[0, 1] = 128
+    m_f, i_f = streets.street_mask(lv.astype(np.float32) / 255.0)
+    m_u, i_u = streets.street_mask_from_levels(lv)
+    assert np.array_equal(m_f, m_u) and i_f == i_u and not m_u[0, 0] and m_u[0, 1]
+    z_f, zi_f = streets.street_mask(np.ones((8, 8), np.float32))
+    z_u, zi_u = streets.street_mask_from_levels(np.full((8, 8), 255, np.uint8))
+    assert np.array_equal(z_f, z_u) and zi_f == zi_u and zi_u["holes"] == 0
+
+
+def test_skeleton_graph_handles_empty_skeleton_and_power_of_two_cycle():
+    empty = streets.skeleton_graph(np.zeros((8, 8), bool))
+    assert len(empty.branches) == 0 and empty.coordinates.shape == (0, 2)
+    # 4-pixel (2^2) isolated cycle: exercises pointer-doubling early exit with degree-2 cycles
+    cyc = np.zeros((7, 7), bool)
+    cyc[2, 3] = cyc[3, 2] = cyc[3, 4] = cyc[4, 3] = True
+    g = streets.skeleton_graph(cyc)
+    assert len(g.branches) == 1 and g.branches[0].kind == 3
+    assert g.branches[0].distance == pytest.approx(4 * math.sqrt(2), abs=1e-12)
 
 
 def test_crossings_round_trip_through_their_file(tmp_path):
@@ -105,18 +127,16 @@ def test_the_finders_reads_and_crossings_of_a_sheet_that_left_the_series_are_rem
     monkeypatch.setattr(wholesheet, "check", lambda sid: None)
     monkeypatch.setattr(streets, "_network", lambda path: "net")
 
-    def read_sheet(net, sid, device, run_folder, run_name):
-        f = wholesheet.paths(run_folder, sid)[0]
+    def predict_sheet(net, sid, device, *, lum=None, keep=None):
         street = plus_mask(size, (100, 100), STREET_PX).astype(np.float32)
-        read.save(f, np.stack([street, np.zeros_like(street)]))
-        f.with_suffix(".png").write_bytes(b"picture")
-        return {"seconds": 0.0, "read": f}
-    monkeypatch.setattr(wholesheet, "read_sheet", read_sheet)
+        return read.levels(np.stack([street, np.zeros_like(street)])), 0.0
+    monkeypatch.setattr(wholesheet, "predict_sheet", predict_sheet)
     for folder in (run / "sheets" / "1921", tmp_path / "streets" / "1921", run / "sheets" / "1948"):
         folder.mkdir(parents=True)
         for name in ("s2.npz", "s2.png", "s2.json"):
             (folder / name).write_text("old")
+    (run / "sheets" / "1921" / "s1.png").write_text("stale picture")
     assert streets.streets_series("1921", root=tmp_path, device="cpu") == {"s1": 1}
-    assert sorted(p.name for p in (run / "sheets" / "1921").iterdir()) == ["s1.npz", "s1.png"]
+    assert sorted(p.name for p in (run / "sheets" / "1921").iterdir()) == ["s1.npz"]
     assert sorted(p.name for p in (tmp_path / "streets" / "1921").iterdir()) == ["s1.json", "s1.npz"]
     assert sorted(p.name for p in (run / "sheets" / "1948").iterdir()) == ["s2.json", "s2.npz", "s2.png"]

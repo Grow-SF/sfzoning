@@ -29,7 +29,7 @@ def _assert_dvc_accepts(t: dict[str, build.Stage]):
     for i, a in enumerate(names):
         for b in names[i + 1:]:
             assert not any(_overlaps(x, y) for x in outs[a] for y in outs[b]), (a, b)
-    reads = {n: [d for d in build.stage_deps(st) if d.startswith("data/")] for n, st in t.items()}
+    reads = {n: build.stage_deps(st) for n, st in t.items()}
     after = {n: {m for m in names if m != n and any(_overlaps(d, o) for d in reads[m] for o in outs[n])}
              for n in names}
     for n in names:
@@ -110,23 +110,45 @@ def test_placement_and_bootstrap_stages_break_find_warp_cycle():
     assert {"data/find/boot", "data/find/labels"} <= set(fm.reads)
     assert not any(r.startswith("data/warp/") for r in fm.reads)
     assert fm.writes == (f"{build.FIND_RUN}/model.pt",)
-    # frame-model trains on inputs/frame-labels + rendered pages; frame predicts all 22 series
+    # frame-calibrate writes git+DVC-tracked artifacts/frame-calibration.json; frame-model trains 2 FrameNet seeds;
+    # frame predicts all 22 series. Neither frame-calibrate nor frame-model depends on cutting/mosaic modules.
+    fr_c = t["frame-calibrate"]
+    assert fr_c.command == ("frame", "--calibrate-only") and fr_c.gpu and fr_c.all_cpus
+    assert set(fr_c.upstream) == {f"render-{s}" for s in SERIES}
+    assert fr_c.git_writes == ("artifacts/frame-calibration.json",) and fr_c.writes == ()
+    assert build.stage_outs(fr_c) == ["artifacts/frame-calibration.json"]
+    yaml_txt = build.dvc_yaml()
+    assert "      - artifacts/frame-calibration.json:\n          cache: false\n          persist: true" in yaml_txt
+    assert "artifacts" not in build._GUARD_PATHS
     fr_m = t["frame-model"]
-    assert fr_m.command == ("frame", "--train-only") and fr_m.gpu and fr_m.all_cpus
-    assert set(fr_m.upstream) == {f"render-{s}" for s in SERIES}
+    assert fr_m.command == ("frame", "--train-only") and fr_m.gpu and not fr_m.all_cpus
+    assert set(fr_m.upstream) == {"frame-calibrate", *(f"render-{s}" for s in SERIES)}
+    assert "artifacts/frame-calibration.json" in fr_m.reads
+    assert build.stage_outs(fr_m) == ["data/frame/model"]
+    for st in (fr_c, fr_m):
+        deps = build.stage_deps(st)
+        for excluded in ("sumrect.py", "look.py", "blocks.py", "corners.py", "shape.py", "run.py"):
+            assert f"src/sfzmaps/frame/{excluded}" not in deps, (st.name, excluded)
     fr = t["frame"]
     assert fr.upstream[0] == "frame-model" and fr.gpu and fr.all_cpus
-    assert build.stage_outs(fr) == [
-        *(f"data/frame/{s}" for s in sorted(SERIES)),
-        *(f"data/frame/features/{s}" for s in sorted(SERIES)),
-    ]
+    assert build.stage_outs(fr) == [f"data/frame/{s}" for s in sorted(SERIES)]
     # place-reference runs from refdata alone
     ref = t["place-reference"]
     assert ref.upstream == ("refdata",) and ref.reads == ("data/ref",) and ref.writes == ("data/placeref",)
-    # Targeted plan for warp-1921 runs fetch -> render-* -> frame-model -> frame -> find-boot-model -> find-boot-labels -> find-model -> streets-1921 + refdata -> place-reference -> warp-1921
+    # Targeted plan for warp-1921 runs fetch -> render-* -> frame-calibrate -> frame-model -> frame -> ... -> warp-1921
     plan = build.plan_run(set(t), ["warp-1921"], t)
-    assert {"frame-model", "find-boot-model", "find-boot-labels", "find-model", "streets-1921", "warp-1921"} <= set(plan)
+    assert {"frame-calibrate", "frame-model", "find-boot-model", "find-boot-labels", "find-model", "streets-1921", "warp-1921"} <= set(plan)
     assert "streets-1960" not in plan and "warp-1960" not in plan
+    # Only pattern series persist whole-sheet finder probability .npz maps; all other streets-* stages skip them.
+    pat = set(zr_paths.PATTERN_SERIES)
+    for s in sorted(SERIES):
+        st = t[f"streets-{s}"]
+        if s in pat:
+            assert st.command == ("place", "streets", s)
+            assert st.writes == (f"{build.FIND_RUN}/sheets/{s}", f"data/streets/{s}")
+        else:
+            assert st.command == ("place", "streets", s, "--no-save-reads")
+            assert st.writes == (f"data/streets/{s}",)
 
 
 def test_every_warp_reads_only_its_own_series_and_sheet_neighbours():

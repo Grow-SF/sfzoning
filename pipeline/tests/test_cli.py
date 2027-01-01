@@ -100,7 +100,7 @@ def test_cli_downloads_listed(monkeypatch):
     assert res.exit_code == 0 and "--series" in re.sub(r"\x1b\[[0-9;]*m", "", res.output)
 
 
-def _frame_stubs(monkeypatch, tmp_path, stale=None, test_sheets=(("s", "2"),)):
+def _frame_stubs(monkeypatch, tmp_path, stale=None, test_sheets=(("s", "2"),), *, cal_stale=None, dev_stale=None):
     """Everything `frame` calls, recording its calls ("turn" when a GPU turn is entered; the run's steps enter the
     turn they are given, as the real ones do around their GPU work); the output folder is `tmp_path`.  `stale` is
     what `model_stale` says (None: the model is current); `test_sheets` the test set (the training set is s/1)."""
@@ -130,8 +130,10 @@ def _frame_stubs(monkeypatch, tmp_path, stale=None, test_sheets=(("s", "2"),)):
             calls.append((name, list(a[1])) if name == "predict_series" else name)
             return {}
         return run_step
-    for name in ("fit", "score_dev", "score_test", "predict_all", "predict_series"):
+    for name in ("calibrate_model", "fit", "score_dev", "score_test", "predict_all", "predict_series"):
         monkeypatch.setattr(fr, name, step(name))
+    monkeypatch.setattr(fr, "calibration_stale", lambda *a, **k: calls.append("calibration_stale") or cal_stale)
+    monkeypatch.setattr(fr, "dev_logits_stale", lambda *a, **k: calls.append("dev_logits_stale") or dev_stale)
     monkeypatch.setattr(fr, "model_stale", lambda out: calls.append("model_stale") or stale)
     monkeypatch.setattr(fr, "check_disk", lambda out: calls.append("check_disk"))
     monkeypatch.setattr(fr, "format_split", lambda r: "split table")
@@ -146,14 +148,14 @@ def test_cli_frame_test_refuses_an_overlap_before_any_gpu_work(monkeypatch, tmp_
 
     from sfzmaps import cli
 
-    for flags in (["--test"], ["--dev"], [], ["--predict-only"]):
+    for flags in (["--test"], ["--dev"], [], ["--predict-only"], ["--calibrate-only"], ["--train-only"]):
         calls = _frame_stubs(monkeypatch, tmp_path, stale="model.json is missing", test_sheets=[("s", "1")])
         res = CliRunner().invoke(cli.app, ["frame", "--device", "cpu", *flags])
         assert res.exit_code == 1 and "s/1" in res.output, flags
         assert calls == [], flags
 
 
-@pytest.mark.parametrize("flags, step", [([], "predict_all"), (["--dev"], "score_dev"), (["--test"], "score_test")])
+@pytest.mark.parametrize("flags, step", [([], "predict_all"), (["--test"], "score_test")])
 def test_cli_frame_fits_first_in_a_gpu_turn_only_when_the_model_is_stale(monkeypatch, tmp_path, flags, step):
     from typer.testing import CliRunner
 
@@ -170,15 +172,55 @@ def test_cli_frame_fits_first_in_a_gpu_turn_only_when_the_model_is_stale(monkeyp
     assert "fit" not in calls and step in calls                                 # current: no fit
 
 
+def test_cli_frame_calibrate_train_and_dev_paths(monkeypatch, tmp_path):
+    from typer.testing import CliRunner
+
+    from sfzmaps import cli
+    from sfzmaps.frame import run as fr
+
+    calls = _frame_stubs(monkeypatch, tmp_path)
+    res = CliRunner().invoke(cli.app, ["frame", "--device", "cpu", "--calibrate-only"])
+    assert res.exit_code == 0, res.output
+    assert calls == ["turn", "calibrate_model"]
+
+    # --train-only fits inside a GPU turn, and surfaces StaleFeatures cleanly as exit 1
+    calls = _frame_stubs(monkeypatch, tmp_path)
+    res = CliRunner().invoke(cli.app, ["frame", "--device", "cpu", "--train-only"])
+    assert res.exit_code == 0, res.output
+    assert calls == ["turn", "fit"]
+    calls = _frame_stubs(monkeypatch, tmp_path)
+    monkeypatch.setattr(fr, "fit", lambda *a, **k: (_ for _ in ()).throw(fr.StaleFeatures("calibration missing")))
+    res = CliRunner().invoke(cli.app, ["frame", "--device", "cpu", "--train-only"])
+    assert res.exit_code == 1 and "calibration missing" in res.output
+
+    # Default / --test auto-calibrates before fit when calibration is stale
+    calls = _frame_stubs(monkeypatch, tmp_path, cal_stale="cal missing", stale="model missing")
+    res = CliRunner().invoke(cli.app, ["frame", "--device", "cpu", "--test"])
+    assert res.exit_code == 0, res.output
+    assert calls.index("calibrate_model") < calls.index("fit") < calls.index("score_test")
+
+    # --dev calibrates when dev_logits_stale reports stale/mismatched, skips fit, and scores dev
+    calls = _frame_stubs(monkeypatch, tmp_path, dev_stale="dev_logits digest mismatch", stale="model.json is missing")
+    res = CliRunner().invoke(cli.app, ["frame", "--device", "cpu", "--dev"])
+    assert res.exit_code == 0, res.output
+    assert "calibrate_model" in calls and "fit" not in calls and "score_dev" in calls
+
+    # When dev_logits_stale is None, --dev skips calibrate_model and fit
+    calls = _frame_stubs(monkeypatch, tmp_path, dev_stale=None, stale="model.json is missing")
+    res = CliRunner().invoke(cli.app, ["frame", "--device", "cpu", "--dev"])
+    assert res.exit_code == 0, res.output
+    assert "calibrate_model" not in calls and "fit" not in calls and "score_dev" in calls
+
+
 def test_cli_frame_predict_only_refuses_a_stale_model_before_any_gpu_work(monkeypatch, tmp_path):
     from typer.testing import CliRunner
 
     from sfzmaps import cli
     from sfzmaps.frame import run as fr
 
-    calls = _frame_stubs(monkeypatch, tmp_path, stale="the reducer changed")
+    calls = _frame_stubs(monkeypatch, tmp_path, stale="the training sheets changed")
     res = CliRunner().invoke(cli.app, ["frame", "--device", "cpu", "--predict-only"])
-    assert res.exit_code == 1 and "the reducer changed" in res.output and "sfzmaps frame" in res.output
+    assert res.exit_code == 1 and "the training sheets changed" in res.output and "sfzmaps frame" in res.output
     assert calls == ["check_disk", "model_stale"]
 
     def full(out):
@@ -209,7 +251,13 @@ def test_cli_frame_series_predicts_only_those_series_in_a_gpu_turn_and_names_the
     monkeypatch.setattr(fr, "predict_series", real)
     res = CliRunner().invoke(cli.app, ["frame", "--device", "cpu", "--predict-only", "--series", "1921"])
     assert res.exit_code == 1 and "sfzmaps build --force frame-model" in res.output
-    assert calls == ["check_disk", "model_stale"]
+    assert calls == ["check_disk", "calibration_stale", "model_stale"]
+
+    # When calibration itself is stale, predict_series directs the user to frame-calibrate
+    calls = _frame_stubs(monkeypatch, tmp_path, cal_stale="calibration missing")
+    monkeypatch.setattr(fr, "predict_series", real)
+    res = CliRunner().invoke(cli.app, ["frame", "--device", "cpu", "--predict-only", "--series", "1921"])
+    assert res.exit_code == 1 and "frame-calibrate" in res.output
 
 def _publish_spies(monkeypatch, calls, fail_paper=False, fail_review=False):
     """The writes a publish makes, recorded in order: each layer (series, scores, paper, min_zoom, max_zoom), the
