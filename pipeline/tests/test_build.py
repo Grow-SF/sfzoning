@@ -139,6 +139,16 @@ def test_placement_and_bootstrap_stages_break_find_warp_cycle():
     plan = build.plan_run(set(t), ["warp-1921"], t)
     assert {"frame-calibrate", "frame-model", "find-boot-model", "find-boot-labels", "find-model", "streets-1921", "warp-1921"} <= set(plan)
     assert "streets-1960" not in plan and "warp-1960" not in plan
+    # Only pattern series persist whole-sheet finder probability .npz maps; all other streets-* stages skip them.
+    pat = set(zr_paths.PATTERN_SERIES)
+    for s in sorted(SERIES):
+        st = t[f"streets-{s}"]
+        if s in pat:
+            assert st.command == ("place", "streets", s)
+            assert st.writes == (f"{build.FIND_RUN}/sheets/{s}", f"data/streets/{s}")
+        else:
+            assert st.command == ("place", "streets", s, "--no-save-reads")
+            assert st.writes == (f"data/streets/{s}",)
 
 
 def test_every_warp_reads_only_its_own_series_and_sheet_neighbours():

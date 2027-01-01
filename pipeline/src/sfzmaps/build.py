@@ -101,6 +101,9 @@ def _tile_files(series: str) -> tuple[str, ...]:
 def _placement_stages(all_series: tuple[str, ...]) -> dict[str, Stage]:
     """Render, frame-model, frame, 2-pass find-model bootstrap, place-reference, streets-<S>, and warp-<S>."""
     from sfzmaps.find import data as find_data
+    from sfzmaps.zonereader import paths as zr_paths
+
+    pattern_series = set(zr_paths.PATTERN_SERIES)
 
     out: dict[str, Stage] = {}
     renders = tuple(f"render-{s}" for s in all_series)
@@ -196,13 +199,14 @@ def _placement_stages(all_series: tuple[str, ...]) -> dict[str, Stage]:
         gpu=True,
     )
     for s in all_series:
+        keep_reads = s in pattern_series
         out[f"streets-{s}"] = Stage(
             f"streets-{s}",
-            command=("place", "streets", s),
+            command=("place", "streets", s) if keep_reads else ("place", "streets", s, "--no-save-reads"),
             upstream=("frame", "find-model", f"render-{s}"),
             reads=(f"{FIND_RUN}/model.pt", f"data/work/{s}", f"data/frame/{s}", "inputs/page_kinds.csv",
                    *_present(f"inputs/{s}/duplicate_scans.csv")),
-            writes=(f"{FIND_RUN}/sheets/{s}", f"data/streets/{s}"),
+            writes=(f"{FIND_RUN}/sheets/{s}", f"data/streets/{s}") if keep_reads else (f"data/streets/{s}",),
             code=("sfzmaps.place.streets",),
             gpu=True,
         )

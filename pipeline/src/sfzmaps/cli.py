@@ -659,17 +659,22 @@ def doctor(
 def place_streets(
     series: str = typer.Argument(..., help="The series, e.g. 1921."),
     device: str = typer.Option(None, "--device", help="cpu or mps (default: mps where there is one)."),
+    save_reads: bool = typer.Option(
+        True,
+        "--save-reads/--no-save-reads",
+        help="Persist whole-sheet finder `.npz` probability maps under data/find/runs/all-pieces/sheets/<series>/.",
+    ),
 ) -> None:
     """Stage streets-<series>: read every map sheet of the series (duplicate scans left out) with the finder's
     recorded run (data/find/runs/all-pieces, one exclusive GPU turn), then its street crossings, into
-    data/find/runs/all-pieces/sheets/<series>/ and data/streets/<series>/. One line per sheet; exit status 1, reading
-    nothing, on a refusal (a sheet with no page or no frame cut, no model).  $0."""
+    data/streets/<series>/ (and data/find/runs/all-pieces/sheets/<series>/ when --save-reads). One line per sheet;
+    exit status 1, reading nothing, on a refusal (a sheet with no page or no frame cut, no model).  $0."""
     import logging
 
     from sfzmaps.place import streets
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
-        found = streets.streets_series(series, device=device)
+        found = streets.streets_series(series, device=device, save_reads=save_reads)
     except ValueError as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from None
