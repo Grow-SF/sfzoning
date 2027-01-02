@@ -941,13 +941,26 @@ def test_shared_mem_kv_beam_and_greedy_parity():
         beams_b = net.decode_beam_trie(mem, trie_z, beam_trie=6, top_fin=8, mem_kvs=mem_kvs)
         g_str_a, g_ll_a = net.greedy_decode_mem(mem)
         g_str_b, g_ll_b = net.greedy_decode_mem(mem, mem_kvs=mem_kvs)
-    assert len(beams_a) == len(beams_b) == 4
-    for ha, hb in zip(beams_a, beams_b):
-        assert len(ha) == len(hb)
-        for (lla, ta, sia), (llb, tb, sib) in zip(ha, hb):
-            assert ta == tb and sia == sib and abs(lla - llb) < 1e-5
-    assert g_str_a == g_str_b
-    assert np.allclose(g_ll_a, g_ll_b, atol=1e-5)
+        beams_f, g_str_f, g_ll_f = net.decode_beam_trie_with_greedy(mem, trie_z, beam_trie=6, top_fin=8, mem_kvs=mem_kvs)
+        assert net.decode_beam_trie_with_greedy(torch.zeros(0, 4, net.dm), trie_z)[0] == []
+        _, gs0, gll0 = net.decode_beam_trie_with_greedy(mem[:2], trie_z, max_steps=0)
+        assert gs0 == ["", ""] and np.allclose(gll0, 0.0)
+        with pytest.raises(ValueError, match="beam_trie"):
+            net.decode_beam_trie_with_greedy(mem[:1], trie_z, beam_trie=0)
+        # Asymmetric max_steps (< trie.max_len and > trie.max_len) and beam_trie=1 match separate decoders
+        for bt_t, ms_t in ((1, 3), (3, trie_z.max_len + 4)):
+            b_sep = net.decode_beam_trie(mem[:2], trie_z, beam_trie=bt_t, top_fin=6)
+            gs_sep, gl_sep = net.greedy_decode_mem(mem[:2], max_steps=ms_t)
+            b_fus, gs_fus, gl_fus = net.decode_beam_trie_with_greedy(mem[:2], trie_z, beam_trie=bt_t, top_fin=6, max_steps=ms_t)
+            assert gs_sep == gs_fus and np.allclose(gl_sep, gl_fus, atol=1e-5)
+            assert len(b_sep) == len(b_fus) and all(len(a) == len(b) for a, b in zip(b_sep, b_fus))
+    assert len(beams_a) == len(beams_b) == len(beams_f) == 4
+    for ha, hb, hf in zip(beams_a, beams_b, beams_f):
+        assert len(ha) == len(hb) == len(hf)
+        for (lla, ta, sia), (llb, tb, sib), (llf, tf, sif) in zip(ha, hb, hf):
+            assert ta == tb == tf and sia == sib == sif and abs(lla - llb) < 1e-5 and abs(lla - llf) < 1e-5
+    assert g_str_a == g_str_b == g_str_f
+    assert np.allclose(g_ll_a, g_ll_b, atol=1e-5) and np.allclose(g_ll_a, g_ll_f, atol=1e-5)
 
 
 def test_recognize_proposals_handles_odd_dims_and_out_of_bounds():
@@ -962,8 +975,47 @@ def test_recognize_proposals_handles_odd_dims_and_out_of_bounds():
     ]
     trie_z = infer.build_era_trie("2000-digital-zoning")
     out = spotter.recognize_proposals(net, cal, raw, props, "2000-digital-zoning", torch.device("cpu"), trie=trie_z)
-    assert len(out) == 2
+    out_exact = spotter.recognize_proposals(
+        net, cal, raw, props, "2000-digital-zoning", torch.device("cpu"), trie=trie_z,
+        raw_txt_2ch=np.stack([raw, raw], axis=-1), reuse_ori_deg=0.0,
+    )
+    assert len(out) == 2 and len(out_exact) == 2
     assert all(0.0 <= d["p_not"] <= 1.0 and np.isfinite(d["top_prob"]) for d in out)
+    # Native `CodeRecognizer` exercises Pass-1 reuse, 180-deg GPU flip, and wide-box re-crop (aspect-aware tolerance)
+    orig_pred_ori = spotter_model.CodeRecognizer._predict_roi_ori_from_feats
+    seen_recrop_counts: list[int] = []
+    orig_enc = spotter_model.CodeRecognizer._encode_roi_feats
+
+    def _spy_enc(self, rx_in):
+        seen_recrop_counts.append(int(rx_in.shape[0]))
+        return orig_enc(self, rx_in)
+
+    def _forced_ori(self, f, m):
+        # 4 proposals: small angle narrow box (reuse), 180-deg narrow box (GPU flip), wide NCD 2.5 deg (must recrop!), 45 deg (recrop)
+        targets = torch.tensor([1.0, 179.5, 2.5, 45.0], device=f.device, dtype=torch.float32)[: f.shape[0]]
+        bc = spotter_model.roi_ori_bin_centers(f.device)
+        diff = ((targets.unsqueeze(1) - bc.unsqueeze(0) + 180.0) % 360.0) - 180.0
+        return -5.0 * (diff ** 2), diff.clamp(-5.0, 5.0)
+
+    spotter_model.CodeRecognizer._encode_roi_feats = _spy_enc
+    spotter_model.CodeRecognizer._predict_roi_ori_from_feats = _forced_ori
+    try:
+        props_mix = [
+            {"cx_px": 64.0, "cy_px": 64.0, "w_ft": 90.0, "h_ft": 45.0, "angle_deg": 0.0, "det_logit": 2.0, "det_score": 0.9, "orient_conf": 0.9},
+            {"cx_px": 64.0, "cy_px": 64.0, "w_ft": 90.0, "h_ft": 45.0, "angle_deg": 0.0, "det_logit": 2.0, "det_score": 0.9, "orient_conf": 0.9},
+            {"cx_px": 64.0, "cy_px": 64.0, "w_ft": 1000.0, "h_ft": 50.0, "angle_deg": 0.0, "det_logit": 2.0, "det_score": 0.9, "orient_conf": 0.9},
+            {"cx_px": 64.0, "cy_px": 64.0, "w_ft": 120.0, "h_ft": 50.0, "angle_deg": 0.0, "det_logit": 2.0, "det_score": 0.9, "orient_conf": 0.9},
+        ]
+        out_mix = spotter.recognize_proposals(net, cal, raw, props_mix, "2000-digital-zoning", torch.device("cpu"), trie=trie_z)
+        assert len(out_mix) == 4
+        # Pass 1 encodes all 4; Pass 2 encodes 3 (flip + wide-box 2.5 deg + 45 deg), skipping ONLY narrow 1.0 deg!
+        assert seen_recrop_counts == [4, 3]
+    finally:
+        spotter_model.CodeRecognizer._encode_roi_feats = orig_enc
+        spotter_model.CodeRecognizer._predict_roi_ori_from_feats = orig_pred_ori
+
+    with pytest.raises(ValueError, match="incompatible"):
+        spotter.recognize_proposals(net, cal, raw, props, "2000-digital-zoning", torch.device("cpu"), trie=trie_z, raw_txt_2ch=np.zeros((10, 10, 2), dtype=np.uint8))
 
 
 def test_warp_sheet_7ch_fp32_parity_and_dedup_edge_cases():

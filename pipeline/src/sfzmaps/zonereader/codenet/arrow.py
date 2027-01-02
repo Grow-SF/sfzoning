@@ -31,7 +31,8 @@ from sfzmaps.zonereader.codenet.calibration import DEFAULT_CALIBRATION, _sigmoid
 from sfzmaps.zonereader.codenet.model import _gn_groups
 
 ARROW_RAW_SIZE = 544       # 544 * 3.0 = 1,632 ft -> 0.00% corner clipping at 256px + rot + scl=0.86 + ±100 ft shift
-ARROW_IN_SIZE = 256        # 768x768 ft (exact match train == inference tile size; zero GroupNorm size drift!)
+ARROW_IN_SIZE = 256        # 768x768 ft training crop size
+ARROW_INFER_TILE_PX = 384  # 1,152x1,152 ft inference tile (1.78x vs 2.56x overlap; preserves AUROC & tip p50)
 ARROW_OVERLAP_PX = 96      # 288 ft tile overlap (> p95 SF arrow length -> zero tile-border truncation!)
 ARROW_IN_CH = 7            # [raw, code_txt, other_txt, zbd, blk, arr_shaft, arr_tip]
 ARROW_FT_PER_PX = 3.0
@@ -265,19 +266,51 @@ def _decode_heatmap_peaks(
         return []
     order = np.argsort(-tip_loc[cand_r, cand_c])
     cell_ft = ARROW_HM_STRIDE * ARROW_FT_PER_PX
+    use_nms = float(nms_ft) > 0.0
+    nms_f = float(nms_ft)
+    nms_sq = nms_f * nms_f if use_nms else 0.0
+    buckets: dict[tuple[int, int], list[tuple[float, float]]] = {}
     kept: list[dict] = []
     for idx in order:
         r0, c0 = int(cand_r[idx]), int(cand_c[idx])
         r_lo, r_hi = max(0, r0 - 1), min(Hh, r0 + 2)
         c_lo, c_hi = max(0, c0 - 1), min(Wh, c0 + 2)
         patch = tip_loc[r_lo:r_hi, c_lo:c_hi]
-        w_s = np.exp(np.clip(patch - patch.max(), -20.0, 0.0))
-        w_s /= max(float(w_s.sum()), 1e-9)
-        rr, cc = np.mgrid[r_lo:r_hi, c_lo:c_hi]
-        twx = minx + (float((cc * w_s).sum()) + 0.5) * cell_ft
-        twy = maxy - (float((rr * w_s).sum()) + 0.5) * cell_ft
-        if any(math.hypot(twx - k["tip_wx"], twy - k["tip_wy"]) < nms_ft for k in kept):
+        p_max = float(patch.max())
+        if not math.isfinite(p_max):
             continue
+        w_s = np.exp(np.clip(patch - p_max, -20.0, 0.0))
+        w_sum = float(w_s.sum())
+        if not (math.isfinite(w_sum) and w_sum > 0.0):
+            continue
+        w_s /= max(w_sum, 1e-9)
+        r_mean = float((np.arange(r_lo, r_hi, dtype=np.float64) * w_s.sum(axis=1)).sum())
+        c_mean = float((np.arange(c_lo, c_hi, dtype=np.float64) * w_s.sum(axis=0)).sum())
+        twx = minx + (c_mean + 0.5) * cell_ft
+        twy = maxy - (r_mean + 0.5) * cell_ft
+        if not (math.isfinite(twx) and math.isfinite(twy)):
+            continue
+        if use_nms:
+            bx = int(math.floor(twx / nms_f))
+            by = int(math.floor(twy / nms_f))
+            suppressed = False
+            for ny in (by - 1, by, by + 1):
+                for nx in (bx - 1, bx, bx + 1):
+                    pts_b = buckets.get((nx, ny))
+                    if pts_b is not None:
+                        for kx, ky in pts_b:
+                            dx = twx - kx
+                            dy = twy - ky
+                            if dx * dx + dy * dy < nms_sq:
+                                suppressed = True
+                                break
+                        if suppressed:
+                            break
+                if suppressed:
+                    break
+            if suppressed:
+                continue
+            buckets.setdefault((bx, by), []).append((twx, twy))
         p_patch = 1.0 / (1.0 + np.exp(-np.clip(patch, -20.0, 20.0)))
         p_u = 1.0 - float(np.prod(1.0 - p_patch))
         z_union = math.log(max(p_u, 1e-6) / max(1.0 - p_u, 1e-6))
@@ -303,12 +336,12 @@ def predict_sheet_arrows(
     maxy: float,
     dev: torch.device,
     *,
-    tile_px: int = ARROW_IN_SIZE,
+    tile_px: int = ARROW_INFER_TILE_PX,
     overlap_px: int = ARROW_OVERLAP_PX,
     loc_thr: float = -4.0,
-    batch_size: int = 24,
+    batch_size: int = 16,
     code_xy: np.ndarray | None = None,
-    code_pad_ft: float = 500.0,
+    code_pad_ft: float = 300.0,
     n_tta: int = DEFAULT_ARROW_TTA,
 ) -> list[dict]:
     """Run held-out K-D tree fold-routed equivariant TTA (`n_tta` defaults to 2-way `0°/180°`) sheet-wide

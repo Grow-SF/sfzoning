@@ -811,6 +811,158 @@ class CodeRecognizer(nn.Module):
             trie_fin[i] = trie_fin[i][:top_fin]
         return trie_fin
 
+    @torch.no_grad()
+    def decode_beam_trie_with_greedy(
+        self,
+        mem: torch.Tensor,
+        trie: EraTrie,
+        beam_trie: int = 6,
+        top_fin: int = 12,
+        max_steps: int = MAX_DEC_STEPS,
+        mem_kvs: list[tuple[torch.Tensor, torch.Tensor]] | None = None,
+    ) -> tuple[list[list[tuple[float, tuple[int, ...], int]]], list[str], np.ndarray]:
+        """Fused KV-cached Trie beam search + free greedy decode in ONE loop (sharing step 0 and every
+        decoder launch via `Bt + 1` slots per active item). Exact parity with separate `decode_beam_trie`
+        and `greedy_decode_mem`, eliminating the second decode pass."""
+        N = mem.shape[0]
+        dev = mem.device
+        if beam_trie < 1:
+            raise ValueError(f"beam_trie must be >= 1, got {beam_trie}")
+        if N == 0:
+            return [], [], np.empty(0, dtype=np.float64)
+
+        base_mem_kvs = self.precompute_mem_kv(mem) if mem_kvs is None else mem_kvs
+        trans = trie.transitions
+        v_toks = trie.valid_toks
+        Bt = beam_trie
+        S_tot = Bt + 1
+        total_steps = max(trie.max_len, max_steps)
+
+        trie_fin: list[list[tuple[float, tuple[int, ...], int]]] = [[] for _ in range(N)]
+        g_toks: list[list[int]] = [[] for _ in range(N)]
+        g_ll = np.zeros(N, dtype=np.float64)
+        eos0_ll = np.full(N, -1e9, dtype=np.float64)
+        g_alive_arr = np.full(N, max_steps > 0, dtype=bool)
+
+        act_item_ids = list(range(N))
+        act_scores = np.zeros((N, 1), dtype=np.float64)
+        act_nodes = np.zeros((N, 1), dtype=np.int32)
+        act_seqs: list[list[tuple[int, ...]]] = [[()] for _ in range(N)]
+        cur_mem_kvs = base_mem_kvs
+        cur_self_kvs = None
+        tok_t = torch.full((N,), ATTN_BOS, dtype=torch.long, device=dev)
+
+        for step in range(total_steps):
+            n_act = len(act_item_ids)
+            if n_act == 0:
+                break
+            cur_bt = 1 if step == 0 else S_tot
+            logits, self_kvs_out = self.decode_step(tok_t, step, cur_mem_kvs, cur_self_kvs)
+            lp = F.log_softmax(logits.float(), dim=-1).view(n_act, cur_bt, self.vocab_size).cpu().numpy()
+
+            nxt_item_ids: list[int] = []
+            keep_mem_pos: list[int] = []
+            nxt_scores_rows: list[list[float]] = []
+            nxt_nodes_rows: list[list[int]] = []
+            nxt_seqs_rows: list[list[tuple[int, ...]]] = []
+            nxt_toks_flat: list[int] = []
+            parent_slots: list[int] = []
+
+            for loc_i, orig_i in enumerate(act_item_ids):
+                base_slot = loc_i * cur_bt
+                cands_act: list[tuple[float, int, int, int]] = []
+                if step < trie.max_len:
+                    n_trie_slots = 1 if step == 0 else Bt
+                    for b in range(n_trie_slots):
+                        nd = int(act_nodes[loc_i, b])
+                        if nd < 0:
+                            continue
+                        sc_b = float(act_scores[loc_i, b])
+                        lp_b = lp[loc_i, b]
+                        row_tr = trans[nd]
+                        seq_b = act_seqs[loc_i][b]
+                        for tk in v_toks[nd]:
+                            nxt_nd = int(row_tr[tk])
+                            n_sc = sc_b + float(lp_b[tk])
+                            if nxt_nd <= -2:
+                                trie_fin[orig_i].append((n_sc, seq_b, -(nxt_nd + 2)))
+                            else:
+                                cands_act.append((n_sc, nxt_nd, b, tk))
+                    if len(trie_fin[orig_i]) > top_fin * 2:
+                        trie_fin[orig_i].sort(key=lambda x: -x[0])
+                        trie_fin[orig_i] = trie_fin[orig_i][:top_fin]
+
+                g_nxt_tok = ATTN_PAD
+                g_src_slot = 0 if step == 0 else Bt
+                if g_alive_arr[orig_i] and step < max_steps:
+                    lp_g = lp[loc_i, g_src_slot].copy()
+                    if step == 0:
+                        eos0_ll[orig_i] = float(lp_g[ATTN_EOS])
+                    lp_g[ATTN_PAD] = -1e9
+                    lp_g[ATTN_BOS] = -1e9
+                    g_tk = int(np.argmax(lp_g))
+                    g_ll[orig_i] += float(lp_g[g_tk])
+                    g_toks[orig_i].append(g_tk)
+                    if g_tk == ATTN_EOS or step + 1 >= max_steps:
+                        g_alive_arr[orig_i] = False
+                    else:
+                        g_nxt_tok = g_tk
+                else:
+                    g_alive_arr[orig_i] = False
+
+                has_trie = bool(cands_act) and (step + 1 < trie.max_len)
+                has_greedy = bool(g_alive_arr[orig_i])
+                if not (has_trie or has_greedy):
+                    continue
+
+                nxt_item_ids.append(orig_i)
+                keep_mem_pos.append(loc_i)
+                sc_row = [-1e9] * Bt
+                nd_row = [-1] * Bt
+                sq_row: list[tuple[int, ...]] = [() for _ in range(Bt)]
+                if has_trie:
+                    cands_act.sort(key=lambda x: -x[0])
+                    top_c = cands_act[:Bt]
+                    for nb_i, (n_sc, n_nd, pb, tk) in enumerate(top_c):
+                        sc_row[nb_i] = n_sc
+                        nd_row[nb_i] = n_nd
+                        sq_row[nb_i] = act_seqs[loc_i][pb] + (tk,)
+                        nxt_toks_flat.append(tk)
+                        parent_slots.append(base_slot + pb)
+                    for _ in range(len(top_c), Bt):
+                        nxt_toks_flat.append(ATTN_PAD)
+                        parent_slots.append(base_slot)
+                else:
+                    for _ in range(Bt):
+                        nxt_toks_flat.append(ATTN_PAD)
+                        parent_slots.append(base_slot)
+                # Slot Bt: free greedy path
+                nxt_toks_flat.append(g_nxt_tok)
+                parent_slots.append(base_slot + g_src_slot)
+                nxt_scores_rows.append(sc_row)
+                nxt_nodes_rows.append(nd_row)
+                nxt_seqs_rows.append(sq_row)
+
+            act_item_ids = nxt_item_ids
+            if not act_item_ids or step + 1 >= total_steps:
+                break
+            act_scores = np.asarray(nxt_scores_rows, dtype=np.float64)
+            act_nodes = np.asarray(nxt_nodes_rows, dtype=np.int32)
+            act_seqs = nxt_seqs_rows
+            p_idx_t = torch.tensor(parent_slots, dtype=torch.long, device=dev)
+            cur_self_kvs = [(k.index_select(0, p_idx_t), v.index_select(0, p_idx_t)) for k, v in self_kvs_out]
+            if len(keep_mem_pos) < n_act:
+                m_idx_t = torch.tensor(keep_mem_pos, dtype=torch.long, device=dev)
+                cur_mem_kvs = [(k.index_select(0, m_idx_t), v.index_select(0, m_idx_t)) for k, v in cur_mem_kvs]
+            tok_t = torch.tensor(nxt_toks_flat, dtype=torch.long, device=dev)
+
+        for i in range(N):
+            trie_fin[i].sort(key=lambda x: -x[0])
+            trie_fin[i] = trie_fin[i][:top_fin]
+        free_lls = np.maximum(g_ll, eos0_ll).astype(np.float64)
+        greedy_strs = [decode_tokens(t) for t in g_toks]
+        return trie_fin, greedy_strs, free_lls
+
 
 # ---------------------------------------------------------------------------
 # Proposal extraction from unified dense 8-ch predictions

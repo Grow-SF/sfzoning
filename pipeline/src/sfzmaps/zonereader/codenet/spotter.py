@@ -61,6 +61,7 @@ from sfzmaps.zonereader.codenet.spotter_model import (
     CodeRecognizer,
     _box_touches_fold,
     _roi_framing_scalar,
+    decode_roi_ori_delta_deg,
     extract_proposals,
     smooth_swap_wh,
 )
@@ -343,9 +344,14 @@ def recognize_proposals(
     device: torch.device,
     text_3ft: np.ndarray | None = None,
     trie: EraTrie | None = None,
+    raw_txt_2ch: np.ndarray | None = None,
+    reuse_ori_deg: float = 3.0,
+    reuse_tol_ft: float = 3.0,
 ) -> list[dict]:
     """Run standalone 2-step proportional 3-ch `RoIRotate` (`[raw, text_all, mask]` directly from
-    `raw_3ft, text_3ft`) + `CodeRecognizer` orientation refinement, `is_code_head`, Trie beam, and greedy decode."""
+    `raw_3ft, text_3ft`) + `CodeRecognizer` orientation refinement, `is_code_head`, and fused Trie beam + greedy decode.
+    Reuses Pass-1 CNN features (or GPU-flips for ~180°) only when both angular error `< reuse_ori_deg`
+    and worst-case box-end vertical shift `0.5 * w_ft * sin(|err|) <= reuse_tol_ft`."""
     if not props:
         return []
     era_trie = trie if trie is not None else build_era_trie(series)
@@ -357,8 +363,14 @@ def recognize_proposals(
     w_pseq = float(cal.get("w_pseq", 1.0))
     b_code = float(cal.get("b_code", 0.0))
 
-    text_im = raw_3ft if text_3ft is None else text_3ft
-    H, W = raw_3ft.shape
+    if raw_txt_2ch is not None:
+        if raw_txt_2ch.ndim != 3 or raw_txt_2ch.shape[:2] != raw_3ft.shape or raw_txt_2ch.shape[2] != 2:
+            raise ValueError(f"raw_txt_2ch shape {raw_txt_2ch.shape} incompatible with raw_3ft {raw_3ft.shape}")
+        rt2 = raw_txt_2ch
+    else:
+        text_im = raw_3ft if text_3ft is None else text_3ft
+        rt2 = np.stack([raw_3ft, text_im], axis=-1)
+    inv_scale = np.float32(1.0 / 255.0) if rt2.dtype == np.uint8 else np.float32(1.0)
     N = len(props)
     best_pc = np.zeros(N, dtype=np.float64)
     best_cs: list[list[str]] = [[""] * 3 for _ in range(N)]
@@ -367,76 +379,108 @@ def recognize_proposals(
     refined_w = np.zeros(N, dtype=np.float64)
     refined_h = np.zeros(N, dtype=np.float64)
 
-    xs_px_c = torch.linspace(-0.5 * (ROI_W - 1), 0.5 * (ROI_W - 1), ROI_W, dtype=torch.float32)
-    ys_px_c = torch.linspace(-0.5 * (ROI_H - 1), 0.5 * (ROI_H - 1), ROI_H, dtype=torch.float32)
-    gy_px_c, gx_px_c = torch.meshgrid(ys_px_c, xs_px_c, indexing="ij")
+    u_lin = np.linspace(-0.5 * (ROI_W - 1), 0.5 * (ROI_W - 1), ROI_W, dtype=np.float32)
+    v_lin = np.linspace(-0.5 * (ROI_H - 1), 0.5 * (ROI_H - 1), ROI_H, dtype=np.float32)
+    gv_n, gu_n = np.meshgrid(v_lin, u_lin, indexing="ij")
+    half_w = 0.5 * (ROI_W - 1)
+    half_h = 0.5 * (ROI_H - 1)
     m_dtype = _module_dtype(rec_net)
-    can_share_kv = type(rec_net) is CodeRecognizer
+    is_native_rec = type(rec_net) is CodeRecognizer
 
-    def _crop_roi_cpu(p: dict, ang_deg: float, w_ft: float, h_ft: float) -> torch.Tensor:
+    def _crop_roi_into(buf: np.ndarray, idx: int, p: dict, ang_deg: float, w_ft: float, h_ft: float) -> None:
         bw, bh, su, sv, _, _, taper = _roi_framing_scalar(w_ft, h_ft)
-        rad_px = int(math.ceil(0.5 * math.hypot((ROI_W - 1) / su, (ROI_H - 1) / sv) / DETECT_FT_PER_PX)) + 4
         cx, cy = float(p["cx_px"]), float(p["cy_px"])
-        u_ft = gx_px_c / su
-        v_ft = gy_px_c / sv
         rad = math.radians(ang_deg)
         ca, sa = math.cos(rad), math.sin(rad)
-        dcol_px = (u_ft * ca - v_ft * sa) / DETECT_FT_PER_PX
-        drow_px = (u_ft * sa + v_ft * ca) / DETECT_FT_PER_PX
-        du = (u_ft.abs() - 0.5 * bw).clamp_min(0.0)
-        dv = (v_ft.abs() - 0.5 * bh).clamp_min(0.0)
-        mask = (1.0 - torch.hypot(du, dv) / float(taper)).clamp(0.0, 1.0).view(1, 1, ROI_H, ROI_W)
+        a00 = ca / (su * DETECT_FT_PER_PX)
+        a01 = -sa / (sv * DETECT_FT_PER_PX)
+        a10 = sa / (su * DETECT_FT_PER_PX)
+        a11 = ca / (sv * DETECT_FT_PER_PX)
+        b0 = cx - half_w * a00 - half_h * a01
+        b1 = cy - half_w * a10 - half_h * a11
+        M_inv = np.array([[a00, a01, b0], [a10, a11, b1]], dtype=np.float64)
+        warped = cv2.warpAffine(
+            rt2, M_inv, (ROI_W, ROI_H),
+            flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+            borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0),
+        )
+        buf[idx, 0] = warped[..., 0] * inv_scale
+        buf[idx, 1] = warped[..., 1] * inv_scale
+        du = np.maximum(np.abs(gu_n / su) - 0.5 * bw, 0.0)
+        dv = np.maximum(np.abs(gv_n / sv) - 0.5 * bh, 0.0)
+        buf[idx, 2] = np.clip(1.0 - np.hypot(du, dv) / float(taper), 0.0, 1.0)
 
-        x0 = max(0, int(math.floor(cx)) - rad_px)
-        x1 = min(W, int(math.ceil(cx)) + rad_px + 1)
-        y0 = max(0, int(math.floor(cy)) - rad_px)
-        y1 = min(H, int(math.ceil(cy)) + rad_px + 1)
-        if x1 <= x0 or y1 <= y0:
-            return torch.cat([torch.zeros((1, 2, ROI_H, ROI_W), dtype=torch.float32), mask], dim=1)
-
-        tw_px = x1 - x0
-        th_px = y1 - y0
-        r_sub = raw_3ft[y0:y1, x0:x1]
-        t_sub = text_im[y0:y1, x0:x1]
-        tr_loc = torch.from_numpy(np.stack([r_sub, t_sub], axis=0)).to(torch.float32).mul_(1.0 / 255.0).unsqueeze(0)
-
-        col_px = (cx - x0) + dcol_px
-        row_px = (cy - y0) + drow_px
-        g_col = (2.0 * (col_px + 0.5) / float(tw_px)) - 1.0
-        g_row = (2.0 * (row_px + 0.5) / float(th_px)) - 1.0
-        g_uv = torch.stack([g_col, g_row], dim=-1).unsqueeze(0)
-        ftr = F.grid_sample(tr_loc, g_uv, mode="bilinear", padding_mode="zeros", align_corners=False)
-        return torch.cat([ftr, mask], dim=1)
-
-    for s in range(0, N, 64):
-        e = min(N, s + 64)
-        # Step 1: Predict learned continuous `360°` residual `Δθ` on the full-res `3.0 ft/px` proposal RoI
-        rx0 = torch.cat(
-            [_crop_roi_cpu(props[pi], float(props[pi]["angle_deg"]), float(props[pi]["w_ft"]), float(props[pi]["h_ft"])) for pi in range(s, e)],
-            dim=0,
-        ).to(device=device, dtype=m_dtype)
-        deltas = rec_net.predict_roi_delta_deg(rx0).float().cpu().numpy()
-
-        # Step 2: Smoothly update `(angle_deg, w_ft, h_ft)` and run ONE final encode + Trie beam + greedy decode
-        crops1 = []
+    for s in range(0, N, 256):
+        e = min(N, s + 256)
+        M = e - s
+        rx0_np = np.empty((M, 3, ROI_H, ROI_W), dtype=np.float32)
         for j, pi in enumerate(range(s, e)):
-            d_deg = float(deltas[j])
-            a_fin = float(((float(props[pi]["angle_deg"]) + d_deg + 180.0) % 360.0) - 180.0)
-            w_fin, h_fin = smooth_swap_wh(float(props[pi]["w_ft"]), float(props[pi]["h_ft"]), d_deg)
-            refined_a[pi] = a_fin
-            refined_w[pi] = w_fin
-            refined_h[pi] = h_fin
-            crops1.append(_crop_roi_cpu(props[pi], a_fin, w_fin, h_fin))
-        rx = torch.cat(crops1, dim=0).to(device=device, dtype=m_dtype)
-        mem, cz = rec_net.encode_rois(rx)
-        cz_np = cz.float().cpu().numpy().astype(np.float64)
-        if can_share_kv:
+            _crop_roi_into(rx0_np, j, props[pi], float(props[pi]["angle_deg"]), float(props[pi]["w_ft"]), float(props[pi]["h_ft"]))
+        rx0 = torch.from_numpy(rx0_np).to(device=device, dtype=m_dtype)
+
+        if is_native_rec:
+            f0, m0 = rec_net._encode_roi_feats(rx0)
+            ori_l, ori_r = rec_net._predict_roi_ori_from_feats(f0, m0)
+            deltas = decode_roi_ori_delta_deg(ori_l, ori_r).float().cpu().numpy()
+
+            flip_js: list[int] = []
+            recrop_js: list[int] = []
+            for j, pi in enumerate(range(s, e)):
+                d_deg = float(deltas[j])
+                a_fin = float(((float(props[pi]["angle_deg"]) + d_deg + 180.0) % 360.0) - 180.0)
+                w_fin, h_fin = smooth_swap_wh(float(props[pi]["w_ft"]), float(props[pi]["h_ft"]), d_deg)
+                refined_a[pi] = a_fin
+                refined_w[pi] = w_fin
+                refined_h[pi] = h_fin
+                w_orig = float(props[pi]["w_ft"])
+                d_abs = abs(d_deg)
+                d_flip = abs(d_abs - 180.0)
+                if d_abs < reuse_ori_deg and 0.5 * w_orig * math.sin(math.radians(d_abs)) <= reuse_tol_ft:
+                    continue
+                if d_flip < reuse_ori_deg and 0.5 * w_orig * math.sin(math.radians(d_flip)) <= reuse_tol_ft:
+                    flip_js.append(j)
+                else:
+                    recrop_js.append(j)
+
+            upd_js = flip_js + recrop_js
+            if upd_js:
+                upd_parts: list[torch.Tensor] = []
+                if flip_js:
+                    f_idx = torch.tensor(flip_js, dtype=torch.long, device=device)
+                    upd_parts.append(torch.flip(rx0.index_select(0, f_idx), dims=(2, 3)))
+                if recrop_js:
+                    rc_np = np.empty((len(recrop_js), 3, ROI_H, ROI_W), dtype=np.float32)
+                    for ri, j in enumerate(recrop_js):
+                        pi = s + j
+                        _crop_roi_into(rc_np, ri, props[pi], float(refined_a[pi]), float(refined_w[pi]), float(refined_h[pi]))
+                    upd_parts.append(torch.from_numpy(rc_np).to(device=device, dtype=m_dtype))
+                rx_upd = torch.cat(upd_parts, dim=0) if len(upd_parts) > 1 else upd_parts[0]
+                f_upd, m_upd = rec_net._encode_roi_feats(rx_upd)
+                u_idx = torch.tensor(upd_js, dtype=torch.long, device=device)
+                f0 = f0.index_copy(0, u_idx, f_upd)
+                m0 = m0.index_copy(0, u_idx, m_upd)
+
+            mem, cz = rec_net._encode_roi_mem_and_code(f0, m0, device)
+            cz_np = cz.float().cpu().numpy().astype(np.float64)
             mem_kvs = rec_net.precompute_mem_kv(mem)
-            tf_b = rec_net.decode_beam_trie(mem, era_trie, beam_trie=6, mem_kvs=mem_kvs)
-            _, free_lls = rec_net.greedy_decode_mem(mem, mem_kvs=mem_kvs)
+            tf_b, _, free_lls = rec_net.decode_beam_trie_with_greedy(mem, era_trie, beam_trie=6, mem_kvs=mem_kvs)
         else:
+            deltas = rec_net.predict_roi_delta_deg(rx0).float().cpu().numpy()
+            rx1_np = np.empty((M, 3, ROI_H, ROI_W), dtype=np.float32)
+            for j, pi in enumerate(range(s, e)):
+                d_deg = float(deltas[j])
+                a_fin = float(((float(props[pi]["angle_deg"]) + d_deg + 180.0) % 360.0) - 180.0)
+                w_fin, h_fin = smooth_swap_wh(float(props[pi]["w_ft"]), float(props[pi]["h_ft"]), d_deg)
+                refined_a[pi] = a_fin
+                refined_w[pi] = w_fin
+                refined_h[pi] = h_fin
+                _crop_roi_into(rx1_np, j, props[pi], a_fin, w_fin, h_fin)
+            rx = torch.from_numpy(rx1_np).to(device=device, dtype=m_dtype)
+            mem, cz = rec_net.encode_rois(rx)
+            cz_np = cz.float().cpu().numpy().astype(np.float64)
             tf_b = rec_net.decode_beam_trie(mem, era_trie, beam_trie=6)
             _, free_lls = rec_net.greedy_decode_mem(mem)
+
         for j, pi in enumerate(range(s, e)):
             cz_d = float(cz_np[j])
             cs, ps, lltok_d, llr_d, _ = marginalize_trie_beam(tf_b[j], era_trie, tau_seq=tau_seq, k=3, free_ll=float(free_lls[j]))
@@ -509,8 +553,8 @@ def spot_series(
             return None
         minx, maxx = float(w_corners[:, 0].min()) - 60.0, float(w_corners[:, 0].max()) + 60.0
         miny, maxy = float(w_corners[:, 1].min()) - 60.0, float(w_corners[:, 1].max()) + 60.0
-        W_3 = int(math.ceil((maxx - minx) / DETECT_FT_PER_PX))
-        H_3 = int(math.ceil((maxy - miny) / DETECT_FT_PER_PX))
+        W_3 = ((int(math.ceil((maxx - minx) / DETECT_FT_PER_PX)) + DENSE_STRIDE - 1) // DENSE_STRIDE) * DENSE_STRIDE
+        H_3 = ((int(math.ceil((maxy - miny) / DETECT_FT_PER_PX)) + DENSE_STRIDE - 1) // DENSE_STRIDE) * DENSE_STRIDE
         if W_3 < 32 or H_3 < 32:
             return None
         return minx, maxy, W_3, H_3
@@ -539,10 +583,11 @@ def spot_series(
         if l6_cached is not None:
             w7 = _warp_sheet_7ch_3ft(tr, ink_u8, l6_cached, minx, maxy, W_3, H_3)
             active_lot = _build_active_lot(minx, maxy, W_3, H_3)
+            raw_txt_2ch = np.stack([w7[..., 0], np.maximum(w7[..., 1], w7[..., 2])], axis=-1)
             return {
                 "sh": sh, "tr": tr, "h_s": h_s, "w_s": w_s,
                 "minx": minx, "maxy": maxy, "W_3": W_3, "H_3": H_3,
-                "w7": w7, "active_lot": active_lot,
+                "w7": w7, "raw_txt_2ch": raw_txt_2ch, "active_lot": active_lot,
             }
         return {
             "sh": sh, "tr": tr, "h_s": h_s, "w_s": w_s,
@@ -570,16 +615,18 @@ def spot_series(
             t_sh = time.perf_counter()
             if "w7" in prep:
                 w7 = prep["w7"]
+                raw_txt_2ch = prep["raw_txt_2ch"]
                 active_lot = prep["active_lot"]
             else:
                 ink_u8 = prep["ink_u8"]
                 fpp_sh = inknet_mod.sheet_ft_per_px(tr, ink_u8.shape)
                 layers6_u8 = inknet_mod.load_or_predict_ink_layers_6ch(s, sh, ink_u8, fpp_sh, device=str(dev))
                 w7 = _warp_sheet_7ch_3ft(tr, ink_u8, layers6_u8, minx, maxy, W_3, H_3)
+                raw_txt_2ch = np.stack([w7[..., 0], np.maximum(w7[..., 1], w7[..., 2])], axis=-1)
                 active_lot = _build_active_lot(minx, maxy, W_3, H_3)
                 del ink_u8, layers6_u8
             w_raw = w7[..., 0]
-            w_text = np.maximum(w7[..., 1], w7[..., 2])
+            w_text = raw_txt_2ch[..., 1]
             w_zbd = w7[..., 3]
 
             canonical_spotted: list[dict] = []
@@ -632,7 +679,7 @@ def spot_series(
                     continue
                 scored_f = recognize_proposals(
                     rec_net, cal, w_raw, cand_props, s, dev,
-                    text_3ft=w_text, trie=era_trie,
+                    text_3ft=w_text, trie=era_trie, raw_txt_2ch=raw_txt_2ch,
                 )
                 del dense_roi
                 for rec, is_c in zip(scored_f, cand_is_canon):
@@ -680,6 +727,7 @@ def spot_series(
                     })
             n_k = len(kept_local)
             print(f"  -> {sh}: {n_sh} spotted ({n_k} kept, {len(sheet_arrows.get(sh, []))} arrow peaks) in {time.perf_counter()-t_sh:.1f}s", flush=True)
+            del prep, w7, w_raw, w_text, w_zbd, raw_txt_2ch, active_lot
         if dev.type == "mps":
             torch.mps.empty_cache()
 
