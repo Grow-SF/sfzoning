@@ -80,12 +80,15 @@ def test_arrownet_forward_tta4_rotational_equivariance():
     x[0, 0] = torch.from_numpy(np.exp(-((cc - (mid + tip_x / 3.0)) ** 2 + (rr - (mid - tip_y / 3.0)) ** 2) / (2.0 * 2.5 ** 2)))
     x[0, 1] = torch.from_numpy(np.exp(-((cc - (mid + src_x / 3.0)) ** 2 + (rr - (mid - src_y / 3.0)) ** 2) / (2.0 * 2.5 ** 2)))
 
-    out_tta = _IdealArrowNet().forward_tta4(x)[0].numpy()
-    half_in = (S * 0.5) * arrow.ARROW_FT_PER_PX
-    pks = arrow._decode_heatmap_peaks(out_tta, -half_in, half_in, loc_thr=-2.0)
-    assert len(pks) == 1
-    assert abs(pks[0]["tip_wx"] - tip_x) < 4.5 and abs(pks[0]["tip_wy"] - tip_y) < 4.5
-    assert abs(pks[0]["src_wx"] - src_x) < 4.5 and abs(pks[0]["src_wy"] - src_y) < 4.5
+    for n_tta in (2, 4):
+        out_tta = _IdealArrowNet().forward_tta(x, n_tta=n_tta)[0].numpy()
+        half_in = (S * 0.5) * arrow.ARROW_FT_PER_PX
+        pks = arrow._decode_heatmap_peaks(out_tta, -half_in, half_in, loc_thr=-2.0)
+        assert len(pks) == 1
+        assert abs(pks[0]["tip_wx"] - tip_x) < 4.5 and abs(pks[0]["tip_wy"] - tip_y) < 4.5
+        assert abs(pks[0]["src_wx"] - src_x) < 4.5 and abs(pks[0]["src_wy"] - src_y) < 4.5
+    with pytest.raises(ValueError, match="n_tta"):
+        _IdealArrowNet().forward_tta(x, n_tta=3)
 
 
 def test_assign_arrows_to_codes_obb_tail_termination_dual_and_shadowing():

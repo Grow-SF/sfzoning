@@ -43,6 +43,7 @@ ARROW_MAX_OBB_DIST_FT = 40.0  # Physical invariant: arrow shaft must terminate a
 ARROW_MAX_TIPS = 3            # supports single, dual, and triple leader arrows per label
 ARROW_WIDTH = 24
 ARROW_ARCH = "sheet_arrownet_v6_7ch_gn"
+DEFAULT_ARROW_TTA = 2
 
 DEFAULT_ARROW_STEPS = 850
 DEFAULT_SEED = 42
@@ -108,10 +109,14 @@ class ArrowNet(nn.Module):
         return self.head(h)
 
     @torch.no_grad()
-    def forward_tta4(self, x: torch.Tensor) -> torch.Tensor:
-        """Exact 4-way (`0/90/180/270 deg`) rotation-equivariant TTA over `(B, 7, H, W)` tiles."""
+    def forward_tta(self, x: torch.Tensor, n_tta: int = DEFAULT_ARROW_TTA) -> torch.Tensor:
+        """Exact `90°`-equivariant TTA (`n_tta=1`: `0°`; `n_tta=2`: `0°, 180°`; `n_tta=4`: `0°, 90°, 180°, 270°`)
+        over `(B, 7, H, W)` tiles."""
+        if n_tta not in (1, 2, 4):
+            raise ValueError(f"n_tta must be 1, 2, or 4, got {n_tta}")
+        ks = (0,) if n_tta == 1 else ((0, 2) if n_tta == 2 else (0, 1, 2, 3))
         acc: torch.Tensor | None = None
-        for k in range(4):
+        for k in ks:
             xk = torch.rot90(x, k, dims=(2, 3)) if k else x
             yk = self.forward(xk)
             if k:
@@ -130,7 +135,7 @@ class ArrowNet(nn.Module):
                 yu = yk
             acc = yu if acc is None else (acc + yu)
         assert acc is not None
-        return acc * 0.25
+        return acc * (1.0 / len(ks))
 
 
 def centernet_focal_loss(logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
@@ -304,10 +309,12 @@ def predict_sheet_arrows(
     batch_size: int = 24,
     code_xy: np.ndarray | None = None,
     code_pad_ft: float = 500.0,
+    n_tta: int = DEFAULT_ARROW_TTA,
 ) -> list[dict]:
-    """Run held-out K-D tree fold-routed 4-way TTA sheet-wide `ArrowNet` once over a north-up `3.0 ft/px`
-    7-channel sheet tensor `w7_u8 (H, W, 7)` and return decoded candidate leader arrows.
-    When `code_xy` `(M, 2)` is supplied, tiles more than `code_pad_ft` outside every kept code are skipped."""
+    """Run held-out K-D tree fold-routed equivariant TTA (`n_tta` defaults to 2-way `0°/180°`) sheet-wide
+    `ArrowNet` once over a north-up `3.0 ft/px` 7-channel sheet tensor `w7_u8 (H, W, 7)` and return decoded
+    candidate leader arrows. When `code_xy` `(M, 2)` is supplied, tiles more than `code_pad_ft` outside every
+    kept code are skipped."""
     H0, W0 = w7_u8.shape[:2]
     if H0 < 32 or W0 < 32:
         return []
@@ -396,7 +403,7 @@ def predict_sheet_arrows(
                     y1, x1 = min(H3, y0 + tile_px), min(W3, x0 + tile_px)
                     batch_u8[bi, :, : y1 - y0, : x1 - x0] = np.transpose(w7[y0:y1, x0:x1], (2, 0, 1))
                 xb = torch.from_numpy(batch_u8).to(dev).to(m_dtype).mul_(1.0 / 255.0)
-                out_t = net.forward_tta4(xb)
+                out_t = net.forward_tta(xb, n_tta=n_tta)
                 out_f = out_t.float() if out_t.dtype != torch.float32 else out_t
                 out_w = out_f * win_t
                 for bi, (y0, x0) in enumerate(chunk):
@@ -902,6 +909,8 @@ def eval_oof_arrow_fold(
     arrow: ArrowNet,
     val_ex: list[dict],
     dev: torch.device,
+    *,
+    n_tta: int = DEFAULT_ARROW_TTA,
 ) -> tuple[np.ndarray, np.ndarray, list[float], list[float], dict[str, int]]:
     """Evaluate one held-out `ArrowNet` fold on its held-out exhaustive crops for conditional
     candidate-peak Bayes Platt calibration (on assigned candidate peaks at production `loc_thr=-4.0`)."""
@@ -923,7 +932,7 @@ def eval_oof_arrow_fold(
     outs_all: list[np.ndarray] = []
     for s_i in range(0, len(crops_in), 16):
         xb = torch.from_numpy(np.stack(crops_in[s_i : s_i + 16], axis=0)).to(dev).to(m_dtype).mul_(1.0 / 255.0)
-        outs_all.append(arrow.forward_tta4(xb).float().cpu().numpy())
+        outs_all.append(arrow.forward_tta(xb, n_tta=n_tta).float().cpu().numpy())
     outs_cat = np.concatenate(outs_all, axis=0)
     for idx_it, it in enumerate(val_ex):
         crop_in = crops_in[idx_it]

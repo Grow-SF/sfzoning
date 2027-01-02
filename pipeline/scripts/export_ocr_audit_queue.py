@@ -89,12 +89,11 @@ def main() -> None:
                     m_idx = s_idx[f_arr[s_idx] == fi]
                     if not len(m_idx):
                         continue
-                    sp_net, _, cal = models[fi]
+                    box_net, rec_net, _, cal = models[fi]
                     for s_i in range(0, len(m_idx), 16):
                         sl = m_idx[s_i : s_i + 16]
                         x3 = spotter_train_mod._eval_crop_3ch(sub_crops, sl.tolist(), spotter_model.PATCH_PX, dev)
-                        dense_e, u1_e = sp_net.forward_dense_tta4(x3)
-                        dense_np, u1_np = dense_e.cpu().numpy(), u1_e.cpu().numpy()
+                        dense_np = box_net.forward_tta(x3).cpu().numpy()
                         raw_np = (x3[:, 0].cpu().numpy() * 255.0).astype(np.uint8)
                         txt_np = (x3[:, 1].cpu().numpy() * 255.0).astype(np.uint8)
                         p_thr = float(cal.get("prob_thr", 0.35))
@@ -110,8 +109,8 @@ def main() -> None:
                             tk = (str(ser), bool(sub_meta["is_height"].iloc[row_i]))
                             if tk not in trie_cache:
                                 trie_cache[tk] = spotter_mod.build_era_trie(tk[0], is_height=tk[1])
-                            res = spotter_mod.recognize_proposals_on_features(
-                                sp_net, cal, u1_np[bi], raw_np[bi], [bp], str(ser), dev, text_3ft=txt_np[bi],
+                            res = spotter_mod.recognize_proposals(
+                                rec_net, cal, raw_np[bi], [bp], str(ser), dev, text_3ft=txt_np[bi],
                                 trie=trie_cache[tk],
                             )[0]
                             model_code[row_i] = res["top_code"]

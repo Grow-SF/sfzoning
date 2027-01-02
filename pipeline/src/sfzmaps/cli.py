@@ -852,12 +852,12 @@ def zonereader_boundary(
 @zonereader_app.command("codenet-train")
 def zonereader_codenet_train(
     device: str = _DEVICE_OPTION,
-    pretrain_steps: int = typer.Option(900, "--pretrain-steps", min=0, help="Synthetic scene pretrain ceiling (early-stopped on synth val)."),
-    steps: int = typer.Option(1000, "--steps", min=1, help="ZoneSpotter end-to-end fine-tune ceiling per K-D tree fold (early-stopped on inner val)."),
+    pretrain_steps: int = typer.Option(600, "--pretrain-steps", min=0, help="Synthetic scene pretrain steps for CodeBoxNet (CodeRecognizer runs 4x strip pretrain steps)."),
+    steps: int = typer.Option(1000, "--steps", min=1, help="CodeBoxNet and CodeRecognizer cosine-EMA fine-tune steps per K-D tree fold."),
     arrow_steps: int = typer.Option(850, "--arrow-steps", min=1, help="ArrowNet train steps per fold."),
     keep_existing_arrow: bool = typer.Option(False, "--keep-existing-arrow", help="Reuse existing ArrowNet weights."),
 ) -> None:
-    """Train the 4 held-out unified `ZoneSpotter` (+ `ArrowNet`) models on human labels: data/zonereader/codenet/."""
+    """Train the 4 held-out decoupled `CodeBoxNet` + `CodeRecognizer` + `ArrowNet` models on human labels: data/zonereader/codenet/."""
     import logging
 
     from sfzmaps.zonereader.codenet import spotter_train
@@ -871,7 +871,7 @@ def zonereader_codenet_train(
 
 @zonereader_app.command("codenet-score")
 def zonereader_codenet_score(device: str = _DEVICE_OPTION) -> None:
-    """Detect and read every printed code on the series' sheets with unified held-out `ZoneSpotter`:
+    """Detect and read every printed code on the series' sheets with held-out `CodeBoxNet` + `CodeRecognizer` + `ArrowNet`:
     data/zonereader/<series>/{prints/prints.parquet, codenet/scores.npz}."""
     import logging
 
@@ -884,7 +884,7 @@ def zonereader_codenet_score(device: str = _DEVICE_OPTION) -> None:
 @zonereader_app.command("benchmark-arrows")
 def zonereader_benchmark_arrows(
     device: str = _DEVICE_OPTION,
-    rescore: bool = typer.Option(False, "--rescore", help="Run live held-out 4-way TTA ArrowNet on human benchmark rows."),
+    rescore: bool = typer.Option(False, "--rescore", help="Run live held-out ArrowNet TTA on human benchmark rows."),
 ) -> None:
     """Run the pure, decoupled real-map ArrowNet benchmarks (2000 citywide parcel cross-check + frozen human benchmark)."""
     from sfzmaps.zonereader.codenet import arrow_benchmark
