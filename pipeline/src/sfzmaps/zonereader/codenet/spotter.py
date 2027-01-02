@@ -505,6 +505,132 @@ def recognize_proposals(
     return out
 
 
+def _union_collinear_obb(a: dict, b: dict) -> tuple[float, float, float, float, float]:
+    """Compute tight merged oriented bounding box `(wx, wy, w_ft, h_ft, angle_deg)` for two collinear proposals."""
+    a1, a2 = float(a["angle_deg"]), float(b["angle_deg"])
+    da = ((a2 - a1 + 90.0) % 180.0) - 90.0
+    ang_m = ((a1 + 0.5 * da + 90.0) % 180.0) - 90.0
+    rad = math.radians(ang_m)
+    ca, sa = math.cos(rad), math.sin(rad)
+    mx = 0.5 * (float(a["wx"]) + float(b["wx"]))
+    my = 0.5 * (float(a["wy"]) + float(b["wy"]))
+    us: list[float] = []
+    vs: list[float] = []
+    for p in (a, b):
+        ri = math.radians(float(p["angle_deg"]))
+        ci, si = math.cos(ri), math.sin(ri)
+        pw, ph = float(p["w_ft"]), float(p["h_ft"])
+        px_w, py_w = float(p["wx"]), float(p["wy"])
+        for su, sv in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
+            wx_c = px_w + su * pw * ci - sv * ph * si
+            wy_c = py_w - (su * pw * si + sv * ph * ci)
+            dx, dy = wx_c - mx, -(wy_c - my)
+            us.append(dx * ca + dy * sa)
+            vs.append(-dx * sa + dy * ca)
+    u0, u1 = min(us), max(us)
+    v0, v1 = min(vs), max(vs)
+    du_c, dv_c = 0.5 * (u0 + u1), 0.5 * (v0 + v1)
+    mwx = mx + du_c * ca - dv_c * sa
+    mwy = my - (du_c * sa + dv_c * ca)
+    return mwx, mwy, u1 - u0, v1 - v0, ang_m
+
+
+def _merge_collinear_proposals(
+    spotted: list[dict],
+    models: list[tuple[CodeBoxNet, CodeRecognizer, ArrowNet, dict[str, float]]],
+    w_raw: np.ndarray,
+    w_text: np.ndarray,
+    raw_txt_2ch: np.ndarray,
+    minx: float,
+    maxy: float,
+    series: str,
+    device: torch.device,
+    era_trie: EraTrie,
+) -> list[dict]:
+    """Probabilistically test merging collinear, adjacent word fragments (e.g. split `UNION` + `NCD` -> `UNION NCD`)
+    by scoring each union OBB with the held-out `CodeRecognizer` for its center fold and accepting the merged
+    hypothesis only when it strictly improves BOTH `P(code | x)` and joint `P(code, top_code | x)` over each fragment."""
+    n = len(spotted)
+    if n < 2:
+        return spotted
+
+    cands_by_fold: dict[int, list[tuple[int, int, dict]]] = {}
+    for i in range(n):
+        a = spotted[i]
+        if float(a["p_not"]) >= 0.90:
+            continue
+        wa, ha, aa = float(a["w_ft"]), float(a["h_ft"]), float(a["angle_deg"])
+        for j in range(i + 1, n):
+            b = spotted[j]
+            if float(b["p_not"]) >= 0.90:
+                continue
+            wb, hb, ab = float(b["w_ft"]), float(b["h_ft"]), float(b["angle_deg"])
+            da_signed = ((ab - aa + 90.0) % 180.0) - 90.0
+            if abs(da_signed) > 15.0:
+                continue
+            h_avg = 0.5 * (ha + hb)
+            if max(ha, hb) / max(min(ha, hb), 1.0) > 1.8:
+                continue
+            ang_m = math.radians(((aa + 0.5 * da_signed + 90.0) % 180.0) - 90.0)
+            dx = float(b["wx"]) - float(a["wx"])
+            dy = -(float(b["wy"]) - float(a["wy"]))
+            du = abs(dx * math.cos(ang_m) + dy * math.sin(ang_m))
+            dv = abs(-dx * math.sin(ang_m) + dy * math.cos(ang_m))
+            gap_h = du - 0.5 * (wa + wb)
+            if dv > 0.45 * h_avg or gap_h < -0.25 * h_avg or gap_h > 1.5 * h_avg:
+                continue
+            mwx, mwy, mw, mh, mang = _union_collinear_obb(a, b)
+            if mw > 1400.0 or mh > 450.0:
+                continue
+            fi_m = int(grid.ocr_fold_of(np.array([[mwx, mwy]]))[0])
+            pm = {
+                "cx_px": (mwx - minx) / DETECT_FT_PER_PX - 0.5,
+                "cy_px": (maxy - mwy) / DETECT_FT_PER_PX - 0.5,
+                "wx": mwx, "wy": mwy, "fold": fi_m,
+                "w_ft": mw, "h_ft": mh, "angle_deg": mang,
+                "orient_conf": min(float(a["orient_conf"]), float(b["orient_conf"])),
+                "det_logit": max(float(a["det_logit"]), float(b["det_logit"])),
+                "det_score": max(float(a["det_score"]), float(b["det_score"])),
+            }
+            cands_by_fold.setdefault(fi_m, []).append((i, j, pm))
+
+    if not cands_by_fold:
+        return spotted
+
+    scored_merges: list[tuple[float, int, int, dict]] = []
+    for fi_m, items_f in cands_by_fold.items():
+        _, rec_net, _, cal = models[fi_m]
+        props_f = [pm for _, _, pm in items_f]
+        res_f = recognize_proposals(
+            rec_net, cal, w_raw, props_f, series, device,
+            text_3ft=w_text, trie=era_trie, raw_txt_2ch=raw_txt_2ch,
+        )
+        for (i, j, _), res in zip(items_f, res_f):
+            a, b = spotted[i], spotted[j]
+            pn_m = float(res["p_not"])
+            tp_m = float(res["top_prob"])
+            if (
+                pn_m < labels.NON_CODE_CUTOFF
+                and pn_m < min(float(a["p_not"]), float(b["p_not"]))
+                and tp_m > max(float(a["top_prob"]), float(b["top_prob"]))
+            ):
+                scored_merges.append((tp_m, i, j, res))
+
+    if not scored_merges:
+        return spotted
+
+    scored_merges.sort(key=lambda t: -t[0])
+    consumed: set[int] = set()
+    accepted: list[dict] = []
+    for _, i, j, res in scored_merges:
+        if i in consumed or j in consumed:
+            continue
+        consumed.add(i)
+        consumed.add(j)
+        accepted.append(res)
+    return [d for idx, d in enumerate(spotted) if idx not in consumed] + accepted
+
+
 def spot_series(
     series: str | None = None,
     model_dir: Path | None = None,
@@ -692,6 +818,9 @@ def spot_series(
             for st in straddle_spotted:
                 if not any(obb_overlap(st["wx"], st["wy"], st["w_ft"], st["h_ft"], st["angle_deg"], cp["wx"], cp["wy"], cp["w_ft"], cp["h_ft"], cp["angle_deg"])[1] >= 0.25 for cp in canonical_spotted):
                     sheet_spotted.append(st)
+            sheet_spotted = _merge_collinear_proposals(
+                sheet_spotted, models, w_raw, w_text, raw_txt_2ch, minx, maxy, s, dev, era_trie,
+            )
 
             # Sheet-wide ArrowNet 2-way TTA once per sheet (assigned to deduplicated kept code boxes below)
             n_sh = len(sheet_spotted)

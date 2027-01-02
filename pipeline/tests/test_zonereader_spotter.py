@@ -1018,6 +1018,65 @@ def test_recognize_proposals_handles_odd_dims_and_out_of_bounds():
         spotter.recognize_proposals(net, cal, raw, props, "2000-digital-zoning", torch.device("cpu"), trie=trie_z, raw_txt_2ch=np.zeros((10, 10, 2), dtype=np.uint8))
 
 
+def test_merge_collinear_proposals_merges_split_ncd_and_keeps_real_neighbors():
+    # 1. `_union_collinear_obb` handles 180-deg wrapped angles identically
+    a_w = {"wx": 6000000.0, "wy": 2110000.0, "w_ft": 400.0, "h_ft": 100.0, "angle_deg": 0.0}
+    b_w = {"wx": 6000430.0, "wy": 2110000.0, "w_ft": 350.0, "h_ft": 100.0, "angle_deg": 180.0}
+    mwx, mwy, mw, mh, mang = spotter._union_collinear_obb(a_w, b_w)
+    assert abs(mwx - 6000202.5) < 1e-3 and abs(mwy - 2110000.0) < 1e-3
+    assert abs(mw - 805.0) < 1e-3 and abs(mh - 100.0) < 1e-3 and abs(mang) < 1e-3
+
+    # 2. Bayesian merge accepts split `UNION` + `NCD` when merged posterior strictly beats both fragments,
+    #    and rejects merging two confident real neighbors `RH-2` + `RM-1` when merged posterior is weaker.
+    z_trie = infer.build_era_trie("2000-digital-zoning")
+    tok_union = tuple(model.encode_text("UNION NCD"))
+    si_union = next(i for i, sp in enumerate(z_trie.spelling_tokens) if tuple(sp) == tok_union)
+    tok_rh2 = tuple(model.encode_text("RH-2"))
+    si_rh2 = next(i for i, sp in enumerate(z_trie.spelling_tokens) if tuple(sp) == tok_rh2)
+
+    class _MergeRec(spotter_model.CodeRecognizer):
+        def __init__(self):
+            super().__init__(dm=64, nhead=4)
+
+        def predict_roi_delta_deg(self, roi_x):
+            return torch.zeros(roi_x.shape[0], dtype=torch.float32)
+
+        def encode_rois(self, roi_x):
+            # Mark merged UNION NCD (first candidate) strong (+8.0) and merged RH-2+RM-1 weak (-4.0)
+            N = roi_x.shape[0]
+            cz = torch.tensor([8.0 if i == 0 else -4.0 for i in range(N)], dtype=torch.float32)
+            return torch.zeros((N, 4, self.dm), dtype=torch.float32), cz
+
+        def decode_beam_trie(self, mem, trie, beam_trie=6, top_fin=12):
+            return [[(-0.05, tok_union, si_union)] if i == 0 else [(-3.0, tok_rh2, si_rh2)] for i in range(mem.shape[0])]
+
+        def greedy_decode_mem(self, mem, max_steps=model.MAX_DEC_STEPS):
+            return ["UNION NCD"] * mem.shape[0], np.array([-0.05] * mem.shape[0], dtype=np.float64)
+
+    rec = _MergeRec().eval()
+    cal = dict(calibration.DEFAULT_CALIBRATION)
+    cal["w_code"] = 1.0; cal["w_det"] = 0.0; cal["w_llr"] = 0.0; cal["w_lltok"] = 0.0; cal["w_pseq"] = 0.0; cal["b_code"] = 0.0
+    models_4 = [(None, rec, None, cal)] * 4
+    w_raw = np.zeros((128, 128), dtype=np.uint8)
+    rt2 = np.zeros((128, 128, 2), dtype=np.uint8)
+    # Pair 1: split UNION + NC-2 (moderate probabilities) -> should merge to UNION
+    # Pair 2: real RH-2 + RM-1 (high probabilities, 500 ft south in same fold) -> must stay separate
+    spotted = [
+        {"wx": 6000000.0, "wy": 2110000.0, "w_ft": 400.0, "h_ft": 100.0, "angle_deg": 0.0, "orient_conf": 0.9, "det_logit": 3.0, "det_score": 0.95, "top_code": "UNION", "top_prob": 0.50, "p_not": 0.45},
+        {"wx": 6000430.0, "wy": 2110000.0, "w_ft": 350.0, "h_ft": 100.0, "angle_deg": 0.0, "orient_conf": 0.9, "det_logit": 3.0, "det_score": 0.95, "top_code": "NC-2", "top_prob": 0.45, "p_not": 0.30},
+        {"wx": 6000000.0, "wy": 2109500.0, "w_ft": 200.0, "h_ft": 80.0, "angle_deg": 0.0, "orient_conf": 0.9, "det_logit": 4.0, "det_score": 0.99, "top_code": "RH-2", "top_prob": 0.95, "p_not": 0.02},
+        {"wx": 6000260.0, "wy": 2109500.0, "w_ft": 200.0, "h_ft": 80.0, "angle_deg": 0.0, "orient_conf": 0.9, "det_logit": 4.0, "det_score": 0.99, "top_code": "RM-1", "top_prob": 0.95, "p_not": 0.02},
+    ]
+    merged = spotter._merge_collinear_proposals(
+        spotted, models_4, w_raw, w_raw, rt2, 5999000.0, 2111000.0, "2000-digital-zoning", torch.device("cpu"), z_trie,
+    )
+    assert len(merged) == 3
+    codes_out = sorted(d["top_code"] for d in merged)
+    assert codes_out == ["RH-2", "RM-1", "UNION"]
+    u_box = next(d for d in merged if d["top_code"] == "UNION")
+    assert u_box["w_ft"] > 750.0 and u_box["p_not"] < 0.01
+
+
 def test_warp_sheet_7ch_fp32_parity_and_dedup_edge_cases():
     tr = SheetTransform(
         [GCP(0.0, 0.0, 100.0, 400.0, "manual"), GCP(100.0, 0.0, 400.0, 400.0, "manual"),
