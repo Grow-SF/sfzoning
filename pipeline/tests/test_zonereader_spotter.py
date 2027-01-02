@@ -1,4 +1,4 @@
-"""Breakage-detecting tests for `ZoneSpotter`, `EraTrie`, calibration, `GlyphBank`, `prints`, and `labels`."""
+"""Breakage-detecting tests for `CodeBoxNet`, `CodeRecognizer`, `EraTrie`, calibration, `GlyphBank`, `prints`, and `labels`."""
 from __future__ import annotations
 
 import json
@@ -124,26 +124,27 @@ def test_marginalize_trie_beam_logsumexp_and_edge_cases():
     assert llr_none == 0.0 and llr_clamp == -20.0
 
 
-def test_zonespotter_groupnorm_gradients_and_roi_rotate_backprop():
+def test_decoupled_models_groupnorm_gradients_and_roi_rotate_crops():
     torch.manual_seed(0)
-    # 1. Differentiable RoIRotate propagates finite non-zero gradients into both feature map and box geometry
-    feat = torch.randn(2, 32, 48, 48, requires_grad=True)
+    # 1. `roi_rotate_crops` propagates finite non-zero gradients into box geometry
     x_pair = torch.rand(2, spotter_model.SPOTTER_IN_CH, 96, 96)
     cx = torch.tensor([48.0, 40.0], requires_grad=True)
     cy = torch.tensor([48.0, 52.0], requires_grad=True)
     w_ft = torch.tensor([180.0, 240.0], requires_grad=True)
     h_ft = torch.tensor([70.0, 80.0], requires_grad=True)
     ang = torch.tensor([0.2, -0.5], requires_grad=True)
-    rx, ru = spotter_model.roi_rotate_differentiable(feat, x_pair, torch.tensor([0, 1]), cx, cy, w_ft, h_ft, ang)
+    rx = spotter_model.roi_rotate_crops(x_pair, torch.tensor([0, 1]), cx, cy, w_ft, h_ft, ang)
     assert rx.shape == (2, spotter_model.ROI_IN_CH, spotter_model.ROI_H, spotter_model.ROI_W)
-    assert ru.shape == (2, 32, spotter_model.ROI_H // 2, spotter_model.ROI_W // 2)
-    (rx.pow(2).mean() + ru.pow(2).mean()).backward()
-    for t in (feat, cx, cy, w_ft, h_ft, ang):
+    rx.pow(2).mean().backward()
+    for t in (cx, cy, w_ft, h_ft, ang):
         assert t.grad is not None and torch.isfinite(t.grad).all() and float(t.grad.abs().sum()) > 0.0
 
-    # 2. Zero BatchNorm2d + full end-to-end `_spotter_train_step` gradients across every head
-    net = spotter.ZoneSpotter(width=8).train()
-    assert not any(isinstance(m, torch.nn.BatchNorm2d) for m in net.modules())
+    # 2. Zero BatchNorm2d + full gradients across `CodeBoxNet` via `_box_train_loss`
+    box_net = spotter_model.CodeBoxNet(width=8).train()
+    rec_net = spotter_model.CodeRecognizer(dm=64, nhead=4).train()
+    assert not any(isinstance(m, torch.nn.BatchNorm2d) for m in box_net.modules())
+    assert not any(isinstance(m, torch.nn.BatchNorm2d) for m in rec_net.modules())
+
     gen = synth._SynthSceneGen()
     for code in ("28-X", "65-J", "50-N", "80-130-F", "40-X/85-B", "110-MB", "350-S", "200-400-S"):
         assert code in gen.codes
@@ -158,31 +159,40 @@ def test_zonespotter_groupnorm_gradients_and_roi_rotate_backprop():
     tc = torch.from_numpy(np.stack([t["t_core"] for t in tiles]))
     ms = torch.ones_like(tb)
     pos_b = [dict(pb, b=bi) for bi, t in enumerate(tiles) for pb in t["pos_boxes"]]
-    neg_b = [(bi, nb[0], nb[1], nb[2], nb[3], nb[4], nb[5]) for bi, t in enumerate(tiles) for nb in t["neg_boxes"][:3]]
-    neg_b.append((0, 64.0, 64.0, 140.0, 60.0, 0.0, None))  # is_code-only negative path
-    aux_np, aux_toks, aux_ic = gen.sample_strip_batch(4, rng, oov_heavy=True)
-    loss, stats = spotter_train._spotter_train_step(
-        net, x, tb, ms, tc, ms,
+    dense = box_net(x)
+    assert dense.shape == (2, spotter_model.DENSE_OUT_CH, spotter_model.DENSE_PATCH_PX, spotter_model.DENSE_PATCH_PX)
+    loss_b, stats_b = spotter_train._box_train_loss(
+        dense, tb, ms, tc, ms,
         torch.from_numpy(np.stack([t["t_off"] for t in tiles])),
         torch.from_numpy(np.stack([t["t_size"] for t in tiles])),
         torch.from_numpy(np.stack([t["t_ori"] for t in tiles])),
         torch.from_numpy(np.stack([t["w_reg"] for t in tiles])),
-        pos_b, neg_b, rng, label_smoothing=0.02,
-        aux_strips=(torch.from_numpy(aux_np), aux_toks, torch.from_numpy(aux_ic)),
+        pos_b,
     )
-    assert torch.isfinite(loss) and "code" in stats
-    loss.backward()
-    for name, p in net.named_parameters():
-        if p.grad is not None:
-            assert torch.isfinite(p.grad).all(), f"non-finite grad in {name}"
-    for head in (net.seg_head[-1], net.geom_head[-1], net.ori_head[-1], net.out_proj, net.is_code_head[-1], net.roi_ori_head[-1]):
+    assert torch.isfinite(loss_b) and "corner" in stats_b
+    loss_b.backward()
+    assert box_net.head[-1].weight.grad is not None and float(box_net.head[-1].weight.grad.abs().sum()) > 0.0
+
+    # 3. Full gradients across `CodeRecognizer` (`out_proj`, `is_code_head`, `roi_ori_head`)
+    strips_np, toks_w, ic_w, ang_w = gen.sample_strip_batch(6, rng, return_angles=True)
+    mem, cz, ol, or_ = rec_net.encode_rois_with_ori(torch.from_numpy(strips_np))
+    tin, tout = spotter_train._pack_seq2seq_targets(toks_w, torch.device("cpu"))
+    lg = rec_net.decode_teacher(mem, tin)
+    loss_r = (
+        torch.nn.functional.cross_entropy(lg.reshape(-1, rec_net.vocab_size), tout.reshape(-1), ignore_index=model.ATTN_PAD)
+        + torch.nn.functional.binary_cross_entropy_with_logits(cz, torch.from_numpy(ic_w))
+        + spotter_train._roi_ori_loss(ol, or_, torch.from_numpy(ang_w))
+    )
+    assert torch.isfinite(loss_r)
+    loss_r.backward()
+    for head in (rec_net.out_proj, rec_net.is_code_head[-1], rec_net.roi_ori_head[-1]):
         assert head.weight.grad is not None and float(head.weight.grad.abs().sum()) > 0.0
 
 
-def test_zonespotter_dense_tta4_equivariance_and_odd_dims():
-    class _IdealAxisSpotter(spotter.ZoneSpotter):
-        def forward_dense(self, x_in: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-            p = torch.nn.functional.avg_pool2d(x_in[:, 0:1], 2, 2)
+def test_codeboxnet_tta_equivariance_and_nonmultiple_dims():
+    class _IdealAxisBoxNet(spotter_model.CodeBoxNet):
+        def forward(self, x_in: torch.Tensor) -> torch.Tensor:
+            p = torch.nn.functional.avg_pool2d(x_in[:, 0:1], spotter_model.DENSE_STRIDE, spotter_model.DENSE_STRIDE)
             gx = torch.nn.functional.pad(p[:, :, :, 2:] - p[:, :, :, :-2], (1, 1, 0, 0))
             gy = torch.nn.functional.pad(p[:, :, 2:, :] - p[:, :, :-2, :], (0, 0, 1, 1))
             nrm = torch.hypot(gx, gy).clamp_min(1e-6)
@@ -191,42 +201,48 @@ def test_zonespotter_dense_tta4_equivariance_and_odd_dims():
             d[:, 2:3] = ux; d[:, 3:4] = uy
             d[:, 6:7] = ux * ux - uy * uy
             d[:, 7:8] = 2.0 * ux * uy
-            return d, torch.zeros((x_in.shape[0], self.feat_ch, p.shape[2], p.shape[3]))
+            return d
 
-    ideal_net = _IdealAxisSpotter(width=8).eval()
+    ideal_net = _IdealAxisBoxNet(width=8).eval()
     yy, xx = torch.meshgrid(torch.linspace(-1, 1, 64), torch.linspace(-1, 1, 64), indexing="ij")
     for deg_t in (0.0, 37.0, -90.0, 143.0, -143.0, -37.0):
         rad = math.radians(deg_t)
         ramp = (xx * math.cos(rad) + yy * math.sin(rad)).view(1, 1, 64, 64).expand(1, spotter_model.SPOTTER_IN_CH, 64, 64).contiguous()
-        d_tta, _ = ideal_net.forward_dense_tta4(ramp)
-        assert abs(float(d_tta[0, 2, 16, 16]) - math.cos(rad)) < 1e-4
-        assert abs(float(d_tta[0, 3, 16, 16]) - math.sin(rad)) < 1e-4
-        assert abs(float(d_tta[0, 6, 16, 16]) - math.cos(2.0 * rad)) < 1e-4
-        assert abs(float(d_tta[0, 7, 16, 16]) - math.sin(2.0 * rad)) < 1e-4
+        for n_tta in (2, 4):
+            d_tta = ideal_net.forward_tta(ramp, n_tta=n_tta)
+            assert abs(float(d_tta[0, 2, 8, 8]) - math.cos(rad)) < 1e-4
+            assert abs(float(d_tta[0, 3, 8, 8]) - math.sin(rad)) < 1e-4
+            assert abs(float(d_tta[0, 6, 8, 8]) - math.cos(2.0 * rad)) < 1e-4
+            assert abs(float(d_tta[0, 7, 8, 8]) - math.sin(2.0 * rad)) < 1e-4
 
-    # Odd spatial dims work across forward_dense, forward_dense_tta4, and tiled `predict_dense_and_features`
-    net = spotter.ZoneSpotter(width=8).eval()
+    # Non-multiple-of-4 & tiny (<32) spatial dims work across forward, forward_tta, and tiled `predict_dense`
+    net = spotter_model.CodeBoxNet(width=8).eval()
     with torch.no_grad():
-        d_odd, u_odd = net.forward_dense(torch.zeros(1, 1, 65, 73))
-        assert d_odd.shape == (1, spotter_model.DENSE_OUT_CH, 33, 37) and u_odd.shape == (1, net.feat_ch, 33, 37)
-        d_tta, u_tta = net.forward_dense_tta4(torch.zeros(1, spotter_model.SPOTTER_IN_CH, 65, 73))
-        assert d_tta.shape == (1, spotter_model.DENSE_OUT_CH, 33, 37) and u_tta.shape == (1, net.feat_ch, 33, 37)
+        for h_in, w_in in ((28, 28), (65, 73), (66, 74), (67, 75), (68, 68)):
+            eh = math.ceil(h_in / spotter_model.DENSE_STRIDE)
+            ew = math.ceil(w_in / spotter_model.DENSE_STRIDE)
+            d_odd = net(torch.zeros(1, 1, h_in, w_in))
+            assert d_odd.shape == (1, spotter_model.DENSE_OUT_CH, eh, ew) and torch.isfinite(d_odd).all()
+            d_tta = net.forward_tta(torch.zeros(1, spotter_model.SPOTTER_IN_CH, h_in, w_in), n_tta=2)
+            assert d_tta.shape == (1, spotter_model.DENSE_OUT_CH, eh, ew) and torch.isfinite(d_tta).all()
+        with pytest.raises(ValueError, match="n_tta"):
+            net.forward_tta(torch.zeros(1, spotter_model.SPOTTER_IN_CH, 64, 64), n_tta=3)
 
-        # Tiled `predict_dense_and_features` with overlap & active_mask populates active tiles and leaves distant inactive tiles at -8.0
-        img_t = np.zeros((256, 256), dtype=np.uint8)
+        # Tiled `predict_dense` with non-multiple dims, overlap & active_mask
+        img_t = np.zeros((257, 259), dtype=np.uint8)
         img_t[10:70, 10:70] = 200
-        act = np.zeros((256, 256), dtype=bool)
+        act = np.zeros((257, 259), dtype=bool)
         act[0:80, 0:80] = True
-        d_tile, u_tile = spotter.predict_dense_and_features(
+        d_tile = spotter.predict_dense(
             net, img_t, torch.device("cpu"), active_mask=act, text_3ft=img_t, zbd_3ft=img_t,
-            tile=112, overlap=32, tta4=False,
+            tile=112, overlap=32, n_tta=2,
         )
-        assert d_tile.shape == (spotter_model.DENSE_OUT_CH, 128, 128) and u_tile.shape == (net.feat_ch, 128, 128)
-        assert np.all(np.isfinite(d_tile)) and np.all(np.isfinite(u_tile))
-        assert float(d_tile[0, 20, 20]) != -10.0 and float(d_tile[0, 127, 127]) == -10.0 and float(d_tile[1, 127, 127]) == -10.0
+        assert d_tile.shape == (spotter_model.DENSE_OUT_CH, 65, 65)
+        assert np.all(np.isfinite(d_tile))
+        assert float(d_tile[0, 10, 10]) != -10.0 and float(d_tile[0, 64, 64]) == -10.0 and float(d_tile[1, 64, 64]) == -10.0
 
 
-def test_zonespotter_roi_ori_head_centered_bins_loss_and_strip_angles():
+def test_coderecognizer_roi_ori_head_centered_bins_loss_and_strip_angles():
     # Bin centers sit at -180,-170,...,0,...,+170 so 0, +-90, +-180 have zero residual & no seam tie
     bin_c = spotter_model.roi_ori_bin_centers(torch.device("cpu"))
     assert float(bin_c[0]) == -180.0 and float(bin_c[9]) == -90.0 and float(bin_c[18]) == 0.0 and float(bin_c[27]) == 90.0
@@ -243,12 +259,12 @@ def test_zonespotter_roi_ori_head_centered_bins_loss_and_strip_angles():
     )
 
     # `predict_roi_delta_deg` matches `encode_rois_with_ori` + `decode_roi_ori_delta_deg` and stays in (-180, 180]
-    net = spotter.ZoneSpotter(width=8).eval()
+    net = spotter_model.CodeRecognizer(dm=64, nhead=4).eval()
     rx = torch.randn(4, spotter_model.ROI_IN_CH, spotter_model.ROI_H, spotter_model.ROI_W)
     with torch.no_grad():
-        _, _, ori_l, ori_r = net.encode_rois_with_ori(rx, None)
+        _, _, ori_l, ori_r = net.encode_rois_with_ori(rx)
         assert float(ori_r.abs().max()) <= 0.5 * spotter_model.ROI_ORI_BIN_W + 1e-5
-        d_pred = net.predict_roi_delta_deg(rx, None)
+        d_pred = net.predict_roi_delta_deg(rx)
         assert torch.allclose(d_pred, spotter_model.decode_roi_ori_delta_deg(ori_l, ori_r), atol=1e-5)
         assert (d_pred > -180.0).all() and (d_pred <= 180.0).all()
 
@@ -259,7 +275,7 @@ def test_zonespotter_roi_ori_head_centered_bins_loss_and_strip_angles():
     w90, h90 = spotter_model.smooth_swap_wh(200.0, 80.0, 90.0)
     assert abs(w90 - 80.0) < 1e-6 and abs(h90 - 200.0) < 1e-6
 
-    # Phase-1 strip generator returns exact bounded perturbation angles when return_angles=True
+    # Strip generator returns exact bounded perturbation angles when return_angles=True
     gen = synth._SynthSceneGen(glyph_bank=None)
     s_np, toks_w, ic_w, ang_w = gen.sample_strip_batch(16, np.random.default_rng(7), return_angles=True)
     assert s_np.shape == (16, spotter_model.ROI_IN_CH, spotter_model.ROI_H, spotter_model.ROI_W)
@@ -267,37 +283,37 @@ def test_zonespotter_roi_ori_head_centered_bins_loss_and_strip_angles():
     assert (ang_w[ic_w > 0.5] != 0.0).any()
 
 
-def test_zonespotter_kv_cache_matches_teacher_and_greedy_loops_bounded():
+def test_coderecognizer_kv_cache_matches_teacher_and_greedy_loops_bounded():
     torch.manual_seed(0)
-    net = spotter.ZoneSpotter(width=8).eval()
+    box_net = spotter_model.CodeBoxNet(width=8).eval()
+    rec_net = spotter_model.CodeRecognizer(dm=64, nhead=4).eval()
     rx = torch.randn(3, spotter_model.ROI_IN_CH, spotter_model.ROI_H, spotter_model.ROI_W)
-    ru = torch.randn(3, net.feat_ch, spotter_model.ROI_H // 2, spotter_model.ROI_W // 2)
     with torch.no_grad():
-        mem, code_l = net.encode_rois(rx, ru)
-        assert mem.shape == (3, (spotter_model.ROI_H // 8) * (spotter_model.ROI_W // 4), net.dm) and code_l.shape == (3,)
+        mem, code_l = rec_net.encode_rois(rx)
+        assert mem.shape == (3, (spotter_model.ROI_H // 8) * (spotter_model.ROI_W // 4), rec_net.dm) and code_l.shape == (3,)
         tgt_in = torch.tensor([
             [model.ATTN_BOS, 5, 12, 3, 18],
             [model.ATTN_BOS, 1, 2, 3, 4],
             [model.ATTN_BOS, 10, 20, 30, 5],
         ], dtype=torch.long)
-        logits_full = net.decode_teacher(mem, tgt_in)
-        mem_kv = net.precompute_mem_kv(mem)
+        logits_full = rec_net.decode_teacher(mem, tgt_in)
+        mem_kv = rec_net.precompute_mem_kv(mem)
         self_kv = None
         step_logits = []
         for s in range(tgt_in.shape[1]):
-            lg, self_kv = net.decode_step(tgt_in[:, s], s, mem_kv, self_kv)
+            lg, self_kv = rec_net.decode_step(tgt_in[:, s], s, mem_kv, self_kv)
             step_logits.append(lg)
         assert float((logits_full - torch.stack(step_logits, dim=1)).abs().max()) < 1e-4
 
         # `score_forced_mem` matches exact sum of log_softmax along target tokens + EOS
-        ll_forced = net.score_forced_mem(mem[:1], [[5, 12, 3]])
+        ll_forced = rec_net.score_forced_mem(mem[:1], [[5, 12, 3]])
         lp0 = torch.log_softmax(logits_full[0], dim=-1)
         expected_ll = float(lp0[0, 5] + lp0[1, 12] + lp0[2, 3] + lp0[3, model.ATTN_EOS])
         assert abs(float(ll_forced[0]) - expected_ll) < 1e-4
 
         # Real `decode_beam_trie` returns valid EraTrie terminal hypotheses sorted by finite log-prob
         trie_z = infer.build_era_trie("2000-digital-zoning")
-        beams = net.decode_beam_trie(mem[:2], trie_z, beam_trie=4, top_fin=4)
+        beams = rec_net.decode_beam_trie(mem[:2], trie_z, beam_trie=4, top_fin=4)
         assert len(beams) == 2
         for hyps in beams:
             assert len(hyps) >= 1
@@ -309,30 +325,30 @@ def test_zonespotter_kv_cache_matches_teacher_and_greedy_loops_bounded():
 
         # Batched eval matches single-item eval
         x2 = torch.randn(2, spotter_model.SPOTTER_IN_CH, 128, 128)
-        d2, u2 = net.forward_dense(x2)
-        rx2, ru2 = spotter_model.roi_rotate_differentiable(
-            u2, x2, torch.tensor([0, 1], dtype=torch.long),
+        d2 = box_net(x2)
+        rx2 = spotter_model.roi_rotate_crops(
+            x2, torch.tensor([0, 1], dtype=torch.long),
             torch.tensor([64.0, 60.0]), torch.tensor([64.0, 68.0]),
             torch.tensor([160.0, 200.0]), torch.tensor([64.0, 72.0]), torch.tensor([0.0, 0.25]),
         )
-        m2, uz2 = net.encode_rois(rx2, ru2)
-        g2, _ = net.greedy_decode_mem(m2)
+        m2, uz2 = rec_net.encode_rois(rx2)
+        g2, _ = rec_net.greedy_decode_mem(m2)
         for bi in range(2):
-            d1, u1 = net.forward_dense(x2[bi : bi + 1])
-            rx1, ru1 = spotter_model.roi_rotate_differentiable(
-                u1, x2[bi : bi + 1], torch.tensor([0], dtype=torch.long),
+            d1 = box_net(x2[bi : bi + 1])
+            rx1 = spotter_model.roi_rotate_crops(
+                x2[bi : bi + 1], torch.tensor([0], dtype=torch.long),
                 torch.tensor([64.0 if bi == 0 else 60.0]), torch.tensor([64.0 if bi == 0 else 68.0]),
                 torch.tensor([160.0 if bi == 0 else 200.0]), torch.tensor([64.0 if bi == 0 else 72.0]),
                 torch.tensor([0.0 if bi == 0 else 0.25]),
             )
-            m1, uz1 = net.encode_rois(rx1, ru1)
-            g1, _ = net.greedy_decode_mem(m1)
+            m1, uz1 = rec_net.encode_rois(rx1)
+            g1, _ = rec_net.greedy_decode_mem(m1)
             assert torch.allclose(d2[bi], d1[0], atol=1e-5)
             assert torch.allclose(uz2[bi], uz1[0], atol=1e-5)
             assert g2[bi] == g1[0]
 
     # `greedy_decode_mem` masks PAD/BOS and bounds `free_ll >= log P(EOS|BOS)` against looping OOD
-    class _LoopingSpotter(spotter_model.ZoneSpotter):
+    class _LoopingRec(spotter_model.CodeRecognizer):
         def decode_step(self, tok_t, step_idx, mem_kvs, self_kvs):
             lg = torch.full((tok_t.shape[0], self.vocab_size), -20.0)
             lg[:, model.ATTN_PAD] = 2.5
@@ -341,7 +357,7 @@ def test_zonespotter_kv_cache_matches_teacher_and_greedy_loops_bounded():
             lg[:, model.ATTN_EOS] = 0.0
             return lg, []
 
-    lnet = _LoopingSpotter(width=8).eval()
+    lnet = _LoopingRec(dm=64, nhead=4).eval()
     strs, lls = lnet.greedy_decode_mem(torch.zeros(1, 8, lnet.dm), max_steps=6)
     assert len(strs[0]) == 6 and lls[0] > -4.0
 
@@ -393,18 +409,18 @@ def test_recognize_proposals_refines_orientation_and_recrops_360():
     tok_p = tuple(model.encode_text("P"))
     si_p = next(i for i, sp in enumerate(z_trie.spelling_tokens) if tuple(sp) == tok_p)
 
-    class _DirectSpotter(spotter_model.ZoneSpotter):
+    class _DirectRec(spotter_model.CodeRecognizer):
         def __init__(self, cz_seq: list[float], delta_seq: list[float]):
-            super().__init__(width=8)
+            super().__init__(dm=64, nhead=4)
             self._cz_seq = cz_seq
             self._delta_seq = delta_seq
             self.n_decoded = 0
             self.seen_rx: list[torch.Tensor] = []
 
-        def predict_roi_delta_deg(self, roi_x, roi_u=None):
+        def predict_roi_delta_deg(self, roi_x):
             return torch.tensor(self._delta_seq[: roi_x.shape[0]], dtype=torch.float32)
 
-        def encode_rois(self, roi_x, roi_u=None):
+        def encode_rois(self, roi_x):
             N = roi_x.shape[0]
             self.seen_rx.append(roi_x.detach().clone())
             return torch.arange(N, dtype=torch.float32).view(N, 1, 1).expand(N, 4, self.dm), torch.tensor(self._cz_seq[:N], dtype=torch.float32)
@@ -416,16 +432,15 @@ def test_recognize_proposals_refines_orientation_and_recrops_360():
         def greedy_decode_mem(self, mem, max_steps=model.MAX_DEC_STEPS):
             return ["P"] * mem.shape[0], np.array([-0.2] * mem.shape[0], dtype=np.float64)
 
-    u_dummy = np.zeros((32, 32, 32), dtype=np.float32)
     img_asym = np.zeros((64, 64), dtype=np.uint8)
     img_asym[28:36, 16:26] = 255  # marker on LEFT half -> 180 deg re-crop moves it to RIGHT half
     props = [
         {"cx_px": 32.0, "cy_px": 32.0, "w_ft": 180.0, "h_ft": 70.0, "angle_deg": 0.0, "orient_conf": 0.9, "det_logit": 2.0},
         {"cx_px": 32.0, "cy_px": 32.0, "w_ft": 90.0, "h_ft": 60.0, "angle_deg": -42.0, "orient_conf": 0.2, "det_logit": 2.0},
     ]
-    t_dir = _DirectSpotter([5.0, 5.0], [180.0, 90.0]).eval()
-    out = spotter.recognize_proposals_on_features(
-        t_dir, calibration.DEFAULT_CALIBRATION, u_dummy, img_asym, props, "2000-digital-zoning",
+    t_dir = _DirectRec([5.0, 5.0], [180.0, 90.0]).eval()
+    out = spotter.recognize_proposals(
+        t_dir, calibration.DEFAULT_CALIBRATION, img_asym, props, "2000-digital-zoning",
         torch.device("cpu"), text_3ft=img_asym, trie=z_trie,
     )
     assert t_dir.n_decoded == 2
@@ -489,17 +504,47 @@ def test_fit_nested_spotter_calibration_and_training_helpers():
     assert torch.equal(rx_orig, rx_clone)
     assert float(rx_dim[:, 1].max()) <= 0.20 + 1e-6 and torch.equal(rx_dim[:, 0], rx_orig[:, 0]) and torch.equal(rx_dim[:, 2:], rx_orig[:, 2:])
 
-    # `_SpotterEMA` matches exact `d * shadow + (1 - d) * src`
-    net = spotter.ZoneSpotter(width=8).eval()
-    ema = spotter_train._SpotterEMA(net, max_decay=0.9)
-    k0 = next(k for k, v in net.state_dict().items() if v.is_floating_point() and v.numel() > 1)
-    before = ema.shadow[k0].clone()
+    # `_FP16MasterTrainer` steps in FP16 with FP32 EMA, skips overflow steps cleanly, and restores FP32 on exit
+    net = spotter_model.CodeBoxNet(width=8).train()
+    tr_fp16 = spotter_train._FP16MasterTrainer(net, lr=1e-3, weight_decay=1e-4, use_fp16=True, use_ema=True, ema_decay=0.9)
+    assert all(p.dtype == torch.float16 for p in net.parameters())
+    out_fp16 = net(torch.randn(1, spotter_model.SPOTTER_IN_CH, 32, 32, dtype=torch.float16)).float()
+    assert tr_fp16.step(out_fp16.pow(2).mean()) is True and tr_fp16.ema_step == 1
+    w_snap = net.head[-1].weight.detach().clone()
+    scale_before = tr_fp16.loss_scale
+    out_ov = net(torch.randn(1, spotter_model.SPOTTER_IN_CH, 32, 32, dtype=torch.float16)).float()
+    assert tr_fp16.step(out_ov.mean() * float("inf")) is False
+    assert tr_fp16.ema_step == 1 and tr_fp16.skipped_steps == 1 and tr_fp16.loss_scale == scale_before * 0.5
+    assert torch.equal(net.head[-1].weight.detach(), w_snap)
+    tr_fp16.restore_fp32()
+    assert all(p.dtype == torch.float32 and torch.isfinite(p).all() for p in net.parameters())
+
+    # FP16 `CodeRecognizer` masked sums and `roi_rotate_crops` stay finite even with large feature magnitudes
+    rec_fp16 = spotter_model.CodeRecognizer(dm=64, nhead=4).half().eval()
     with torch.no_grad():
-        net.state_dict()[k0].add_(2.0)
-    src = net.state_dict()[k0].clone()
-    ema.update(net)
-    d1 = min(0.9, 2.0 / 11.0)
-    assert torch.allclose(ema.shadow[k0], before * d1 + src * (1.0 - d1), atol=1e-5)
+        f_big = torch.full((2, 160, spotter_model.ROI_H // 8, spotter_model.ROI_W // 4), 150.0, dtype=torch.float16)
+        m_big = torch.ones((2, 1, spotter_model.ROI_H // 8, spotter_model.ROI_W // 4), dtype=torch.float16)
+        mem_big, cz_big = rec_fp16._encode_roi_mem_and_code(f_big, m_big, torch.device("cpu"))
+        ol_big, or_big = rec_fp16._predict_roi_ori_from_feats(f_big, m_big)
+        assert torch.isfinite(mem_big).all() and torch.isfinite(cz_big).all()
+        assert torch.isfinite(ol_big).all() and torch.isfinite(or_big).all()
+        rx_h = spotter_model.roi_rotate_crops(
+            torch.rand(1, spotter_model.SPOTTER_IN_CH, 96, 96, dtype=torch.float16),
+            torch.tensor([0]), torch.tensor([48.0]), torch.tensor([48.0]),
+            torch.tensor([180.0]), torch.tensor([70.0]), torch.tensor([0.2]),
+        )
+        assert rx_h.dtype == torch.float16 and torch.isfinite(rx_h).all()
+
+    # `_sample_real_spotter_patches` preserves thin 1-px strokes in stride-4 negative supervision mask
+    crops_thin = np.zeros((1, 3, model.SPOTTER_RAW_SIZE, model.SPOTTER_RAW_SIZE), dtype=np.uint8)
+    mid_c = model.SPOTTER_RAW_SIZE // 2
+    crops_thin[0, 1, mid_c, mid_c - 30 : mid_c + 30] = 255
+    samp_n = spotter_train._sample_real_spotter_patches(
+        crops_thin, np.array([0]), np.array([False]), np.random.default_rng(0), torch.device("cpu"),
+        np.array([np.nan], dtype=np.float32), np.array([np.nan], dtype=np.float32), np.array([np.nan], dtype=np.float32),
+        np.array([""]), [[]],
+    )
+    assert int(samp_n["m_box"][0].sum().item()) > 35
 
 
 def test_kdtree16_partition_and_warp_sheet_3ft_alignment():
@@ -640,22 +685,52 @@ def test_build_human_dataset_preserves_unaudited_ignores_benchmark_and_extracts_
 
 
 def test_checkpoint_guards_reject_stale_arch_and_version(tmp_path):
-    sp = spotter.ZoneSpotter(width=8)
+    bn = spotter_model.CodeBoxNet(width=8)
+    rn = spotter_model.CodeRecognizer(dm=64, nhead=4)
     for f in paths.OCR_FOLDS:
         torch.save({
-            "arch": "zonespotter_old", "roi_h": spotter.ROI_H, "width": 8,
-            "vocab_size": model.ATTN_VOCAB_SIZE, "spotter_state": sp.state_dict(), "arrow_state": {},
+            "arch": "zonespotter_old", "roi_h": spotter.ROI_H, "box_width": 8, "rec_dm": 64, "rec_heads": 4,
+            "vocab_size": model.ATTN_VOCAB_SIZE, "box_state": bn.state_dict(), "rec_state": rn.state_dict(), "arrow_state": {},
         }, tmp_path / f"codenet_{f}.pt")
     with pytest.raises(ValueError, match="arch="):
         spotter.load_spotter_models(model_dir=tmp_path, device=torch.device("cpu"))
 
     for f in paths.OCR_FOLDS:
         torch.save({
-            "arch": spotter.SPOTTER_ARCH, "roi_h": spotter.ROI_H, "width": 8,
-            "vocab_size": model.ATTN_VOCAB_SIZE, "spotter_state": sp.state_dict(), "arrow_state": {},
+            "arch": spotter.SPOTTER_ARCH, "roi_h": spotter.ROI_H, "box_width": 8, "dense_stride": 2,
+            "rec_dm": 64, "rec_heads": 4, "vocab_size": model.ATTN_VOCAB_SIZE,
+            "box_state": bn.state_dict(), "rec_state": rn.state_dict(), "arrow_state": {},
+        }, tmp_path / f"codenet_{f}.pt")
+    with pytest.raises(ValueError, match="dense_stride"):
+        spotter.load_spotter_models(model_dir=tmp_path, device=torch.device("cpu"))
+
+    for f in paths.OCR_FOLDS:
+        torch.save({
+            "arch": spotter.SPOTTER_ARCH, "roi_h": spotter.ROI_H, "box_width": 8, "rec_dm": 64, "rec_heads": 4,
+            "vocab_size": model.ATTN_VOCAB_SIZE, "box_state": bn.state_dict(), "rec_state": rn.state_dict(), "arrow_state": {},
         }, tmp_path / f"codenet_{f}.pt")
     with pytest.raises(ValueError, match="arrow_arch"):
         spotter.load_spotter_models(model_dir=tmp_path, device=torch.device("cpu"))
+
+    # Pretrain base cache validates step count (accepts >= steps, rejects undertrained < steps) and handles steps=0 cleanly
+    ok_box = tmp_path / "ok_box.pt"
+    sentinel_sd = {"sentinel": torch.tensor(1.0)}
+    torch.save({
+        "arch": spotter.SPOTTER_ARCH, "patch_px": spotter_model.PATCH_PX, "dense_stride": spotter_model.DENSE_STRIDE,
+        "box_width": spotter_model.DEFAULT_BOX_WIDTH, "synth_version": spotter_train.BOX_SYNTH_VERSION,
+        "steps": 600, "state_dict": sentinel_sd,
+    }, ok_box)
+    assert "sentinel" in spotter_train.pretrain_box_base(torch.device("cpu"), steps=600, save_path=ok_box)
+    under_box = tmp_path / "under_box.pt"
+    torch.save({
+        "arch": spotter.SPOTTER_ARCH, "patch_px": spotter_model.PATCH_PX, "dense_stride": spotter_model.DENSE_STRIDE,
+        "box_width": spotter_model.DEFAULT_BOX_WIDTH, "synth_version": spotter_train.BOX_SYNTH_VERSION,
+        "steps": 0, "state_dict": sentinel_sd,
+    }, under_box)
+    retrained_box = spotter_train.pretrain_box_base(torch.device("cpu"), steps=1, save_path=under_box)
+    assert "sentinel" not in retrained_box and "head.3.weight" in retrained_box
+    assert spotter_train.pretrain_box_base(torch.device("cpu"), steps=0, save_path=under_box)
+    assert spotter_train.pretrain_rec_base(torch.device("cpu"), steps=0, save_path=under_box)
 
     ink_dir = tmp_path / "ink_old"
     ink_dir.mkdir()
@@ -757,10 +832,10 @@ def test_prints_under_keep_mask_opposite_street_lots_and_arrow_options(tmp_path,
 
 
 def test_spot_series_end_to_end_runs_real_models_zero_function_mocks(tmp_path, monkeypatch):
-    """True end-to-end `spot_series` test with ZERO function mocks: writes real tiny `InkNet`, `ZoneSpotter`,
-    `ArrowNet`, sheet scan, frame mask, `transform.json`, and `lots.npz` to disk, then runs the entire real
-    inference pipeline (`load_spotter_models`, `load_ink_and_transform`, `load_or_predict_ink_layers_6ch`,
-    `predict_dense_and_features`, `extract_proposals`, `recognize_proposals_on_features`, `predict_sheet_arrows`,
+    """True end-to-end `spot_series` test with ZERO function mocks: writes real tiny `InkNet`, `CodeBoxNet`,
+    `CodeRecognizer`, `ArrowNet`, sheet scan, frame mask, `transform.json`, and `lots.npz` to disk, then runs
+    the entire real inference pipeline (`load_spotter_models`, `load_ink_and_transform`, `load_or_predict_ink_layers_6ch`,
+    `predict_dense`, `extract_proposals`, `recognize_proposals`, `predict_sheet_arrows`,
     `deduplicate_scores`, `assign_arrows_to_codes`, `prints.under`, and atomic `prints.parquet` + `scores.npz`)."""
     ser = "2000-digital-zoning"
     sh = "s01"
@@ -811,25 +886,29 @@ def test_spot_series_end_to_end_runs_real_models_zero_function_mocks(tmp_path, m
         quarter=np.zeros(8, dtype=np.int8), table=np.array(["RH-1"] * 8),
     )
 
-    # 4. Real 4-fold ZoneSpotter + ArrowNet checkpoints on disk (bias nudged so real forward passes emit proposals + arrows)
+    # 4. Real 4-fold CodeBoxNet + CodeRecognizer + ArrowNet checkpoints on disk (bias nudged so real forward passes emit proposals + arrows)
     mdir = tmp_path / "models_codenet"
     mdir.mkdir()
     torch.manual_seed(0)
-    sp = spotter.ZoneSpotter(width=8).eval()
+    bn = spotter_model.CodeBoxNet(width=8).eval()
     with torch.no_grad():
-        sp.seg_head[-1].bias[0] = 2.0  # box_logit > 0
-        sp.seg_head[-1].bias[1] = 2.0  # core_logit > 0
+        bn.head[-1].bias[0] = 2.0  # box_logit > 0
+        bn.head[-1].bias[1] = 2.0  # core_logit > 0
+    rn = spotter_model.CodeRecognizer(dm=64, nhead=4).eval()
     an = arrow.ArrowNet(in_ch=arrow.ARROW_IN_CH, width=8).eval()
     with torch.no_grad():
         an.head.bias[0] = 1.5  # tip_loc logit > 0
         an.head.bias[1] = 1.5  # tip_cls logit > 0
+        an.head.weight[2:4].zero_()  # zero source-vector weights -> arrow tails terminate deterministically on code box
+        an.head.bias[2:4].zero_()
     cal = dict(calibration.DEFAULT_CALIBRATION)
     cal["prob_thr"] = 0.20
-    cal["b_code"] = 4.0  # ensures kept codes pass NON_CODE_CUTOFF so real ArrowNet + assign_arrows_to_codes execute
+    cal["b_code"] = 20.0  # ensures kept codes pass NON_CODE_CUTOFF so real ArrowNet + assign_arrows_to_codes execute
     for f in paths.OCR_FOLDS:
         torch.save({
-            "arch": spotter.SPOTTER_ARCH, "roi_h": spotter.ROI_H, "width": 8,
-            "vocab_size": model.ATTN_VOCAB_SIZE, "spotter_state": sp.state_dict(),
+            "arch": spotter.SPOTTER_ARCH, "roi_h": spotter.ROI_H,
+            "box_width": 8, "rec_dm": 64, "rec_heads": 4,
+            "vocab_size": model.ATTN_VOCAB_SIZE, "box_state": bn.state_dict(), "rec_state": rn.state_dict(),
             "arrow_arch": arrow.ARROW_ARCH, "arrow_in_ch": arrow.ARROW_IN_CH,
             "arrow_width": 8, "arrow_state": an.state_dict(), "calibration": cal,
         }, mdir / f"codenet_{f}.pt")
@@ -852,50 +931,150 @@ def test_spot_series_end_to_end_runs_real_models_zero_function_mocks(tmp_path, m
 
 def test_shared_mem_kv_beam_and_greedy_parity():
     torch.manual_seed(7)
-    net = spotter.ZoneSpotter(width=8).eval()
+    net = spotter_model.CodeRecognizer(dm=64, nhead=4).eval()
     rx = torch.randn(4, spotter_model.ROI_IN_CH, spotter_model.ROI_H, spotter_model.ROI_W)
-    ru = torch.randn(4, net.feat_ch, spotter_model.ROI_H // 2, spotter_model.ROI_W // 2)
     trie_z = infer.build_era_trie("2000-digital-zoning")
     with torch.no_grad():
-        mem, _ = net.encode_rois(rx, ru)
+        mem, _ = net.encode_rois(rx)
         mem_kvs = net.precompute_mem_kv(mem)
         beams_a = net.decode_beam_trie(mem, trie_z, beam_trie=6, top_fin=8)
         beams_b = net.decode_beam_trie(mem, trie_z, beam_trie=6, top_fin=8, mem_kvs=mem_kvs)
         g_str_a, g_ll_a = net.greedy_decode_mem(mem)
         g_str_b, g_ll_b = net.greedy_decode_mem(mem, mem_kvs=mem_kvs)
-    assert len(beams_a) == len(beams_b) == 4
-    for ha, hb in zip(beams_a, beams_b):
-        assert len(ha) == len(hb)
-        for (lla, ta, sia), (llb, tb, sib) in zip(ha, hb):
-            assert ta == tb and sia == sib and abs(lla - llb) < 1e-5
-    assert g_str_a == g_str_b
-    assert np.allclose(g_ll_a, g_ll_b, atol=1e-5)
+        beams_f, g_str_f, g_ll_f = net.decode_beam_trie_with_greedy(mem, trie_z, beam_trie=6, top_fin=8, mem_kvs=mem_kvs)
+        assert net.decode_beam_trie_with_greedy(torch.zeros(0, 4, net.dm), trie_z)[0] == []
+        _, gs0, gll0 = net.decode_beam_trie_with_greedy(mem[:2], trie_z, max_steps=0)
+        assert gs0 == ["", ""] and np.allclose(gll0, 0.0)
+        with pytest.raises(ValueError, match="beam_trie"):
+            net.decode_beam_trie_with_greedy(mem[:1], trie_z, beam_trie=0)
+        # Asymmetric max_steps (< trie.max_len and > trie.max_len) and beam_trie=1 match separate decoders
+        for bt_t, ms_t in ((1, 3), (3, trie_z.max_len + 4)):
+            b_sep = net.decode_beam_trie(mem[:2], trie_z, beam_trie=bt_t, top_fin=6)
+            gs_sep, gl_sep = net.greedy_decode_mem(mem[:2], max_steps=ms_t)
+            b_fus, gs_fus, gl_fus = net.decode_beam_trie_with_greedy(mem[:2], trie_z, beam_trie=bt_t, top_fin=6, max_steps=ms_t)
+            assert gs_sep == gs_fus and np.allclose(gl_sep, gl_fus, atol=1e-5)
+            assert len(b_sep) == len(b_fus) and all(len(a) == len(b) for a, b in zip(b_sep, b_fus))
+    assert len(beams_a) == len(beams_b) == len(beams_f) == 4
+    for ha, hb, hf in zip(beams_a, beams_b, beams_f):
+        assert len(ha) == len(hb) == len(hf)
+        for (lla, ta, sia), (llb, tb, sib), (llf, tf, sif) in zip(ha, hb, hf):
+            assert ta == tb == tf and sia == sib == sif and abs(lla - llb) < 1e-5 and abs(lla - llf) < 1e-5
+    assert g_str_a == g_str_b == g_str_f
+    assert np.allclose(g_ll_a, g_ll_b, atol=1e-5) and np.allclose(g_ll_a, g_ll_f, atol=1e-5)
 
 
-def test_recognize_proposals_device_u1_matches_numpy():
+def test_recognize_proposals_handles_odd_dims_and_out_of_bounds():
     torch.manual_seed(3)
-    net = spotter.ZoneSpotter(width=8).eval()
+    net = spotter_model.CodeRecognizer(dm=64, nhead=4).eval()
     cal = dict(calibration.DEFAULT_CALIBRATION)
-    # Odd full image dimensions + non-zero `u1_offset` + out-of-ROI proposal (tests P1/P2 fixes!)
-    H, W = 127, 131
-    raw = np.full((H, W), 40, dtype=np.uint8)
+    raw = np.full((127, 131), 40, dtype=np.uint8)
     raw[40:96, 40:96] = 220
-    y_off, x_off = 12, 16
-    u1_np = np.random.default_rng(11).standard_normal((net.feat_ch, 40, 42)).astype(np.float32)
     props = [
         {"cx_px": 72.0, "cy_px": 64.0, "w_ft": 80.0, "h_ft": 40.0, "angle_deg": 10.0, "det_logit": 2.0, "det_score": 0.9, "orient_conf": 0.9},
         {"cx_px": 400.0, "cy_px": 400.0, "w_ft": 80.0, "h_ft": 40.0, "angle_deg": 0.0, "det_logit": 0.5, "det_score": 0.6, "orient_conf": 0.8},
     ]
     trie_z = infer.build_era_trie("2000-digital-zoning")
-    dev = torch.device("cpu")
-    out_np = spotter.recognize_proposals_on_features(net, cal, u1_np, raw, props, "2000-digital-zoning", dev, trie=trie_z, u1_offset=(y_off, x_off))
-    out_dev = spotter.recognize_proposals_on_features(net, cal, torch.from_numpy(u1_np), raw, props, "2000-digital-zoning", dev, trie=trie_z, u1_offset=(y_off, x_off))
-    assert len(out_np) == len(out_dev) == 2
-    for a, b in zip(out_np, out_dev):
-        assert a["top_code"] == b["top_code"]
-        assert abs(a["top_prob"] - b["top_prob"]) < 1e-4
-        assert abs(a["p_not"] - b["p_not"]) < 1e-4
-        assert abs(a["angle_deg"] - b["angle_deg"]) < 1e-3
+    out = spotter.recognize_proposals(net, cal, raw, props, "2000-digital-zoning", torch.device("cpu"), trie=trie_z)
+    out_exact = spotter.recognize_proposals(
+        net, cal, raw, props, "2000-digital-zoning", torch.device("cpu"), trie=trie_z,
+        raw_txt_2ch=np.stack([raw, raw], axis=-1), reuse_ori_deg=0.0,
+    )
+    assert len(out) == 2 and len(out_exact) == 2
+    assert all(0.0 <= d["p_not"] <= 1.0 and np.isfinite(d["top_prob"]) for d in out)
+    # Native `CodeRecognizer` exercises Pass-1 reuse, 180-deg GPU flip, and wide-box re-crop (aspect-aware tolerance)
+    orig_pred_ori = spotter_model.CodeRecognizer._predict_roi_ori_from_feats
+    seen_recrop_counts: list[int] = []
+    orig_enc = spotter_model.CodeRecognizer._encode_roi_feats
+
+    def _spy_enc(self, rx_in):
+        seen_recrop_counts.append(int(rx_in.shape[0]))
+        return orig_enc(self, rx_in)
+
+    def _forced_ori(self, f, m):
+        # 4 proposals: small angle narrow box (reuse), 180-deg narrow box (GPU flip), wide NCD 2.5 deg (must recrop!), 45 deg (recrop)
+        targets = torch.tensor([1.0, 179.5, 2.5, 45.0], device=f.device, dtype=torch.float32)[: f.shape[0]]
+        bc = spotter_model.roi_ori_bin_centers(f.device)
+        diff = ((targets.unsqueeze(1) - bc.unsqueeze(0) + 180.0) % 360.0) - 180.0
+        return -5.0 * (diff ** 2), diff.clamp(-5.0, 5.0)
+
+    spotter_model.CodeRecognizer._encode_roi_feats = _spy_enc
+    spotter_model.CodeRecognizer._predict_roi_ori_from_feats = _forced_ori
+    try:
+        props_mix = [
+            {"cx_px": 64.0, "cy_px": 64.0, "w_ft": 90.0, "h_ft": 45.0, "angle_deg": 0.0, "det_logit": 2.0, "det_score": 0.9, "orient_conf": 0.9},
+            {"cx_px": 64.0, "cy_px": 64.0, "w_ft": 90.0, "h_ft": 45.0, "angle_deg": 0.0, "det_logit": 2.0, "det_score": 0.9, "orient_conf": 0.9},
+            {"cx_px": 64.0, "cy_px": 64.0, "w_ft": 1000.0, "h_ft": 50.0, "angle_deg": 0.0, "det_logit": 2.0, "det_score": 0.9, "orient_conf": 0.9},
+            {"cx_px": 64.0, "cy_px": 64.0, "w_ft": 120.0, "h_ft": 50.0, "angle_deg": 0.0, "det_logit": 2.0, "det_score": 0.9, "orient_conf": 0.9},
+        ]
+        out_mix = spotter.recognize_proposals(net, cal, raw, props_mix, "2000-digital-zoning", torch.device("cpu"), trie=trie_z)
+        assert len(out_mix) == 4
+        # Pass 1 encodes all 4; Pass 2 encodes 3 (flip + wide-box 2.5 deg + 45 deg), skipping ONLY narrow 1.0 deg!
+        assert seen_recrop_counts == [4, 3]
+    finally:
+        spotter_model.CodeRecognizer._encode_roi_feats = orig_enc
+        spotter_model.CodeRecognizer._predict_roi_ori_from_feats = orig_pred_ori
+
+    with pytest.raises(ValueError, match="incompatible"):
+        spotter.recognize_proposals(net, cal, raw, props, "2000-digital-zoning", torch.device("cpu"), trie=trie_z, raw_txt_2ch=np.zeros((10, 10, 2), dtype=np.uint8))
+
+
+def test_merge_collinear_proposals_merges_split_ncd_and_keeps_real_neighbors():
+    # 1. `_union_collinear_obb` handles 180-deg wrapped angles identically
+    a_w = {"wx": 6000000.0, "wy": 2110000.0, "w_ft": 400.0, "h_ft": 100.0, "angle_deg": 0.0}
+    b_w = {"wx": 6000430.0, "wy": 2110000.0, "w_ft": 350.0, "h_ft": 100.0, "angle_deg": 180.0}
+    mwx, mwy, mw, mh, mang = spotter._union_collinear_obb(a_w, b_w)
+    assert abs(mwx - 6000202.5) < 1e-3 and abs(mwy - 2110000.0) < 1e-3
+    assert abs(mw - 805.0) < 1e-3 and abs(mh - 100.0) < 1e-3 and abs(mang) < 1e-3
+
+    # 2. Bayesian merge accepts split `UNION` + `NCD` when merged posterior strictly beats both fragments,
+    #    and rejects merging two confident real neighbors `RH-2` + `RM-1` when merged posterior is weaker.
+    z_trie = infer.build_era_trie("2000-digital-zoning")
+    tok_union = tuple(model.encode_text("UNION NCD"))
+    si_union = next(i for i, sp in enumerate(z_trie.spelling_tokens) if tuple(sp) == tok_union)
+    tok_rh2 = tuple(model.encode_text("RH-2"))
+    si_rh2 = next(i for i, sp in enumerate(z_trie.spelling_tokens) if tuple(sp) == tok_rh2)
+
+    class _MergeRec(spotter_model.CodeRecognizer):
+        def __init__(self):
+            super().__init__(dm=64, nhead=4)
+
+        def predict_roi_delta_deg(self, roi_x):
+            return torch.zeros(roi_x.shape[0], dtype=torch.float32)
+
+        def encode_rois(self, roi_x):
+            # Mark merged UNION NCD (first candidate) strong (+8.0) and merged RH-2+RM-1 weak (-4.0)
+            N = roi_x.shape[0]
+            cz = torch.tensor([8.0 if i == 0 else -4.0 for i in range(N)], dtype=torch.float32)
+            return torch.zeros((N, 4, self.dm), dtype=torch.float32), cz
+
+        def decode_beam_trie(self, mem, trie, beam_trie=6, top_fin=12):
+            return [[(-0.05, tok_union, si_union)] if i == 0 else [(-3.0, tok_rh2, si_rh2)] for i in range(mem.shape[0])]
+
+        def greedy_decode_mem(self, mem, max_steps=model.MAX_DEC_STEPS):
+            return ["UNION NCD"] * mem.shape[0], np.array([-0.05] * mem.shape[0], dtype=np.float64)
+
+    rec = _MergeRec().eval()
+    cal = dict(calibration.DEFAULT_CALIBRATION)
+    cal["w_code"] = 1.0; cal["w_det"] = 0.0; cal["w_llr"] = 0.0; cal["w_lltok"] = 0.0; cal["w_pseq"] = 0.0; cal["b_code"] = 0.0
+    models_4 = [(None, rec, None, cal)] * 4
+    w_raw = np.zeros((128, 128), dtype=np.uint8)
+    rt2 = np.zeros((128, 128, 2), dtype=np.uint8)
+    # Pair 1: split UNION + NC-2 (moderate probabilities) -> should merge to UNION
+    # Pair 2: real RH-2 + RM-1 (high probabilities, 500 ft south in same fold) -> must stay separate
+    spotted = [
+        {"wx": 6000000.0, "wy": 2110000.0, "w_ft": 400.0, "h_ft": 100.0, "angle_deg": 0.0, "orient_conf": 0.9, "det_logit": 3.0, "det_score": 0.95, "top_code": "UNION", "top_prob": 0.50, "p_not": 0.45},
+        {"wx": 6000430.0, "wy": 2110000.0, "w_ft": 350.0, "h_ft": 100.0, "angle_deg": 0.0, "orient_conf": 0.9, "det_logit": 3.0, "det_score": 0.95, "top_code": "NC-2", "top_prob": 0.45, "p_not": 0.30},
+        {"wx": 6000000.0, "wy": 2109500.0, "w_ft": 200.0, "h_ft": 80.0, "angle_deg": 0.0, "orient_conf": 0.9, "det_logit": 4.0, "det_score": 0.99, "top_code": "RH-2", "top_prob": 0.95, "p_not": 0.02},
+        {"wx": 6000260.0, "wy": 2109500.0, "w_ft": 200.0, "h_ft": 80.0, "angle_deg": 0.0, "orient_conf": 0.9, "det_logit": 4.0, "det_score": 0.99, "top_code": "RM-1", "top_prob": 0.95, "p_not": 0.02},
+    ]
+    merged = spotter._merge_collinear_proposals(
+        spotted, models_4, w_raw, w_raw, rt2, 5999000.0, 2111000.0, "2000-digital-zoning", torch.device("cpu"), z_trie,
+    )
+    assert len(merged) == 3
+    codes_out = sorted(d["top_code"] for d in merged)
+    assert codes_out == ["RH-2", "RM-1", "UNION"]
+    u_box = next(d for d in merged if d["top_code"] == "UNION")
+    assert u_box["w_ft"] > 750.0 and u_box["p_not"] < 0.01
 
 
 def test_warp_sheet_7ch_fp32_parity_and_dedup_edge_cases():
@@ -945,7 +1124,7 @@ def test_arrow_fp16_train_and_eval_restores_fp32():
 
 def test_greedy_and_beam_edge_cases():
     torch.manual_seed(2)
-    net = spotter.ZoneSpotter(width=8).eval()
+    net = spotter_model.CodeRecognizer(dm=64, nhead=4).eval()
     trie_z = infer.build_era_trie("2000-digital-zoning")
     with torch.no_grad():
         empty_mem = torch.zeros(0, 4, net.dm)

@@ -376,8 +376,8 @@ def benchmark_human_arrows(
         dev = torch.device(device or find_device.default_device())
         with gpu.gpu_turn(exclusive=True, device=dev), torch.no_grad():
             models = spotter.load_spotter_models(device=dev)
-            arrow_models = [m[1] for m in models]
-            cals = [m[2] for m in models]
+            arrow_models = [m[2] for m in models]
+            cals = [m[3] for m in models]
             for ser in sorted(set(series_arr.tolist())):
                 src = labels.assemble_source(ser)
                 if not (src.prints_file.is_file() and (src.labels_dir / "scores.npz").is_file()):

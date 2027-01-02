@@ -22,6 +22,7 @@ from sfzmaps.zonereader.codenet.model import (
 from sfzmaps.zonereader.codenet.spotter_model import (
     BOX_H_REF_FT,
     BOX_W_REF_FT,
+    DENSE_FT_PER_PX,
     DENSE_PATCH_PX,
     DENSE_STRIDE,
     DETECT_FT_PER_PX,
@@ -503,20 +504,21 @@ class _SynthSceneGen:
             w_d = w_px / float(DENSE_STRIDE)
             h_d = h_px / float(DENSE_STRIDE)
 
+            min_box_d = max(1.5, 24.0 / float(DENSE_FT_PER_PX))
             box_m = np.zeros((DENSE_PATCH_PX, DENSE_PATCH_PX), dtype=np.uint8)
-            cv2.fillConvexPoly(box_m, _oriented_rect_poly(cx_d, cy_d, max(4.0, w_d), max(4.0, h_d), cw_deg), 1)
+            cv2.fillConvexPoly(box_m, _oriented_rect_poly(cx_d, cy_d, max(min_box_d, w_d), max(min_box_d, h_d), cw_deg), 1)
             bm = box_m > 0
             area_b = int(bm.sum())
-            if area_b < 2:
+            if area_b < 1:
                 continue
             t_box[bm] = 1.0
             # Per-box area-normalized regression weight (`sum(w_reg[bm]) == 1.0` for EVERY box!)
             w_reg[bm] = 1.0 / float(area_b)
 
-            # Geometry-aware `0.48w x 0.46h` core (min 4.0 cells = 24 ft): keeps side-by-side codes split while
+            # Geometry-aware `0.48w x 0.46h` core (min 24 ft): keeps side-by-side codes split while
             # spanning both lines of 2-line stacked labels & preserving tiny `P`/`OS` cores!
             core_m = np.zeros((DENSE_PATCH_PX, DENSE_PATCH_PX), dtype=np.uint8)
-            cv2.fillConvexPoly(core_m, _oriented_rect_poly(cx_d, cy_d, max(4.0, w_d * 0.48), max(4.0, h_d * 0.46), cw_deg), 1)
+            cv2.fillConvexPoly(core_m, _oriented_rect_poly(cx_d, cy_d, max(min_box_d, w_d * 0.48), max(min_box_d, h_d * 0.46), cw_deg), 1)
             cm = core_m > 0
             t_core[cm] = 1.0
 
@@ -531,7 +533,7 @@ class _SynthSceneGen:
             t_ori[1, bm] = math.sin(2.0 * rad)
 
             cy_i, cx_i = np.nonzero(cm)
-            if len(cy_i) >= 2:
+            if len(cy_i) >= 1:
                 pos_boxes.append({
                     "cx_px": cx, "cy_px": cy, "w_ft": w_ft, "h_ft": h_ft,
                     "cw_deg": cw_deg, "tokens": toks, "core_ys": cy_i, "core_xs": cx_i,
@@ -572,7 +574,7 @@ class _SynthSceneGen:
         self, n: int, rng: np.random.Generator, oov_heavy: bool = False, return_angles: bool = False,
     ) -> tuple:
         """Fast pure-CPU generator of `(n, 3, ROI_H=64, ROI_W=256)` `[raw, text_all, in_box_mask]`
-        strips matching `roi_rotate_differentiable`'s EXACT proportional framing, returning
+        strips matching `roi_rotate_crops`'s EXACT proportional framing, returning
         `(strips_3ch, toks_list, is_code_arr)` (or `+ delta_deg_arr` when `return_angles=True`) where
         `is_code_arr` is `1.0` for zoning/height codes and `0.0` for OOV street/block/empty strips."""
         out = np.zeros((n, ROI_IN_CH, ROI_H, ROI_W), dtype=np.float32)

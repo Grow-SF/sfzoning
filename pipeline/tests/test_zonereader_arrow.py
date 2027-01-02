@@ -80,12 +80,15 @@ def test_arrownet_forward_tta4_rotational_equivariance():
     x[0, 0] = torch.from_numpy(np.exp(-((cc - (mid + tip_x / 3.0)) ** 2 + (rr - (mid - tip_y / 3.0)) ** 2) / (2.0 * 2.5 ** 2)))
     x[0, 1] = torch.from_numpy(np.exp(-((cc - (mid + src_x / 3.0)) ** 2 + (rr - (mid - src_y / 3.0)) ** 2) / (2.0 * 2.5 ** 2)))
 
-    out_tta = _IdealArrowNet().forward_tta4(x)[0].numpy()
-    half_in = (S * 0.5) * arrow.ARROW_FT_PER_PX
-    pks = arrow._decode_heatmap_peaks(out_tta, -half_in, half_in, loc_thr=-2.0)
-    assert len(pks) == 1
-    assert abs(pks[0]["tip_wx"] - tip_x) < 4.5 and abs(pks[0]["tip_wy"] - tip_y) < 4.5
-    assert abs(pks[0]["src_wx"] - src_x) < 4.5 and abs(pks[0]["src_wy"] - src_y) < 4.5
+    for n_tta in (2, 4):
+        out_tta = _IdealArrowNet().forward_tta(x, n_tta=n_tta)[0].numpy()
+        half_in = (S * 0.5) * arrow.ARROW_FT_PER_PX
+        pks = arrow._decode_heatmap_peaks(out_tta, -half_in, half_in, loc_thr=-2.0)
+        assert len(pks) == 1
+        assert abs(pks[0]["tip_wx"] - tip_x) < 4.5 and abs(pks[0]["tip_wy"] - tip_y) < 4.5
+        assert abs(pks[0]["src_wx"] - src_x) < 4.5 and abs(pks[0]["src_wy"] - src_y) < 4.5
+    with pytest.raises(ValueError, match="n_tta"):
+        _IdealArrowNet().forward_tta(x, n_tta=3)
 
 
 def test_assign_arrows_to_codes_obb_tail_termination_dual_and_shadowing():
@@ -132,9 +135,36 @@ def test_predict_sheet_arrows_empty_odd_dims_code_xy_and_model_count_guard():
     pks_near = arrow.predict_sheet_arrows([net], w7, 0.0, 261 * 3.0, torch.device("cpu"), overlap_px=0, loc_thr=-2.0, code_xy=np.array([[300.0, 480.0]]))
     assert len(pks_near) == 1 and abs(pks_near[0]["tip_wx"] - pks[0]["tip_wx"]) < 1e-4
 
-    # Overlap ramp blending (overlap_px=64) + 4-fold model routing finds the exact same peak without splitting
-    pks_ov = arrow.predict_sheet_arrows([net, net, net, net], w7, 0.0, 261 * 3.0, torch.device("cpu"), overlap_px=64, loc_thr=-2.0)
+    # Overlap ramp blending (tile_px=256, overlap_px=64 -> 2x2 overlapping tiles) + 4-fold model routing finds exact peak without splitting
+    pks_ov = arrow.predict_sheet_arrows(
+        [net, net, net, net], w7, 0.0, 261 * 3.0, torch.device("cpu"),
+        tile_px=256, overlap_px=64, loc_thr=-2.0,
+    )
     assert len(pks_ov) == 1 and abs(pks_ov[0]["tip_wx"] - pks[0]["tip_wx"]) < 4.5 and abs(pks_ov[0]["tip_wy"] - pks[0]["tip_wy"]) < 4.5
+
+    # Spatial-hash NMS in `_decode_heatmap_peaks`: non-finite guard, nms_ft <= 0, and randomized parity vs brute-force Euclidean NMS
+    hm_inf = np.full((4, 16, 16), -10.0, dtype=np.float32)
+    hm_inf[0, 5, 5] = float("inf")
+    hm_inf[0, 10, 10] = 3.0
+    pks_inf = arrow._decode_heatmap_peaks(hm_inf, 6000000.0, 2110000.0, loc_thr=0.0, nms_ft=36.0)
+    assert len(pks_inf) == 1 and abs(pks_inf[0]["tip_loc"] - 3.0) < 1e-5
+    hm_flat = np.full((4, 16, 16), -10.0, dtype=np.float32)
+    hm_flat[0, 6, 6] = 4.0; hm_flat[0, 6, 8] = 3.0
+    assert len(arrow._decode_heatmap_peaks(hm_flat, 0.0, 192.0, loc_thr=0.0, nms_ft=-36.0)) == 2
+    assert len(arrow._decode_heatmap_peaks(hm_flat, 0.0, 192.0, loc_thr=0.0, nms_ft=0.0)) == 2
+
+    rng_nms = np.random.default_rng(17)
+    hm_r = np.full((4, 48, 48), -10.0, dtype=np.float32)
+    hm_r[0, 1:47:2, 1:47:2] = rng_nms.uniform(-1.0, 6.0, size=(23, 23)).astype(np.float32)
+    pks_hash = arrow._decode_heatmap_peaks(hm_r, 5979300.0, 2124100.0, loc_thr=0.5, nms_ft=36.0)
+    pks_all = arrow._decode_heatmap_peaks(hm_r, 5979300.0, 2124100.0, loc_thr=0.5, nms_ft=0.0)
+    bf_kept: list[dict] = []
+    for cand in pks_all:
+        if not any(math.hypot(cand["tip_wx"] - k["tip_wx"], cand["tip_wy"] - k["tip_wy"]) < 36.0 for k in bf_kept):
+            bf_kept.append(cand)
+    assert len(pks_hash) == len(bf_kept) and all(
+        abs(a["tip_wx"] - b["tip_wx"]) < 1e-6 and abs(a["tip_wy"] - b["tip_wy"]) < 1e-6 for a, b in zip(pks_hash, bf_kept)
+    )
 
 
 def test_eval_oof_arrow_fold_rejects_wrong_direction_peaks():
